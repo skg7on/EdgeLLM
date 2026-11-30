@@ -2,7 +2,8 @@
   "work_package": "M0.02",
   "title": "Validate native MLX operators, memory and completion",
   "generated": "2026-11-30",
-  "revision": "17682f2516322ba63fea5ca9a8709bf7ffcbdca2",
+  "revision": "0038dc882426f4c6aa940cd6a7dd1da8b2af95b1",
+  "fix_round": 1,
   "package_status": "verified_with_not_run_items",
   "host": {
     "device": "Apple M5",
@@ -18,6 +19,14 @@
     "clang_format": "Homebrew clang-format 20.1.8",
     "sdk": "MacOSX 27.2, deployment target 26.0",
     "xcode": "absent (Command Line Tools only)"
+  },
+  "power_mode": {
+    "power_source": "AC Power",
+    "lowpowermode": 0,
+    "battery_percent": 80,
+    "sleep_prevented_by": "powerd, sharingd, caffeinate",
+    "command": "pmset -g; pmset -g batt",
+    "note": "AC power with lowpowermode 0 (full performance) for the recorded timings; GPU power state affects published latency."
   },
   "mlx": {
     "version": "0.30.5",
@@ -43,7 +52,7 @@
     "configure_build_test": "cmake --preset macos-arm64-debug && cmake --build --preset macos-arm64-debug",
     "full_suite": "ctest --preset macos-arm64-debug --no-tests=error --output-on-failure",
     "t_m0_02": "ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M0-02'",
-    "matrix": "./build/macos-arm64-debug/edgellm-mlx-ops-probe --json artifacts/M0/mlx_api_matrix.json --revision 17682f2516322ba63fea5ca9a8709bf7ffcbdca2",
+    "matrix": "./build/macos-arm64-debug/edgellm-mlx-ops-probe --json artifacts/M0/mlx_api_matrix.json --revision 0038dc882426f4c6aa940cd6a7dd1da8b2af95b1",
     "timing": "./build/macos-arm64-debug/edgellm-mlx-async-probe --json artifacts/M0/M0.02/timing.json",
     "memory": "./build/macos-arm64-debug/edgellm-mlx-memory-probe --json artifacts/M0/M0.02/memory.json",
     "trace": "MTL_CAPTURE_ENABLED=1 ./build/macos-arm64-debug/edgellm-mlx-async-probe --trace build/macos-arm64-debug/m0.02-trace.gputrace",
@@ -52,7 +61,7 @@
   "test_results": {
     "T-M0-02.golden": {
       "status": "PASS",
-      "detail": "78 checks; 65/67 matrix rows PASS, 2 NOT_RUN; packed affine matmul and offset GQA match independent scalars"
+      "detail": "108 checks; 95/100 matrix rows PASS, 3 N/A, 2 NOT_RUN; packed affine matmul, offset GQA, RoPE and final-row selection match independent scalars across the B=1/2 x Q=1/3 grid"
     },
     "T-M0-02.completion": {
       "status": "PASS",
@@ -78,8 +87,9 @@
   },
   "matrix": {
     "path": "artifacts/M0/mlx_api_matrix.json",
-    "rows": 67,
-    "pass": 65,
+    "rows": 100,
+    "pass": 95,
+    "na": 3,
     "not_run": 2,
     "fail": 0,
     "operators": {
@@ -87,14 +97,17 @@
       "embedding_lookup": 12,
       "rms_norm": 12,
       "quantized_matmul": 10,
-      "gqa_sdpa_causal_offset": 6,
-      "rope_nonzero_offset": 3,
-      "rope_shift_equivalence": 3,
+      "gqa_sdpa_causal_offset": 12,
+      "rope_nonzero_offset": 15,
+      "rope_shift_equivalence": 12,
       "sdpa_causal_aligned": 3,
-      "final_row_selection": 2,
+      "final_row_selection": 8,
       "quantize_dequantize": 1,
-      "custom_metal_kernel": 1
+      "custom_metal_kernel": 1,
+      "cross_stream_fence": 1,
+      "device_trace": 1
     },
+    "bq_grid": "B=1/2 x Q=1/3 is applied to matmul, embedding, RMSNorm, RoPE, offset GQA and final-row selection (slice and take)",
     "dtypes": ["float32", "float16", "bfloat16", "int32 ids"],
     "device_path": "gpu (default stream index 0 via set_default_device)",
     "kernel_attribution": "unknown (MLX internal dispatch)",
@@ -117,9 +130,17 @@
       "evidence": "not applicable"
     }
   ],
+  "unsupported": [
+    {
+      "item": "fast::rope with the scalar-int offset overload at B>1, Q=1",
+      "status": "N/A (ran, result disagrees with the independent scalar reference; not advertised)",
+      "detail": "MLX 0.30.5 returns incorrect values for shape [B>1, H, 1, D] with a scalar int offset (max_abs_error 2.50 fp32, 3.06 fp16, 3.28 bf16). The array-offset overload with a per-batch offset vector is correct and is advertised; the scalar-int path is recorded as N/A.",
+      "evidence": "artifacts/M0/mlx_api_matrix.json rows op=rope_nonzero_offset, case contains 'scalar-int offset, B=2,Q=1'"
+    }
+  ],
   "observations": {
     "quantize": "For w[i]=i%16, group_size=32, bits=4, the observed packed words are 0x89ABCDEF 0x01234567, scales {-1} and biases {15}; dequantize is lossless. The brief's scale 1 / bias 0 assumption did not match the pinned build; expectations come from the intended weights, not the packing.",
-    "rope": "traditional=false is split-half (LLaMA/Qwen); interleaved was rejected by >10 absolute error. offset is an absolute position and the shift equivalence holds.",
+    "rope": "traditional=false is split-half (LLaMA/Qwen); interleaved was rejected by >10 absolute error. offset is an absolute position and the shift equivalence holds. MLX 0.30.5's scalar-int offset overload is WRONG when B>1 and Q=1 (max_abs_error up to 3.3); the array-offset overload (offset=array[B]={3,...}) is correct there and is the advertised path for that shape. The broken scalar-int path is recorded as N/A, not advertised.",
     "sdpa": "Explicit additive mask is the normative path for the cached-prefix offset. mask_mode=causal bottom-right-aligns for Q<S and happened to match this exact case.",
     "slice_readback": "Slice views are not row-contiguous; host readback materializes contiguous() first.",
     "fence_distinction": "Fence is cross-stream ordering, not host completion; synchronize() is the lease-release observation."

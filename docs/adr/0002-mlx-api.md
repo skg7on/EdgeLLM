@@ -54,10 +54,12 @@ kernel.
    expectation from the quantize/dequantize output.
 
 3. **Dense float paths are advertised in float32, float16 and bfloat16.**
-   `matmul`, `take` embedding lookup, `fast::rms_norm`, `fast::rope` and
-   `fast::scaled_dot_product_attention` all accepted fp32, fp16 and bf16 on the
-   tested shapes. Float matmul, RMSNorm and embedding were exercised for all
-   four `B=1/B>1` and `Q=1/Q>1` combinations. Embedding compares exactly.
+   `matmul`, `take` embedding lookup, `fast::rms_norm`, `fast::rope`,
+   `fast::scaled_dot_product_attention` and final-row `slice`/`take` all
+   accepted fp32, fp16 and bf16 on the tested shapes. Float matmul, embedding,
+   RMSNorm, RoPE, offset GQA and final-row selection were exercised for all
+   four `B=1/B>1` and `Q=1/Q>1` combinations. Embedding and final-row selection
+   compare exactly.
 
 4. **GQA SDPA uses the explicit additive mask for the causally offset case.**
    Queries are `[B, Hq, Q, D]`, keys/values are `[B, Hkv, S, D]`, and `Hq` must
@@ -65,7 +67,8 @@ kernel.
    `D=1`, `scale=1`, `K=Q=0`, cached `V=[2,4,8]` and a mask allowing
    `j <= i + 1`, the two query outputs are `3` and `14/3`; the second batch with
    `V=[4,8,16]` gives `6` and `28/3`; `Q=1` sees all three keys and gives
-   `14/3`/`28/3`. These are asserted independently. MLX's `mask_mode="causal"`
+   `14/3`/`28/3`. These are asserted independently for `B=1` and `B=2`, `Q=1`
+   and `Q=2`, in fp32, fp16 and bf16. MLX's `mask_mode="causal"`
    bottom-right-aligns when `Q < S`, so on this exact case it happened to match
    the offset; the adapter nevertheless passes the explicit additive mask,
    because that expresses the intended cached-prefix offset instead of relying
@@ -77,8 +80,14 @@ kernel.
    split-half reference matched to within `1e-6`; the interleaved reference was
    rejected by more than 10 absolute error. `offset` is an absolute position:
    `rope(x_new, offset=3)` equals the `offset=0` result sliced at positions
-   `3..`, to exact float32 tolerance. Nonzero-offset RoPE is covered in fp32,
-   fp16 and bf16.
+   `3..`, to exact float32 tolerance. Nonzero-offset RoPE is covered for the
+   full `B=1/B>1` × `Q=1/Q>1` grid in fp32, fp16 and bf16.
+   **MLX 0.30.5 defect:** the scalar-int offset overload returns incorrect
+   values when `B>1` and `Q=1` (max absolute error `2.50` fp32, `3.06` fp16,
+   `3.28` bf16), while `B=1,Q=1` and all `Q>1` cases are correct. The
+   array-offset overload with one offset per batch (`offset=array[B]={3,...}`)
+   is correct at that shape and is the advertised decode path; the broken
+   scalar-int path is recorded as `N/A` and is not advertised.
 
 6. **Final-row selection is advertised through `slice` and `take`, with a
    mandatory contiguous materialization before host readback.** A slice is a
@@ -155,8 +164,11 @@ kernel.
 | affine matmul, mixed row | 705 | 705 | PASS |
 | GQA offset, `B=1,Q=2`, `V=[2,4,8]` | `3, 14/3` | `3, 14/3` | PASS |
 | GQA offset, `B=2`, `V=[4,8,16]` | `6, 28/3` | `6, 28/3` | PASS |
-| RoPE nonzero offset, split-half | scalar reference | within `1e-6` | PASS |
-| RoPE shift equivalence | `offset=0` slice at 3.. | exact fp32 | PASS |
+| RoPE nonzero offset, split-half, all `B`/`Q` | scalar reference | within `1e-6` | PASS |
+| RoPE `B>1,Q=1`, array-offset overload | scalar reference | within `1e-6` | PASS |
+| RoPE `B>1,Q=1`, scalar-int offset overload | scalar reference | max error `2.50` | `N/A` (not advertised) |
+| RoPE shift equivalence, all `B`/`Q` | `offset=0` slice at 3.. | exact fp32 | PASS |
+| final-row `slice`/`take`, all `B`/`Q` | last row | exact | PASS |
 | custom kernel | `3, 5, 7` | `3, 5, 7` | PASS |
 | cross-stream `Fence` | two streams | link fails | `NOT_RUN` |
 | `xctrace` | device trace | needs Xcode | `NOT_RUN` |
@@ -181,6 +193,8 @@ excluded from steady state.
 - M1/M2 may advertise 4-bit affine packed matmul, fp16/bf16 dense paths, GQA
   SDPA with explicit masks, split-half RoPE, RMSNorm, embedding lookup and
   final-row selection for the tested shapes.
+- Batched `Q=1` decode must pass a per-batch offset **array** to `fast::rope`;
+  the scalar-int offset overload is wrong for `B>1, Q=1` in MLX 0.30.5.
 - Direct physical paging remains conditional and is not implied by this
   operator evidence.
 - `Fence` must not be used in a public contract until MLX exports it, or until
@@ -191,7 +205,7 @@ excluded from steady state.
 
 ## Evidence
 
-- `artifacts/M0/mlx_api_matrix.json` (67 rows; 65 `PASS`, 2 `NOT_RUN`)
+- `artifacts/M0/mlx_api_matrix.json` (100 rows; 95 `PASS`, 3 `N/A`, 2 `NOT_RUN`, 0 `FAIL`)
 - `artifacts/M0/M0.02/environment.json`
 - `artifacts/M0/M0.02/README.md`
 - `artifacts/M0/M0.02/timing.json`, `memory.json`, `trace-reference.json`

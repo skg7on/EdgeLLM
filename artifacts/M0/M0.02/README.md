@@ -1,7 +1,8 @@
 # M0.02 evidence: native MLX operators, memory and completion
 
-**Package status:** verified with `NOT_RUN` items
-**Implementation revision:** `17682f2516322ba63fea5ca9a8709bf7ffcbdca2`
+**Package status:** verified with `NOT_RUN` and `N/A` items
+**Implementation revision:** `0038dc882426f4c6aa940cd6a7dd1da8b2af95b1`
+(fix round 1; original evidence revision `17682f2`)
 **Host:** Apple M5, 10 CPU cores, 10 GPU cores, 32 GiB, macOS 27.2.1
 (Darwin 27.2.0), Apple Clang 21, CMake 4.2.3, Ninja 1.13.2, MacOSX 27.2 SDK,
 deployment target 26.0, Command Line Tools only
@@ -22,6 +23,7 @@ operator matrix is [artifacts/M0/mlx_api_matrix.json](../mlx_api_matrix.json).
 | `T-M0-02.trace` | macOS arm64 GPU | `PASS` | [trace-reference.json](trace-reference.json) |
 | `T-M0-01.*` regression | macOS arm64 | `PASS` | full suite 8/8 |
 | MLX disabled | macOS arm64 | `PASS` | 4/4 T-M0-01 tests with `EDGELLM_MLX=OFF` |
+| RoPE scalar-int offset, `B>1,Q=1` | macOS arm64 GPU | `N/A` (wrong result; array-offset path advertised) | matrix rows |
 | `Fence` two-stream ordering | macOS arm64 GPU | `NOT_RUN` | [linkage/fence-link-error.txt](linkage/fence-link-error.txt) |
 | `xctrace` GPU trace | macOS arm64 GPU | `NOT_RUN` | [linkage/xctrace-not-run.txt](linkage/xctrace-not-run.txt) |
 | Offline Python oracle | — | `N/A` | deferred to M0.03 |
@@ -41,19 +43,21 @@ Full suite: 8/8 `PASS` (`T-M0-01.abi_c11`, `T-M0-01.installed`,
 
 ## What the matrix proves
 
-`artifacts/M0/mlx_api_matrix.json` has 67 rows: 65 `PASS`, 2 `NOT_RUN`, 0
-`FAIL`. It covers:
+`artifacts/M0/mlx_api_matrix.json` has 100 rows: 95 `PASS`, 3 `N/A`, 2
+`NOT_RUN`, 0 `FAIL`. It covers:
 
 - float matmul (`B=1/2`, `Q=1/3`, fp32/fp16/bf16) against a scalar triple loop;
 - 4-bit affine packed `quantized_matmul` (group 32 and 64, one and two output
   rows, fp32/fp16/bf16 activations) against scalars computed from the intended
   weights;
-- embedding lookup through `take`;
-- `fast::rms_norm`;
-- nonzero-offset `fast::rope` and the offset-shift equivalence;
+- embedding lookup through `take` (`B=1/2`, `Q=1/3`);
+- `fast::rms_norm` (`B=1/2`, `Q=1/3`);
+- nonzero-offset `fast::rope` and the offset-shift equivalence for the full
+  `B=1/2` × `Q=1/3` grid;
 - GQA `fast::scaled_dot_product_attention` with an explicit additive offset
   mask for `B=1/2`, `Q=1/2`, plus aligned `mask_mode="causal"`;
-- final-row selection through `slice` and `take`;
+- final-row selection through `slice` and `take` for the full `B=1/2` ×
+  `Q=1/3` grid;
 - the custom `fast::metal_kernel` primitive.
 
 Every row records the exact symbol/overload, `gpu` default-stream path,
@@ -70,9 +74,13 @@ reference. Unsupported or unexercised cases are `N/A`/`NOT_RUN`, never `PASS`.
 - RoPE `traditional=false` is split-half (LLaMA/Qwen). The interleaved
   convention was rejected by more than 10 absolute error. `offset` is an
   absolute position.
+- **MLX 0.30.5 RoPE defect:** the scalar-int offset overload returns wrong
+  values for `B>1, Q=1` (max error 2.50 fp32 / 3.06 fp16 / 3.28 bf16). The
+  array-offset overload with one offset per batch is correct there and is the
+  advertised decode path; the scalar-int path is recorded as `N/A`.
 - GQA SDPA with `V=[2,4,8]`, `Q=K=0`, `scale=1` and the offset mask gives `3`
   and `14/3`; the second batch `V=[4,8,16]` gives `6` and `28/3`. `Q=1` gives
-  `14/3` and `28/3`.
+  `14/3` and `28/3`; `B=1` cases are recorded separately.
 - A slice is not row-contiguous; host readback materializes `contiguous()`
   first. Reading the raw pointer from a view walks the base buffer.
 
