@@ -134,13 +134,13 @@
     {
       "item": "fast::rope with the scalar-int offset overload at B>1, Q=1",
       "status": "N/A (ran, result disagrees with the independent scalar reference; not advertised)",
-      "detail": "MLX 0.30.5 returns incorrect values for shape [B>1, H, 1, D] with a scalar int offset (max_abs_error 2.50 fp32, 3.06 fp16, 3.28 bf16). The array-offset overload with a per-batch offset vector is correct and is advertised; the scalar-int path is recorded as N/A.",
+      "detail": "MLX 0.30.5 returns incorrect values for shape [B>1, H, 1, D] with a scalar int offset (max_abs_error 2.49696 fp32, 3.12586 fp16, 1.21936 bf16). The array-offset overload with a per-batch offset vector is correct and is advertised; the scalar-int path is recorded as N/A.",
       "evidence": "artifacts/M0/mlx_api_matrix.json rows op=rope_nonzero_offset, case contains 'scalar-int offset, B=2,Q=1'"
     }
   ],
   "observations": {
     "quantize": "For w[i]=i%16, group_size=32, bits=4, the observed packed words are 0x89ABCDEF 0x01234567, scales {-1} and biases {15}; dequantize is lossless. The brief's scale 1 / bias 0 assumption did not match the pinned build; expectations come from the intended weights, not the packing.",
-    "rope": "traditional=false is split-half (LLaMA/Qwen); interleaved was rejected by >10 absolute error. offset is an absolute position and the shift equivalence holds. MLX 0.30.5's scalar-int offset overload is WRONG when B>1 and Q=1 (max_abs_error up to 3.3); the array-offset overload (offset=array[B]={3,...}) is correct there and is the advertised path for that shape. The broken scalar-int path is recorded as N/A, not advertised.",
+    "rope": "traditional=false is split-half (LLaMA/Qwen); interleaved was rejected by >10 absolute error. offset is an absolute position and the shift equivalence holds. MLX 0.30.5's scalar-int offset overload is WRONG when B>1 and Q=1 (max_abs_error 2.49696 fp32, 3.12586 fp16, 1.21936 bf16); the array-offset overload (offset=array[B]={3,...}) is correct there and is the advertised path for that shape. The broken scalar-int path is recorded as N/A, not advertised.",
     "sdpa": "Explicit additive mask is the normative path for the cached-prefix offset. mask_mode=causal bottom-right-aligns for Q<S and happened to match this exact case.",
     "slice_readback": "Slice views are not row-contiguous; host readback materializes contiguous() first.",
     "fence_distinction": "Fence is cross-stream ordering, not host completion; synchronize() is the lease-release observation."

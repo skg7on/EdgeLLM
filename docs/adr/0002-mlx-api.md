@@ -83,8 +83,8 @@ kernel.
    `3..`, to exact float32 tolerance. Nonzero-offset RoPE is covered for the
    full `B=1/B>1` × `Q=1/Q>1` grid in fp32, fp16 and bf16.
    **MLX 0.30.5 defect:** the scalar-int offset overload returns incorrect
-   values when `B>1` and `Q=1` (max absolute error `2.50` fp32, `3.06` fp16,
-   `3.28` bf16), while `B=1,Q=1` and all `Q>1` cases are correct. The
+   values when `B>1` and `Q=1` (max absolute error `2.49696` fp32, `3.12586`
+   fp16, `1.21936` bf16), while `B=1,Q=1` and all `Q>1` cases are correct. The
    array-offset overload with one offset per batch (`offset=array[B]={3,...}`)
    is correct at that shape and is the advertised decode path; the broken
    scalar-int path is recorded as `N/A` and is not advertised.
@@ -166,7 +166,7 @@ kernel.
 | GQA offset, `B=2`, `V=[4,8,16]` | `6, 28/3` | `6, 28/3` | PASS |
 | RoPE nonzero offset, split-half, all `B`/`Q` | scalar reference | within `1e-6` | PASS |
 | RoPE `B>1,Q=1`, array-offset overload | scalar reference | within `1e-6` | PASS |
-| RoPE `B>1,Q=1`, scalar-int offset overload | scalar reference | max error `2.50` | `N/A` (not advertised) |
+| RoPE `B>1,Q=1`, scalar-int offset overload | scalar reference | max error `2.49696` fp32, `3.12586` fp16, `1.21936` bf16 | `N/A` (not advertised) |
 | RoPE shift equivalence, all `B`/`Q` | `offset=0` slice at 3.. | exact fp32 | PASS |
 | final-row `slice`/`take`, all `B`/`Q` | last row | exact | PASS |
 | custom kernel | `3, 5, 7` | `3, 5, 7` | PASS |

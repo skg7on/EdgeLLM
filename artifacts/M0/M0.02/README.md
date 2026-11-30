@@ -75,9 +75,9 @@ reference. Unsupported or unexercised cases are `N/A`/`NOT_RUN`, never `PASS`.
   convention was rejected by more than 10 absolute error. `offset` is an
   absolute position.
 - **MLX 0.30.5 RoPE defect:** the scalar-int offset overload returns wrong
-  values for `B>1, Q=1` (max error 2.50 fp32 / 3.06 fp16 / 3.28 bf16). The
-  array-offset overload with one offset per batch is correct there and is the
-  advertised decode path; the scalar-int path is recorded as `N/A`.
+  values for `B>1, Q=1` (max error 2.49696 fp32 / 3.12586 fp16 / 1.21936
+  bf16). The array-offset overload with one offset per batch is correct there
+  and is the advertised decode path; the scalar-int path is recorded as `N/A`.
 - GQA SDPA with `V=[2,4,8]`, `Q=K=0`, `scale=1` and the offset mask gives `3`
   and `14/3`; the second batch `V=[4,8,16]` gives `6` and `28/3`. `Q=1` gives
   `14/3` and `28/3`; `B=1` cases are recorded separately.
