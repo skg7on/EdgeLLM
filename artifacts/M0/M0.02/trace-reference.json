@@ -1,0 +1,138 @@
+{
+  "work_package": "M0.02",
+  "generated": "2026-11-30",
+  "trace_status": "PASS",
+  "path_absolute_at_capture": "/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m0.02-mlx-ops-memory-completion/build/macos-arm64-debug/m0.02-trace.gputrace",
+  "path_relative_to_build_dir": "m0.02-trace.gputrace",
+  "environment": {
+    "MTL_CAPTURE_ENABLED": "1"
+  },
+  "command": "MTL_CAPTURE_ENABLED=1 ./build/macos-arm64-debug/edgellm-mlx-async-probe --trace build/macos-arm64-debug/m0.02-trace.gputrace",
+  "api_call": "mlx::core::metal::start_capture(path) before async work; stop_capture() after synchronize()",
+  "capture_path_requirement": "absolute path ending in .gputrace; a basename without the suffix is rejected by Metal as an invalid file name",
+  "total_bytes": 154336170,
+  "file_count": 22,
+  "sha256_manifest": {
+    "algorithm": "sha256",
+    "combined_sha256": "7d7221a1cd824f35f536b79a85401186a67b102fcfa1c64477a88b81e5a0644f",
+    "combined_over": "sorted \"path:bytes:sha256\" lines",
+    "files": [
+      {
+        "path": "6D14B16D1F8A3ADE",
+        "bytes": 128028365,
+        "sha256": "0cc855473cb625fb1f300ac5aef196b6ffbd1d8e0b1b4fe1f777dd8a97470eee"
+      },
+      {
+        "path": "MTLBuffer-14-0",
+        "bytes": 4194304,
+        "sha256": "745ad14aac1dd0322aae49368e9c850d3d81d1aeb3a61feeb1bb1d4d12625a7b"
+      },
+      {
+        "path": "MTLBuffer-17-0",
+        "bytes": 4194304,
+        "sha256": "b0bff83ae3446dc246569b0707ea312a1893a4af59770601f8b54b37793e289f"
+      },
+      {
+        "path": "MTLBuffer-20-0",
+        "bytes": 4194304,
+        "sha256": "745ad14aac1dd0322aae49368e9c850d3d81d1aeb3a61feeb1bb1d4d12625a7b"
+      },
+      {
+        "path": "MTLBuffer-85-0",
+        "bytes": 1048576,
+        "sha256": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58"
+      },
+      {
+        "path": "MTLBuffer-88-0",
+        "bytes": 1048576,
+        "sha256": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58"
+      },
+      {
+        "path": "MTLBuffer-89-0",
+        "bytes": 2097152,
+        "sha256": "5647f05ec18958947d32874eeb788fa396a05d0bab7c1b71f112ceb7e9b31eee"
+      },
+      {
+        "path": "MTLBuffer-9-0",
+        "bytes": 4194304,
+        "sha256": "e678838a4ec435fcfc028f3b3de044af1e44847e3b5d6e73ea19e21788531e2d"
+      },
+      {
+        "path": "MTLBuffer-94-0",
+        "bytes": 1048576,
+        "sha256": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58"
+      },
+      {
+        "path": "MTLBuffer-95-0",
+        "bytes": 1048576,
+        "sha256": "30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58"
+      },
+      {
+        "path": "MTLBuffer-96-0",
+        "bytes": 2097152,
+        "sha256": "5647f05ec18958947d32874eeb788fa396a05d0bab7c1b71f112ceb7e9b31eee"
+      },
+      {
+        "path": "MTLHeap-4-0",
+        "bytes": 1048576,
+        "sha256": "4cdf072c2104796d0637a443dae2c672d4407541a9ffd59581a2be7276fded36"
+      },
+      {
+        "path": "capture",
+        "bytes": 17292,
+        "sha256": "b38cb3a6f9067ec9304b349bcbc0ff94c9fbb17a05d074980f5ceb42d5b7445a"
+      },
+      {
+        "path": "delta-device-resources-0x101692560",
+        "bytes": 56,
+        "sha256": "773975ecb47f019f20871da1d3a73a7169a77fc79ef2a7725acf8966c491a214"
+      },
+      {
+        "path": "device-resources-0x101692560",
+        "bytes": 13340,
+        "sha256": "0421e89b497640cc0a8f9fb9098c6982475d3f34396e7b48bbd00894c3387b40"
+      },
+      {
+        "path": "index",
+        "bytes": 14250,
+        "sha256": "7e9d311c35fabf0f31bf7eb0e5139fad4eb5c9ee6e0d30bcc9d9d1e7a7e3e8cf"
+      },
+      {
+        "path": "metadata",
+        "bytes": 1143,
+        "sha256": "0a78aafd1cd6788c34f610c1506ad70d232c9acf983248920d058e1b64a06e6d"
+      },
+      {
+        "path": "startup-0-platform",
+        "bytes": 76,
+        "sha256": "95bf3461ce23988d590fc08c7e6b517c9f37e1618f31066760b290204cdb8ea5"
+      },
+      {
+        "path": "startup-1-platform",
+        "bytes": 8,
+        "sha256": "307bca216804762e9741cc4d56a78333351e51a2b9ba29b1b623c5c07df79550"
+      },
+      {
+        "path": "store0",
+        "bytes": 17168,
+        "sha256": "6dd7e9fdb614ecc7bc9460ff9367e2767fc6441bb856528880cb791c50c93953"
+      },
+      {
+        "path": "unsorted-capture",
+        "bytes": 17432,
+        "sha256": "43afc9a546bb71e03f4ac0168b3def32e25b78691f5fa76fac969f9eb0d814dc"
+      },
+      {
+        "path": "unused-device-resources-0x101692560",
+        "bytes": 12640,
+        "sha256": "57f553d7f83e3c39847f8513337233d576aa3390fffba9fc2443d98b0e94e3a8"
+      }
+    ]
+  },
+  "committed": false,
+  "note": "The trace directory embeds a ~128 MB copy of the MLX metallib and is never committed; build/ and *.gputrace are gitignored. Only this reference is committed.",
+  "xctrace": {
+    "status": "NOT_RUN",
+    "reason": "/usr/bin/xctrace requires full Xcode.app; this host has Command Line Tools only"
+  }
+}

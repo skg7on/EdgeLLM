@@ -1,0 +1,11 @@
+{
+  "work_package": "M0.02",
+  "units": "bytes",
+  "resident_set": "4 arrays x 4*1024*1024 float32 = 64 MiB",
+  "before_reset_and_alloc": {"active": 0, "peak": 4194308, "cache": 0, "phys_footprint": 42992216, "resident_size": 17498112},
+  "resident_materialized": {"active": 67108864, "peak": 67108880, "cache": 16, "phys_footprint": 106021464, "resident_size": 17612800},
+  "roots_released": {"active": 0, "peak": 67108880, "cache": 67108880, "phys_footprint": 106021464, "resident_size": 17612800},
+  "cache_cleared": {"active": 0, "peak": 67108880, "cache": 0, "phys_footprint": 106021464, "resident_size": 17612800},
+  "conclusion": "Released roots return to the allocator cache; clear_cache() drops the cache. phys_footprint can stay above the allocator counters because the OS may not return pages immediately.",
+  "caveat": "MLX counters are allocator statistics, not OS RSS. Apple unified memory is one physical pool shared by CPU and GPU, so the counters must not be added to the process footprint."
+}

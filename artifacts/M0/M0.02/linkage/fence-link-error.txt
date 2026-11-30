@@ -1,0 +1,9 @@
+Undefined symbols for architecture arm64:
+  "mlx::core::Fence::wait(mlx::core::Stream, mlx::core::array const&)", referenced from:
+      _main in fence_probe-3737d8.o
+  "mlx::core::Fence::update(mlx::core::Stream, mlx::core::array const&, bool)", referenced from:
+      _main in fence_probe-3737d8.o
+  "mlx::core::Fence::Fence(mlx::core::Stream)", referenced from:
+      _main in fence_probe-3737d8.o
+ld: symbol(s) not found for architecture arm64
+clang++: error: linker command failed with exit code 1 (use -v to see invocation)
