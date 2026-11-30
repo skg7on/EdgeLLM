@@ -1,0 +1,8 @@
+[1/2] Building C object CMakeFiles/edgellm_abi_c11.dir/tests/conformance/abi_c11.c.o
+FAILED: [code=1] CMakeFiles/edgellm_abi_c11.dir/tests/conformance/abi_c11.c.o 
+/usr/bin/clang  -I/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/include -g -std=c11 -arch arm64 -mmacosx-version-min=26.0 -Wall -Wextra -Wpedantic -Werror -MD -MT CMakeFiles/edgellm_abi_c11.dir/tests/conformance/abi_c11.c.o -MF CMakeFiles/edgellm_abi_c11.dir/tests/conformance/abi_c11.c.o.d -o CMakeFiles/edgellm_abi_c11.dir/tests/conformance/abi_c11.c.o -c /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/tests/conformance/abi_c11.c
+/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/tests/conformance/abi_c11.c:21:10: fatal error: 'edgellm/backend/abi.h' file not found
+   21 | #include <edgellm/backend/abi.h>
+      |          ^~~~~~~~~~~~~~~~~~~~~~~
+1 error generated.
+ninja: build stopped: subcommand failed.

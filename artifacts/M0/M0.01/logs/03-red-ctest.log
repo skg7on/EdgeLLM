@@ -1,0 +1,46 @@
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug
+    Start 1: T-M0-01.abi_c11
+Could not find executable /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/edgellm_abi_c11
+Looked in the following places:
+/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/edgellm_abi_c11
+/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/edgellm_abi_c11
+/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/Release/edgellm_abi_c11
+/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/Release/edgellm_abi_c11
+/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/Debug/edgellm_abi_c11
+/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/Debug/edgellm_abi_c11
+/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/MinSizeRel/edgellm_abi_c11
+/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/MinSizeRel/edgellm_abi_c11
+/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/RelWithDebInfo/edgellm_abi_c11
+/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/RelWithDebInfo/edgellm_abi_c11
+/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/Deployment/edgellm_abi_c11
+/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/Deployment/edgellm_abi_c11
+/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/Development/edgellm_abi_c11
+/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/Development/edgellm_abi_c11
+Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/edgellm_abi_c11
+Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/edgellm_abi_c11
+Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/Release/edgellm_abi_c11
+Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/Release/edgellm_abi_c11
+Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/Debug/edgellm_abi_c11
+Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/Debug/edgellm_abi_c11
+Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/MinSizeRel/edgellm_abi_c11
+Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/MinSizeRel/edgellm_abi_c11
+Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/RelWithDebInfo/edgellm_abi_c11
+Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/RelWithDebInfo/edgellm_abi_c11
+Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/Deployment/edgellm_abi_c11
+Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/Deployment/edgellm_abi_c11
+Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/Development/edgellm_abi_c11
+Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/Development/edgellm_abi_c11
+Unable to find executable: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug/edgellm_abi_c11
+1/2 Test #1: T-M0-01.abi_c11 ..................***Not Run   0.00 sec
+
+0% tests passed, 1 tests failed out of 1
+
+Label Time Summary:
+conformance    =   0.00 sec*proc (1 test)
+integration    =   0.00 sec*proc (0 test)
+
+Total Test time (real) =   0.00 sec
+
+The following tests FAILED:
+	  1 - T-M0-01.abi_c11 (Not Run)                         conformance
+Errors while running CTest

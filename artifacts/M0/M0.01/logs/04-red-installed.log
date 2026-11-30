@@ -1,0 +1,23 @@
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug
+    Start 2: T-M0-01.installed
+1/1 Test #2: T-M0-01.installed ................***Failed    0.01 sec
+CMake Error at /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/tests/integration/installed_smoke.cmake:77 (message):
+  installed CLI missing after install:
+  /var/folders/dd/9c89tmcx66q43mffrm89pn7c0000gn/T//edgellm-T-M0-01-Debug/prefix/bin/edgellm
+
+  install output:
+
+
+
+
+
+0% tests passed, 1 tests failed out of 1
+
+Label Time Summary:
+integration    =   0.01 sec*proc (1 test)
+
+Total Test time (real) =   0.01 sec
+
+The following tests FAILED:
+	  2 - T-M0-01.installed (Failed)                        integration
+Errors while running CTest

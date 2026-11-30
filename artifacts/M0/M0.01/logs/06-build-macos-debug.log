@@ -1,0 +1,6 @@
+[1/6] Building C object CMakeFiles/edgellm_abi_c11.dir/tests/conformance/abi_c11.c.o
+[2/6] Linking C executable edgellm_abi_c11
+[3/6] Linking CXX static library libedgellm_core.a
+[4/6] Linking CXX static library libedgellm_mock.a
+[5/6] Linking CXX executable edgellm
+[6/6] Linking CXX executable edgellm-mlx-smoke

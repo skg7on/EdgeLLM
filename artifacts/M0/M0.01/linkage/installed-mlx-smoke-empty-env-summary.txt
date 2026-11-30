@@ -1,0 +1,6 @@
+dyld[25125]: <B2BDA842-E3C2-371B-868D-8B15F4BC97AD> /private/var/folders/dd/9c89tmcx66q43mffrm89pn7c0000gn/T/edgellm-T-M0-01-Debug-5d3c4c21/prefix/bin/edgellm-mlx-smoke
+dyld[25125]: <47B87509-B99C-3384-BD4E-40BBBE119C4D> /private/var/folders/dd/9c89tmcx66q43mffrm89pn7c0000gn/T/edgellm-T-M0-01-Debug-5d3c4c21/prefix/lib/libmlx.dylib
+edgellm-mlx-smoke 0.1.0-dev
+backend=mlx device=gpu
+materialized: 2 + 3 == 5
+result=5
