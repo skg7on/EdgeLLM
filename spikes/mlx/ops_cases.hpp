@@ -26,6 +26,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <ctime>
 #include <iomanip>
 #include <limits>
@@ -349,14 +350,38 @@ inline void run_quantized_matmul(CaseReport &report) {
     }
     const std::vector<float> dequantized = read_floats(mlx::core::dequantize(
         quantized[0], quantized[1], quantized[2], group, bits, "affine"));
+    const std::vector<float> scales = read_floats(quantized[1]);
+    const std::vector<float> biases = read_floats(quantized[2]);
+    array packed = mlx::core::contiguous(quantized[0]);
+    mlx::core::eval(packed);
+    const std::uint32_t *words = packed.data<std::uint32_t>();
+    std::string packed_hex;
+    char word[16];
+    for (std::size_t i = 0; i < packed.size(); ++i) {
+      std::snprintf(word, sizeof(word), "0x%08X ", words[i]);
+      packed_hex += word;
+    }
+    std::string scale_text;
+    for (const float value : scales) {
+      scale_text += std::to_string(value) + " ";
+    }
+    std::string bias_text;
+    for (const float value : biases) {
+      bias_text += std::to_string(value) + " ";
+    }
     add_checked(report, "quantize_dequantize", "w[i]=i%16, group=32, bits=4",
                 "[1,32] -> packed[1,4] + scales[1,1] + biases[1,1]", "float32",
                 "mlx::core::quantize(w, group_size=32, bits=4, mode=\"affine\")"
                 " then dequantize",
                 weight, dequantized, 0.0, 0.0,
-                "Lossless on the intended 4-bit grid. Observed packed words "
-                "and scales/biases are recorded by the probes; the independent "
-                "expectation never depends on the packing order.");
+                "Lossless on the intended 4-bit grid. Observed packed uint32 "
+                "words: " +
+                    packed_hex + "; observed scales={" + scale_text +
+                    "}, biases={" + bias_text +
+                    "}. MLX chose a negative scale and a 15 offset rather "
+                    "than scale 1 / bias 0; the independent expectation is "
+                    "computed from the intended weights and never depends on "
+                    "the packing order or the scale sign.");
 
     auto run = [&](const std::string &name, const std::vector<float> &x, int b,
                    int q, const std::vector<float> &source_weight, int m,
