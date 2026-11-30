@@ -19,3 +19,6 @@ docs/manual/html/
 
 # Superpowers SDD scratch workspaces
 .superpowers/
+
+# Metal GPU capture payloads (large; never commit)
+*.gputrace

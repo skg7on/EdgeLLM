@@ -32,7 +32,10 @@ file(GLOB_RECURSE _sources
   "${SOURCE_DIR}/apps/*.cpp"
   "${SOURCE_DIR}/backends/*.cpp"
   "${SOURCE_DIR}/spikes/*.cpp"
-  "${SOURCE_DIR}/tests/conformance/*.c")
+  "${SOURCE_DIR}/spikes/*.hpp"
+  "${SOURCE_DIR}/tests/conformance/*.c"
+  "${SOURCE_DIR}/tests/golden/*.cpp"
+  "${SOURCE_DIR}/tests/integration/*.cpp")
 list(FILTER _sources EXCLUDE REGEX "/third_party/")
 
 if(NOT _sources)

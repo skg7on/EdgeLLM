@@ -67,24 +67,44 @@ target_link_libraries(edgellm_cli PRIVATE edgellm_mock)
 edgellm_apply_warnings(edgellm_cli)
 
 if(EDGELLM_MLX)
-  add_executable(edgellm_mlx spikes/mlx/smoke.cpp)
-  target_compile_features(edgellm_mlx PRIVATE cxx_std_20)
-  set_target_properties(edgellm_mlx PROPERTIES
-    OUTPUT_NAME edgellm-mlx-smoke
-    CXX_EXTENSIONS OFF
-    INSTALL_RPATH "@loader_path/../${CMAKE_INSTALL_LIBDIR}"
-    INSTALL_RPATH_USE_LINK_PATH FALSE)
-  target_include_directories(edgellm_mlx SYSTEM PRIVATE
-    "${EDGELLM_MLX_INCLUDE_DIR}"
-    "${EDGELLM_MLX_INCLUDE_DIR}/metal_cpp")
-  target_link_libraries(edgellm_mlx PRIVATE
-    edgellm_core
-    "${EDGELLM_MLX_LIBRARY}"
-    "-framework Metal"
-    "-framework Foundation"
-    "-framework QuartzCore"
-    "-framework Accelerate")
-  edgellm_apply_warnings(edgellm_mlx)
+  function(edgellm_add_mlx_executable target output_name)
+    add_executable(${target} ${ARGN})
+    target_compile_features(${target} PRIVATE cxx_std_20)
+    set_target_properties(${target} PROPERTIES
+      OUTPUT_NAME ${output_name}
+      CXX_EXTENSIONS OFF
+      INSTALL_RPATH "@loader_path/../${CMAKE_INSTALL_LIBDIR}"
+      INSTALL_RPATH_USE_LINK_PATH FALSE)
+    target_include_directories(${target} SYSTEM PRIVATE
+      "${EDGELLM_MLX_INCLUDE_DIR}"
+      "${EDGELLM_MLX_INCLUDE_DIR}/metal_cpp")
+    target_include_directories(${target} PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/spikes/mlx")
+    target_link_libraries(${target} PRIVATE
+      edgellm_core
+      "${EDGELLM_MLX_LIBRARY}"
+      "-framework Metal"
+      "-framework Foundation"
+      "-framework QuartzCore"
+      "-framework Accelerate")
+    edgellm_apply_warnings(${target})
+  endfunction()
+
+  edgellm_add_mlx_executable(edgellm_mlx edgellm-mlx-smoke
+    spikes/mlx/smoke.cpp)
+  edgellm_add_mlx_executable(edgellm_mlx_ops_probe edgellm-mlx-ops-probe
+    spikes/mlx/ops.cpp)
+  edgellm_add_mlx_executable(edgellm_mlx_async_probe edgellm-mlx-async-probe
+    spikes/mlx/async.cpp)
+  edgellm_add_mlx_executable(edgellm_mlx_memory_probe edgellm-mlx-memory-probe
+    spikes/mlx/memory.cpp)
+
+  if(EDGELLM_TESTS)
+    edgellm_add_mlx_executable(edgellm_mlx_golden edgellm-mlx-golden
+      tests/golden/mlx_ops.cpp)
+    edgellm_add_mlx_executable(edgellm_mlx_completion edgellm-mlx-completion
+      tests/integration/mlx_completion.cpp)
+  endif()
 endif()
 
 if(EDGELLM_TESTS)
@@ -130,6 +150,47 @@ if(EDGELLM_TESTS)
     LABELS integration
     TIMEOUT 300)
 
+  if(EDGELLM_MLX)
+    add_test(NAME T-M0-02.golden COMMAND edgellm_mlx_golden)
+    set_tests_properties(T-M0-02.golden PROPERTIES
+      LABELS "golden;mlx"
+      TIMEOUT 300)
+
+    add_test(NAME T-M0-02.completion COMMAND edgellm_mlx_completion)
+    set_tests_properties(T-M0-02.completion PROPERTIES
+      LABELS "integration;mlx"
+      TIMEOUT 300)
+
+    set(_edgellm_m002_prefix
+      "${_edgellm_test_tmp}/edgellm-T-M0-02-${CMAKE_BUILD_TYPE}-${_edgellm_build_tag}/prefix")
+    set(_edgellm_m002_work
+      "${_edgellm_test_tmp}/edgellm-T-M0-02-${CMAKE_BUILD_TYPE}-${_edgellm_build_tag}/work")
+    add_test(NAME T-M0-02.installed
+      COMMAND "${CMAKE_COMMAND}"
+        "-DEDGELLM_BUILD_DIR=${CMAKE_BINARY_DIR}"
+        "-DEDGELLM_CMAKE=${CMAKE_COMMAND}"
+        "-DEDGELLM_PREFIX_DIR=${_edgellm_m002_prefix}"
+        "-DEDGELLM_WORK_DIR=${_edgellm_m002_work}"
+        "-DEDGELLM_CONFIG=$<CONFIG>"
+        "-DEDGELLM_BUNDLE_MLX=${EDGELLM_BUNDLE_MLX}"
+        "-DEDGELLM_MLX_LIBRARY_SHA256=${EDGELLM_MLX_LIBRARY_SHA256}"
+        "-DEDGELLM_MLX_METALLIB_SHA256=${EDGELLM_MLX_METALLIB_SHA256}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/mlx_installed.cmake")
+    set_tests_properties(T-M0-02.installed PROPERTIES
+      LABELS "integration;mlx"
+      TIMEOUT 300)
+
+    set(_edgellm_m002_trace
+      "${CMAKE_BINARY_DIR}/m0.02-trace.gputrace")
+    add_test(NAME T-M0-02.trace
+      COMMAND edgellm_mlx_async_probe --trace "${_edgellm_m002_trace}")
+    set_tests_properties(T-M0-02.trace PROPERTIES
+      LABELS "integration;mlx"
+      ENVIRONMENT "MTL_CAPTURE_ENABLED=1"
+      SKIP_RETURN_CODE 77
+      TIMEOUT 300)
+  endif()
+
   set(_edgellm_audit_args
     "-DCOMPILE_COMMANDS=${CMAKE_BINARY_DIR}/compile_commands.json"
     "-DEDGELLM_CLI=$<TARGET_FILE:edgellm_cli>"
@@ -167,15 +228,19 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
   DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/edgellm")
 
 if(EDGELLM_MLX)
-  install(TARGETS edgellm_mlx
+  install(TARGETS edgellm_mlx edgellm_mlx_ops_probe
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
   if(EDGELLM_BUNDLE_MLX)
     install(FILES "${EDGELLM_MLX_LIBRARY}" "${EDGELLM_MLX_METALLIB}"
       DESTINATION "${CMAKE_INSTALL_LIBDIR}")
-    install(CODE "
-      set(EXECUTABLE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/edgellm-mlx-smoke\")
-      set(OLD_INSTALL_NAME \"${EDGELLM_MLX_INSTALL_NAME}\")
-      include(\"${CMAKE_CURRENT_LIST_DIR}/cmake/BundleMlx.cmake\")
-    ")
+    foreach(_edgellm_mlx_executable IN ITEMS
+        edgellm-mlx-smoke
+        edgellm-mlx-ops-probe)
+      install(CODE "
+        set(EXECUTABLE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/${_edgellm_mlx_executable}\")
+        set(OLD_INSTALL_NAME \"${EDGELLM_MLX_INSTALL_NAME}\")
+        include(\"${CMAKE_CURRENT_LIST_DIR}/cmake/BundleMlx.cmake\")
+      ")
+    endforeach()
   endif()
 endif()
