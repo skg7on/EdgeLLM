@@ -64,6 +64,9 @@ int main(int argc, char **argv) {
     }
   }
 
+  // A healthy run advertises 60 rows. Requiring most of them keeps a missing
+  // metallib or broken backend from passing as "everything was unsupported".
+  constexpr int kRequiredPass = 55;
   int pass = 0;
   int fail = 0;
   int other = 0;
@@ -76,6 +79,11 @@ int main(int argc, char **argv) {
                    row.case_name.c_str(), row.dtype.c_str());
     } else {
       ++other;
+      if (row.status == "N/A" && !row.error.empty()) {
+        std::fprintf(stderr, "REJECTED: %s / %s / %s: %s\n", row.op.c_str(),
+                     row.case_name.c_str(), row.dtype.c_str(),
+                     row.error.c_str());
+      }
     }
   }
 
@@ -85,6 +93,7 @@ int main(int argc, char **argv) {
   std::printf("numeric_pass=%d\n", pass);
   std::printf("numeric_fail=%d\n", fail);
   std::printf("numeric_not_run_or_na=%d\n", other);
+  std::printf("numeric_required_pass=%d\n", pass >= kRequiredPass ? 1 : 0);
   std::printf("custom_kernel_ok=%d\n", custom.size() == 3 ? 1 : 0);
   std::printf("custom_kernel_result=[");
   for (std::size_t i = 0; i < custom.size(); ++i) {
@@ -104,5 +113,5 @@ int main(int argc, char **argv) {
     std::fputs(json.c_str(), stdout);
   }
 
-  return fail == 0 ? 0 : 1;
+  return (fail == 0 && pass >= kRequiredPass) ? 0 : 1;
 }

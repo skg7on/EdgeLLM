@@ -604,9 +604,7 @@ inline void run_sdpa(CaseReport &report, mlx::core::Dtype dtype) {
     array qa = make_array(q, {2, heads_q, q_len, dim}, dtype);
     array ka = make_array(k, {2, heads_kv, kv_len, dim}, dtype);
     array va = make_array(v, {2, heads_kv, kv_len, dim}, dtype);
-    const std::vector<float> adapter_mask = causal_offset_mask_ref(
-        2, q_len, kv_len, 0, -std::numeric_limits<float>::infinity());
-    array ma = make_array(adapter_mask, {2, 1, q_len, kv_len}, dtype);
+    array ma = make_array(mask, {2, 1, q_len, kv_len}, dtype);
     array oa = mlx::core::fast::scaled_dot_product_attention(qa, ka, va, scale,
                                                              "", ma);
     const std::vector<float> expected = sdpa_ref(
@@ -627,10 +625,8 @@ inline void run_sdpa(CaseReport &report, mlx::core::Dtype dtype) {
                           0.0F);
     std::vector<float> mask1(static_cast<std::size_t>(2) * 1 * 1 * kv_len,
                              0.0F);
-    const std::vector<float> adapter_mask1 = causal_offset_mask_ref(
-        2, 1, kv_len, 0, -std::numeric_limits<float>::infinity());
     array q1a = make_array(q1, {2, heads_q, 1, dim}, dtype);
-    array m1a = make_array(adapter_mask1, {2, 1, 1, kv_len}, dtype);
+    array m1a = make_array(mask1, {2, 1, 1, kv_len}, dtype);
     array o1a = mlx::core::fast::scaled_dot_product_attention(q1a, ka, va,
                                                               scale, "", m1a);
     const std::vector<float> expected1 =

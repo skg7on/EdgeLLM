@@ -104,6 +104,7 @@ foreach(_needle IN ITEMS
     "probe=mlx-m0.02"
     "device=gpu"
     "numeric_fail=0"
+    "numeric_required_pass=1"
     "custom_kernel_ok=1"
     "custom_kernel_result=[3, 5, 7]")
   string(FIND "${_probe_out}" "${_needle}" _pos)

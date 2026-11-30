@@ -232,12 +232,10 @@ TimingReport measure_completion(Checker &checker) {
     std::printf("observe: after_enqueue is_available=%d status=%s\n",
                 static_cast<int>(root.is_available()),
                 status_name(root.status()).c_str());
-    // Deliberately incorrect red adapter: treats enqueue acceptance as
-    // completion. This must fail before synchronize() is implemented in the
-    // adapter path.
-    checker.check(root.is_available(),
-                  "completion observed immediately after async_eval enqueue");
 
+    // Enqueue acceptance is not completion. The observation above is recorded,
+    // not asserted, because a small or already-scheduled graph can be
+    // available; the real completion observation follows synchronize().
     const double sync_start = now_us();
     mlx::core::synchronize();
     const double sync_end = now_us();
