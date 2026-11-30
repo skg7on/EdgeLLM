@@ -4,11 +4,11 @@
   "generated": "2026-11-30T11:31:59Z",
   "revision": "4de4d5f10ca72d6f56dcb69b9e42dd4ddfaa24be",
   "package_status": "in_progress",
-  "evidence_retention": {
-    "retained": "final passing logs for each target and preset, watched-failure logs, curated linkage and hash excerpts, environment.json, and the evidence index",
-    "removed": "superseded intermediate configure/build/test logs and the raw DYLD_PRINT_LIBRARIES dump; the six-line summary preserves the load-path proof",
-    "never_committed": "build trees, installed prefixes, and downloaded model weights",
-    "reason": "Keep every gate row resolvable to a small, stable log without duplicating superseded output or storing machine-specific bulk"
+  "evidence_policy": {
+    "committed": "environment.json (results, environment, red evidence, commands), curated linkage, rpath, codesign, and hash excerpts, the metallib negative-control summary, the Linux NOT_RUN disposition, and the evidence index",
+    "not_committed": "build/test logs, redundant intermediates, raw DYLD_PRINT_LIBRARIES output, build trees, installed prefixes, and private fixture inputs",
+    "reason": "Logs are reproducible from the recorded commands; committing them duplicates output and stores machine-specific bulk",
+    "reproduction": "ci/test-preset.sh <preset> and the per-check commands in this file"
   },
   "targets": {
     "macos-arm64": {
@@ -26,7 +26,7 @@
         "linux-arm64-asan",
         "linux-arm64-tsan"
       ],
-      "evidence": "logs/18-linux-arm64-not-run.md"
+      "evidence": "linux-arm64-not-run.md"
     }
   },
   "host": {
@@ -91,7 +91,8 @@
       "config": "Debug",
       "status": "PASS",
       "criterion": "abi.h compiles as strict C11 with the expected fixed-width layout",
-      "evidence": "logs/10-ctest-empty-macos-debug.log"
+      "command": "ctest --preset macos-arm64-debug --no-tests=error -R '^T-M0-01.abi_c11'",
+      "evidence": "environment.json"
     },
     {
       "id": "T-M0-01.installed",
@@ -99,7 +100,8 @@
       "config": "Debug",
       "status": "PASS",
       "criterion": "empty temporary prefix, unrelated cwd, cleared Python/loader overrides, portable smoke result 5, installed MLX smoke loads the bundled libmlx.dylib, installed library and metallib hashes match the lock, and a negative control fails without the installed metallib",
-      "evidence": "logs/10-ctest-empty-macos-debug.log"
+      "command": "ctest --preset macos-arm64-debug --no-tests=error -R '^T-M0-01.installed$'",
+      "evidence": "environment.json"
     },
     {
       "id": "T-M0-01.core_audit",
@@ -107,7 +109,11 @@
       "config": "Debug",
       "status": "PASS",
       "criterion": "no core/mock/CLI compile unit includes MLX or Python; CLI links neither",
-      "evidence": "logs/10-ctest-empty-macos-debug.log"
+      "command": "ctest --preset macos-arm64-debug --no-tests=error -R '^T-M0-01.core_audit'",
+      "evidence": [
+        "linkage/compile-units-macos-debug.txt",
+        "linkage/core-compile-mlx-matches.txt"
+      ]
     },
     {
       "id": "T-M0-01.format",
@@ -115,46 +121,47 @@
       "config": "Debug",
       "status": "PASS",
       "criterion": "clang-format --dry-run --Werror on project C/C++ sources",
-      "evidence": "logs/10-ctest-empty-macos-debug.log"
+      "command": "ctest --preset macos-arm64-debug --no-tests=error -R '^T-M0-01.format'",
+      "evidence": "environment.json"
     },
     {
       "id": "macos-arm64-debug-empty-build",
       "target": "macos-arm64",
       "status": "PASS",
       "criterion": "configure, build, and test from an empty build tree",
-      "evidence": [
-        "logs/08-configure-empty-macos-debug.log",
-        "logs/09-build-empty-macos-debug.log",
-        "logs/10-ctest-empty-macos-debug.log"
-      ]
+      "command": "rm -rf build/macos-arm64-debug && cmake --preset macos-arm64-debug && cmake --build --preset macos-arm64-debug && ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M0-01'",
+      "evidence": "environment.json"
     },
     {
       "id": "macos-arm64-debug-cached-repeat",
       "target": "macos-arm64",
       "status": "PASS",
       "criterion": "repeat the documented ci/test-preset.sh loop using cached inputs; ninja reports no work",
-      "evidence": "logs/11-repeat-cached-macos-debug.log"
+      "command": "ci/test-preset.sh macos-arm64-debug",
+      "evidence": "environment.json"
     },
     {
       "id": "macos-arm64-release-empty-build",
       "target": "macos-arm64",
       "status": "PASS",
       "criterion": "configure, build, and test the release preset from an empty build tree",
-      "evidence": [
-        "logs/15-configure-macos-release.log",
-        "logs/16-build-macos-release.log",
-        "logs/17-ctest-macos-release.log"
-      ]
+      "command": "cmake --preset macos-arm64-release && cmake --build --preset macos-arm64-release && ctest --preset macos-arm64-release --no-tests=error --output-on-failure -R '^T-M0-01'",
+      "evidence": "environment.json"
     },
     {
       "id": "macos-arm64-debug-mlx-off",
       "target": "macos-arm64",
       "status": "PASS",
       "criterion": "portable build with EDGELLM_MLX=OFF; all M0.01 tests pass without MLX",
+      "command": [
+        "cmake --preset macos-arm64-debug -B build/m0-macos-core -DEDGELLM_MLX=OFF",
+        "cmake --build build/m0-macos-core",
+        "ctest --test-dir build/m0-macos-core --no-tests=error --output-on-failure -R '^T-M0-01'"
+      ],
       "evidence": [
-        "logs/12-configure-mlx-off.log",
-        "logs/13-build-mlx-off.log",
-        "logs/14-ctest-mlx-off.log"
+        "environment.json",
+        "linkage/otool-installed-cli-mlx-off.txt",
+        "linkage/installed-files-mlx-off.txt"
       ]
     },
     {
@@ -175,7 +182,8 @@
       "target": "macos-arm64",
       "status": "PASS",
       "criterion": "removing the installed mlx.metallib makes the MLX smoke exit nonzero with a metallib load error, proving a passing run used the installed copy",
-      "evidence": "logs/19-negative-control-verbose.log"
+      "command": "ctest --preset macos-arm64-debug --no-tests=error -V -R '^T-M0-01.installed$'",
+      "evidence": "linkage/metallib-negative-control.md"
     },
     {
       "id": "runtime-python-dependency",
@@ -195,7 +203,7 @@
       "status": "NOT_RUN",
       "criterion": "configure, build, test, and ldd audit on native ARM64 Linux",
       "reason": "No Linux host or container runtime in the nominated environment",
-      "evidence": "logs/18-linux-arm64-not-run.md"
+      "evidence": "linux-arm64-not-run.md"
     }
   ],
   "red_evidence": [
@@ -203,13 +211,15 @@
       "id": "abi-header-missing",
       "status": "FAIL",
       "reason": "Before implementation, tests/conformance/abi_c11.c could not find edgellm/backend/abi.h",
-      "evidence": "logs/02-red-build.log"
+      "observed_message": "fatal error: 'edgellm/backend/abi.h' file not found",
+      "evidence": "environment.json"
     },
     {
       "id": "installed-cli-missing",
       "status": "FAIL",
       "reason": "Before install rules existed, the installed smoke found no prefix/bin/edgellm",
-      "evidence": "logs/04-red-installed.log"
+      "observed_message": "installed CLI missing after install",
+      "evidence": "environment.json"
     }
   ],
   "commands": {
@@ -217,6 +227,8 @@
     "build_macos_debug": "cmake --build --preset macos-arm64-debug",
     "test_macos_debug": "ctest --preset macos-arm64-debug --no-tests=error --output-on-failure",
     "test_filter": "ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M0-01'",
+    "test_installed_verbose": "ctest --preset macos-arm64-debug --no-tests=error -V -R '^T-M0-01.installed$'",
+    "configure_build_test_release": "cmake --preset macos-arm64-release && cmake --build --preset macos-arm64-release && ctest --preset macos-arm64-release --no-tests=error --output-on-failure -R '^T-M0-01'",
     "documented_loop": "ci/test-preset.sh macos-arm64-debug",
     "mlx_off": [
       "cmake --preset macos-arm64-debug -B build/m0-macos-core -DEDGELLM_MLX=OFF",
@@ -230,6 +242,6 @@
     "MLX 0.30.5 is obtained from Homebrew on this host; a fresh machine must obtain the locked version. Building MLX from source requires Xcode's Metal toolchain, which is absent, so the verified path is the Homebrew binary.",
     "The bundled MLX smoke install includes roughly 145 MB of libmlx.dylib and mlx.metallib; relocatable offline packaging belongs to M7.05.",
     "No model execution, scheduling, KV state, or frozen backend ABI exists in this package.",
-    "The combined plan step that also requires the offline Python requirements lock remains open; that lock is created in M0.03."
+    "The offline Python requirements lock (tools/oracle/requirements.lock) remains open and is deferred to M0.03."
   ]
 }

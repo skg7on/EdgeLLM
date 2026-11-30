@@ -15,31 +15,36 @@ dependency lock is [cmake/dependencies.lock.json](../../../cmake/dependencies.lo
 
 | Check | Target | Status | Evidence |
 | --- | --- | --- | --- |
-| `T-M0-01.abi_c11` | macOS arm64 | `PASS` | [log](logs/10-ctest-empty-macos-debug.log) |
-| `T-M0-01.installed` | macOS arm64 | `PASS` | [log](logs/10-ctest-empty-macos-debug.log), [negative control](logs/19-negative-control-verbose.log) |
-| `T-M0-01.core_audit` | macOS arm64 | `PASS` | [log](logs/10-ctest-empty-macos-debug.log) |
-| `T-M0-01.format` | macOS arm64 | `PASS` | [log](logs/10-ctest-empty-macos-debug.log) |
-| macOS debug, empty build tree | macOS arm64 | `PASS` | [configure](logs/08-configure-empty-macos-debug.log), [build](logs/09-build-empty-macos-debug.log), [test](logs/10-ctest-empty-macos-debug.log) |
-| macOS debug, cached repeat | macOS arm64 | `PASS` | [log](logs/11-repeat-cached-macos-debug.log) |
-| macOS release, empty build tree | macOS arm64 | `PASS` | [configure](logs/15-configure-macos-release.log), [build](logs/16-build-macos-release.log), [test](logs/17-ctest-macos-release.log) |
-| MLX disabled | macOS arm64 | `PASS` | [configure](logs/12-configure-mlx-off.log), [build](logs/13-build-mlx-off.log), [test](logs/14-ctest-mlx-off.log) |
-| Bundled MLX resources | macOS arm64 | `PASS` | [linkage](linkage/) |
+| `T-M0-01.abi_c11` | macOS arm64 | `PASS` | [environment.json](environment.json) + reproduce command |
+| `T-M0-01.installed` | macOS arm64 | `PASS` | [environment.json](environment.json), [linkage](linkage/) |
+| `T-M0-01.core_audit` | macOS arm64 | `PASS` | [compile units](linkage/compile-units-macos-debug.txt), [MLX matches](linkage/core-compile-mlx-matches.txt) |
+| `T-M0-01.format` | macOS arm64 | `PASS` | [environment.json](environment.json) + reproduce command |
+| macOS debug, empty build tree | macOS arm64 | `PASS` | [environment.json](environment.json) + reproduce command |
+| macOS debug, cached repeat | macOS arm64 | `PASS` | [environment.json](environment.json) + `ci/test-preset.sh` |
+| macOS release, empty build tree | macOS arm64 | `PASS` | [environment.json](environment.json) + reproduce command |
+| MLX disabled | macOS arm64 | `PASS` | [environment.json](environment.json), [CLI linkage](linkage/otool-installed-cli-mlx-off.txt), [installed files](linkage/installed-files-mlx-off.txt) |
+| Bundled MLX resources | macOS arm64 | `PASS` | [linkage](linkage/), [negative control](linkage/metallib-negative-control.md) |
 | No runtime Python dependency | macOS arm64 | `PASS` | [CLI empty env](linkage/installed-cli-empty-env.txt), [MLX empty env](linkage/installed-mlx-smoke-empty-env-summary.txt) |
-| Linux ARM64 presets | Linux arm64 | `NOT_RUN` | [missing-host note](logs/18-linux-arm64-not-run.md) |
+| Linux ARM64 presets | Linux arm64 | `NOT_RUN` | [missing-host note](linux-arm64-not-run.md) |
+
+Test outcomes are recorded in [environment.json](environment.json). Raw
+build/test logs are intentionally not committed; the reproduce commands below
+regenerate them. Curated linkage, signature, and hash excerpts are retained
+because they are stable and small.
 
 `NOT_RUN` is missing evidence, not a pass. A mandatory gate cannot qualify from
 it.
 
 ## Red to green
 
-The failure was inspected before implementation, as the package requires.
+The failure was inspected before implementation, as the package requires. The
+observed failure messages and reasons are recorded in
+[environment.json](environment.json) under `red_evidence`.
 
 1. `abi.h` was absent: the C11 test failed with
-   `fatal error: 'edgellm/backend/abi.h' file not found` —
-   [02-red-build.log](logs/02-red-build.log).
+   `fatal error: 'edgellm/backend/abi.h' file not found`.
 2. No install rules or CLI existed: the installed test failed with
-   `installed CLI missing after install` —
-   [04-red-installed.log](logs/04-red-installed.log).
+   `installed CLI missing after install`.
 3. After implementing the ABI, targets, and install rules, all four M0.01 tests
    passed in debug and release and with MLX disabled.
 
@@ -48,7 +53,8 @@ The failure was inspected before implementation, as the package requires.
 The installed smoke starts from an empty temporary prefix outside the build
 tree, changes to an unrelated working directory, clears `PYTHONPATH`,
 `PYTHONHOME`, `VIRTUAL_ENV`, `DYLD_LIBRARY_PATH`, `DYLD_FRAMEWORK_PATH`,
-`LD_LIBRARY_PATH`, and `CMAKE_PREFIX_PATH`, and runs the installed programs.
+`DYLD_FALLBACK_LIBRARY_PATH`, `DYLD_INSERT_LIBRARIES`, `LD_LIBRARY_PATH`, and
+`CMAKE_PREFIX_PATH`, and runs the installed programs.
 When MLX is enabled, the install bundles `libmlx.dylib` and `mlx.metallib`,
 rewrites the smoke to `@rpath/libmlx.dylib`, adds
 `@loader_path/../lib`, and re-signs ad hoc. The test checks:
@@ -64,9 +70,8 @@ rewrites the smoke to `@rpath/libmlx.dylib`, adds
 - Installed `libmlx.dylib` and `mlx.metallib` hashes equal the locked values:
   [installed-resource-sha256.txt](linkage/installed-resource-sha256.txt).
 - A negative control removes the installed `mlx.metallib`, requires the smoke to
-  fail with a metallib load error, then restores it. The verbose installed-test
-  log records `metallib negative control passed (exit 1)`:
-  [19-negative-control-verbose.log](logs/19-negative-control-verbose.log).
+  fail with a metallib load error, then restores it:
+  [metallib-negative-control.md](linkage/metallib-negative-control.md).
 - The portable CLI links only `libc++` and `libSystem`:
   [otool-installed-cli.txt](linkage/otool-installed-cli.txt).
 
@@ -81,12 +86,13 @@ directory, which `T-M0-01.core_audit` enforces.
 
 ## Evidence retention
 
-Retained here: the final passing logs for each target and preset, the
-watched-failure logs, curated linkage and hash excerpts, `environment.json`,
-and this index. Deliberately not committed: superseded intermediate
-configure/build/test logs, the raw `DYLD_PRINT_LIBRARIES` dump (the six-line
-summary preserves the load-path proof), build trees, and installed prefixes.
-Each retained file is small, stable, and tied to a gate row.
+Retained here: `environment.json` (results, environment, red evidence, and
+reproduction commands), curated linkage, rpath, codesign, and hash excerpts, the
+metallib negative-control summary, the Linux `NOT_RUN` disposition, and this
+index. Deliberately not committed: build/test logs, superseded intermediates,
+raw `DYLD_PRINT_LIBRARIES` output, build trees, and installed prefixes. Logs are
+reproducible from the recorded commands; committing them would duplicate output
+and store machine-specific bulk.
 
 ## Reproduce
 
@@ -104,7 +110,7 @@ ctest --test-dir build/m0-macos-core --no-tests=error --output-on-failure -R '^T
 ```
 
 The Linux ARM64 commands are in
-[18-linux-arm64-not-run.md](logs/18-linux-arm64-not-run.md).
+[linux-arm64-not-run.md](linux-arm64-not-run.md).
 
 ## Deviations and limits
 

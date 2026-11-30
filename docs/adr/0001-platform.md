@@ -72,7 +72,8 @@ artifacts, not a version range, define the comparison baseline.
 
 ## Evidence
 
-- `artifacts/M0/M0.01/environment.json`
-- `artifacts/M0/M0.01/logs/` (red/green build and test logs)
-- `artifacts/M0/M0.01/linkage/` (`otool -L` observations)
+- `artifacts/M0/M0.01/environment.json` (results, environment, red evidence, reproduce commands)
+- `artifacts/M0/M0.01/linkage/` (curated `otool -L`, rpath, codesign, hash, and negative-control excerpts)
+
+- `artifacts/M0/M0.01/linux-arm64-not-run.md`
 - `cmake/dependencies.lock.json`
