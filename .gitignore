@@ -16,3 +16,6 @@ __pycache__/
 # tracked. Ignore the whole directory so a leftover local build cannot be
 # committed back.
 docs/manual/html/
+
+# Superpowers SDD scratch workspaces
+.superpowers/
