@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-EdgeLLM is currently a **design-only repository**: `docs/` contains architecture RFC 0.2 and the M0–M7 implementation plans. There is no source code, build system, or test harness yet. Every code path, interface, and command in the docs is a proposed target unless an implementation and its evidence exist. Do not describe planned behavior as implemented.
+EdgeLLM is currently **design-first with one bootstrap slice implemented**. `docs/` contains architecture RFC 0.2 and the M0–M7 implementation plans, and M0.01 provides the reproducible native build skeleton: a portable C++20 core, a mock backend, an installed `edgellm` CLI, a strict C11 ABI conformance check, and a conditional native MLX smoke. Model execution, scheduling, KV state, and the frozen backend ABI do not exist yet. Every other code path, interface, and command in the docs is a proposed target unless an implementation and its evidence exist. Do not describe planned behavior as implemented.
 
 ## Goal
 
@@ -87,16 +87,17 @@ Working discipline enforced by the docs:
 
 ## Commands
 
-No build system exists yet. M0.01 defines the intended entry points; do not assume they work until that work package is implemented:
+M0.01 provides the build and test entry points for the bootstrap slice. They are verified on macOS ARM64; the Linux ARM64 presets are defined but have not been exercised in the nominated environment. `ci/test-preset.sh <preset>` runs the configure, build, and test loop:
 
 ```sh
 cmake --preset macos-arm64-debug
 cmake --build --preset macos-arm64-debug
 ctest --preset macos-arm64-debug --no-tests=error --output-on-failure
-ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-05'  # one test package
+ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M0-01'  # one test package
+./ci/test-preset.sh macos-arm64-debug
 ```
 
-Proposed presets: `macos-arm64-{debug,release}`, `linux-arm64-{debug,release,asan,tsan}`, with build trees under `build/<preset>`. Labels: `unit`, `property`, `conformance`, `golden`, `integration`, `mlx`, `perf`, `soak`. CMake options: `EDGELLM_MLX`, `EDGELLM_CPU_REF`, `EDGELLM_SERVER`, `EDGELLM_TESTS`, `EDGELLM_DYNAMIC_PLUGINS`.
+Verified preset: `macos-arm64-debug`. Defined but not yet exercised: `macos-arm64-release`, `linux-arm64-{debug,release,asan,tsan}`. Build trees live under `build/<preset>`. Labels: `unit`, `property`, `conformance`, `golden`, `integration`, `mlx`, `perf`, `soak`. CMake options: `EDGELLM_MLX`, `EDGELLM_CPU_REF`, `EDGELLM_SERVER`, `EDGELLM_TESTS`, `EDGELLM_DYNAMIC_PLUGINS`, `EDGELLM_BUNDLE_MLX`, `EDGELLM_MLX_ROOT`.
 
 Local environment (verified): Apple M5, macOS 27.2.1, arm64, CMake 4.2.3, Apple Clang 21, MLX installed via Homebrew, Python 3.14. Python is for offline tooling only; it must not enter the runtime.
 
@@ -108,5 +109,7 @@ Local environment (verified): Apple M5, macOS 27.2.1, arm64, CMake 4.2.3, Apple 
 - `docs/design/draft/04-detailed-implementation-plan.md` — consolidated execution guide + M0–M7.
 - `docs/implementation/detailed/` — per-milestone plans with files, ordered steps, acceptance tests. Start at `M0-feasibility.md`; `README.md` defines the loop and cross-milestone contracts.
 - `docs/implementation/high-level/` — short milestone outlines.
+- `docs/building.md` — build, test, install, and offline/cached loop for the M0.01 bootstrap.
+- `docs/adr/` — architecture decision records; start at `0001-platform.md`.
 
 When implementing, read the relevant work package and its predecessors' ADRs and evidence first. Keep public interfaces documented and the capability matrix current.
