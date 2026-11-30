@@ -3,30 +3,70 @@
   "title": "Build the smallest installed native program",
   "generated": "2026-11-30T11:31:59Z",
   "revision": "4de4d5f10ca72d6f56dcb69b9e42dd4ddfaa24be",
-  "package_status": "in_progress",
+  "ci_revision": "261efc7828ecb64a231f182627e1feb838ed7659",
+  "package_status": "verified",
+  "open_items": [
+    "The offline Python requirements lock (tools/oracle/requirements.lock) is deferred to M0.03."
+  ],
   "evidence_policy": {
-    "committed": "environment.json (results, environment, red evidence, commands), curated linkage, rpath, codesign, and hash excerpts, the metallib negative-control summary, the Linux NOT_RUN disposition, and the evidence index",
+    "committed": "environment.json (results, environment, red evidence, commands), curated linkage, rpath, codesign, and hash excerpts, the metallib negative-control summary, the Linux CI summary, and the evidence index",
     "not_committed": "build/test logs, redundant intermediates, raw DYLD_PRINT_LIBRARIES output, build trees, installed prefixes, and private fixture inputs",
-    "reason": "Logs are reproducible from the recorded commands; committing them duplicates output and stores machine-specific bulk",
+    "ci_artifacts": "linux-arm64-m0.01-evidence, retained 14 days",
+    "reason": "Logs are reproducible from the recorded commands or retained as CI artifacts; committing them duplicates output and stores machine-specific bulk",
     "reproduction": "ci/test-preset.sh <preset> and the per-check commands in this file"
   },
   "targets": {
     "macos-arm64": {
       "status": "PASS",
+      "mode": "local Apple M5",
       "presets": ["macos-arm64-debug", "macos-arm64-release"],
       "mlx_enabled_preset": "macos-arm64-debug",
       "mlx_disabled_build": "build/m0-macos-core"
     },
     "linux-arm64": {
-      "status": "NOT_RUN",
-      "reason": "The nominated Mac has no Linux host, VM, container runtime (docker/podman absent), or Linux ARM64 toolchain/sysroot.",
+      "status": "PASS",
+      "mode": "GitHub Actions ubuntu-24.04-arm (virtualized ARM64)",
+      "run": "https://github.com/skg7on/EdgeLLM/actions/runs/46414214472",
       "presets": [
         "linux-arm64-debug",
         "linux-arm64-release",
         "linux-arm64-asan",
         "linux-arm64-tsan"
       ],
-      "evidence": "linux-arm64-not-run.md"
+      "cached_repeat": "linux-arm64-debug",
+      "artifact": "linux-arm64-m0.01-evidence",
+      "evidence": "linux-arm64-ci.md",
+      "local_mac": "NOT_RUN (no Linux host, VM, container runtime, or toolchain)",
+      "note": "Virtualized Azure ARM64 VM, not physical hardware."
+    }
+  },
+  "ci": {
+    "provider": "GitHub Actions",
+    "workflow": ".github/workflows/linux-arm64-ci.yml",
+    "run": "https://github.com/skg7on/EdgeLLM/actions/runs/46414214472",
+    "head_sha": "261efc7828ecb64a231f182627e1feb838ed7659",
+    "conclusion": "success",
+    "runner": "ubuntu-24.04-arm",
+    "runner_os": "Ubuntu 24.04.2, kernel 7.0.0-1020-azure, aarch64",
+    "compilers": {
+      "c": "GCC 13.3.0",
+      "cxx": "GCC 13.3.0",
+      "cmake": "3.31.6",
+      "ninja": "1.13.2",
+      "clang_format": "20.1.8"
+    },
+    "artifact": "linux-arm64-m0.01-evidence",
+    "artifact_retention_days": 14,
+    "presets": {
+      "linux-arm64-debug": "PASS",
+      "linux-arm64-release": "PASS",
+      "linux-arm64-asan": "PASS",
+      "linux-arm64-tsan": "PASS"
+    },
+    "cached_repeat": {
+      "preset": "linux-arm64-debug",
+      "result": "PASS",
+      "build": "ninja: no work to do"
     }
   },
   "host": {
@@ -198,12 +238,15 @@
       ]
     },
     {
-      "id": "linux-arm64",
+      "id": "linux-arm64-presets",
       "target": "linux-arm64",
-      "status": "NOT_RUN",
-      "criterion": "configure, build, test, and ldd audit on native ARM64 Linux",
-      "reason": "No Linux host or container runtime in the nominated environment",
-      "evidence": "linux-arm64-not-run.md"
+      "status": "PASS",
+      "criterion": "configure, build, and test all four Linux ARM64 presets from empty trees; repeat debug with cached inputs; portable smoke, core audit, and format pass with MLX disabled",
+      "command": "GitHub Actions: .github/workflows/linux-arm64-ci.yml",
+      "evidence": [
+        "linux-arm64-ci.md",
+        "https://github.com/skg7on/EdgeLLM/actions/runs/46414214472"
+      ]
     }
   ],
   "red_evidence": [
@@ -235,10 +278,15 @@
       "cmake --build build/m0-macos-core",
       "ctest --test-dir build/m0-macos-core --no-tests=error --output-on-failure -R '^T-M0-01'"
     ],
+    "linux_ci": "GitHub Actions workflow .github/workflows/linux-arm64-ci.yml",
+    "linux_ci_local_equivalent": [
+      "for preset in linux-arm64-debug linux-arm64-release linux-arm64-asan linux-arm64-tsan; do rm -rf \"build/$preset\"; ci/test-preset.sh \"$preset\" -R '^T-M0-01'; done",
+      "ci/test-preset.sh linux-arm64-debug -R '^T-M0-01'"
+    ],
     "install_prefix": "cmake --install build/macos-arm64-debug --prefix /tmp/edgellm-prefix"
   },
   "known_gaps": [
-    "Linux ARM64 execution evidence is NOT_RUN.",
+    "The Linux ARM64 run is a virtualized GitHub-hosted ARM64 VM, not physical hardware.",
     "MLX 0.30.5 is obtained from Homebrew on this host; a fresh machine must obtain the locked version. Building MLX from source requires Xcode's Metal toolchain, which is absent, so the verified path is the Homebrew binary.",
     "The bundled MLX smoke install includes roughly 145 MB of libmlx.dylib and mlx.metallib; relocatable offline packaging belongs to M7.05.",
     "No model execution, scheduling, KV state, or frozen backend ABI exists in this package.",

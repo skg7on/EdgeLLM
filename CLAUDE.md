@@ -87,7 +87,7 @@ Working discipline enforced by the docs:
 
 ## Commands
 
-M0.01 provides the build and test entry points for the bootstrap slice. They are verified on macOS ARM64; the Linux ARM64 presets are defined but have not been exercised in the nominated environment. `ci/test-preset.sh <preset>` runs the configure, build, and test loop:
+M0.01 provides the build and test entry points for the bootstrap slice. They are verified on macOS ARM64 locally and on Linux ARM64 through GitHub Actions (`ubuntu-24.04-arm`). `ci/test-preset.sh <preset>` runs the configure, build, and test loop:
 
 ```sh
 cmake --preset macos-arm64-debug
@@ -97,7 +97,7 @@ ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M0-
 ./ci/test-preset.sh macos-arm64-debug
 ```
 
-Verified presets: `macos-arm64-debug` and `macos-arm64-release`. Defined but not yet exercised: `linux-arm64-{debug,release,asan,tsan}`. Build trees live under `build/<preset>`. Labels: `unit`, `property`, `conformance`, `golden`, `integration`, `mlx`, `perf`, `soak`. CMake options: `EDGELLM_MLX`, `EDGELLM_CPU_REF`, `EDGELLM_SERVER`, `EDGELLM_TESTS`, `EDGELLM_DYNAMIC_PLUGINS`, `EDGELLM_BUNDLE_MLX`, `EDGELLM_MLX_ROOT`.
+Verified presets: `macos-arm64-debug` and `macos-arm64-release` locally; `linux-arm64-{debug,release,asan,tsan}` in `.github/workflows/linux-arm64-ci.yml` on GitHub Actions. Build trees live under `build/<preset>`. Labels: `unit`, `property`, `conformance`, `golden`, `integration`, `mlx`, `perf`, `soak`. CMake options: `EDGELLM_MLX`, `EDGELLM_CPU_REF`, `EDGELLM_SERVER`, `EDGELLM_TESTS`, `EDGELLM_DYNAMIC_PLUGINS`, `EDGELLM_BUNDLE_MLX`, `EDGELLM_MLX_ROOT`.
 
 Local environment (verified): Apple M5, macOS 27.2.1, arm64, CMake 4.2.3, Apple Clang 21, MLX installed via Homebrew, Python 3.14. Python is for offline tooling only; it must not enter the runtime.
 

@@ -1,7 +1,8 @@
 # M0.01 evidence: installed native build
 
-**Package status:** in progress — macOS ARM64 `PASS`, Linux ARM64 `NOT_RUN`
+**Package status:** verified — macOS ARM64 `PASS` locally, Linux ARM64 `PASS` on GitHub Actions
 **Implementation revision:** `4de4d5f10ca72d6f56dcb69b9e42dd4ddfaa24be`
+**CI revision:** `261efc7828ecb64a231f182627e1feb838ed7659`
 **Host:** Apple M5, 10 CPU cores, 10 GPU cores, 32 GiB, macOS 27.2.1 (Darwin
 27.2.0), Apple Clang 21, CMake 4.2.3, Ninja 1.13.2, MacOSX 27.2 SDK,
 deployment target 26.0
@@ -25,15 +26,17 @@ dependency lock is [cmake/dependencies.lock.json](../../../cmake/dependencies.lo
 | MLX disabled | macOS arm64 | `PASS` | [environment.json](environment.json), [CLI linkage](linkage/otool-installed-cli-mlx-off.txt), [installed files](linkage/installed-files-mlx-off.txt) |
 | Bundled MLX resources | macOS arm64 | `PASS` | [linkage](linkage/), [negative control](linkage/metallib-negative-control.md) |
 | No runtime Python dependency | macOS arm64 | `PASS` | [CLI empty env](linkage/installed-cli-empty-env.txt), [MLX empty env](linkage/installed-mlx-smoke-empty-env-summary.txt) |
-| Linux ARM64 presets | Linux arm64 | `NOT_RUN` | [missing-host note](linux-arm64-not-run.md) |
+| Linux ARM64 presets | Linux arm64 | `PASS` (CI) | [CI evidence](linux-arm64-ci.md) |
 
 Test outcomes are recorded in [environment.json](environment.json). Raw
 build/test logs are intentionally not committed; the reproduce commands below
 regenerate them. Curated linkage, signature, and hash excerpts are retained
 because they are stable and small.
 
-`NOT_RUN` is missing evidence, not a pass. A mandatory gate cannot qualify from
-it.
+The Linux ARM64 row is a virtualized GitHub-hosted ARM64 runner, not physical
+hardware. The local Mac has no Linux environment, so it remains `NOT_RUN` for
+Linux; the CI run supplies the execution evidence. The remaining open plan item
+is the offline Python requirements lock, deferred to M0.03.
 
 ## Red to green
 
@@ -84,15 +87,28 @@ mock, and CLI entries contain no MLX include:
 `spikes/mlx/smoke.cpp` is the only unit compiled against the locked MLX include
 directory, which `T-M0-01.core_audit` enforces.
 
+## Linux ARM64 CI
+
+- Workflow: `.github/workflows/linux-arm64-ci.yml`
+- Run: https://github.com/skg7on/EdgeLLM/actions/runs/46414214472
+- Runner: `ubuntu-24.04-arm` — Ubuntu 24.04.2, aarch64 (virtualized Azure VM)
+- Toolchain: GCC 13.3.0, CMake 3.31.6, Ninja 1.13.2, clang-format 20.1.8
+- Result: `linux-arm64-{debug,release,asan,tsan}` each 4/4 tests; cached debug
+  repeat 4/4 with `ninja: no work to do`
+- Raw logs: Actions artifact `linux-arm64-m0.01-evidence`, retained 14 days
+
+Details are in [linux-arm64-ci.md](linux-arm64-ci.md).
+
 ## Evidence retention
 
 Retained here: `environment.json` (results, environment, red evidence, and
 reproduction commands), curated linkage, rpath, codesign, and hash excerpts, the
-metallib negative-control summary, the Linux `NOT_RUN` disposition, and this
-index. Deliberately not committed: build/test logs, superseded intermediates,
-raw `DYLD_PRINT_LIBRARIES` output, build trees, and installed prefixes. Logs are
-reproducible from the recorded commands; committing them would duplicate output
-and store machine-specific bulk.
+metallib negative-control summary, the Linux CI summary, and this index.
+Deliberately not committed: build/test logs, superseded intermediates, raw
+`DYLD_PRINT_LIBRARIES` output, build trees, and installed prefixes. Linux CI
+logs live in the 14-day Actions artifact. Logs are reproducible from the
+recorded commands; committing them would duplicate output and store
+machine-specific bulk.
 
 ## Reproduce
 
@@ -109,13 +125,14 @@ cmake --build build/m0-macos-core
 ctest --test-dir build/m0-macos-core --no-tests=error --output-on-failure -R '^T-M0-01'
 ```
 
-The Linux ARM64 commands are in
-[linux-arm64-not-run.md](linux-arm64-not-run.md).
+The Linux ARM64 run, toolchain, and commands are in
+[linux-arm64-ci.md](linux-arm64-ci.md).
 
 ## Deviations and limits
 
-- **Linux ARM64:** not run; no Linux host or container runtime on the nominated
-  Mac. The presets exist and disable MLX.
+- **Linux ARM64:** the local Mac has no Linux host or container runtime.
+  GitHub Actions `ubuntu-24.04-arm` passes all four presets and the cached
+  repeat; the runner is a virtualized ARM64 VM, not physical hardware.
 - **MLX acquisition:** the verified path is Homebrew's MLX 0.30.5 binary. The
   machine has Command Line Tools but no `/Applications/Xcode.app`, so Homebrew's
   exported `MLXConfig.cmake` (which hardcodes Xcode SDK framework paths) is not
@@ -125,5 +142,5 @@ The Linux ARM64 commands are in
   M7.05 work.
 - **Scope:** no model loading, inference, scheduling, KV state, or frozen
   backend ABI. `M0.01` is the build bootstrap only.
-- **Open plan item:** the combined M0.01 step that includes the offline Python
-  requirements lock remains unchecked; that lock is created in M0.03.
+- **Open plan item:** the offline Python requirements lock remains a separate
+  M0.01/M0.03 item; no `tools/oracle/requirements.lock` exists yet.

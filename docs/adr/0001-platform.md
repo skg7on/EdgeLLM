@@ -48,9 +48,12 @@ artifacts, not a version range, define the comparison baseline.
 7. **No Python at runtime.** Python 3.14 remains an offline tooling input for
    later milestones. No target links or imports it; the installed smoke clears
    `PYTHONPATH`, `PYTHONHOME`, and `VIRTUAL_ENV` before running.
-8. **Linux presets without hardware evidence.** The four Linux ARM64 presets
-   are defined with MLX disabled. They were not executed on the nominated Mac
-   and are recorded as `NOT_RUN`, not as passing.
+8. **Linux ARM64 evidence through CI.** The four Linux ARM64 presets are defined
+   with MLX disabled. The nominated Mac cannot execute them, so
+   `.github/workflows/linux-arm64-ci.yml` runs them on GitHub's
+   `ubuntu-24.04-arm` runner. The run is a virtualized ARM64 VM, not physical
+   hardware, and the raw logs stay in a 14-day Actions artifact rather than the
+   repository.
 
 ## Consequences
 
@@ -64,8 +67,9 @@ artifacts, not a version range, define the comparison baseline.
   checksum for that purpose. Building MLX from source needs Xcode's Metal
   toolchain, which the nominated Mac does not install, so the verified path is
   the Homebrew binary.
-- Linux ARM64 portability remains a design requirement with presets and an
-  MLX-free core, but it has no M0.01 execution evidence yet.
+- Linux ARM64 portability is exercised by the GitHub Actions ARM64 runner. That
+  run is virtualized, so it does not replace qualification on physical ARM64
+  Linux hardware.
 - `T-M0-01.installed` deliberately installs into an empty prefix outside the
   build tree and clears loader and Python overrides, so a build-tree metallib
   or an ambient Python environment cannot make a broken install pass.
@@ -75,5 +79,5 @@ artifacts, not a version range, define the comparison baseline.
 - `artifacts/M0/M0.01/environment.json` (results, environment, red evidence, reproduce commands)
 - `artifacts/M0/M0.01/linkage/` (curated `otool -L`, rpath, codesign, hash, and negative-control excerpts)
 
-- `artifacts/M0/M0.01/linux-arm64-not-run.md`
+- `artifacts/M0/M0.01/linux-arm64-ci.md` and GitHub Actions run 46414214472
 - `cmake/dependencies.lock.json`

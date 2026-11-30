@@ -10,12 +10,12 @@ scheduling, and the frozen backend ABI remain future work.
 | Host | Status | Notes |
 | --- | --- | --- |
 | macOS 26.0 or newer, arm64 | Verified | Apple M5, macOS 27.2.1, Apple Clang 21, MLX 0.30.5 |
-| Linux ARM64 | Presets defined, not yet run | `linux-arm64-*` presets build the portable core with MLX disabled |
+| Linux ARM64 | Verified via GitHub Actions | `linux-arm64-*` presets build the portable core with MLX disabled |
 | Other architectures | Unsupported | Configuration fails on non-ARM64 processors |
 
-The M0.01 evidence was produced on the macOS row. Linux ARM64 evidence is
-recorded as `NOT_RUN` in `artifacts/M0/M0.01/` because the nominated Mac has no
-Linux host or container runtime.
+The M0.01 evidence was produced locally on the macOS row. Linux ARM64 was
+executed by GitHub Actions on `ubuntu-24.04-arm`, a virtualized ARM64 VM; see
+[`artifacts/M0/M0.01/linux-arm64-ci.md`](../artifacts/M0/M0.01/linux-arm64-ci.md).
 
 ## Prerequisites
 
@@ -132,12 +132,17 @@ ASan preset enables AddressSanitizer and UndefinedBehaviorSanitizer; the TSan
 preset enables ThreadSanitizer separately. These presets are intended for a
 native ARM64 Linux host.
 
-`.github/workflows/linux-arm64-ci.yml` runs them on GitHub's native ARM64 Ubuntu
-runner (`ubuntu-24.04-arm`). It installs Ninja and clang-format 20.1.8, runs each
-preset from an empty build tree with
-`ci/test-preset.sh <preset> -R '^T-M0-01'`, repeats the debug preset with cached
-inputs, and uploads the logs as the `linux-arm64-m0.01-evidence` artifact for 14
-days. The workflow exercises the portable core, mock backend, CLI, C11 ABI
-check, core include/linkage audit, and format check with MLX disabled. It is the
-remote Linux ARM64 evidence path for M0.01; link the passing run from
-`artifacts/M0/M0.01/` and then check the Linux item in issue #5.
+`.github/workflows/linux-arm64-ci.yml` runs them on GitHub's ARM64 Ubuntu runner
+(`ubuntu-24.04-arm`). It installs Ninja and clang-format 20.1.8, runs each preset
+from an empty build tree with `ci/test-preset.sh <preset> -R '^T-M0-01'`, repeats
+the debug preset with cached inputs, and uploads the logs as the
+`linux-arm64-m0.01-evidence` artifact for 14 days. The workflow exercises the
+portable core, mock backend, CLI, C11 ABI check, core include/linkage audit, and
+format check with MLX disabled.
+
+Run [46414214472](https://github.com/skg7on/EdgeLLM/actions/runs/46414214472)
+passed all four presets and the cached repeat on 2026-11-30 with GCC 13.3.0,
+CMake 3.31.6, and clang-format 20.1.8. The runner is a virtualized ARM64 Azure
+VM, not physical hardware; the raw logs live in the 14-day Actions artifact and
+are not committed. Details are in
+[`artifacts/M0/M0.01/linux-arm64-ci.md`](../artifacts/M0/M0.01/linux-arm64-ci.md).
