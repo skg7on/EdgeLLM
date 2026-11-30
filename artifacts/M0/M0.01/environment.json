@@ -4,6 +4,12 @@
   "generated": "2026-11-30T11:31:59Z",
   "revision": "4de4d5f10ca72d6f56dcb69b9e42dd4ddfaa24be",
   "package_status": "in_progress",
+  "evidence_retention": {
+    "retained": "final passing logs for each target and preset, watched-failure logs, curated linkage and hash excerpts, environment.json, and the evidence index",
+    "removed": "superseded intermediate configure/build/test logs and the raw DYLD_PRINT_LIBRARIES dump; the six-line summary preserves the load-path proof",
+    "never_committed": "build trees, installed prefixes, and downloaded model weights",
+    "reason": "Keep every gate row resolvable to a small, stable log without duplicating superseded output or storing machine-specific bulk"
+  },
   "targets": {
     "macos-arm64": {
       "status": "PASS",
@@ -180,7 +186,7 @@
         "linkage/otool-installed-cli.txt",
         "linkage/otool-installed-mlx-smoke.txt",
         "linkage/installed-cli-empty-env.txt",
-        "linkage/installed-mlx-smoke-empty-env.txt"
+        "linkage/installed-mlx-smoke-empty-env-summary.txt"
       ]
     },
     {

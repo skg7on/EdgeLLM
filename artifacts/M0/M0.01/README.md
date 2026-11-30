@@ -79,6 +79,15 @@ mock, and CLI entries contain no MLX include:
 `spikes/mlx/smoke.cpp` is the only unit compiled against the locked MLX include
 directory, which `T-M0-01.core_audit` enforces.
 
+## Evidence retention
+
+Retained here: the final passing logs for each target and preset, the
+watched-failure logs, curated linkage and hash excerpts, `environment.json`,
+and this index. Deliberately not committed: superseded intermediate
+configure/build/test logs, the raw `DYLD_PRINT_LIBRARIES` dump (the six-line
+summary preserves the load-path proof), build trees, and installed prefixes.
+Each retained file is small, stable, and tied to a gate row.
+
 ## Reproduce
 
 ```sh
