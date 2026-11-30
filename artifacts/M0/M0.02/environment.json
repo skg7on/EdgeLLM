@@ -123,9 +123,12 @@
       "item": "xctrace GPU trace",
       "reason": "/usr/bin/xctrace requires full Xcode.app; host has Command Line Tools only. MLX metal::start_capture is the supported trace path",
       "evidence": "artifacts/M0/M0.02/linkage/xctrace-not-run.txt"
-    },
+    }
+  ],
+  "na": [
     {
       "item": "offline Python oracle comparison",
+      "status": "N/A",
       "reason": "M0.03 owns the offline oracle; not built yet",
       "evidence": "not applicable"
     }
@@ -162,6 +165,16 @@
     "cache_after_release": 67108880,
     "cache_after_clear": 0,
     "phys_footprint_resident": 106021464,
+    "custom_kernel_lifetime": {
+      "kernel": "out[v]=2*x[v]+1, x={1,2,3}",
+      "result": [3, 5, 7],
+      "active_materialized": 24,
+      "active_released": 24,
+      "cache_released": 0,
+      "active_after_clear": 24,
+      "cache_after_clear": 0,
+      "note": "The JIT metal_kernel path retains 24 B active after release and after clear_cache() with 0 B cache; plain arrays and the 64 MiB resident set release to the allocator cache and clear to zero."
+    },
     "caveat": "MLX counters are allocator statistics, not OS RSS; Apple unified memory is one physical pool."
   },
   "trace": {

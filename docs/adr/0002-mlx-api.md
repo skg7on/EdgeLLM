@@ -123,15 +123,22 @@ kernel.
 
 10. **A custom Metal primitive is exercised through `fast::metal_kernel`.**
     `out[v] = 2*x[v] + 1` for `x={1,2,3}` returns `{3,5,7}`. Output allocation
-    is explicit through `output_shapes` and `output_dtypes`; the resulting
-    buffer is MLX-owned and safe after completion, returns to the allocator
-    cache when the root is released, and leaves the cache on `clear_cache()`.
-    A full `Primitive` subclass with an installed metallib cannot be built on
-    this host: it needs Xcode's Metal toolchain, and only Command Line Tools are
-    installed. `metal_kernel` JIT-compiles at runtime and is the accepted route
-    for this work package. The installed probe ships with the bundled
-    `libmlx.dylib` and `mlx.metallib`; removing the metallib makes every
-    advertised operation fail, which is the negative control.
+    is explicit through `output_shapes` and `output_dtypes`; the result is an
+    MLX-owned array and is safe after completion. The memory probe samples the
+    allocator around materialize → release → `clear_cache()`: the 3-element
+    output materializes at 24 B active, release leaves 24 B active with 0 B
+    cache, and `clear_cache()` leaves the same 24 B. That small retention is
+    specific to the JIT `metal_kernel` path; a plain 3-element array releases
+    to the cache and clears to zero, and the generic 64 MiB array path behaves
+    the same way. The measured lifetime is recorded in `memory.json` under
+    `custom_kernel_lifetime`; M1/M2 must not assume the JIT kernel path returns
+    every byte to the cache. A full `Primitive` subclass with an installed
+    metallib cannot be built on this host: it needs Xcode's Metal toolchain,
+    and only Command Line Tools are installed. `metal_kernel` JIT-compiles at
+    runtime and is the accepted route for this work package. The installed
+    probe ships with the bundled `libmlx.dylib` and `mlx.metallib`; removing
+    the metallib makes every advertised operation fail, which is the negative
+    control.
 
 11. **Memory accounting is allocator accounting, not OS RSS.** With a 64 MiB
     resident set (four 16 MiB float32 arrays), `get_active_memory()` and
@@ -179,9 +186,9 @@ Green run: `ctest --preset macos-arm64-debug --no-tests=error
 is 4/4 PASS.
 
 Measured completion path (10 samples, 3 warmups, 1024x1024 matmul chain, CPU
-microseconds): enqueue median ~30 us, `synchronize()` median ~2.25 ms,
-readback median ~0.33 us. First-call kernel compilation (milliseconds) is
-excluded from steady state.
+microseconds): enqueue median 32.9 us, `synchronize()` median 2150.8 us
+(~2.15 ms), readback median ~0.33 us. First-call kernel compilation
+(milliseconds) is excluded from steady state.
 
 ## Consequences
 

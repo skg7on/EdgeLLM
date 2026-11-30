@@ -119,8 +119,15 @@ from an unrelated working directory, with `PYTHONPATH`, `PYTHONHOME`,
 kernel returns `{3,5,7}` and that `libmlx.dylib` is loaded from the prefix.
 Removing the installed `mlx.metallib` makes every advertised operation fail
 (`Failed to load the default metallib`), which proves the installed metallib is
-used. A full `Primitive` subclass with an installed metallib needs Xcode's
-Metal toolchain; `fast::metal_kernel` JIT is the accepted route on this host.
+used. The memory probe records the kernel output lifetime in
+[memory.json](memory.json) under `custom_kernel_lifetime`: 24 B active when
+materialized, still 24 B active (0 B cache) after the root is released and
+after `clear_cache()`. That small retention is specific to the JIT
+`metal_kernel` path; plain arrays and the 64 MiB resident set release to the
+allocator cache and clear to zero. M1/M2 must not assume the JIT kernel path
+returns every byte to the cache. A full `Primitive` subclass with an installed
+metallib needs Xcode's Metal toolchain; `fast::metal_kernel` JIT is the
+accepted route on this host.
 
 ## Trace
 
@@ -138,8 +145,11 @@ and treated enqueue acceptance as completion. The captured first differences
 are in [red-evidence.md](red-evidence.md). The final tree contains the correct
 adapter; the red adapters are not present.
 
-## Not run
+## Not run / N/A
 
-- `Fence`: not exported by the pinned library (link failure recorded).
-- `xctrace`: requires full Xcode (recorded).
-- Offline Python oracle: owned by M0.03.
+- `Fence`: `NOT_RUN`; not exported by the pinned library (link failure
+  recorded).
+- `xctrace`: `NOT_RUN`; requires full Xcode (recorded).
+- Offline Python oracle comparison: `N/A`; owned by M0.03.
+- RoPE scalar-int offset at `B>1,Q=1`: `N/A`; MLX returns wrong values, the
+  array-offset overload is advertised instead.
