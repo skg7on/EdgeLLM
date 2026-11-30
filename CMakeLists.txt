@@ -30,10 +30,19 @@ set(EDGELLM_MLX_ROOT "" CACHE PATH
   "MLX installation prefix; empty uses the Homebrew defaults")
 
 include(Dependencies)
+include(GNUInstallDirs)
 
 if(EDGELLM_MLX)
   edgellm_find_mlx()
 endif()
+
+foreach(_inert_option IN ITEMS EDGELLM_CPU_REF EDGELLM_SERVER EDGELLM_DYNAMIC_PLUGINS)
+  if(${_inert_option})
+    message(WARNING
+      "${_inert_option}=ON is declared by the RFC but has no target in M0.01; "
+      "the option currently has no effect.")
+  endif()
+endforeach()
 
 add_library(edgellm_core STATIC src/runtime/version.cpp)
 target_compile_features(edgellm_core PUBLIC cxx_std_20)
@@ -63,7 +72,7 @@ if(EDGELLM_MLX)
   set_target_properties(edgellm_mlx PROPERTIES
     OUTPUT_NAME edgellm-mlx-smoke
     CXX_EXTENSIONS OFF
-    INSTALL_RPATH "@loader_path/../lib"
+    INSTALL_RPATH "@loader_path/../${CMAKE_INSTALL_LIBDIR}"
     INSTALL_RPATH_USE_LINK_PATH FALSE)
   target_include_directories(edgellm_mlx SYSTEM PRIVATE
     "${EDGELLM_MLX_INCLUDE_DIR}"
@@ -114,6 +123,7 @@ if(EDGELLM_TESTS)
       "-DEDGELLM_CONFIG=$<CONFIG>"
       "-DEDGELLM_MLX_ENABLED=${EDGELLM_MLX}"
       "-DEDGELLM_BUNDLE_MLX=${EDGELLM_BUNDLE_MLX}"
+      "-DEDGELLM_MLX_LIBRARY_SHA256=${EDGELLM_MLX_LIBRARY_SHA256}"
       "-DEDGELLM_MLX_METALLIB_SHA256=${EDGELLM_MLX_METALLIB_SHA256}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/installed_smoke.cmake")
   set_tests_properties(T-M0-01.installed PROPERTIES
@@ -142,10 +152,11 @@ if(EDGELLM_TESTS)
         "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/format_check.cmake")
     set_tests_properties(T-M0-01.format PROPERTIES LABELS unit)
+  else()
+    message(STATUS
+      "clang-format not found; T-M0-01.format is not registered")
   endif()
 endif()
-
-include(GNUInstallDirs)
 
 install(TARGETS edgellm_core edgellm_mock edgellm_cli
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"

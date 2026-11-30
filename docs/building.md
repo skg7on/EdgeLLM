@@ -80,7 +80,7 @@ The M0.01 package registers:
 | Test | What it proves |
 | --- | --- |
 | `T-M0-01.abi_c11` | `include/edgellm/backend/abi.h` compiles as strict C11 with the expected fixed-width layout |
-| `T-M0-01.installed` | The built tree installs into an empty temporary prefix, runs from an unrelated directory with Python and loader overrides cleared, materializes `2 + 3 == 5`, and (when MLX is enabled) loads the bundled `libmlx.dylib` and the tested metallib |
+| `T-M0-01.installed` | The built tree installs into an empty temporary prefix, runs from an unrelated directory with Python and loader overrides cleared, materializes `2 + 3 == 5`, and (when MLX is enabled) loads the bundled `libmlx.dylib`, verifies the installed library and metallib hashes, and runs a negative control proving the smoke fails when the installed metallib is removed |
 | `T-M0-01.core_audit` | No core, mock, or CLI translation unit compiles against MLX or Python, and the CLI links neither |
 | `T-M0-01.format` | Project C and C++ sources satisfy the checked-in `.clang-format` (registered when `clang-format` is installed) |
 
@@ -109,17 +109,20 @@ cmake --install build/macos-arm64-debug --prefix /tmp/edgellm-prefix
 ```
 
 When MLX is enabled and `EDGELLM_BUNDLE_MLX` is on (the default), the install
-contains `libexec`-independent resources:
+contains self-contained resources:
 
 - `lib/libmlx.dylib`
 - `lib/mlx.metallib`
 - `bin/edgellm-mlx-smoke`, rewritten to load `@rpath/libmlx.dylib` and re-signed
   ad hoc after the install-name edit
 
-The installation's `bin/edgellm-mlx-smoke` therefore loads the tested Metal
-resources from the prefix rather than the build tree or the Homebrew prefix.
-Set `EDGELLM_BUNDLE_MLX=OFF` only when deliberately testing against the host
-MLX installation.
+The installation's `bin/edgellm-mlx-smoke` loads the tested Metal resources from
+the prefix rather than the build tree or the Homebrew prefix. The installed test
+asserts this with `DYLD_PRINT_LIBRARIES`, `otool -L`, `@loader_path` rpath
+inspection, installed hashes, and the metallib negative control: removing the
+installed `mlx.metallib` must make the smoke fail. Set
+`EDGELLM_BUNDLE_MLX=OFF` only when deliberately testing against the host MLX
+installation.
 
 ## Linux ARM64
 

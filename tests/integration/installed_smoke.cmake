@@ -29,11 +29,22 @@ foreach(_var IN ITEMS
     EDGELLM_WORK_DIR
     EDGELLM_CONFIG
     EDGELLM_MLX_ENABLED
-    EDGELLM_BUNDLE_MLX)
+    EDGELLM_BUNDLE_MLX
+    EDGELLM_MLX_LIBRARY_SHA256
+    EDGELLM_MLX_METALLIB_SHA256)
   if(NOT DEFINED ${_var})
     message(FATAL_ERROR "installed_smoke: ${_var} must be defined")
   endif()
 endforeach()
+
+if("${EDGELLM_PREFIX_DIR}" STREQUAL ""
+    OR "${EDGELLM_WORK_DIR}" STREQUAL ""
+    OR "${EDGELLM_PREFIX_DIR}" STREQUAL "/"
+    OR "${EDGELLM_WORK_DIR}" STREQUAL "/")
+  message(FATAL_ERROR
+    "installed_smoke: refusing to remove an empty or root prefix/work dir "
+    "(prefix=${EDGELLM_PREFIX_DIR}, work=${EDGELLM_WORK_DIR})")
+endif()
 
 set(_cli "${EDGELLM_PREFIX_DIR}/bin/edgellm")
 set(_mlx_smoke "${EDGELLM_PREFIX_DIR}/bin/edgellm-mlx-smoke")
@@ -45,6 +56,8 @@ set(_env
   --unset=VIRTUAL_ENV
   --unset=DYLD_LIBRARY_PATH
   --unset=DYLD_FRAMEWORK_PATH
+  --unset=DYLD_FALLBACK_LIBRARY_PATH
+  --unset=DYLD_INSERT_LIBRARIES
   --unset=LD_LIBRARY_PATH
   --unset=CMAKE_PREFIX_PATH)
 
@@ -145,8 +158,17 @@ if(EDGELLM_MLX_ENABLED)
       endif()
     endforeach()
 
-    if(DEFINED EDGELLM_MLX_METALLIB_SHA256
-        AND NOT "${EDGELLM_MLX_METALLIB_SHA256}" STREQUAL "")
+    if(NOT "${EDGELLM_MLX_LIBRARY_SHA256}" STREQUAL "")
+      file(SHA256 "${_libdir}/libmlx.dylib" _installed_library_sha)
+      if(NOT _installed_library_sha STREQUAL
+          "${EDGELLM_MLX_LIBRARY_SHA256}")
+        message(FATAL_ERROR
+          "installed libmlx.dylib sha256 ${_installed_library_sha} "
+          "does not match the tested ${EDGELLM_MLX_LIBRARY_SHA256}")
+      endif()
+    endif()
+
+    if(NOT "${EDGELLM_MLX_METALLIB_SHA256}" STREQUAL "")
       file(SHA256 "${_libdir}/mlx.metallib" _installed_metallib_sha)
       if(NOT _installed_metallib_sha STREQUAL
           "${EDGELLM_MLX_METALLIB_SHA256}")
@@ -158,16 +180,7 @@ if(EDGELLM_MLX_ENABLED)
   endif()
 
   execute_process(
-    COMMAND ${EDGELLM_CMAKE} -E env
-      --unset=PYTHONPATH
-      --unset=PYTHONHOME
-      --unset=VIRTUAL_ENV
-      --unset=DYLD_LIBRARY_PATH
-      --unset=DYLD_FRAMEWORK_PATH
-      --unset=LD_LIBRARY_PATH
-      --unset=CMAKE_PREFIX_PATH
-      DYLD_PRINT_LIBRARIES=1
-      "${_mlx_smoke}"
+    COMMAND ${_env} DYLD_PRINT_LIBRARIES=1 "${_mlx_smoke}"
     WORKING_DIRECTORY "${EDGELLM_WORK_DIR}"
     RESULT_VARIABLE _mlx_rc
     OUTPUT_VARIABLE _mlx_out
@@ -207,6 +220,37 @@ if(EDGELLM_MLX_ENABLED)
         "libmlx lines from DYLD_PRINT_LIBRARIES:\n${_dyld_mlx}\n"
         "stdout:\n${_mlx_out}")
     endif()
+
+    # Negative control: MLX loads the metallib colocated with the loaded
+    # libmlx.dylib (current_binary_dir()). Removing the installed copy must
+    # make the smoke fail; otherwise the passing run above did not prove the
+    # installed metallib was used.
+    set(_installed_metallib "${_libdir}/mlx.metallib")
+    set(_stashed_metallib "${_installed_metallib}.negative-control")
+    file(RENAME "${_installed_metallib}" "${_stashed_metallib}")
+    execute_process(
+      COMMAND ${_env} "${_mlx_smoke}"
+      WORKING_DIRECTORY "${EDGELLM_WORK_DIR}"
+      RESULT_VARIABLE _negative_rc
+      OUTPUT_VARIABLE _negative_out
+      ERROR_VARIABLE _negative_err)
+    file(RENAME "${_stashed_metallib}" "${_installed_metallib}")
+    if("${_negative_rc}" STREQUAL "0")
+      message(FATAL_ERROR
+        "metallib negative control failed: the MLX smoke succeeded after "
+        "removing ${_installed_metallib}, so a passing run does not prove "
+        "the installed metallib was used\nstdout:\n${_negative_out}")
+    endif()
+    string(TOLOWER "${_negative_err}" _negative_err_lower)
+    string(FIND "${_negative_err_lower}" "metallib" _negative_metallib_pos)
+    if(_negative_metallib_pos EQUAL -1)
+      message(FATAL_ERROR
+        "metallib negative control failed for an unexpected reason; expected "
+        "a metallib load error (exit ${_negative_rc})\n"
+        "stderr:\n${_negative_err}")
+    endif()
+    message(STATUS
+      "metallib negative control passed (exit ${_negative_rc})")
   endif()
 
   _linkage(mlx "${_mlx_smoke}")
@@ -215,7 +259,8 @@ if(EDGELLM_MLX_ENABLED)
     message(FATAL_ERROR
       "installed MLX smoke does not use @rpath/libmlx.dylib:\n${mlx_LINKS}")
   endif()
-  if(mlx_LINKS MATCHES "${EDGELLM_BUILD_DIR}")
+  string(FIND "${mlx_LINKS}" "${EDGELLM_BUILD_DIR}" _build_tree_pos)
+  if(NOT _build_tree_pos EQUAL -1)
     message(FATAL_ERROR
       "installed MLX smoke references the build tree:\n${mlx_LINKS}")
   endif()

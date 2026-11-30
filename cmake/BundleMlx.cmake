@@ -38,15 +38,15 @@ if(NOT _change_rc EQUAL 0)
     "install_name_tool failed (${_change_rc})\n${_change_out}\n${_change_err}")
 endif()
 
-find_program(EDGELLM_CODESIGN codesign)
-if(EDGELLM_CODESIGN)
-  execute_process(
-    COMMAND "${EDGELLM_CODESIGN}" --force --sign - "${EXECUTABLE}"
-    RESULT_VARIABLE _sign_rc
-    OUTPUT_VARIABLE _sign_out
-    ERROR_VARIABLE _sign_err)
-  if(NOT _sign_rc EQUAL 0)
-    message(FATAL_ERROR
-      "codesign failed (${_sign_rc})\n${_sign_out}\n${_sign_err}")
-  endif()
+# Editing the load command invalidates the ad-hoc signature; a missing
+# codesign is fatal rather than leaving an unsigned arm64 executable.
+find_program(EDGELLM_CODESIGN codesign REQUIRED)
+execute_process(
+  COMMAND "${EDGELLM_CODESIGN}" --force --sign - "${EXECUTABLE}"
+  RESULT_VARIABLE _sign_rc
+  OUTPUT_VARIABLE _sign_out
+  ERROR_VARIABLE _sign_err)
+if(NOT _sign_rc EQUAL 0)
+  message(FATAL_ERROR
+    "codesign failed (${_sign_rc})\n${_sign_out}\n${_sign_err}")
 endif()

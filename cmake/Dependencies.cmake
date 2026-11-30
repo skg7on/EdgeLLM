@@ -77,6 +77,7 @@ function(edgellm_find_mlx)
   file(READ "${_lock_file}" _lock_json)
   string(JSON _dep_count LENGTH "${_lock_json}" "dependencies")
   set(_locked_version "")
+  set(_locked_library_sha "")
   set(_locked_metallib_sha "")
   if(_dep_count GREATER 0)
     math(EXPR _dep_last "${_dep_count} - 1")
@@ -85,6 +86,8 @@ function(edgellm_find_mlx)
       if(_dep_name STREQUAL "mlx")
         string(JSON _locked_version GET
           "${_lock_json}" "dependencies" ${_index} "version")
+        string(JSON _locked_library_sha GET
+          "${_lock_json}" "dependencies" ${_index} "library_sha256")
         string(JSON _locked_metallib_sha GET
           "${_lock_json}" "dependencies" ${_index} "metallib_sha256")
       endif()
@@ -95,6 +98,13 @@ function(edgellm_find_mlx)
     message(FATAL_ERROR
       "installed MLX ${_mlx_version} does not match the locked "
       "${_locked_version} in ${_lock_file}")
+  endif()
+
+  file(SHA256 "${EDGELLM_MLX_LIBRARY}" _library_sha)
+  if(NOT _library_sha STREQUAL _locked_library_sha)
+    message(FATAL_ERROR
+      "${EDGELLM_MLX_LIBRARY} sha256 ${_library_sha} does not match the "
+      "locked ${_locked_library_sha}")
   endif()
 
   set(_metallib_sha "")
@@ -129,6 +139,7 @@ function(edgellm_find_mlx)
   set(EDGELLM_MLX_LIBRARY "${EDGELLM_MLX_LIBRARY}" PARENT_SCOPE)
   set(EDGELLM_MLX_LIBRARY_DIR "${_mlx_libdir}" PARENT_SCOPE)
   set(EDGELLM_MLX_METALLIB "${_mlx_metallib}" PARENT_SCOPE)
+  set(EDGELLM_MLX_LIBRARY_SHA256 "${_library_sha}" PARENT_SCOPE)
   set(EDGELLM_MLX_METALLIB_SHA256 "${_metallib_sha}" PARENT_SCOPE)
   set(EDGELLM_MLX_INSTALL_NAME "${_mlx_install_name}" PARENT_SCOPE)
   message(STATUS

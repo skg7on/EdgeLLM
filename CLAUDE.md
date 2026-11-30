@@ -97,7 +97,7 @@ ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M0-
 ./ci/test-preset.sh macos-arm64-debug
 ```
 
-Verified preset: `macos-arm64-debug`. Defined but not yet exercised: `macos-arm64-release`, `linux-arm64-{debug,release,asan,tsan}`. Build trees live under `build/<preset>`. Labels: `unit`, `property`, `conformance`, `golden`, `integration`, `mlx`, `perf`, `soak`. CMake options: `EDGELLM_MLX`, `EDGELLM_CPU_REF`, `EDGELLM_SERVER`, `EDGELLM_TESTS`, `EDGELLM_DYNAMIC_PLUGINS`, `EDGELLM_BUNDLE_MLX`, `EDGELLM_MLX_ROOT`.
+Verified presets: `macos-arm64-debug` and `macos-arm64-release`. Defined but not yet exercised: `linux-arm64-{debug,release,asan,tsan}`. Build trees live under `build/<preset>`. Labels: `unit`, `property`, `conformance`, `golden`, `integration`, `mlx`, `perf`, `soak`. CMake options: `EDGELLM_MLX`, `EDGELLM_CPU_REF`, `EDGELLM_SERVER`, `EDGELLM_TESTS`, `EDGELLM_DYNAMIC_PLUGINS`, `EDGELLM_BUNDLE_MLX`, `EDGELLM_MLX_ROOT`.
 
 Local environment (verified): Apple M5, macOS 27.2.1, arm64, CMake 4.2.3, Apple Clang 21, MLX installed via Homebrew, Python 3.14. Python is for offline tooling only; it must not enter the runtime.
 
