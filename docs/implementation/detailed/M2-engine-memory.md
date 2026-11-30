@@ -1,0 +1,142 @@
+# M2 · Portable engine and memory governance implementation plan
+
+> **For agentic workers** Use `superpowers:subagent-driven-development` or `superpowers:executing-plans` for task-by-task implementation. Track each step with its checkbox.
+
+**Goal** Turn the M1 native decoder into a bounded, embeddable service that survives cancellation, delayed completion and resource pressure.
+
+**Architecture** One portable owner changes logical state and the ledger. One device owner executes a single outstanding command. Input, output and control channels stay bounded while the backend holds physical leases through the actual fence.
+
+**Tech stack** C++20, C11-compatible ABI, CMake/CTest, native ARM64 Linux CPU-reference/mock, native ARM64 macOS MLX, separate sanitizer builds.
+
+**Spec** Weeks 5–6. Start from M0.06 contract decisions and M1 correctness, including the M1.05 dense cache, M1.06 sampling and M1.07 model evidence. FR-02/04/05 and NFR-01/02/05 apply. [Plan index](README.md) · [Milestone outline](../high-level/M2-engine-memory.md) · [Architecture §14](../../design/draft/02-detailed-architecture.md#14-rfc-02-implementation-contracts-normative-design) · [Execution guide](../high-level/00-execution-guide.md)
+
+## Global constraints
+
+- Use the M1 C++20 `Result<T>` and typed statuses. Keep backend headers private and the runtime independent of Python and networking.
+- External `RequestId` is unique. Internal `RequestKey{slot,generation}` identifies a slot lifetime. An epoch identifies one execution. Check all three at their respective API boundaries.
+- Preserve `Cursor{prompt_len,history_len,committed_kv,emitted}`, retained tokens and `EmitPolicy::{none,next_token,greedy_verify}`. Verification mode is reserved for M6. Transfer ownership of immutable `BatchIR` storage through completion.
+- A deadline or lost connection changes logical state immediately. Only a proven fence or verified context destruction permits physical reclaim. No transparent restart of partially streamed requests after fatal device loss.
+- Commands below are future acceptance steps. On each native host configure and build its preset before CTest, e.g. `cmake --preset linux-arm64-debug` and `cmake --build --preset linux-arm64-debug`. Rebuild after every edit. Register the named tests before running the red check. A missing test or a skipped required backend leaves evidence incomplete.
+
+## Review focus
+
+| Risk | Regression that must expose it |
+|---|---|
+| Saturated ingress and a stalled consumer both conceal a deadline | T-M2-01 fills both channels, advances the clock and observes one terminal result |
+| Slot or typed-handle reuse binds an old operation to a new owner | T-M2-01 exhausts generations and T-M2-02 crosses handle kinds/owners |
+| Driver fails between accepting work and returning an event | T-M2-03 holds all leases and blocks admission until verified destruction |
+| Reallocated dense KV and allocator-retained memory disappear from the ledger too early | T-M2-04 reaches the exact cap while both roots are live and checks physical reclaim |
+| Shutdown timeout destroys state used by a worker | T-M2-06 retries drain after a delayed fence and checks every live handle |
+
+## File map
+
+| Area | Responsibility |
+|---|---|
+| `include/edgellm/engine.hpp`, `src/runtime/` | Public service API, table, bounded ingress and event loop |
+| `include/edgellm/backend/`, `src/execution/`, `backends/*/registration.cpp` | ABI negotiation, built-in registry, immutable submission and retirement |
+| `src/state/`, `backends/mlx/runtime/` | Logical memory budget, physical estimates, roots and fences |
+| `backends/mock/`, `tools/trace_replay/`, `tests/` | Virtual time, faults, replay and platform qualification |
+
+### M2.01 — Request table, event loop and ingress
+
+**Owner/dependencies** — A (runtime), after M0.06 and M1 lifecycle/sampling semantics. Evidence in `artifacts/M2/M2.01/`.
+
+**Files** — `include/edgellm/engine.hpp`, `src/runtime/{engine,request_table,event_loop,queue}.cpp`, `tests/unit/request_lifecycle.cpp`, `tests/integration/engine_queues.cpp`, `tests/CMakeLists.txt`.
+
+**Interfaces** — Use the public API from RFC §3. `Engine::submit(RequestSpec) -> Result<RequestHandle>` accepts owned input IDs, generation/sampling limits, isolation domain and monotonic deadline for the loaded model. `poll(RequestHandle&, std::chrono::milliseconds) -> Result<Event>` yields a token or terminal event. `void cancel(RequestId) noexcept` signals the request identified by `RequestHandle::id()`. `shutdown(std::chrono::milliseconds) -> Result<void>` reports the drain outcome. The move-only handle owns client lifetime and a bounded mailbox. A poll timeout is distinguishable from a request deadline.
+
+- [ ] Register T-M2-01. With one token slot and full ingress, queue a token, cancel twice and advance virtual time. Drain the pending token then assert `terminal_count(id) == 1 && outstanding_cancel_nodes() <= slot_count`. Race submit/cancel and include a consumer blocked in poll during shutdown.
+- [ ] Red — run `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-01'`. Expect a failing lifecycle assertion from a minimal API seam before terminal capacity is reserved.
+- [ ] Implement count/byte-limited admission under the ingress mutex. Check size arithmetic and reserve the request mailbox/ID atomically with enqueue. Return backpressure without exposing an accepted ID on failure. Wake one owner `std::jthread`. Release ingress lock before backend calls.
+- [ ] Implement Queued → Runnable → InFlight, InFlight → Draining on cancellation, and Runnable → Preempted → Queued for replay. Use Finished, Cancelled or Failed for terminal outcomes. Table-test every state/event pair, including duplicate terminal, deadline in each live state, max-new=0 and disconnected client. Start with an injectable manual clock. Reject unsupported transitions explicitly.
+- [ ] Bind an out-of-band cancellation flag and a terminal slot to each accepted request. On output overflow terminate the slow request visibly without waiting for a reader. Wake pollers on terminal/shutdown. Dropping the handle detaches the reader and signals cancel. Reclaim its client mailbox when references drain while keeping submitted device leases alive. Repeated cancellation and cancellation after termination are harmless.
+- [ ] Advance generation only when all old leases/mailbox references are resolved. At wrap retire that slot. Reject external-ID exhaustion before wrap. Inject a near-wrap allocator and a stale ID to prove the replacement request is untouched.
+- [ ] Green — rerun `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-01'`. Expect each accepted request to reach one terminal event after drain, bounded queue bytes/count and identical virtual-time replay.
+- [ ] Commit the public contract and lifecycle tests together. Attach transition matrix, queue watermarks and seeded race trace.
+
+### M2.02 — Backend contract and registry
+
+**Owner/dependencies** — A/B (runtime/backend), after M0.06 and M1 model registration. Evidence in `artifacts/M2/M2.02/`.
+
+**Files** — `include/edgellm/backend/{abi.h,cpp_adapter.hpp}`, `src/execution/{registry,capabilities}.cpp`, `backends/{mock,mlx,cpu_ref}/registration.cpp`, `cmake/Platform.cmake`, `tests/conformance/{registry.cpp,abi_c11.c}`, `tests/CMakeLists.txt`.
+
+**Interfaces** — Use §14.4's typed `ellm_model_caps`, `ellm_batch_desc`, `ellm_memory_estimate`, `ellm_completion` and table signatures for `ellm_estimate/prepare/submit/poll`. Registry input is an explicit backend ID and requested profile. Output is a device/model-scoped negotiated profile and typed handles or a capability error. M6 freezes the external table.
+
+- [ ] Register T-M2-02. Fixture registers mock twice, opens two devices and passes a state from device A as a plan to device B. Assert duplicate ID, wrong kind and wrong owner each fail with typed error before dispatch. Feed undersized/version-mismatched headers, overflowing ranges and missing required functions.
+- [ ] Red — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-02'` must expose acceptance of an invalid descriptor/handle in the initial adapter seam.
+- [ ] Validate fixed-width lengths, headers and selected result tag. Distinguish call status from pending/completed operation status. Each per-item result carries key, epoch, processed count, selected logits/token and preserved/replaced/invalid state. Implement allocating-side release and exception barriers.
+- [ ] Register the platform's built-ins from an explicit list. Probe device, load model, then intersect limits for model, shape, dtype, context and layout. For unknown ID fail lookup. For unsupported requests return typed error or the explicitly permitted fallback with its actual profile.
+- [ ] Wrap device/model/state/reservation/plan/event/result handles in move-only owners and enforce release order. Compile the header as C11. Run tiny CPU/mock requests through the same table. Audit exported core headers/dependencies for accelerator leakage.
+- [ ] Green — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-02'` and `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-02'`. Expect CPU/mock on both and native MLX registration on Mac, with explicit rejection of unsupported profiles.
+- [ ] Commit the registry and adapters. Archive negotiation matrix, include/link audits and C11 compile output.
+
+### M2.03 — Completion adapter and transactional state
+
+**Owner/dependencies** — B/A, after M2.01–02. Evidence in `artifacts/M2/M2.03/`.
+
+**Files** — `src/execution/{plan,reservation,completion}.cpp`, `src/state/sequence_state.cpp`, `backends/mlx/runtime/{executor,events}.cpp`, `tests/fault/completion_protocol.cpp`, `tests/integration/mlx_fence.cpp`, `tests/CMakeLists.txt`.
+
+**Interfaces** — Immutable plan owns packed arrays and `StepIntent{key,epoch,prior_kv,query_count,emit}` until release. Normalize typed submit to rejected-with-no-work, accepted-with-event, or unproven/quarantined. `apply_completion(Plan&, ExecutionResult) -> Result<void>` runs on the logical owner.
+
+- [ ] Register T-M2-03. Accept a write, cancel, force a timeout, then return a real fence. Assert `leases_before_fence == 1 && emitted_delta == 0`, followed by `leases_after_fence == 0`. Inject ambiguous submit failure with no usable event and assert admission stops with the roots still charged.
+- [ ] Red — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-03'` must detect premature release by a seam that treats submission as completion.
+- [ ] Adapt the M1 single-request byte budget to a move-only reservation for this first transaction test. Take private ranges and leases before exposing a prepared descriptor. Roll back on prepare error, pre-submit cancel or proven submission rejection. Preserve old and candidate dense roots while submitted. Let ingress/cancel handlers progress during execution. M2.04 supplies the multi-request ledger behind the same reservation.
+- [ ] Implement the M0-validated completion primitive on the device owner. As the conservative fallback, evaluate all selected output and KV roots and synchronize before signaling. Trace submit and observed fence separately.
+- [ ] For a completed plan validate every item's key, epoch, prior cursor and processed count before publication. Advance, sample and publish output once. For cancellation suppress emission. On error retain proven intact state or invalidate touched state and reset valid KV. Permit replay only for a recoverable request with retained history and legal continuation.
+- [ ] Inject each transaction transition failure, including partial writes, duplicate result, stale generation, wrong epoch and shutdown. Use live lease identity to resolve the original command. Ignore a duplicate only if already resolved. Unmatched live identity is an invariant failure. Quarantine ambiguous/fatal work until verified teardown.
+- [ ] Green — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-03'` and `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-03'`. Expect zero premature reuse/double terminals and materialized cache/output parity on real MLX.
+- [ ] Commit transaction and completion changes with backend-owner review. Save transition fault matrix and a Mac fence trace.
+
+### M2.04 — Budget governor and reservation ledger
+
+**Owner/dependencies** — A/B, after M2.02–03. Evidence in `artifacts/M2/M2.04/`.
+
+**Files** — `src/state/{budget_governor,ledger,allocator}.cpp`, `backends/mlx/runtime/memory.cpp`, `tests/unit/budget_governor.cpp`, `tests/integration/footprint.cpp`, `configs/test_profiles/memory.json`, `tests/CMakeLists.txt`.
+
+**Interfaces** — `try_reserve(MemoryEstimate) -> Result<Reservation>` takes `extra_resident_bytes`, `extra_peak_temp_bytes`, `required_free_slots` and `confidence_margin` from §14.3. A reservation binds bytes and slots atomically. Reconciliation consumes backend allocation identity, byte count and proof of physical release.
+
+- [ ] Register T-M2-04 using a 100-byte cap. Charge 60 resident bytes including the old dense root, 10 pending peak, 20 replacement, 6 staging and 4 margin. Assert equality accepts, one extra byte rejects, an occupied arena slot changes no resident bytes, and missing slots reject at the same byte total.
+- [ ] Red — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-04'` must catch over-admission when the pending peak or old root is omitted.
+- [ ] Implement checked sums of resident + pending + new resident + new temporary + margin. Key resident W/K/X/H/A allocations by physical identity. Count load staging, graph buffers, queue metadata/readback and allocator-retained capacity once. Keep the old root resident until physically reclaimed.
+- [ ] Serialize reservation attempts through the owner. Test two individually admissible estimates whose sum exceeds the cap. Reject overflow. On estimate growth require an amended reservation before allocation, otherwise shrink/reject. A backend reporting an unapproved allocation stops new work and records the contract violation.
+- [ ] Convert reserved bytes into actual resident charges atomically, then return only unused capacity. Retain retiring charges through fence and physical reclaim. Cover prepare/submit rollback and quarantined allocations at every reconciliation point.
+- [ ] Sample MLX active/cache/peak, separately owned Metal resources, OS footprint, pressure and swap as distinct series. On pressure stop admission, trim optional scratch, evict inactive cache when available, then preempt only fenced low-priority sessions with history. Resume past a configured low watermark. Record the pressure action when no victim exists.
+- [ ] Green — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-04'` and `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-04'`. Expect bounded mock peaks, plateau after repeated cycles and a real-device footprint series with deviations from tracked bytes explained.
+- [ ] Commit the ledger and pressure policy. Archive mock accounting timeline, configured limits, Mac counters and pressure decisions.
+
+### M2.05 — Mock backend, deterministic trace and property tests
+
+**Owner/dependencies** — C (validation), after M2.01–04. Evidence in `artifacts/M2/M2.05/`.
+
+**Files** — `backends/mock/{clock,executor,memory,faults}.cpp`, `tests/property/lifecycle.cpp`, `tools/trace_replay/{main.cpp,schema.json}`, `configs/test_profiles/lifecycle.json`, `tests/CMakeLists.txt`.
+
+**Interfaces** — Replay input is a seed plus virtual-time actions. Output records sequence, time, opaque request identity/generation, epoch, cursor before/after, resource deltas, path, completion and terminal state. Persist private synthetic test inputs only in the reproduction fixture. Default traces omit prompt text, IDs of tokens and raw namespace keys.
+
+- [ ] Register T-M2-05. Exercise submit/reserve/preempt/complete/fail/reclaim/cancel/stop, delayed and reordered events (including stale injections). Assert `replay(seed).transitions == replay(seed).transitions` from independent runs and `live_handles_after_drain == 0`.
+- [ ] Red — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-05'` must fail when the test's negative control injects an illegal reclaim and the initial invariant checker accepts it.
+- [ ] Implement virtual clock, finite memory, deterministic token/latency function of query/context/batch and programmable faults. Drive clock to the next arrival, deadline or device event with stable tie-breaking.
+- [ ] Generate at least 100,000 seeded lifecycle operations per qualification run. Check unique terminal, cursor monotonic emission, budget ≤ cap, lease-before-release and eventual drain after each applicable step. Add a nightly random seed. Retain seed, failing event prefix and minimized action sequence.
+- [ ] Run ASan/UBSan and TSan separately on the CPU/mock paths. Include a concurrent producer/cancel/poll/shutdown fixture under TSan in addition to deterministic single-owner replay.
+- [ ] Green — `ctest --preset linux-arm64-asan --no-tests=error --output-on-failure -R '^T-M2-05'` and `ctest --preset linux-arm64-tsan --no-tests=error --output-on-failure -R '^T-M2-05'`. Expect zero invariant violations, leaks or sanitizer findings on valid traces and explicit detection in the negative control.
+- [ ] Commit replay tooling and fault fixtures. Archive seed manifests, action counts, sanitizer logs and transition digests.
+
+### M2.06 — ARM64 portability and embedding API
+
+**Owner/dependencies** — A/C, after M2.01–05. Evidence in `artifacts/M2/M2.06/`.
+
+**Files** — `examples/embedded/main.cpp`, `apps/cli/main.cpp`, `CMakeLists.txt`, `cmake/EdgeLLMConfig.cmake.in`, `tests/integration/{install_consumer.cmake,engine_parity.cpp,shutdown.cpp}`, `tests/fixtures/consumer/{CMakeLists.txt,main.cpp}`, `docs/embedding.md`, `tests/CMakeLists.txt`.
+
+**Interfaces** — Export M0’s `edgellm_core` as installed CMake target `EdgeLLM::core`. The public surface includes `Engine::create(EngineConfig) -> Result<std::unique_ptr<Engine>>`, `load_model(ModelConfig) -> Result<ModelHandle>` and M2.01 submission/poll/cancel/shutdown. After `shutdown(timeout)` reports timeout, caller retains the engine until drain or verified device destruction. Document controlled process termination if neither is possible.
+
+- [ ] Register T-M2-06. Stage installation into a temporary prefix, configure a separate consumer with `find_package(EdgeLLM CONFIG REQUIRED)` and run it from outside the build tree. Assert the M1 greedy fixture matches. Delay mock fence and assert timeout preserves live handles, then retry after fence and assert zero.
+- [ ] Red — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-06'` must fail on the missing installed target or unsafe timed-out shutdown.
+- [ ] Export minimal headers and relocatable target metadata. Build the Linux consumer with MLX disabled, inspect runtime dependency closure and run the tiny CPU model on native ARM64.
+- [ ] Route M1’s installed `edgellm generate --model <local-dir> --tokens '[1,2,3]' --max-new-tokens 2 --greedy` through the engine. Preserve supported `--prompt` handling. Add `edgellm probe` for built-in IDs and device capabilities with model-specific limits available only after load. Show submit, poll, cancel and drain in the example. Compare emitted IDs and terminal reason to the M1 direct path on Mac. Exercise 100 mock init/drain cycles and record real-device cycle count separately.
+- [ ] Green — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-06'` and `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-06'`. Expect independent consumer execution, native tiny-model/MLX parity and successful repeated teardown.
+- [ ] Commit installation, CLI routing and embedding contract. Archive install/consumer logs, link inventory, parity results and drain timings.
+
+## Exit evidence and handoff
+
+- Produce `artifacts/M2/gate.json` with a row per mandatory lifecycle, concurrency, ledger, fault, sanitizer, Linux embedding and Mac fence/engine check. Include `id`, `required_for`, technical `status`, `evidence[]`, and a reason for missing/optional coverage. Each package directory carries environment, lock/commit, commands, seeds, timestamps and raw outcomes.
+- M3 consumes the immutable plan and single-command transaction, negotiated dense profile, bounded output, reservation API, replayable cursor and trace schema. M4 may build on physical leases once its own gate allows it. Keep synchronous MLX worker when fine-grained fences remain unvalidated.
+- Required hardware without results is `NOT_RUN`. Deliver the API/ABI and memory/ownership ADR updates, 100k-event counts, native Linux run, Mac footprint and fence evidence for review. M2 establishes correctness and portability. Performance qualification follows in M3/M5.
