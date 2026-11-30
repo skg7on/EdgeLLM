@@ -294,6 +294,30 @@ inline void add_unsupported(CaseReport &report, std::string op,
   report.add(std::move(row));
 }
 
+// Records a shape/path that ran but cannot be advertised because the result
+// disagrees with the independent reference. It keeps the observed values and
+// error text available while keeping the row out of the advertised set.
+inline void add_unsupported_result(CaseReport &report, std::string op,
+                                   std::string name, std::string shape,
+                                   std::string dtype, std::string symbol,
+                                   std::vector<float> expected,
+                                   std::vector<float> observed,
+                                   std::string note, std::string error) {
+  CaseRow row;
+  row.op = std::move(op);
+  row.case_name = std::move(name);
+  row.shape = std::move(shape);
+  row.dtype = std::move(dtype);
+  row.symbol = std::move(symbol);
+  row.expected = std::move(expected);
+  row.observed = std::move(observed);
+  row.max_abs_error = max_abs_error(row.expected, row.observed);
+  row.status = "N/A";
+  row.note = std::move(note);
+  row.error = std::move(error);
+  report.add(std::move(row));
+}
+
 inline void run_float_matmul(CaseReport &report, int b, int q,
                              mlx::core::Dtype dtype) {
   using mlx::core::array;
@@ -546,36 +570,71 @@ inline void run_rms_norm(CaseReport &report, int b, int q,
   }
 }
 
-inline void run_rope(CaseReport &report, mlx::core::Dtype dtype) {
+inline void run_rope(CaseReport &report, int b, int q, mlx::core::Dtype dtype) {
   using mlx::core::array;
-  constexpr int b = 2;
   constexpr int heads = 2;
-  constexpr int q = 3;
   constexpr int dim = 8;
   constexpr int dims = 8;
   constexpr int offset = 3;
   constexpr float base = 10000.0F;
   constexpr float scale = 1.0F;
+  const std::string case_tag =
+      "B=" + std::to_string(b) + ",Q=" + std::to_string(q);
+  const std::string shape = "[" + std::to_string(b) + "," +
+                            std::to_string(heads) + "," + std::to_string(q) +
+                            ",8]";
   try {
     std::vector<float> x(static_cast<std::size_t>(b) * heads * q * dim);
     for (std::size_t i = 0; i < x.size(); ++i) {
       x[i] = static_cast<float>(i % 5) * 0.5F - 1.0F;
     }
     array xa = make_array(x, {b, heads, q, dim}, dtype);
-    array ya = mlx::core::fast::rope(xa, dims, false, base, scale, offset);
+    // MLX 0.30.5's scalar-int offset overload is wrong for B>1, Q=1. The
+    // array-offset overload carries the per-batch start positions and is
+    // correct there, so it is the advertised path for that shape.
+    const bool needs_batch_offset = b > 1 && q == 1;
+    std::vector<std::int32_t> offsets(static_cast<std::size_t>(b), offset);
+    array offsets_a(offsets.data(), {b}, mlx::core::int32);
+    auto rope_call = [&](const array &input) {
+      if (needs_batch_offset) {
+        return mlx::core::fast::rope(input, dims, false, base, scale,
+                                     offsets_a);
+      }
+      return mlx::core::fast::rope(input, dims, false, base, scale, offset);
+    };
+    array ya = rope_call(xa);
     const std::vector<float> expected =
         rope_split_half_ref(x, b, heads, q, dim, dims, base, scale, offset);
     const std::vector<float> observed = read_floats(ya);
     const auto [atol, rtol] = tolerances_for(dtype);
-    add_checked(report, "rope_nonzero_offset", "split-half, offset=3",
-                "[" + std::to_string(b) + "," + std::to_string(heads) + "," +
-                    std::to_string(q) + ",8]",
-                dtype_name(dtype),
-                "mlx::core::fast::rope(x, dims=8, traditional=false, "
-                "base=10000, scale=1, offset=3)",
-                expected, observed, atol, rtol,
+    const std::string symbol =
+        needs_batch_offset
+            ? "mlx::core::fast::rope(x, dims=8, traditional=false, "
+              "base=10000, scale=1, offset=array[" +
+                  std::to_string(b) + "]={3,...})"
+            : "mlx::core::fast::rope(x, dims=8, traditional=false, "
+              "base=10000, scale=1, offset=3)";
+    add_checked(report, "rope_nonzero_offset",
+                "split-half, offset=3, " + case_tag, shape, dtype_name(dtype),
+                symbol, expected, observed, atol, rtol,
                 "Empirically matched split-half (LLaMA/Qwen) pairs; the "
                 "interleaved convention was rejected by >10 absolute error.");
+
+    if (needs_batch_offset) {
+      array scalar_ya =
+          mlx::core::fast::rope(xa, dims, false, base, scale, offset);
+      add_unsupported_result(
+          report, "rope_nonzero_offset", "scalar-int offset, " + case_tag,
+          shape, dtype_name(dtype),
+          "mlx::core::fast::rope(x, dims=8, traditional=false, base=10000, "
+          "scale=1, offset=3)",
+          expected, read_floats(scalar_ya),
+          "MLX 0.30.5 returns incorrect values for the scalar-int offset "
+          "overload when B>1 and Q=1. The array-offset overload is advertised "
+          "instead; this path is not.",
+          "scalar-int offset result disagrees with the independent scalar "
+          "reference");
+    }
 
     // Shift equivalence: rope at offset 3 equals the offset-0 result sliced at
     // positions 3.. for the same absolute token values.
@@ -606,17 +665,19 @@ inline void run_rope(CaseReport &report, mlx::core::Dtype dtype) {
       }
     }
     array new_a = make_array(x_new, {b, heads, q, dim}, mlx::core::float32);
-    array new_rope =
-        mlx::core::fast::rope(new_a, dims, false, base, scale, offset);
-    add_checked(report, "rope_shift_equivalence", "offset=0 slice vs offset=3",
-                "[2,2,3,8] vs [2,2,6,8] slice", "float32",
-                "fast::rope(offset=0) sliced at 3.. == fast::rope(offset=3)",
-                read_floats(sliced), read_floats(new_rope), kFp32Atol,
-                kFp32Rtol, "Proves the offset is an absolute position shift.");
+    array new_rope = rope_call(new_a);
+    add_checked(
+        report, "rope_shift_equivalence",
+        "offset=0 slice vs offset=3, " + case_tag,
+        shape + " vs [" + std::to_string(b) + "," + std::to_string(heads) +
+            "," + std::to_string(q + offset) + ",8] slice",
+        "float32", "fast::rope(offset=0) sliced at 3.. == fast::rope(offset=3)",
+        read_floats(sliced), read_floats(new_rope), kFp32Atol, kFp32Rtol,
+        "Proves the offset is an absolute position shift.");
   } catch (const std::exception &error) {
-    add_unsupported(report, "rope_nonzero_offset", "split-half, offset=3",
-                    "[2,2,3,8]", dtype_name(dtype), "mlx::core::fast::rope",
-                    error.what());
+    add_unsupported(report, "rope_nonzero_offset",
+                    "split-half, offset=3, " + case_tag, shape,
+                    dtype_name(dtype), "mlx::core::fast::rope", error.what());
   }
 }
 
@@ -624,58 +685,70 @@ inline void run_sdpa(CaseReport &report, mlx::core::Dtype dtype) {
   using mlx::core::array;
   constexpr int heads_q = 2;
   constexpr int heads_kv = 1;
-  constexpr int q_len = 2;
   constexpr int kv_len = 3;
   constexpr int dim = 1;
   constexpr float scale = 1.0F;
+  const auto [atol, rtol] = tolerances_for(dtype);
+
+  auto run_offset = [&](int b, int q_len) {
+    const std::string case_name = "B=" + std::to_string(b) +
+                                  ",Q=" + std::to_string(q_len) +
+                                  ",explicit mask";
+    const std::string shape =
+        "q[" + std::to_string(b) + ",2," + std::to_string(q_len) + ",1], k/v[" +
+        std::to_string(b) + ",1,3,1], additive mask[" + std::to_string(b) +
+        ",1," + std::to_string(q_len) + ",3]";
+    try {
+      // Batch 0 is V=[2,4,8]; a second batch adds V=[4,8,16].
+      std::vector<float> v = {2.0F, 4.0F, 8.0F};
+      if (b > 1) {
+        v.insert(v.end(), {4.0F, 8.0F, 16.0F});
+      }
+      std::vector<float> q(static_cast<std::size_t>(b) * heads_q * q_len * dim,
+                           0.0F);
+      std::vector<float> k(
+          static_cast<std::size_t>(b) * heads_kv * kv_len * dim, 0.0F);
+      std::vector<float> mask;
+      if (q_len == 1) {
+        mask.assign(static_cast<std::size_t>(b) * q_len * kv_len, 0.0F);
+      } else {
+        mask = causal_offset_mask_ref(b, q_len, kv_len, 1,
+                                      -std::numeric_limits<float>::infinity());
+      }
+      array qa = make_array(q, {b, heads_q, q_len, dim}, dtype);
+      array ka = make_array(k, {b, heads_kv, kv_len, dim}, dtype);
+      array va = make_array(v, {b, heads_kv, kv_len, dim}, dtype);
+      array ma = make_array(mask, {b, 1, q_len, kv_len}, dtype);
+      array oa = mlx::core::fast::scaled_dot_product_attention(qa, ka, va,
+                                                               scale, "", ma);
+      const std::vector<float> expected = sdpa_ref(
+          q, b, heads_q, q_len, dim, k, heads_kv, kv_len, v, mask, scale);
+      add_checked(
+          report, "gqa_sdpa_causal_offset", case_name, shape, dtype_name(dtype),
+          "fast::scaled_dot_product_attention(q, k, v, scale=1, "
+          "mask_mode=\"\", mask_arr=explicit)",
+          expected, read_floats(oa), atol, rtol,
+          q_len == 1 ? "Single query at position 2 sees all keys: 14/3 for "
+                       "batch 0 and 28/3 for batch 1."
+                     : "Query 0 sees keys 0..1, query 1 sees keys 0..2. "
+                       "Batch 0 expects 3 and 14/3; batch 1 expects 6 and "
+                       "28/3. mask_mode=\"causal\" is not used for the "
+                       "offset.");
+    } catch (const std::exception &error) {
+      add_unsupported(report, "gqa_sdpa_causal_offset", case_name, shape,
+                      dtype_name(dtype), "fast::scaled_dot_product_attention",
+                      error.what());
+    }
+  };
+
+  for (const int b : {1, 2}) {
+    for (const int q_len : {1, 2}) {
+      run_offset(b, q_len);
+    }
+  }
+
+  // Aligned causal (q_len == kv_len, offset 0) through mask_mode="causal".
   try {
-    // Two batches: V=[2,4,8] then V=[4,8,16].
-    std::vector<float> v = {2.0F, 4.0F, 8.0F, 4.0F, 8.0F, 16.0F};
-    std::vector<float> q(static_cast<std::size_t>(2) * heads_q * q_len * dim,
-                         0.0F);
-    std::vector<float> k(static_cast<std::size_t>(2) * heads_kv * kv_len * dim,
-                         0.0F);
-    std::vector<float> mask = causal_offset_mask_ref(
-        2, q_len, kv_len, 1, -std::numeric_limits<float>::infinity());
-    array qa = make_array(q, {2, heads_q, q_len, dim}, dtype);
-    array ka = make_array(k, {2, heads_kv, kv_len, dim}, dtype);
-    array va = make_array(v, {2, heads_kv, kv_len, dim}, dtype);
-    array ma = make_array(mask, {2, 1, q_len, kv_len}, dtype);
-    array oa = mlx::core::fast::scaled_dot_product_attention(qa, ka, va, scale,
-                                                             "", ma);
-    const std::vector<float> expected = sdpa_ref(
-        q, 2, heads_q, q_len, dim, k, heads_kv, kv_len, v, mask, scale);
-    const std::vector<float> observed = read_floats(oa);
-    const auto [atol, rtol] = tolerances_for(dtype);
-    add_checked(report, "gqa_sdpa_causal_offset", "B=2,Q=2,explicit mask",
-                "q[2,2,2,1], k/v[2,1,3,1], additive mask[2,1,2,3]",
-                dtype_name(dtype),
-                "fast::scaled_dot_product_attention(q, k, v, scale=1, "
-                "mask_mode=\"\", mask_arr=explicit)",
-                expected, observed, atol, rtol,
-                "V=[2,4,8] and [4,8,16]; expected 3, 14/3 and 6, 28/3 per "
-                "query head. mask_mode=\"causal\" is not used for the offset.");
-
-    // Q=1 at position 2 sees all three keys.
-    std::vector<float> q1(static_cast<std::size_t>(2) * heads_q * 1 * dim,
-                          0.0F);
-    std::vector<float> mask1(static_cast<std::size_t>(2) * 1 * 1 * kv_len,
-                             0.0F);
-    array q1a = make_array(q1, {2, heads_q, 1, dim}, dtype);
-    array m1a = make_array(mask1, {2, 1, 1, kv_len}, dtype);
-    array o1a = mlx::core::fast::scaled_dot_product_attention(q1a, ka, va,
-                                                              scale, "", m1a);
-    const std::vector<float> expected1 =
-        sdpa_ref(q1, 2, heads_q, 1, dim, k, heads_kv, kv_len, v, mask1, scale);
-    add_checked(report, "gqa_sdpa_causal_offset", "B=2,Q=1,explicit mask",
-                "q[2,2,1,1], k/v[2,1,3,1], additive mask[2,1,1,3]",
-                dtype_name(dtype),
-                "fast::scaled_dot_product_attention(q, k, v, scale=1, "
-                "mask_mode=\"\", mask_arr=explicit)",
-                expected1, read_floats(o1a), atol, rtol,
-                "Single query at position 2 sees all keys: 14/3 and 28/3.");
-
-    // Aligned causal (q_len == kv_len, offset 0) through mask_mode="causal".
     std::vector<float> aligned_v = {1.0F, 2.0F, 4.0F};
     std::vector<float> zeros(3, 0.0F);
     array qa2 = make_array(zeros, {1, 1, 3, 1}, dtype);
@@ -694,17 +767,19 @@ inline void run_sdpa(CaseReport &report, mlx::core::Dtype dtype) {
                 expected2, read_floats(oa2), atol, rtol,
                 "Aligned lower-triangular path; expected 1, 1.5, 7/3.");
   } catch (const std::exception &error) {
-    add_unsupported(report, "gqa_sdpa_causal_offset", "suite",
-                    "q[2,2,2,1], k/v[2,1,3,1]", dtype_name(dtype),
+    add_unsupported(report, "sdpa_causal_aligned", "B=1,Q=3",
+                    "q[1,1,3,1], k/v[1,1,3,1]", dtype_name(dtype),
                     "fast::scaled_dot_product_attention", error.what());
   }
 }
 
-inline void run_final_row(CaseReport &report) {
+inline void run_final_row(CaseReport &report, int b, int q) {
   using mlx::core::array;
-  constexpr int b = 2;
-  constexpr int q = 3;
   constexpr int v = 4;
+  const std::string case_tag =
+      "B=" + std::to_string(b) + ",Q=" + std::to_string(q);
+  const std::string shape =
+      "[" + std::to_string(b) + "," + std::to_string(q) + ",4]";
   try {
     std::vector<float> logits(static_cast<std::size_t>(b) * q * v);
     for (std::size_t i = 0; i < logits.size(); ++i) {
@@ -714,19 +789,22 @@ inline void run_final_row(CaseReport &report) {
     const std::vector<float> expected = final_row_ref(logits, b, q, v);
 
     array sliced = mlx::core::slice(logits_a, {0, q - 1, 0}, {b, q, v});
-    add_checked(report, "final_row_selection", "slice, B=2,Q=3",
-                "[2,3,4] -> [2,1,4]", "float32",
-                "mlx::core::slice(logits, {0,2,0}, {2,3,4})", expected,
-                read_floats(sliced), 0.0, 0.0);
+    add_checked(report, "final_row_selection", "slice, " + case_tag,
+                shape + " -> [" + std::to_string(b) + ",1,4]", "float32",
+                "mlx::core::slice(logits, {0," + std::to_string(q - 1) +
+                    ",0}, {" + std::to_string(b) + "," + std::to_string(q) +
+                    ",4})",
+                expected, read_floats(sliced), 0.0, 0.0);
 
     array taken = mlx::core::take(logits_a, q - 1, 1);
-    add_checked(report, "final_row_selection", "take, B=2,Q=3",
-                "[2,3,4] -> [2,4]", "float32",
-                "mlx::core::take(logits, 2, axis=1)", expected,
-                read_floats(taken), 0.0, 0.0);
+    add_checked(report, "final_row_selection", "take, " + case_tag,
+                shape + " -> [" + std::to_string(b) + ",4]", "float32",
+                "mlx::core::take(logits, " + std::to_string(q - 1) +
+                    ", axis=1)",
+                expected, read_floats(taken), 0.0, 0.0);
   } catch (const std::exception &error) {
-    add_unsupported(report, "final_row_selection", "slice/take", "[2,3,4]",
-                    "float32", "mlx::core::slice/take", error.what());
+    add_unsupported(report, "final_row_selection", "slice/take, " + case_tag,
+                    shape, "float32", "mlx::core::slice/take", error.what());
   }
 }
 
@@ -810,16 +888,16 @@ inline void run_operator_cases(CaseReport &report) {
       run_rms_norm(report, b, q, mlx::core::float32);
       run_rms_norm(report, b, q, mlx::core::float16);
       run_rms_norm(report, b, q, mlx::core::bfloat16);
+      run_rope(report, b, q, mlx::core::float32);
+      run_rope(report, b, q, mlx::core::float16);
+      run_rope(report, b, q, mlx::core::bfloat16);
+      run_final_row(report, b, q);
     }
   }
   run_quantized_matmul(report);
-  run_rope(report, mlx::core::float32);
-  run_rope(report, mlx::core::float16);
-  run_rope(report, mlx::core::bfloat16);
   run_sdpa(report, mlx::core::float32);
   run_sdpa(report, mlx::core::float16);
   run_sdpa(report, mlx::core::bfloat16);
-  run_final_row(report);
   run_custom_kernel(report);
   append_unrun_rows(report);
 }
