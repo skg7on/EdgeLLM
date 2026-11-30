@@ -2,7 +2,7 @@
   "work_package": "M0.01",
   "title": "Build the smallest installed native program",
   "generated": "2026-11-30T11:31:59Z",
-  "revision": "59f2560361535baddc41335f8d2b3afed8bd32b6",
+  "revision": "4de4d5f10ca72d6f56dcb69b9e42dd4ddfaa24be",
   "package_status": "in_progress",
   "targets": {
     "macos-arm64": {
@@ -60,7 +60,17 @@
     "metallib_sha256": "0cc855473cb625fb1f300ac5aef196b6ffbd1d8e0b1b4fe1f777dd8a97470eee",
     "min_macos": "26.0",
     "runtime_python_dependency": false,
-    "bundled_into_prefix": true
+    "bundled_into_prefix": true,
+    "configure_time_lock_checks": [
+      "version",
+      "library_sha256",
+      "metallib_sha256"
+    ],
+    "install_time_identity_checks": [
+      "installed library_sha256",
+      "installed metallib_sha256",
+      "negative control without the installed metallib"
+    ]
   },
   "python": {
     "offline_version": "3.14.8",
@@ -82,7 +92,7 @@
       "target": "macos-arm64",
       "config": "Debug",
       "status": "PASS",
-      "criterion": "empty temporary prefix, unrelated cwd, cleared Python/loader overrides, portable smoke result 5, installed MLX smoke loads the bundled libmlx.dylib and tested metallib",
+      "criterion": "empty temporary prefix, unrelated cwd, cleared Python/loader overrides, portable smoke result 5, installed MLX smoke loads the bundled libmlx.dylib, installed library and metallib hashes match the lock, and a negative control fails without the installed metallib",
       "evidence": "logs/10-ctest-empty-macos-debug.log"
     },
     {
@@ -145,7 +155,7 @@
       "id": "mlx-bundled-resources",
       "target": "macos-arm64",
       "status": "PASS",
-      "criterion": "installed MLX smoke links @rpath/libmlx.dylib, has @loader_path/../lib rpath, is ad-hoc signed, and loads the prefix copy; installed hashes match the lock",
+      "criterion": "installed MLX smoke links @rpath/libmlx.dylib, has @loader_path/../lib rpath, is ad-hoc signed, and loads the prefix copy; installed library and metallib hashes match the lock",
       "evidence": [
         "linkage/otool-installed-mlx-smoke.txt",
         "linkage/rpath-installed-mlx-smoke.txt",
@@ -155,10 +165,17 @@
       ]
     },
     {
+      "id": "mlx-metallib-negative-control",
+      "target": "macos-arm64",
+      "status": "PASS",
+      "criterion": "removing the installed mlx.metallib makes the MLX smoke exit nonzero with a metallib load error, proving a passing run used the installed copy",
+      "evidence": "logs/19-negative-control-verbose.log"
+    },
+    {
       "id": "runtime-python-dependency",
       "target": "macos-arm64",
       "status": "PASS",
-      "criterion": "installed CLI and MLX smoke link no Python library; both run with env -i",
+      "criterion": "installed CLI and MLX smoke link no Python library; both run with Python and loader overrides cleared, and manual empty-environment runs are recorded",
       "evidence": [
         "linkage/otool-installed-cli.txt",
         "linkage/otool-installed-mlx-smoke.txt",
@@ -206,6 +223,7 @@
     "Linux ARM64 execution evidence is NOT_RUN.",
     "MLX 0.30.5 is obtained from Homebrew on this host; a fresh machine must obtain the locked version. Building MLX from source requires Xcode's Metal toolchain, which is absent, so the verified path is the Homebrew binary.",
     "The bundled MLX smoke install includes roughly 145 MB of libmlx.dylib and mlx.metallib; relocatable offline packaging belongs to M7.05.",
-    "No model execution, scheduling, KV state, or frozen backend ABI exists in this package."
+    "No model execution, scheduling, KV state, or frozen backend ABI exists in this package.",
+    "The combined plan step that also requires the offline Python requirements lock remains open; that lock is created in M0.03."
   ]
 }

@@ -1,7 +1,7 @@
 # M0.01 evidence: installed native build
 
 **Package status:** in progress — macOS ARM64 `PASS`, Linux ARM64 `NOT_RUN`
-**Implementation revision:** `59f2560361535baddc41335f8d2b3afed8bd32b6`
+**Implementation revision:** `4de4d5f10ca72d6f56dcb69b9e42dd4ddfaa24be`
 **Host:** Apple M5, 10 CPU cores, 10 GPU cores, 32 GiB, macOS 27.2.1 (Darwin
 27.2.0), Apple Clang 21, CMake 4.2.3, Ninja 1.13.2, MacOSX 27.2 SDK,
 deployment target 26.0
@@ -16,7 +16,7 @@ dependency lock is [cmake/dependencies.lock.json](../../../cmake/dependencies.lo
 | Check | Target | Status | Evidence |
 | --- | --- | --- | --- |
 | `T-M0-01.abi_c11` | macOS arm64 | `PASS` | [log](logs/10-ctest-empty-macos-debug.log) |
-| `T-M0-01.installed` | macOS arm64 | `PASS` | [log](logs/10-ctest-empty-macos-debug.log) |
+| `T-M0-01.installed` | macOS arm64 | `PASS` | [log](logs/10-ctest-empty-macos-debug.log), [negative control](logs/19-negative-control-verbose.log) |
 | `T-M0-01.core_audit` | macOS arm64 | `PASS` | [log](logs/10-ctest-empty-macos-debug.log) |
 | `T-M0-01.format` | macOS arm64 | `PASS` | [log](logs/10-ctest-empty-macos-debug.log) |
 | macOS debug, empty build tree | macOS arm64 | `PASS` | [configure](logs/08-configure-empty-macos-debug.log), [build](logs/09-build-empty-macos-debug.log), [test](logs/10-ctest-empty-macos-debug.log) |
@@ -61,8 +61,12 @@ rewrites the smoke to `@rpath/libmlx.dylib`, adds
   [codesign-installed-mlx-smoke.txt](linkage/codesign-installed-mlx-smoke.txt).
 - With `DYLD_PRINT_LIBRARIES=1`, dyld loads the prefix copy:
   [installed-mlx-smoke-empty-env-summary.txt](linkage/installed-mlx-smoke-empty-env-summary.txt).
-- Installed resource hashes equal the locked values:
+- Installed `libmlx.dylib` and `mlx.metallib` hashes equal the locked values:
   [installed-resource-sha256.txt](linkage/installed-resource-sha256.txt).
+- A negative control removes the installed `mlx.metallib`, requires the smoke to
+  fail with a metallib load error, then restores it. The verbose installed-test
+  log records `metallib negative control passed (exit 1)`:
+  [19-negative-control-verbose.log](logs/19-negative-control-verbose.log).
 - The portable CLI links only `libc++` and `libSystem`:
   [otool-installed-cli.txt](linkage/otool-installed-cli.txt).
 
@@ -106,3 +110,5 @@ The Linux ARM64 commands are in
   M7.05 work.
 - **Scope:** no model loading, inference, scheduling, KV state, or frozen
   backend ABI. `M0.01` is the build bootstrap only.
+- **Open plan item:** the combined M0.01 step that includes the offline Python
+  requirements lock remains unchecked; that lock is created in M0.03.

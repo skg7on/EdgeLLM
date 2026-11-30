@@ -1,10 +1,1 @@
-[1/10] Building C object CMakeFiles/edgellm_abi_c11.dir/tests/conformance/abi_c11.c.o
-[2/10] Linking C executable edgellm_abi_c11
-[3/10] Building CXX object CMakeFiles/edgellm_core.dir/src/runtime/version.cpp.o
-[4/10] Linking CXX static library libedgellm_core.a
-[5/10] Building CXX object CMakeFiles/edgellm_mock.dir/backends/mock/registration.cpp.o
-[6/10] Linking CXX static library libedgellm_mock.a
-[7/10] Building CXX object CMakeFiles/edgellm_cli.dir/apps/cli/main.cpp.o
-[8/10] Linking CXX executable edgellm
-[9/10] Building CXX object CMakeFiles/edgellm_mlx.dir/spikes/mlx/smoke.cpp.o
-[10/10] Linking CXX executable edgellm-mlx-smoke
+ninja: no work to do.

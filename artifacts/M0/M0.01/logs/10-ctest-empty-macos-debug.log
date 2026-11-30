@@ -1,18 +1,18 @@
 Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/build/macos-arm64-debug
     Start 1: T-M0-01.abi_c11
-1/4 Test #1: T-M0-01.abi_c11 ..................   Passed    0.51 sec
+1/4 Test #1: T-M0-01.abi_c11 ..................   Passed    0.47 sec
     Start 2: T-M0-01.installed
-2/4 Test #2: T-M0-01.installed ................   Passed    1.56 sec
+2/4 Test #2: T-M0-01.installed ................   Passed    1.17 sec
     Start 3: T-M0-01.core_audit
-3/4 Test #3: T-M0-01.core_audit ...............   Passed    0.02 sec
+3/4 Test #3: T-M0-01.core_audit ...............   Passed    0.01 sec
     Start 4: T-M0-01.format
 4/4 Test #4: T-M0-01.format ...................   Passed    0.17 sec
 
 100% tests passed, 0 tests failed out of 4
 
 Label Time Summary:
-conformance    =   0.51 sec*proc (1 test)
-integration    =   1.56 sec*proc (1 test)
-unit           =   0.20 sec*proc (2 tests)
+conformance    =   0.47 sec*proc (1 test)
+integration    =   1.17 sec*proc (1 test)
+unit           =   0.18 sec*proc (2 tests)
 
-Total Test time (real) =   2.27 sec
+Total Test time (real) =   1.82 sec
