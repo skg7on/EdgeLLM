@@ -1,0 +1,77 @@
+name: Linux ARM64 CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-arm64-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-arm64:
+    name: Linux ARM64 presets
+    # Native ARM64 GitHub-hosted runner for public repositories.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ninja-build python3-venv
+          python3 -m venv "$RUNNER_TEMP/clang-format-venv"
+          "$RUNNER_TEMP/clang-format-venv/bin/pip" install \
+            --disable-pip-version-check clang-format==20.1.8
+          echo "$RUNNER_TEMP/clang-format-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Record environment
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/ci
+          {
+            uname -a
+            cmake --version
+            ninja --version
+            c++ --version
+            clang-format --version
+          } | tee artifacts/ci/environment.txt
+
+      - name: Configure, build, and test each Linux ARM64 preset
+        shell: bash
+        run: |
+          set -euo pipefail
+          for preset in \
+            linux-arm64-debug \
+            linux-arm64-release \
+            linux-arm64-asan \
+            linux-arm64-tsan; do
+            rm -rf "build/$preset"
+            ci/test-preset.sh "$preset" -R '^T-M0-01' \
+              2>&1 | tee "artifacts/ci/${preset}.log"
+          done
+
+      - name: Repeat debug preset with cached inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          ci/test-preset.sh linux-arm64-debug -R '^T-M0-01' \
+            2>&1 | tee artifacts/ci/linux-arm64-debug-cached.log
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64-m0.01-evidence
+          path: artifacts/ci/
+          if-no-files-found: warn
+          retention-days: 14

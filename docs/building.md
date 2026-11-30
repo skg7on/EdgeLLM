@@ -130,4 +130,14 @@ The `linux-arm64-debug`, `linux-arm64-release`, `linux-arm64-asan`, and
 `linux-arm64-tsan` presets build the portable core with `EDGELLM_MLX=OFF`. The
 ASan preset enables AddressSanitizer and UndefinedBehaviorSanitizer; the TSan
 preset enables ThreadSanitizer separately. These presets are intended for a
-native ARM64 Linux host and have not been run in the macOS M0.01 evidence.
+native ARM64 Linux host.
+
+`.github/workflows/linux-arm64-ci.yml` runs them on GitHub's native ARM64 Ubuntu
+runner (`ubuntu-24.04-arm`). It installs Ninja and clang-format 20.1.8, runs each
+preset from an empty build tree with
+`ci/test-preset.sh <preset> -R '^T-M0-01'`, repeats the debug preset with cached
+inputs, and uploads the logs as the `linux-arm64-m0.01-evidence` artifact for 14
+days. The workflow exercises the portable core, mock backend, CLI, C11 ABI
+check, core include/linkage audit, and format check with MLX disabled. It is the
+remote Linux ARM64 evidence path for M0.01; link the passing run from
+`artifacts/M0/M0.01/` and then check the Linux item in issue #5.
