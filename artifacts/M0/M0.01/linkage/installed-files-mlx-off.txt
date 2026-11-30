@@ -1,0 +1,7 @@
+/var/folders/dd/9c89tmcx66q43mffrm89pn7c0000gn/T/edgellm-T-M0-01-Debug-7290d723/prefix/bin/edgellm
+/var/folders/dd/9c89tmcx66q43mffrm89pn7c0000gn/T/edgellm-T-M0-01-Debug-7290d723/prefix/include/edgellm/backend/abi.h
+/var/folders/dd/9c89tmcx66q43mffrm89pn7c0000gn/T/edgellm-T-M0-01-Debug-7290d723/prefix/include/edgellm/backend/registry.hpp
+/var/folders/dd/9c89tmcx66q43mffrm89pn7c0000gn/T/edgellm-T-M0-01-Debug-7290d723/prefix/include/edgellm/version.hpp
+/var/folders/dd/9c89tmcx66q43mffrm89pn7c0000gn/T/edgellm-T-M0-01-Debug-7290d723/prefix/lib/libedgellm_core.a
+/var/folders/dd/9c89tmcx66q43mffrm89pn7c0000gn/T/edgellm-T-M0-01-Debug-7290d723/prefix/lib/libedgellm_mock.a
+/var/folders/dd/9c89tmcx66q43mffrm89pn7c0000gn/T/edgellm-T-M0-01-Debug-7290d723/prefix/share/licenses/edgellm/LICENSE

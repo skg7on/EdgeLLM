@@ -1,0 +1,181 @@
+# Copyright 2026 EdgeLLM contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+cmake_minimum_required(VERSION 3.25)
+
+project(EdgeLLM VERSION 0.1.0 LANGUAGES C CXX)
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake")
+include(Platform)
+
+option(EDGELLM_MLX "Build the Apple MLX smoke target" OFF)
+option(EDGELLM_CPU_REF "Build the CPU reference backend" OFF)
+option(EDGELLM_SERVER "Build the server application" OFF)
+option(EDGELLM_TESTS "Build tests and register CTest cases" ON)
+option(EDGELLM_DYNAMIC_PLUGINS "Build the dynamic plugin loader" OFF)
+option(EDGELLM_BUNDLE_MLX
+  "Install the tested libmlx.dylib and mlx.metallib into the prefix" ON)
+set(EDGELLM_MLX_ROOT "" CACHE PATH
+  "MLX installation prefix; empty uses the Homebrew defaults")
+
+include(Dependencies)
+include(GNUInstallDirs)
+
+if(EDGELLM_MLX)
+  edgellm_find_mlx()
+endif()
+
+foreach(_inert_option IN ITEMS EDGELLM_CPU_REF EDGELLM_SERVER EDGELLM_DYNAMIC_PLUGINS)
+  if(${_inert_option})
+    message(WARNING
+      "${_inert_option}=ON is declared by the RFC but has no target in M0.01; "
+      "the option currently has no effect.")
+  endif()
+endforeach()
+
+add_library(edgellm_core STATIC src/runtime/version.cpp)
+target_compile_features(edgellm_core PUBLIC cxx_std_20)
+set_target_properties(edgellm_core PROPERTIES CXX_EXTENSIONS OFF)
+target_include_directories(edgellm_core PUBLIC
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+  "$<INSTALL_INTERFACE:include>")
+edgellm_apply_warnings(edgellm_core)
+
+add_library(edgellm_mock STATIC backends/mock/registration.cpp)
+target_compile_features(edgellm_mock PUBLIC cxx_std_20)
+set_target_properties(edgellm_mock PROPERTIES CXX_EXTENSIONS OFF)
+target_link_libraries(edgellm_mock PUBLIC edgellm_core)
+edgellm_apply_warnings(edgellm_mock)
+
+add_executable(edgellm_cli apps/cli/main.cpp)
+target_compile_features(edgellm_cli PRIVATE cxx_std_20)
+set_target_properties(edgellm_cli PROPERTIES
+  OUTPUT_NAME edgellm
+  CXX_EXTENSIONS OFF)
+target_link_libraries(edgellm_cli PRIVATE edgellm_mock)
+edgellm_apply_warnings(edgellm_cli)
+
+if(EDGELLM_MLX)
+  add_executable(edgellm_mlx spikes/mlx/smoke.cpp)
+  target_compile_features(edgellm_mlx PRIVATE cxx_std_20)
+  set_target_properties(edgellm_mlx PROPERTIES
+    OUTPUT_NAME edgellm-mlx-smoke
+    CXX_EXTENSIONS OFF
+    INSTALL_RPATH "@loader_path/../${CMAKE_INSTALL_LIBDIR}"
+    INSTALL_RPATH_USE_LINK_PATH FALSE)
+  target_include_directories(edgellm_mlx SYSTEM PRIVATE
+    "${EDGELLM_MLX_INCLUDE_DIR}"
+    "${EDGELLM_MLX_INCLUDE_DIR}/metal_cpp")
+  target_link_libraries(edgellm_mlx PRIVATE
+    edgellm_core
+    "${EDGELLM_MLX_LIBRARY}"
+    "-framework Metal"
+    "-framework Foundation"
+    "-framework QuartzCore"
+    "-framework Accelerate")
+  edgellm_apply_warnings(edgellm_mlx)
+endif()
+
+if(EDGELLM_TESTS)
+  enable_testing()
+
+  add_executable(edgellm_abi_c11 tests/conformance/abi_c11.c)
+  target_include_directories(edgellm_abi_c11 PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include")
+  set_target_properties(edgellm_abi_c11 PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF)
+  target_compile_features(edgellm_abi_c11 PRIVATE c_std_11)
+  edgellm_apply_warnings(edgellm_abi_c11)
+  add_test(NAME T-M0-01.abi_c11 COMMAND edgellm_abi_c11)
+  set_tests_properties(T-M0-01.abi_c11 PROPERTIES LABELS conformance)
+
+  if(DEFINED ENV{TMPDIR})
+    set(_edgellm_test_tmp "$ENV{TMPDIR}")
+  else()
+    set(_edgellm_test_tmp "/tmp")
+  endif()
+  string(SHA256 _edgellm_build_hash "${CMAKE_BINARY_DIR}")
+  string(SUBSTRING "${_edgellm_build_hash}" 0 8 _edgellm_build_tag)
+  set(_edgellm_smoke_prefix
+    "${_edgellm_test_tmp}/edgellm-T-M0-01-${CMAKE_BUILD_TYPE}-${_edgellm_build_tag}/prefix")
+  set(_edgellm_smoke_work
+    "${_edgellm_test_tmp}/edgellm-T-M0-01-${CMAKE_BUILD_TYPE}-${_edgellm_build_tag}/work")
+
+  add_test(NAME T-M0-01.installed
+    COMMAND "${CMAKE_COMMAND}"
+      "-DEDGELLM_BUILD_DIR=${CMAKE_BINARY_DIR}"
+      "-DEDGELLM_CMAKE=${CMAKE_COMMAND}"
+      "-DEDGELLM_PREFIX_DIR=${_edgellm_smoke_prefix}"
+      "-DEDGELLM_WORK_DIR=${_edgellm_smoke_work}"
+      "-DEDGELLM_CONFIG=$<CONFIG>"
+      "-DEDGELLM_MLX_ENABLED=${EDGELLM_MLX}"
+      "-DEDGELLM_BUNDLE_MLX=${EDGELLM_BUNDLE_MLX}"
+      "-DEDGELLM_MLX_LIBRARY_SHA256=${EDGELLM_MLX_LIBRARY_SHA256}"
+      "-DEDGELLM_MLX_METALLIB_SHA256=${EDGELLM_MLX_METALLIB_SHA256}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/installed_smoke.cmake")
+  set_tests_properties(T-M0-01.installed PROPERTIES
+    LABELS integration
+    TIMEOUT 300)
+
+  set(_edgellm_audit_args
+    "-DCOMPILE_COMMANDS=${CMAKE_BINARY_DIR}/compile_commands.json"
+    "-DEDGELLM_CLI=$<TARGET_FILE:edgellm_cli>"
+    "-DEDGELLM_MLX=${EDGELLM_MLX}")
+  if(EDGELLM_MLX)
+    list(APPEND _edgellm_audit_args
+      "-DEDGELLM_MLX_INCLUDE_DIR=${EDGELLM_MLX_INCLUDE_DIR}"
+      "-DEDGELLM_MLX_SMOKE=$<TARGET_FILE:edgellm_mlx>")
+  endif()
+  add_test(NAME T-M0-01.core_audit
+    COMMAND "${CMAKE_COMMAND}" ${_edgellm_audit_args}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/core_include_audit.cmake")
+  set_tests_properties(T-M0-01.core_audit PROPERTIES LABELS unit)
+
+  find_program(EDGELLM_CLANG_FORMAT NAMES clang-format)
+  if(EDGELLM_CLANG_FORMAT)
+    add_test(NAME T-M0-01.format
+      COMMAND "${CMAKE_COMMAND}"
+        "-DCLANG_FORMAT=${EDGELLM_CLANG_FORMAT}"
+        "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/format_check.cmake")
+    set_tests_properties(T-M0-01.format PROPERTIES LABELS unit)
+  else()
+    message(STATUS
+      "clang-format not found; T-M0-01.format is not registered")
+  endif()
+endif()
+
+install(TARGETS edgellm_core edgellm_mock edgellm_cli
+  ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+  RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(DIRECTORY include/
+  DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/edgellm")
+
+if(EDGELLM_MLX)
+  install(TARGETS edgellm_mlx
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+  if(EDGELLM_BUNDLE_MLX)
+    install(FILES "${EDGELLM_MLX_LIBRARY}" "${EDGELLM_MLX_METALLIB}"
+      DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+    install(CODE "
+      set(EXECUTABLE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/edgellm-mlx-smoke\")
+      set(OLD_INSTALL_NAME \"${EDGELLM_MLX_INSTALL_NAME}\")
+      include(\"${CMAKE_CURRENT_LIST_DIR}/cmake/BundleMlx.cmake\")
+    ")
+  endif()
+endif()

@@ -1,0 +1,3 @@
+          cmd LC_RPATH
+      cmdsize 32
+         path @loader_path/../lib (offset 12)

@@ -1,0 +1,5 @@
+"file": "/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/apps/cli/main.cpp"
+"file": "/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/backends/mock/registration.cpp"
+"file": "/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/spikes/mlx/smoke.cpp"
+"file": "/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/src/runtime/version.cpp"
+"file": "/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/docs+language-style-rule/tests/conformance/abi_c11.c"

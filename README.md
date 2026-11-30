@@ -6,9 +6,13 @@ memory budget, concurrent sessions, and reuse of shared prompt prefixes.
 
 ## Project status
 
-The repository is at the design stage and contains the architecture RFC and
-M0–M7 implementation plans. M0 covers a reproducible native build, MLX
-feasibility checks, and pinned model and tokenizer artifacts.
+The repository is design-first and contains the architecture RFC and M0–M7
+implementation plans. M0.01 now provides the first runnable slice: a portable
+C++20 core, a mock backend, an installed `edgellm` CLI, a strict C11 ABI
+conformance check, and a conditional native MLX smoke test. Model loading,
+scheduling, KV state, and the frozen backend ABI are not implemented yet.
+
+[Build and test the bootstrap](docs/building.md) ·
 [M0 feasibility plan](docs/implementation/detailed/M0-feasibility.md)
 
 ## Planned runtime

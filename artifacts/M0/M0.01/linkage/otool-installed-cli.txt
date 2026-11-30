@@ -1,0 +1,3 @@
+/var/folders/dd/9c89tmcx66q43mffrm89pn7c0000gn/T/edgellm-T-M0-01-Debug-5d3c4c21/prefix/bin/edgellm:
+	/usr/lib/libc++.1.dylib (compatibility version 1.0.0, current version 2200.32.0)
+	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.40.3)

@@ -1,0 +1,148 @@
+# Building EdgeLLM
+
+This page describes the M0.01 bootstrap build. It is the first runnable slice of
+the repository: a portable C++20 core, a mock backend, an installed CLI, a C11
+ABI conformance check, and a conditional native MLX smoke. Model execution,
+scheduling, and the frozen backend ABI remain future work.
+
+## Supported hosts
+
+| Host | Status | Notes |
+| --- | --- | --- |
+| macOS 26.0 or newer, arm64 | Verified | Apple M5, macOS 27.2.1, Apple Clang 21, MLX 0.30.5 |
+| Linux ARM64 | Verified via GitHub Actions | `linux-arm64-*` presets build the portable core with MLX disabled |
+| Other architectures | Unsupported | Configuration fails on non-ARM64 processors |
+
+The M0.01 evidence was produced locally on the macOS row. Linux ARM64 was
+executed by GitHub Actions on `ubuntu-24.04-arm`, a virtualized ARM64 VM; see
+[`artifacts/M0/M0.01/linux-arm64-ci.md`](../artifacts/M0/M0.01/linux-arm64-ci.md).
+
+## Prerequisites
+
+- CMake 3.25 or newer and Ninja.
+- A C11 and C++20 compiler. The verified compiler is Apple Clang 21 from the
+  Command Line Tools.
+- MLX 0.30.5 for the MLX smoke. The verified installation is Homebrew's
+  `mlx` 0.30.5; the Homebrew prefix is detected automatically, or set
+  `EDGELLM_MLX_ROOT` to another prefix.
+- No Python is required to configure, build, install, or run the runtime. The
+  Python interpreter used by offline tooling is never linked into a target.
+
+Configure fails if the installed MLX version, `mlx.metallib` checksum, or
+library checksum differs from `cmake/dependencies.lock.json`. That is
+intentional: the lock identifies the tested artifact rather than a range.
+
+## Online build
+
+With a fresh machine and network access, install the pinned inputs and pin them
+so a later Homebrew upgrade cannot silently change the tested artifact:
+
+```sh
+brew install cmake ninja mlx
+brew pin mlx
+cmake --preset macos-arm64-debug
+cmake --build --preset macos-arm64-debug
+ctest --preset macos-arm64-debug --no-tests=error --output-on-failure
+```
+
+The lock was produced with MLX 0.30.5. If Homebrew already has a newer MLX,
+install 0.30.5 explicitly before configuring or set `EDGELLM_MLX_ROOT` to a
+directory containing the 0.30.5 `include/` and `lib/` trees. The lock records
+the upstream tag, commit, tarball checksum, and the checksums of the tested
+library and metallib.
+
+## Offline and cached builds
+
+The CMake project performs no network fetches. It resolves MLX from
+`EDGELLM_MLX_ROOT` or the Homebrew prefix and resolves the compiler and Ninja
+from the local toolchain. Once those inputs are cached, a configure from an
+empty build tree needs no network:
+
+```sh
+rm -rf build/macos-arm64-debug
+cmake --preset macos-arm64-debug
+cmake --build --preset macos-arm64-debug
+ctest --preset macos-arm64-debug --no-tests=error --output-on-failure
+```
+
+`ci/test-preset.sh <preset>` runs the same configure, build, and test sequence
+for any preset. The offline Python environment used by later oracle work is not
+part of this loop and is not required.
+
+## Tests and audits
+
+```sh
+ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M0-01'
+```
+
+The M0.01 package registers:
+
+| Test | What it proves |
+| --- | --- |
+| `T-M0-01.abi_c11` | `include/edgellm/backend/abi.h` compiles as strict C11 with the expected fixed-width layout |
+| `T-M0-01.installed` | The built tree installs into an empty temporary prefix, runs from an unrelated directory with Python and loader overrides cleared, materializes `2 + 3 == 5`, and (when MLX is enabled) loads the bundled `libmlx.dylib`, verifies the installed library and metallib hashes, and runs a negative control proving the smoke fails when the installed metallib is removed |
+| `T-M0-01.core_audit` | No core, mock, or CLI translation unit compiles against MLX or Python, and the CLI links neither |
+| `T-M0-01.format` | Project C and C++ sources satisfy the checked-in `.clang-format` (registered when `clang-format` is installed) |
+
+The installed test removes its prefix before every run. A stale installation or
+a build-tree resource cannot make a broken install pass.
+
+## MLX disabled
+
+The portable build must work without MLX headers or libraries:
+
+```sh
+cmake --preset macos-arm64-debug -B build/m0-macos-core -DEDGELLM_MLX=OFF
+cmake --build build/m0-macos-core
+ctest --test-dir build/m0-macos-core --no-tests=error --output-on-failure -R '^T-M0-01'
+```
+
+This builds `edgellm_core`, `edgellm_mock`, and the installed `edgellm` CLI. The
+MLX smoke target and its bundled resources are absent, and the installed test
+runs only the portable smoke.
+
+## Installing
+
+```sh
+cmake --install build/macos-arm64-debug --prefix /tmp/edgellm-prefix
+/tmp/edgellm-prefix/bin/edgellm --self-test
+```
+
+When MLX is enabled and `EDGELLM_BUNDLE_MLX` is on (the default), the install
+contains self-contained resources:
+
+- `lib/libmlx.dylib`
+- `lib/mlx.metallib`
+- `bin/edgellm-mlx-smoke`, rewritten to load `@rpath/libmlx.dylib` and re-signed
+  ad hoc after the install-name edit
+
+The installation's `bin/edgellm-mlx-smoke` loads the tested Metal resources from
+the prefix rather than the build tree or the Homebrew prefix. The installed test
+asserts this with `DYLD_PRINT_LIBRARIES`, `otool -L`, `@loader_path` rpath
+inspection, installed hashes, and the metallib negative control: removing the
+installed `mlx.metallib` must make the smoke fail. Set
+`EDGELLM_BUNDLE_MLX=OFF` only when deliberately testing against the host MLX
+installation.
+
+## Linux ARM64
+
+The `linux-arm64-debug`, `linux-arm64-release`, `linux-arm64-asan`, and
+`linux-arm64-tsan` presets build the portable core with `EDGELLM_MLX=OFF`. The
+ASan preset enables AddressSanitizer and UndefinedBehaviorSanitizer; the TSan
+preset enables ThreadSanitizer separately. These presets are intended for a
+native ARM64 Linux host.
+
+`.github/workflows/linux-arm64-ci.yml` runs them on GitHub's ARM64 Ubuntu runner
+(`ubuntu-24.04-arm`). It installs Ninja and clang-format 20.1.8, runs each preset
+from an empty build tree with `ci/test-preset.sh <preset> -R '^T-M0-01'`, repeats
+the debug preset with cached inputs, and uploads the logs as the
+`linux-arm64-m0.01-evidence` artifact for 14 days. The workflow exercises the
+portable core, mock backend, CLI, C11 ABI check, core include/linkage audit, and
+format check with MLX disabled.
+
+Run [46414214472](https://github.com/skg7on/EdgeLLM/actions/runs/46414214472)
+passed all four presets and the cached repeat on 2026-11-30 with GCC 13.3.0,
+CMake 3.31.6, and clang-format 20.1.8. The runner is a virtualized ARM64 Azure
+VM, not physical hardware; the raw logs live in the 14-day Actions artifact and
+are not committed. Details are in
+[`artifacts/M0/M0.01/linux-arm64-ci.md`](../artifacts/M0/M0.01/linux-arm64-ci.md).

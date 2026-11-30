@@ -1,0 +1,31 @@
+// Copyright 2026 EdgeLLM contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include <edgellm/version.hpp>
+
+#include <edgellm/backend/abi.h>
+
+namespace edgellm {
+namespace {
+
+constexpr std::string_view kVersion = "0.1.0-dev";
+
+static_assert(ELLM_ABI_VERSION == 0x00010000u,
+              "the C++ core must include the current C ABI header");
+
+} // namespace
+
+std::string_view version_string() noexcept { return kVersion; }
+
+} // namespace edgellm

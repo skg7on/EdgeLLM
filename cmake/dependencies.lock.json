@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "updated": "2026-11-30",
+  "toolchain": {
+    "cmake": "4.2.3",
+    "generator": "Ninja",
+    "c_compiler": "Apple clang 21.0.0 (clang-2100.4.1.1)",
+    "cxx_compiler": "Apple clang 21.0.0 (clang-2100.4.1.1)",
+    "macos_sdk": "27.2",
+    "macos_deployment_target": "26.0"
+  },
+  "dependencies": [
+    {
+      "name": "mlx",
+      "version": "0.30.5",
+      "tag": "v0.30.5",
+      "commit": "adcbb91a9e238e0ede1b41bf032dbbfe15788728",
+      "source": "https://github.com/ml-explore/mlx/archive/refs/tags/v0.30.5.tar.gz",
+      "source_sha256": "448eefb3c9d4f42001e7e3236b2a33326a892dee520aaf4da60c2fa5c11182e2",
+      "homebrew_formula": "mlx 0.30.5",
+      "license": "MIT AND Apache-2.0",
+      "library_sha256": "fbf4efd845f5a617c43edf278bb408e6ba90f89d18601bbf6a6cc5d426a120b4",
+      "metallib_sha256": "0cc855473cb625fb1f300ac5aef196b6ffbd1d8e0b1b4fe1f777dd8a97470eee",
+      "min_macos": "26.0",
+      "runtime_python_dependency": false
+    },
+    {
+      "name": "python-offline",
+      "version": "3.14.8",
+      "role": "offline tooling only; never linked or imported by the runtime",
+      "lock": "tools/oracle/requirements.lock (created in M0.03)"
+    }
+  ]
+}
