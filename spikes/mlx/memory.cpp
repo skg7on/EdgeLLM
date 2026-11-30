@@ -92,7 +92,7 @@ void write_json(const std::string &path, const Sample &before,
   sample_json("before_reset_and_alloc", before, false);
   sample_json("resident_materialized", resident, false);
   sample_json("roots_released", released, false);
-  sample_json("cache_cleared", cleared, true);
+  sample_json("cache_cleared", cleared, false);
   out << "  \"conclusion\": \"Released roots return to the allocator cache; "
          "clear_cache() drops the cache. phys_footprint can stay above the "
          "allocator counters because the OS may not return pages "

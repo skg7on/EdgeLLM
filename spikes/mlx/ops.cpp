@@ -64,8 +64,9 @@ int main(int argc, char **argv) {
     }
   }
 
-  // A healthy run advertises 60 rows. Requiring most of them keeps a missing
-  // metallib or broken backend from passing as "everything was unsupported".
+  // A healthy run advertises more than 60 rows. Requiring most of them keeps
+  // a missing metallib or broken backend from passing as "everything was
+  // unsupported".
   constexpr int kRequiredPass = 55;
   int pass = 0;
   int fail = 0;

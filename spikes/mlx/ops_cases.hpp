@@ -360,8 +360,9 @@ inline void run_quantized_matmul(CaseReport &report) {
 
     auto run = [&](const std::string &name, const std::vector<float> &x, int b,
                    int q, const std::vector<float> &source_weight, int m,
-                   int in_dim, int group_size, const std::string &note) {
-      array xa = make_array(x, {b, q, in_dim}, mlx::core::float32);
+                   int in_dim, int group_size, mlx::core::Dtype dtype,
+                   const std::string &note) {
+      array xa = make_array(x, {b, q, in_dim}, dtype);
       array wa = make_array(source_weight, {m, in_dim}, mlx::core::float32);
       const std::vector<array> qw =
           mlx::core::quantize(wa, group_size, bits, "affine");
@@ -370,18 +371,19 @@ inline void run_quantized_matmul(CaseReport &report) {
       const std::vector<float> expected =
           quantized_matmul_ref(x, b, q, in_dim, source_weight, m);
       const std::vector<float> observed = read_floats(ya);
+      const auto [atol, rtol] = tolerances_for(dtype);
       add_checked(report, "quantized_matmul", name,
                   "[" + std::to_string(b) + "," + std::to_string(q) + "," +
                       std::to_string(in_dim) + "] x packed[" +
                       std::to_string(m) + "," + std::to_string(in_dim / 8) +
                       "]",
-                  "float32",
+                  dtype_name(dtype),
                   "mlx::core::quantized_matmul(x, w, scales, biases, "
                   "transpose=true, group_size=" +
                       std::to_string(group_size) +
                       ", bits=4, "
                       "mode=\"affine\")",
-                  expected, observed, 0.0, 0.0, note);
+                  expected, observed, atol, rtol, note);
     };
 
     auto build_x = [](int b, int q, int in_dim) {
@@ -402,13 +404,22 @@ inline void run_quantized_matmul(CaseReport &report) {
     for (int i = 0; i < 16; ++i) {
       first_half[static_cast<std::size_t>(i)] = 1.0F;
     }
-    run("ones, B=1,Q=1", ones, 1, 1, weight, 1, k, group, "expected 240");
+    run("ones, B=1,Q=1", ones, 1, 1, weight, 1, k, group, mlx::core::float32,
+        "expected 240");
     run("first-half, B=1,Q=1", first_half, 1, 1, weight, 1, k, group,
-        "expected 120");
-    run("mixed, B=1,Q=1", build_x(1, 1, k), 1, 1, weight, 1, k, group, {});
-    run("mixed, B=1,Q=3", build_x(1, 3, k), 1, 3, weight, 1, k, group, {});
-    run("mixed, B=2,Q=1", build_x(2, 1, k), 2, 1, weight, 1, k, group, {});
-    run("mixed, B=2,Q=3", build_x(2, 3, k), 2, 3, weight, 1, k, group, {});
+        mlx::core::float32, "expected 120");
+    run("mixed, B=1,Q=1", build_x(1, 1, k), 1, 1, weight, 1, k, group,
+        mlx::core::float32, {});
+    run("mixed, B=1,Q=3", build_x(1, 3, k), 1, 3, weight, 1, k, group,
+        mlx::core::float32, {});
+    run("mixed, B=2,Q=1", build_x(2, 1, k), 2, 1, weight, 1, k, group,
+        mlx::core::float32, {});
+    run("mixed, B=2,Q=3", build_x(2, 3, k), 2, 3, weight, 1, k, group,
+        mlx::core::float32, {});
+    run("mixed, B=1,Q=1", build_x(1, 1, k), 1, 1, weight, 1, k, group,
+        mlx::core::float16, "float16 activations");
+    run("mixed, B=1,Q=1", build_x(1, 1, k), 1, 1, weight, 1, k, group,
+        mlx::core::bfloat16, "bfloat16 activations");
 
     std::vector<float> weight2(2 * k);
     for (int m = 0; m < 2; ++m) {
@@ -419,7 +430,7 @@ inline void run_quantized_matmul(CaseReport &report) {
       }
     }
     run("two output rows, B=1,Q=1", build_x(1, 1, k), 1, 1, weight2, 2, k,
-        group, "second row reverses the 4-bit grid");
+        group, mlx::core::float32, "second row reverses the 4-bit grid");
 
     constexpr int k64 = 64;
     std::vector<float> weight64(k64);
@@ -427,7 +438,7 @@ inline void run_quantized_matmul(CaseReport &report) {
       weight64[static_cast<std::size_t>(i)] = static_cast<float>(i % 16);
     }
     run("in-dim 64, group 64, B=1,Q=1", build_x(1, 1, k64), 1, 1, weight64, 1,
-        k64, 64, "second supported group size");
+        k64, 64, mlx::core::float32, "second supported group size");
   } catch (const std::exception &error) {
     add_unsupported(report, "quantized_matmul", "suite", "[1,32]", "float32",
                     "mlx::core::quantized_matmul", error.what());
@@ -770,6 +781,7 @@ inline void run_operator_cases(CaseReport &report) {
       run_float_matmul(report, b, q, mlx::core::bfloat16);
       run_embedding(report, b, q, mlx::core::float32);
       run_embedding(report, b, q, mlx::core::float16);
+      run_embedding(report, b, q, mlx::core::bfloat16);
       run_rms_norm(report, b, q, mlx::core::float32);
       run_rms_norm(report, b, q, mlx::core::float16);
       run_rms_norm(report, b, q, mlx::core::bfloat16);
