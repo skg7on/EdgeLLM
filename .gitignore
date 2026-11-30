@@ -1,0 +1,18 @@
+.DS_Store
+build/
+compile_commands.json
+*.pyc
+__pycache__/
+*.o
+*.a
+*.so
+.cache/
+.venv/
+.zed/*
+!.zed/debug.json
+!.zed/tasks.json
+.claude/worktrees/
+# The manual is built by CI and published to GitHub Pages; only sources are
+# tracked. Ignore the whole directory so a leftover local build cannot be
+# committed back.
+docs/manual/html/
