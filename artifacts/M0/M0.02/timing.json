@@ -1,0 +1,16 @@
+{
+  "work_package": "M0.02",
+  "units": "microseconds",
+  "warmup": 3,
+  "samples": 10,
+  "device_path": "gpu (default stream index 0)",
+  "enqueue": {"min": 16.7079925537, "median": 32.8540039062, "max": 57.7089996338},
+  "synchronize": {"min": 1565.45899963, "median": 2150.83300018, "max": 2377.66600037},
+  "readback": {"min": 0.125, "median": 0.333503723145, "max": 0.541000366211},
+  "raw": {
+    "enqueue": [35.9589996338, 29.5419921875, 40.2080078125, 30.5, 46.25, 30.2079925537, 33.4160003662, 57.7089996338, 16.7079925537, 32.2920074463],
+    "synchronize": [2195.16699219, 2210.125, 2303.45800781, 2377.66600037, 2175.66600037, 2004.79100037, 1770.33300781, 2126, 1686.625, 1565.45899963],
+    "readback": [0.5, 0.541000366211, 0.4169921875, 0.333999633789, 0.3330078125, 0.332992553711, 0.4169921875, 0.125, 0.25, 0.25]
+  },
+  "note": "async_eval is enqueue only; synchronize is whole-stream host completion; array::wait is per-root availability. First-call kernel compilation is excluded by three warmup iterations."
+}

@@ -1,0 +1,205 @@
+{
+  "work_package": "M0.02",
+  "title": "Validate native MLX operators, memory and completion",
+  "generated": "2026-11-30",
+  "revision": "0038dc882426f4c6aa940cd6a7dd1da8b2af95b1",
+  "fix_round": 1,
+  "package_status": "verified_with_not_run_items",
+  "host": {
+    "device": "Apple M5",
+    "cpu_cores": 10,
+    "gpu_cores": 10,
+    "memory_bytes": 34359738368,
+    "os": "macOS 27.2.1 (Darwin 27.2.0), build 26B131",
+    "arch": "arm64",
+    "metal": "Metal 4",
+    "compiler": "Apple clang 21.0.0 (clang-2100.4.1.1)",
+    "cmake": "4.2.3",
+    "ninja": "1.13.2",
+    "clang_format": "Homebrew clang-format 20.1.8",
+    "sdk": "MacOSX 27.2, deployment target 26.0",
+    "xcode": "absent (Command Line Tools only)"
+  },
+  "power_mode": {
+    "power_source": "AC Power",
+    "lowpowermode": 0,
+    "battery_percent": 80,
+    "sleep_prevented_by": "powerd, sharingd, caffeinate",
+    "command": "pmset -g; pmset -g batt",
+    "note": "AC power with lowpowermode 0 (full performance) for the recorded timings; GPU power state affects published latency."
+  },
+  "mlx": {
+    "version": "0.30.5",
+    "tag": "v0.30.5",
+    "commit": "adcbb91a9e238e0ede1b41bf032dbbfe15788728",
+    "prefix": "/opt/homebrew/opt/mlx",
+    "library_sha256": "fbf4efd845f5a617c43edf278bb408e6ba90f89d18601bbf6a6cc5d426a120b4",
+    "metallib_sha256": "0cc855473cb625fb1f300ac5aef196b6ffbd1d8e0b1b4fe1f777dd8a97470eee",
+    "lock": "cmake/dependencies.lock.json",
+    "python_linked": false
+  },
+  "device_info": {
+    "api": "mlx::core::device_info(Device(Device::gpu, 0))",
+    "device_name": "Apple M5",
+    "architecture": "applegpu_g17g",
+    "memory_size": 34359738368,
+    "max_recommended_working_set_size": 26800603136,
+    "max_buffer_length": 20100448256,
+    "resource_limit": 499000,
+    "note": "mlx::core::metal::device_info() is not exported by this pin; the core device_info(Device) symbol is."
+  },
+  "commands": {
+    "configure_build_test": "cmake --preset macos-arm64-debug && cmake --build --preset macos-arm64-debug",
+    "full_suite": "ctest --preset macos-arm64-debug --no-tests=error --output-on-failure",
+    "t_m0_02": "ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M0-02'",
+    "matrix": "./build/macos-arm64-debug/edgellm-mlx-ops-probe --json artifacts/M0/mlx_api_matrix.json --revision 0038dc882426f4c6aa940cd6a7dd1da8b2af95b1",
+    "timing": "./build/macos-arm64-debug/edgellm-mlx-async-probe --json artifacts/M0/M0.02/timing.json",
+    "memory": "./build/macos-arm64-debug/edgellm-mlx-memory-probe --json artifacts/M0/M0.02/memory.json",
+    "trace": "MTL_CAPTURE_ENABLED=1 ./build/macos-arm64-debug/edgellm-mlx-async-probe --trace build/macos-arm64-debug/m0.02-trace.gputrace",
+    "mlx_disabled": "cmake -S . -B build/m0-macos-core -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=26.0 -DEDGELLM_MLX=OFF -DEDGELLM_BUNDLE_MLX=OFF -DEDGELLM_TESTS=ON && cmake --build build/m0-macos-core && ctest --test-dir build/m0-macos-core --no-tests=error --output-on-failure"
+  },
+  "test_results": {
+    "T-M0-02.golden": {
+      "status": "PASS",
+      "detail": "108 checks; 95/100 matrix rows PASS, 3 N/A, 2 NOT_RUN; packed affine matmul, offset GQA, RoPE and final-row selection match independent scalars across the B=1/2 x Q=1/3 grid"
+    },
+    "T-M0-02.completion": {
+      "status": "PASS",
+      "detail": "59 checks; logits and K/V roots leased until synchronize() and readback; dependent read, array::wait, two-stream synchronize, MLX_METAL_FAST_SYNCH child and memory stages pass"
+    },
+    "T-M0-02.installed": {
+      "status": "PASS",
+      "detail": "installed probe from an unrelated workdir with Python/loader overrides cleared; bundled libmlx.dylib loaded; metallib negative control fails as required"
+    },
+    "T-M0-02.trace": {
+      "status": "PASS",
+      "detail": "MTL_CAPTURE_ENABLED=1 capture to build/m0.02-trace.gputrace (22 files, 154336170 bytes); payload not committed"
+    },
+    "T-M0-01.abi_c11": {"status": "PASS"},
+    "T-M0-01.installed": {"status": "PASS"},
+    "T-M0-01.core_audit": {"status": "PASS"},
+    "T-M0-01.format": {"status": "PASS"},
+    "mlx_disabled_build": {
+      "status": "PASS",
+      "detail": "4/4 T-M0-01 tests pass with EDGELLM_MLX=OFF and EDGELLM_BUNDLE_MLX=OFF"
+    },
+    "total_suite": "8/8 PASS on macos-arm64-debug"
+  },
+  "matrix": {
+    "path": "artifacts/M0/mlx_api_matrix.json",
+    "rows": 100,
+    "pass": 95,
+    "na": 3,
+    "not_run": 2,
+    "fail": 0,
+    "operators": {
+      "float_matmul": 12,
+      "embedding_lookup": 12,
+      "rms_norm": 12,
+      "quantized_matmul": 10,
+      "gqa_sdpa_causal_offset": 12,
+      "rope_nonzero_offset": 15,
+      "rope_shift_equivalence": 12,
+      "sdpa_causal_aligned": 3,
+      "final_row_selection": 8,
+      "quantize_dequantize": 1,
+      "custom_metal_kernel": 1,
+      "cross_stream_fence": 1,
+      "device_trace": 1
+    },
+    "bq_grid": "B=1/2 x Q=1/3 is applied to matmul, embedding, RMSNorm, RoPE, offset GQA and final-row selection (slice and take)",
+    "dtypes": ["float32", "float16", "bfloat16", "int32 ids"],
+    "device_path": "gpu (default stream index 0 via set_default_device)",
+    "kernel_attribution": "unknown (MLX internal dispatch)",
+    "offline_oracle": "N/A (deferred to M0.03; scalar C++ references are the M0.02 oracle)"
+  },
+  "not_run": [
+    {
+      "item": "mlx::core::Fence cross-stream ordering",
+      "reason": "Fence constructor/update/wait are local, non-exported symbols in libmlx.dylib; an external target fails to link (undefined symbols)",
+      "evidence": "artifacts/M0/M0.02/linkage/fence-link-error.txt"
+    },
+    {
+      "item": "xctrace GPU trace",
+      "reason": "/usr/bin/xctrace requires full Xcode.app; host has Command Line Tools only. MLX metal::start_capture is the supported trace path",
+      "evidence": "artifacts/M0/M0.02/linkage/xctrace-not-run.txt"
+    }
+  ],
+  "na": [
+    {
+      "item": "offline Python oracle comparison",
+      "status": "N/A",
+      "reason": "M0.03 owns the offline oracle; not built yet",
+      "evidence": "not applicable"
+    }
+  ],
+  "unsupported": [
+    {
+      "item": "fast::rope with the scalar-int offset overload at B>1, Q=1",
+      "status": "N/A (ran, result disagrees with the independent scalar reference; not advertised)",
+      "detail": "MLX 0.30.5 returns incorrect values for shape [B>1, H, 1, D] with a scalar int offset (max_abs_error 2.49696 fp32, 3.12586 fp16, 1.21936 bf16). The array-offset overload with a per-batch offset vector is correct and is advertised; the scalar-int path is recorded as N/A.",
+      "evidence": "artifacts/M0/mlx_api_matrix.json rows op=rope_nonzero_offset, case contains 'scalar-int offset, B=2,Q=1'"
+    }
+  ],
+  "observations": {
+    "quantize": "For w[i]=i%16, group_size=32, bits=4, the observed packed words are 0x89ABCDEF 0x01234567, scales {-1} and biases {15}; dequantize is lossless. The brief's scale 1 / bias 0 assumption did not match the pinned build; expectations come from the intended weights, not the packing.",
+    "rope": "traditional=false is split-half (LLaMA/Qwen); interleaved was rejected by >10 absolute error. offset is an absolute position and the shift equivalence holds. MLX 0.30.5's scalar-int offset overload is WRONG when B>1 and Q=1 (max_abs_error 2.49696 fp32, 3.12586 fp16, 1.21936 bf16); the array-offset overload (offset=array[B]={3,...}) is correct there and is the advertised path for that shape. The broken scalar-int path is recorded as N/A, not advertised.",
+    "sdpa": "Explicit additive mask is the normative path for the cached-prefix offset. mask_mode=causal bottom-right-aligns for Q<S and happened to match this exact case.",
+    "slice_readback": "Slice views are not row-contiguous; host readback materializes contiguous() first.",
+    "fence_distinction": "Fence is cross-stream ordering, not host completion; synchronize() is the lease-release observation."
+  },
+  "timing": {
+    "path": "artifacts/M0/M0.02/timing.json",
+    "units": "microseconds",
+    "warmup": 3,
+    "samples": 10,
+    "enqueue_median": 32.854,
+    "synchronize_median": 2150.833,
+    "readback_median": 0.334
+  },
+  "memory": {
+    "path": "artifacts/M0/M0.02/memory.json",
+    "resident_set_bytes": 67108864,
+    "active_resident": 67108864,
+    "peak": 67108880,
+    "cache_after_release": 67108880,
+    "cache_after_clear": 0,
+    "phys_footprint_resident": 106021464,
+    "custom_kernel_lifetime": {
+      "kernel": "out[v]=2*x[v]+1, x={1,2,3}",
+      "result": [3, 5, 7],
+      "active_materialized": 24,
+      "active_released": 24,
+      "cache_released": 0,
+      "active_after_clear": 24,
+      "cache_after_clear": 0,
+      "note": "The JIT metal_kernel path retains 24 B active after release and after clear_cache() with 0 B cache; plain arrays and the 64 MiB resident set release to the allocator cache and clear to zero."
+    },
+    "caveat": "MLX counters are allocator statistics, not OS RSS; Apple unified memory is one physical pool."
+  },
+  "trace": {
+    "path": "artifacts/M0/M0.02/trace-reference.json",
+    "status": "PASS",
+    "total_bytes": 154336170,
+    "file_count": 22,
+    "combined_sha256": "7d7221a1cd824f35f536b79a85401186a67b102fcfa1c64477a88b81e5a0644f",
+    "committed_payload": false,
+    "environment": "MTL_CAPTURE_ENABLED=1"
+  },
+  "red_evidence": {
+    "path": "artifacts/M0/M0.02/red-evidence.md",
+    "first_numerical_failure": "GQA offset B=2,Q=2: expected [3, 14/3, 3, 14/3, 6, 28/3, 6, 28/3], observed [2, 3, 2, 3, 4, 6, 4, 6] (aligned mask instead of the offset mask)",
+    "first_completion_failure": "completion observed immediately after async_eval enqueue (root status evaluated, not available)",
+    "broker": "The incorrect adapters were replaced; the final tree contains the correct paths."
+  },
+  "evidence_policy": {
+    "committed": "matrix, environment, timing, memory, trace reference, red evidence, small linkage excerpts, ADR, probes and tests",
+    "not_committed": "the .gputrace payload (~128 MB metallib copy), build trees, installed prefixes, raw logs",
+    "reason": "Reproducible from the recorded commands; the trace embeds a large metallib and is gitignored"
+  },
+  "open_items": [
+    "Fence cannot be linked from this MLX pin; M0.05/M2 must use synchronize() or a future exported completion primitive.",
+    "A full Primitive subclass with an installed metallib needs Xcode's Metal toolchain; metal_kernel is the M0 route.",
+    "The offline Python oracle comparison is deferred to M0.03."
+  ]
+}

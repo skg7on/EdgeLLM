@@ -1,0 +1,20 @@
+{
+  "work_package": "M0.02",
+  "units": "bytes",
+  "resident_set": "4 arrays x 4*1024*1024 float32 = 64 MiB",
+  "before_reset_and_alloc": {"active": 0, "peak": 4194308, "cache": 0, "phys_footprint": 43123288, "resident_size": 17678336},
+  "resident_materialized": {"active": 67108864, "peak": 67108880, "cache": 16, "phys_footprint": 106103384, "resident_size": 17743872},
+  "roots_released": {"active": 0, "peak": 67108880, "cache": 67108880, "phys_footprint": 106103384, "resident_size": 17743872},
+  "cache_cleared": {"active": 0, "peak": 67108880, "cache": 0, "phys_footprint": 106103384, "resident_size": 17743872},
+  "custom_kernel_lifetime": {
+    "kernel": "out[v]=2*x[v]+1, x={1,2,3}",
+    "result": [3, 5, 7],
+    "before": {"active": 0, "peak": 67108880, "cache": 0, "phys_footprint": 106103384, "resident_size": 17743872},
+    "materialized": {"active": 24, "peak": 67108880, "cache": 0, "phys_footprint": 106398320, "resident_size": 18137088},
+    "released": {"active": 24, "peak": 67108880, "cache": 0, "phys_footprint": 106398320, "resident_size": 18137088},
+    "cache_cleared": {"active": 24, "peak": 67108880, "cache": 0, "phys_footprint": 106398320, "resident_size": 18137088},
+    "note": "The metal_kernel output is an MLX-owned array. This JIT kernel path retains 24 B active after release and after clear_cache() with 0 B cache; plain arrays and the 64 MiB resident set do release to the allocator cache and clear to zero."
+  },
+  "conclusion": "Released roots return to the allocator cache; clear_cache() drops the cache. phys_footprint can stay above the allocator counters because the OS may not return pages immediately.",
+  "caveat": "MLX counters are allocator statistics, not OS RSS. Apple unified memory is one physical pool shared by CPU and GPU, so the counters must not be added to the process footprint."
+}
