@@ -229,6 +229,15 @@ if(EDGELLM_TESTS)
       LABELS "golden;unit"
       TIMEOUT 300)
 
+    foreach(_case IN ITEMS oracle_export oracle_qualification real_model_lock)
+      add_test(NAME T-M0-03.${_case}_contract
+        COMMAND "${Python3_EXECUTABLE}" -I
+          "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/${_case}_contract.py")
+      set_tests_properties(T-M0-03.${_case}_contract PROPERTIES
+        LABELS "golden;unit"
+        TIMEOUT 300)
+    endforeach()
+
     add_test(NAME T-M0-03.oracle_mlx
       COMMAND "${Python3_EXECUTABLE}" -I
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/oracle_mlx_check.py"
