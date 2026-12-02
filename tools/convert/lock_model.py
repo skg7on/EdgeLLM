@@ -23,6 +23,7 @@ or ``transformers`` installed.
 Commands::
 
     lock_model.py lock --model-root DIR --out MANIFEST --id ID ...
+    lock_model.py verify --lock MANIFEST --model-root DIR
     lock_model.py scaffold --config CONFIG --out MANIFEST --id ID ...
     lock_model.py validate --manifest MANIFEST
 
@@ -35,10 +36,15 @@ field is null or ``NOT_RUN``. ``validate`` is the contract gate used by T-M0-03.
 import argparse
 import hashlib
 import json
+import math
+import os
 import platform
+import re
 import struct
 import sys
+from collections import Counter
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 SCHEMA = "edgellm.model-manifest/1"
 DEFAULT_QUANTIZATION = {
@@ -66,23 +72,41 @@ SAFETENSORS_DTYPES = {
     "U64": "uint64",
     "BOOL": "bool",
 }
+SAFETENSORS_ITEM_SIZES = {
+    "F32": 4, "F16": 2, "BF16": 2, "I8": 1, "U8": 1, "I16": 2,
+    "U16": 2, "I32": 4, "U32": 4, "I64": 8, "U64": 8, "BOOL": 1,
+}
+MAX_SAFETENSORS_HEADER = 100_000_000
+MODEL_INDEX = "model.safetensors.index.json"
+REQUIRED_ASSETS = {"config.json", "tokenizer.json", "tokenizer_config.json"}
+ASSET_ROLES = {
+    ".gitattributes": "repository_metadata",
+    "README.md": "model_card",
+    "config.json": "config",
+    MODEL_INDEX: "shard_index",
+    "generation_config.json": "generation_config",
+    "tokenizer.json": "tokenizer",
+    "tokenizer_config.json": "tokenizer",
+    "special_tokens_map.json": "tokenizer",
+    "added_tokens.json": "tokenizer",
+    "merges.txt": "tokenizer",
+    "vocab.json": "tokenizer",
+}
+REAL_QUANTIZATION = {
+    "bits": 4,
+    "group_size": 64,
+    "mode": "affine",
+    "pack_order": "low-nibble-first",
+}
 QWEN_SPECIAL_TOKENS = {
     "eos": {"token": "<|im_end|>", "id": 151645},
     "pad": {"token": "<|endoftext|>", "id": 151643},
     "im_start": {"token": "<|im_start|>", "id": 151644},
 }
-QWEN_TOKENIZER_FILES = [
-    "config.json",
-    "generation_config.json",
-    "merges.txt",
-    "tokenizer.json",
-    "tokenizer_config.json",
-    "vocab.json",
-]
 
 
 def canonical_json(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
 def digest_json(value):
@@ -99,13 +123,27 @@ def digest_file(path):
     hasher = hashlib.sha256()
     size = 0
     with open(path, "rb") as handle:
-        while True:
-            block = handle.read(1 << 20)
-            if not block:
-                break
+        for block in iter(lambda: handle.read(1 << 20), b""):
             hasher.update(block)
             size += len(block)
     return "sha256:" + hasher.hexdigest(), size
+
+
+def strict_json(data):
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"duplicate JSON key {key!r}")
+            result[key] = value
+        return result
+
+    def reject_constant(value):
+        raise ValueError(f"nonfinite JSON number {value!r}")
+
+    if isinstance(data, bytes):
+        data = data.decode("utf-8")
+    return json.loads(data, object_pairs_hook=unique_object, parse_constant=reject_constant)
 
 
 # ---------------------------------------------------------------------------
@@ -358,16 +396,19 @@ def default_tokenizer(config, files=None):
 # ---------------------------------------------------------------------------
 
 
-def read_safetensors(path):
-    size = path.stat().st_size
-    with open(path, "rb") as handle:
-        prefix = handle.read(8)
-        if len(prefix) != 8:
-            raise ValueError(f"{path}: truncated safetensors header")
-        header_length = struct.unpack("<Q", prefix)[0]
-        if header_length > size - 8:
-            raise ValueError(f"{path}: header length exceeds file size")
-        header = json.loads(handle.read(header_length))
+def read_safetensors(handle, path, size):
+    prefix = handle.read(8)
+    if len(prefix) != 8:
+        raise ValueError(f"{path}: truncated safetensors header")
+    header_length = struct.unpack("<Q", prefix)[0]
+    if header_length > min(size - 8, MAX_SAFETENSORS_HEADER):
+        raise ValueError(f"{path}: invalid safetensors header length {header_length}")
+    try:
+        header = strict_json(handle.read(header_length))
+    except ValueError as error:
+        raise ValueError(f"{path}: invalid safetensors header: {error}") from error
+    if not isinstance(header, dict):
+        raise ValueError(f"{path}: safetensors header must be a JSON object")
     data_start = 8 + header_length
     tensors = []
     for name, info in header.items():
@@ -375,22 +416,36 @@ def read_safetensors(path):
             continue
         try:
             dtype_code = info["dtype"]
-            shape = list(info["shape"])
+            shape = info["shape"]
             begin, end = info["data_offsets"]
-        except (KeyError, TypeError) as error:
-            raise ValueError(f"{path}: malformed tensor entry {name!r}: {error}")
-        if not (0 <= begin <= end <= size - data_start):
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError(f"{path}: malformed tensor entry {name!r}: {error}") from error
+        if (type(begin) is not int or type(end) is not int
+                or not 0 <= begin <= end <= size - data_start):
             raise ValueError(f"{path}: tensor {name!r} has invalid data offsets")
+        if (not isinstance(dtype_code, str) or dtype_code not in SAFETENSORS_ITEM_SIZES
+                or not isinstance(shape, list)
+                or any(type(dim) is not int or dim < 0 for dim in shape)):
+            raise ValueError(f"{path}: tensor {name!r} has invalid dtype or shape")
+        if end - begin != math.prod(shape) * SAFETENSORS_ITEM_SIZES[dtype_code]:
+            raise ValueError(f"{path}: tensor {name!r} byte length disagrees with dtype and shape")
         tensors.append(
             {
                 "name": name,
-                "dtype": SAFETENSORS_DTYPES.get(dtype_code, dtype_code.lower()),
+                "dtype": SAFETENSORS_DTYPES[dtype_code],
                 "shape": shape,
-                "file": str(path),
+                "shard": path,
                 "data_offsets": [begin, end],
-                "absolute_offsets": [data_start + begin, data_start + end],
             }
         )
+    cursor = 0
+    for entry in sorted(tensors, key=lambda item: item["data_offsets"]):
+        begin, end = entry["data_offsets"]
+        if begin != cursor:
+            raise ValueError(f"{path}: tensor {entry['name']!r} has noncontiguous storage")
+        cursor = end
+    if cursor != size - data_start:
+        raise ValueError(f"{path}: unindexed bytes at end of safetensors payload")
     return tensors
 
 
@@ -398,12 +453,15 @@ def scan_model_root(root):
     root = Path(root)
     if not root.exists():
         raise ValueError(f"model root does not exist: {root}")
-    shards = sorted(root.rglob("*.safetensors"))
+    shards = sorted(root.glob("*.safetensors"))
     if not shards:
         raise ValueError(f"no safetensors shards found under {root}")
     tensors = []
     for shard in shards:
-        tensors.extend(read_safetensors(shard))
+        if shard.is_symlink() or not shard.is_file():
+            raise ValueError(f"{shard.name}: expected a materialized regular file")
+        with shard.open("rb") as handle:
+            tensors.extend(read_safetensors(handle, shard.name, shard.stat().st_size))
     return [str(path.relative_to(root)) for path in shards], tensors
 
 
@@ -547,8 +605,14 @@ def validate_manifest(manifest, path):
 
 
 def load_json(path):
-    with open(path, encoding="utf-8") as handle:
-        return json.load(handle)
+    return parse_snapshot_json(Path(path).read_bytes(), Path(path).name)
+
+
+def parse_snapshot_json(data, name):
+    try:
+        return strict_json(data)
+    except ValueError as error:
+        raise ValueError(f"{name}: {error}") from error
 
 
 def run_validate(args):
@@ -558,7 +622,7 @@ def run_validate(args):
         return 3
     try:
         manifest = load_json(path)
-    except json.JSONDecodeError as error:
+    except ValueError as error:
         print(f"invalid lock {path}: {error}", file=sys.stderr)
         return 3
     errors = validate_manifest(manifest, path)
@@ -576,177 +640,425 @@ def run_validate(args):
     return 0
 
 
+def is_hex_digest(value, width):
+    return isinstance(value, str) and re.fullmatch(rf"[a-f0-9]{{{width}}}", value) is not None
+
+
+def require_revision(value, field):
+    if not is_hex_digest(value, 40):
+        raise ValueError(f"{field}: expected an immutable 40-character commit")
+
+
+def snapshot_role(path):
+    if path in ASSET_ROLES:
+        return ASSET_ROLES[path]
+    if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*\.safetensors", path):
+        return "shard"
+    raise ValueError(f"{path}: asset is outside the supported snapshot allowlist")
+
+
+def read_snapshot(root, expected_files):
+    checksum_fields = {"published_sha256": 64, "published_git_blob": 40}
+    expected = {}
+    for entry in expected_files:
+        name = entry["path"]
+        snapshot_role(name)
+        if name in expected:
+            raise ValueError(f"{name}: duplicate file in snapshot inventory")
+        supplied = checksum_fields.keys() & entry.keys()
+        if not supplied or any(
+            not is_hex_digest(entry[key], checksum_fields[key]) for key in supplied
+        ):
+            raise ValueError(f"{name}: expected a published SHA-256 or Git blob ID in lowercase hex")
+        expected[name] = entry
+    actual = {path.name: path for path in root.iterdir()}
+    for name in sorted((set(expected) | REQUIRED_ASSETS) - set(actual)):
+        raise ValueError(f"{name}: missing snapshot file")
+    for name in sorted(set(actual) - set(expected)):
+        raise ValueError(f"{name}: unverified snapshot asset")
+    files, tensors, contents = [], [], {}
+    for name, entry in sorted(expected.items()):
+        path = actual[name]
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"{name}: expected a materialized regular file")
+        role = snapshot_role(name)
+        if entry.get("role", role) != role:
+            raise ValueError(f"{name}: unexpected file role")
+        hasher = hashlib.sha256()
+        with path.open("rb") as handle:
+            size = os.fstat(handle.fileno()).st_size
+            if size != entry["bytes"]:
+                raise ValueError(f"{name}: file size mismatch")
+            git_blob = None
+            if "published_git_blob" in entry:
+                git_blob = hashlib.sha1(f"blob {size}\0".encode("ascii"), usedforsecurity=False)
+            if role == "shard":
+                shard = read_safetensors(handle, name, size)
+                if not shard:
+                    raise ValueError(f"{name}: shard contains no stored tensors")
+                tensors.extend(shard)
+                handle.seek(0)
+            chunks = iter(lambda: handle.read(1 << 20), b"")
+            if name in REQUIRED_ASSETS or role in {"shard_index", "generation_config"}:
+                contents[name] = handle.read()
+                chunks = (contents[name],)
+            bytes_read = 0
+            for block in chunks:
+                hasher.update(block)
+                bytes_read += len(block)
+                if git_blob is not None:
+                    git_blob.update(block)
+            if bytes_read != size:
+                raise ValueError(f"{name}: file size changed during verification")
+        digest = "sha256:" + hasher.hexdigest()
+        if "sha256" in entry and digest != entry["sha256"]:
+            raise ValueError(f"{name}: file SHA-256 mismatch")
+        if "published_sha256" in entry and digest != "sha256:" + entry["published_sha256"]:
+            raise ValueError(f"{name}: file SHA-256 disagrees with the pinned Hub payload")
+        if git_blob is not None and git_blob.hexdigest() != entry["published_git_blob"]:
+            raise ValueError(f"{name}: Git blob disagrees with the pinned Hub revision")
+        files.append({
+            **entry, "path": name, "role": role, "bytes": size, "sha256": digest,
+        })
+    if not tensors:
+        raise ValueError("model.safetensors: checkpoint contains no stored tensors")
+    return files, tensors, {
+        name: parse_snapshot_json(data, name) for name, data in contents.items()
+    }
+
+
+def check_shard_index(contents, files, tensors):
+    actual = {}
+    for tensor in tensors:
+        name = tensor["name"]
+        if name in actual:
+            raise ValueError(f"{tensor['shard']}: duplicate physical tensor {name!r}")
+        actual[name] = tensor["shard"]
+    file_names = {entry["path"] for entry in files}
+    if MODEL_INDEX not in file_names:
+        if file_names.intersection(actual.values()) != {"model.safetensors"}:
+            raise ValueError(f"{MODEL_INDEX}: missing index for noncanonical shard set")
+        return
+    index = contents[MODEL_INDEX]
+    weight_map = index.get("weight_map")
+    if not isinstance(weight_map, dict):
+        raise ValueError(f"{MODEL_INDEX}: missing weight_map")
+    for name in sorted(actual.keys() | weight_map.keys()):
+        if actual.get(name) != weight_map.get(name):
+            raise ValueError(
+                f"{MODEL_INDEX}: {name!r} names {weight_map.get(name)!r}, "
+                f"physical shard is {actual.get(name)!r}"
+            )
+    total = index.get("metadata", {}).get("total_size")
+    physical_bytes = sum(end - begin for begin, end in (
+        tensor["data_offsets"] for tensor in tensors
+    ))
+    if total is not None and (type(total) is not int or total != physical_bytes):
+        raise ValueError(
+            f"{MODEL_INDEX}#metadata.total_size: expected {physical_bytes} tensor bytes, "
+            f"found {total!r}"
+        )
+
+
+def physical_inventory(config, quantization, tensors):
+    expected = {entry["name"]: entry for entry in derive_inventory(config, quantization)}
+    actual = {tensor["name"]: tensor for tensor in tensors}
+    errors = []
+    for name in sorted(expected.keys() - actual.keys()):
+        errors.append(f"inventory: missing tensor {name!r}")
+    for name in sorted(actual.keys() - expected.keys()):
+        errors.append(f"inventory: unexpected tensor {name!r}")
+    inventory = []
+    floating = {"float16", "bfloat16", "float32"}
+    for name in sorted(expected.keys() & actual.keys()):
+        item = expected[name]
+        tensor = actual[name]
+        if tensor["shape"] != item["shape"]:
+            errors.append(f"{tensor['shard']}: {name!r} expected shape {item['shape']}, "
+                          f"found {tensor['shape']}")
+        if (item["dtype"] and tensor["dtype"] != item["dtype"]
+                or item["dtype"] is None and tensor["dtype"] not in floating):
+            errors.append(f"{tensor['shard']}: {name!r} has unexpected dtype {tensor['dtype']}")
+        logical = item["shape"]
+        if item["quantized"]:
+            logical = [logical[0], logical[1] * 32 // quantization["bits"]]
+        inventory.append({
+            **item,
+            "dtype": tensor["dtype"],
+            "shard": tensor["shard"],
+            "data_offsets": tensor["data_offsets"],
+            "logical_shape": logical,
+        })
+    if errors:
+        raise ValueError("\n".join(errors))
+    return inventory
+
+
+def checkpoint_tokenizer(contents, config, raw_config, revision, assets):
+    raw = contents["tokenizer.json"]
+    tokenizer_config = contents["tokenizer_config.json"]
+    model = raw["model"]
+    if model["type"] != "BPE" or raw["decoder"]["type"] != "ByteLevel":
+        raise ValueError("tokenizer.json: expected a byte-level BPE tokenizer")
+    if tokenizer_config.get("auto_map"):
+        raise ValueError("tokenizer_config.json: custom tokenizer code is unsupported")
+    template = tokenizer_config.get("chat_template")
+    if not isinstance(template, str) or not template:
+        raise ValueError("tokenizer_config.json: expected a single embedded chat template")
+    token_ids = dict(model["vocab"])
+    token_ids.update((item["content"], item["id"]) for item in raw["added_tokens"])
+    special_tokens = {}
+    for role in ("bos", "eos", "pad", "unk"):
+        token = tokenizer_config.get(f"{role}_token")
+        if isinstance(token, dict):
+            token = token["content"]
+        if token is not None and token not in token_ids:
+            raise ValueError(f"tokenizer_config.json: unresolved {role}_token {token!r}")
+        special_tokens[role] = None if token is None else {"token": token, "id": token_ids[token]}
+    generation = contents.get("generation_config.json", {})
+    eos = generation.get("eos_token_id", raw_config.get("eos_token_id"))
+    stops = [eos] if isinstance(eos, int) else eos
+    if not isinstance(stops, list) or not stops or any(
+        type(token) is not int or not 0 <= token < config["vocab_size"] for token in stops
+    ):
+        raise ValueError("config.json: expected valid ordered stop IDs")
+    template_options = {"add_generation_prompt": True}
+    template_variants = {}
+    if config["architecture"] == "qwen3":
+        template_options["enable_thinking"] = False
+        template_variants = {
+            "thinking": {**template_options, "enable_thinking": True},
+            "non-thinking": template_options,
+        }
+    tokenizer = {
+        "kind": "hf-byte-level-bpe",
+        "revision": revision,
+        "normalization": raw.get("normalizer"),
+        "pre_tokenizer": raw["pre_tokenizer"],
+        "post_processor": raw.get("post_processor"),
+        "decoder": raw["decoder"],
+        "byte_fallback": model["byte_fallback"],
+        "model": {key: value for key, value in model.items() if key not in {"vocab", "merges"}},
+        "vocab_sha256": digest_json(model["vocab"]),
+        "merges_sha256": digest_json(model["merges"]),
+        "added_tokens": raw["added_tokens"],
+        "special_tokens": special_tokens,
+        "config_bos_token_id": raw_config.get("bos_token_id"),
+        "config_eos_token_id": raw_config.get("eos_token_id"),
+        "ordered_stop_ids": stops,
+        "flags": {
+            key: tokenizer_config.get(key)
+            for key in ("add_bos_token", "add_eos_token", "add_prefix_space",
+                        "clean_up_tokenization_spaces", "model_max_length", "tokenizer_class")
+        },
+        "template": {
+            "name": "qwen-chatml",
+            "source": "tokenizer_config.json#chat_template",
+            "sha256": digest_bytes(template.encode("utf-8")),
+            "arguments": template_options,
+            "variants": template_variants,
+            "template_verified": False,
+        },
+        "encoding": {"add_special_tokens": False},
+        "decoding": {"skip_special_tokens": False, "clean_up_tokenization_spaces": False},
+        "files": assets,
+        "verification": "PASS",
+    }
+    tokenizer["digest"] = digest_json(tokenizer)
+    return tokenizer
+
+
+def snapshot_sections(contents, files, tensors, revision):
+    raw_config = contents["config.json"]
+    if "model_file" in raw_config or raw_config.get("auto_map"):
+        raise ValueError("config.json: custom model code or model_file is unsupported")
+    config = normalize_config(raw_config)
+    config.update({
+        "configured_dtype": raw_config.get("torch_dtype", raw_config.get("dtype")),
+        "rope_convention": "split-half",
+        "rope_scaling": raw_config.get("rope_scaling"),
+        "attention_mask": "dense-causal",
+        "reference_dtype": None,
+    })
+    quantization_raw = raw_config.get("quantization")
+    if not isinstance(quantization_raw, dict):
+        raise ValueError("config.json#quantization: expected built-in affine quantization")
+    overrides = quantization_raw.keys() - REAL_QUANTIZATION.keys()
+    if overrides:
+        raise ValueError(f"config.json#quantization.{min(overrides)}: unsupported override")
+    for field, canonical in REAL_QUANTIZATION.items():
+        fallback = canonical if field in {"mode", "pack_order"} else None
+        received = quantization_raw.get(field, fallback)
+        if type(received) is not type(canonical) or received != canonical:
+            raise ValueError(f"config.json#quantization.{field}: expected {canonical!r}")
+    if (
+        "quantization_config" in raw_config
+        and canonical_json(raw_config["quantization_config"]) != canonical_json(quantization_raw)
+    ):
+        raise ValueError("config.json#quantization_config: disagrees with quantization")
+    text_config = raw_config.get("text_config", {})
+    if isinstance(text_config, dict) and {"quantization", "quantization_config"} & text_config.keys():
+        raise ValueError("config.json#text_config: nested quantization is unsupported")
+    if raw_config.get("quantize_activations"):
+        raise ValueError("config.json#quantize_activations: activation quantization is unsupported")
+    quantization = normalize_quantization(quantization_raw)
+    by_name = {tensor["name"]: tensor for tensor in tensors}
+    for role, suffix in (("scales_dtype", "scales"), ("biases_dtype", "biases")):
+        companion = by_name.get(f"model.embed_tokens.{suffix}")
+        if companion and companion["dtype"] in ("float16", "bfloat16", "float32"):
+            quantization[role] = companion["dtype"]
+    check_shard_index(contents, files, tensors)
+    inventory = physical_inventory(config, quantization, tensors)
+    aliases = tied_aliases(config)
+    assets = [entry for entry in files if entry["role"] in {"tokenizer", "generation_config"}]
+    tokenizer = checkpoint_tokenizer(contents, config, raw_config, revision, assets)
+    weights = [
+        {key: entry[key] for key in ("path", "bytes", "sha256")}
+        for entry in files if entry["role"] == "shard"
+    ]
+    bindings = [{
+        key: entry[key] for key in ("name", "role", "dtype", "shape", "logical_shape")
+    } for entry in inventory if entry["role"] != "norm_weight"]
+    return {
+        "architecture": config["architecture"],
+        "config": config,
+        "quantization": quantization,
+        "tokenizer": tokenizer,
+        "tensor_inventory": inventory,
+        "tied_aliases": aliases,
+        "digests": {
+            "config_sha256": digest_json(config),
+            "weight_sha256": digest_json(weights),
+            "tokenizer_sha256": tokenizer["digest"],
+            "quantization_sha256": digest_json({
+                "quantization": quantization, "bindings": bindings, "tied_aliases": aliases,
+            }),
+            "inventory_sha256": digest_json({
+                "tensor_inventory": inventory, "tied_aliases": aliases,
+            }),
+            "fixture_sha256": None,
+        },
+    }
+
+
+def manifest_digest(manifest):
+    digests = {key: value for key, value in manifest["digests"].items() if key != "manifest_sha256"}
+    return digest_json({**manifest, "digests": digests})
+
+
+def validate_snapshot_license(license_record):
+    spdx = license_record.get("spdx")
+    if not isinstance(spdx, str) or not spdx or spdx != license_record.get("repository_claim"):
+        raise ValueError("LICENSE: SPDX identifier disagrees with the repository license claim")
+    revision = license_record.get("revision")
+    require_revision(revision, "LICENSE#revision")
+    url = license_record.get("source")
+    if not isinstance(url, str) or not re.fullmatch(
+        rf"https://huggingface\.co/[\w.-]+/[\w.-]+/blob/{revision}/LICENSE", url
+    ):
+        raise ValueError("LICENSE: expected the pinned upstream Hub LICENSE URL")
+    checksum = license_record.get("sha256")
+    if (
+        not isinstance(checksum, str)
+        or not checksum.startswith("sha256:")
+        or not is_hex_digest(checksum[7:], 64)
+    ):
+        raise ValueError("LICENSE: expected a verified SHA-256")
+
+
+def verify_checkpoint(manifest, model_root):
+    """Check complete pinned local contents and return the verified manifest."""
+    if manifest.get("verification", {}).get("real_model_files") != "PASS":
+        raise ValueError("model lock: no verified local checkpoint inventory")
+    if errors := validate_manifest(manifest, None):
+        raise ValueError("\n".join(errors))
+    revision = manifest["revision"]
+    require_revision(revision["resolved_commit"], "revision.resolved_commit")
+    if revision["requested"] != revision["resolved_commit"] or revision["status"] != "PASS":
+        raise ValueError("revision: lock does not name an exact verified revision")
+    validate_snapshot_license(manifest["license"])
+    root = Path(model_root)
+    files, tensors, contents = read_snapshot(root, manifest["files"])
+    expected = snapshot_sections(contents, files, tensors, revision["resolved_commit"])
+    for name, value in expected.pop("digests").items():
+        if manifest["digests"].get(name) != value:
+            raise ValueError(f"digests.{name}: source identity mismatch")
+    for name, value in expected.items():
+        if manifest.get(name) != value:
+            raise ValueError(f"{name}: locked metadata disagrees with the snapshot")
+    if manifest["digests"].get("manifest_sha256") != manifest_digest(manifest):
+        raise ValueError("digests.manifest_sha256: manifest identity mismatch")
+    return manifest
+
+
+def run_verify(args):
+    manifest = verify_checkpoint(load_json(args.lock), Path(args.model_root))
+    print(f"verified {manifest['id']}: {manifest['digests']['manifest_sha256']}")
+    return 0
+
+
 def run_lock(args):
     root = Path(args.model_root)
-    config_path = root / "config.json"
-    if not config_path.exists():
-        print(f"missing config: {config_path}", file=sys.stderr)
-        return 3
-    raw_config = load_json(config_path)
-    try:
-        config = normalize_config(raw_config)
-        quantization = normalize_quantization(raw_config.get("quantization"))
-    except ValueError as error:
-        print(f"config: {error}", file=sys.stderr)
-        return 5
-    expected_inventory = derive_inventory(config, quantization)
-    expected_names = {entry["name"] for entry in expected_inventory}
-    aliases = tied_aliases(config)
-    alias_names = {item["alias"] for item in aliases}
-
-    try:
-        shard_paths, tensors = scan_model_root(root)
-    except ValueError as error:
-        print(f"model: {error}", file=sys.stderr)
-        return 5
-    tensors = [tensor for tensor in tensors if tensor["name"] not in alias_names]
-    actual_names = {tensor["name"] for tensor in tensors}
-    errors = []
-    for name in sorted(expected_names - actual_names):
-        errors.append(f"inventory: missing tensor {name!r}")
-    for name in sorted(actual_names - expected_names):
-        errors.append(f"inventory: unexpected tensor {name!r}")
-    by_name = {tensor["name"]: tensor for tensor in tensors}
-    for expected in expected_inventory:
-        actual = by_name.get(expected["name"])
-        if actual is None:
-            continue
-        if actual["shape"] != expected["shape"]:
-            errors.append(
-                f"inventory: shape mismatch for {expected['name']!r}: "
-                f"expected {expected['shape']}, found {actual['shape']}"
-            )
-        if expected["quantized"] and actual["dtype"] != quantization["word_dtype"]:
-            errors.append(
-                f"quantization: {expected['name']!r} expected "
-                f"{quantization['word_dtype']} packed words, found "
-                f"{actual['dtype']}"
-            )
-    if aliases:
-        embed = by_name.get("model.embed_tokens.weight")
-        lm_head = by_name.get("lm_head.weight")
-        if lm_head is not None and embed is not None:
-            if lm_head["shape"] != embed["shape"]:
-                errors.append(
-                    "tied_aliases: lm_head.weight shape differs from "
-                    "model.embed_tokens.weight"
-                )
-    if errors:
-        for error in errors:
-            print(error, file=sys.stderr)
-        print(
-            f"invalid checkpoint {root}: {len(errors)} inventory error(s)",
-            file=sys.stderr,
-        )
-        return 2
-
-    files = []
-    for relative in shard_paths:
-        digest, size = digest_file(root / relative)
-        files.append(
-            {"path": relative, "sha256": digest, "bytes": size, "role": "shard"}
-        )
-    tokenizer_files = []
-    for name in QWEN_TOKENIZER_FILES:
-        candidate = root / name
-        if candidate.exists():
-            digest, size = digest_file(candidate)
-            tokenizer_files.append(
-                {
-                    "path": name,
-                    "sha256": digest,
-                    "bytes": size,
-                    "role": "tokenizer",
-                }
-            )
-    for entry in tokenizer_files:
-        files.append(entry)
-
-    weight_hasher = hashlib.sha256()
-    for tensor in sorted(tensors, key=lambda item: item["name"]):
-        weight_hasher.update(tensor["name"].encode("utf-8"))
-        weight_hasher.update(b"\0")
-        weight_hasher.update(tensor["dtype"].encode("utf-8"))
-        weight_hasher.update(b"\0")
-        weight_hasher.update(canonical_json(tensor["shape"]).encode("utf-8"))
-        weight_hasher.update(b"\0")
-        with open(tensor["file"], "rb") as handle:
-            handle.seek(tensor["absolute_offsets"][0])
-            remaining = tensor["absolute_offsets"][1] - tensor["absolute_offsets"][0]
-            while remaining:
-                block = handle.read(min(1 << 20, remaining))
-                if not block:
-                    raise ValueError(
-                        f"{tensor['file']}: truncated tensor {tensor['name']!r}"
-                    )
-                weight_hasher.update(block)
-                remaining -= len(block)
-    weight_digest = "sha256:" + weight_hasher.hexdigest()
-
-    tokenizer_hasher = hashlib.sha256()
-    for entry in tokenizer_files:
-        tokenizer_hasher.update(entry["path"].encode("utf-8"))
-        tokenizer_hasher.update(b"\0")
-        with open(root / entry["path"], "rb") as handle:
-            while True:
-                block = handle.read(1 << 20)
-                if not block:
-                    break
-                tokenizer_hasher.update(block)
-    tokenizer_digest = "sha256:" + tokenizer_hasher.hexdigest()
-
-    inventory = [
-        {
-            "name": tensor["name"],
-            "dtype": tensor["dtype"],
-            "shape": tensor["shape"],
-            "role": "stored",
-            "quantized": tensor["dtype"] == quantization["word_dtype"],
-        }
-        for tensor in sorted(tensors, key=lambda item: item["name"])
-    ]
-    tokenizer = default_tokenizer(config, tokenizer_files)
-    tokenizer["digest"] = tokenizer_digest
-    tokenizer["verification"] = "PASS" if tokenizer_files else "NOT_RUN"
+    if not args.source:
+        # Keep the established inventory diagnostics for callers inspecting a candidate.
+        config = load_json(root / "config.json")
+        _, tensors = scan_model_root(root)
+        quantization = normalize_quantization(config.get("quantization"))
+        physical_inventory(normalize_config(config), quantization, tensors)
+        raise ValueError("source: a pinned source descriptor is required to lock a checkpoint")
+    source = load_json(args.source)
+    require_revision(args.revision, "revision")
+    if source.get("id") != args.id:
+        raise ValueError("source: pinned profile ID must match the requested profile")
+    if (source["repository"] != args.repository
+            or args.resolved_commit != args.revision
+            or source["revision"] != args.revision):
+        raise ValueError("source: local snapshot identity must match repository and revision")
+    if (
+        source.get("license_id") != args.license_spdx
+        or source.get("license_url") != args.license_source
+    ):
+        raise ValueError("LICENSE: supplied SPDX identifier and URL must match the pinned source descriptor")
+    if not args.license_file:
+        raise ValueError("LICENSE: external pinned license file is required")
+    license_checksum = source.get("license_sha256")
+    if not is_hex_digest(license_checksum, 64):
+        raise ValueError("LICENSE: source descriptor must contain a published SHA-256")
+    license_record = {
+        "spdx": args.license_spdx,
+        "source": args.license_source,
+        "revision": source.get("license_revision"),
+        "sha256": "sha256:" + license_checksum,
+        "repository_claim": source.get("repository_license"),
+        "redistribution": "project policy keeps upstream snapshot files local",
+    }
+    validate_snapshot_license(license_record)
+    license_digest = digest_bytes(Path(args.license_file).read_bytes())
+    if license_digest != license_record["sha256"]:
+        raise ValueError("LICENSE: SHA-256 disagrees with pinned upstream license")
+    out = Path(args.out)
+    if out.resolve().is_relative_to(root.resolve()):
+        raise ValueError("output: lock destination overlaps the checkpoint")
+    files, tensors, contents = read_snapshot(root, source["files"])
+    sections = snapshot_sections(contents, files, tensors, args.revision)
     manifest = {
         "schema": SCHEMA,
         "id": args.id,
-        "display_name": args.id,
-        "architecture": config["architecture"],
+        "display_name": source.get("display_name", args.id),
         "revision": {
             "repository": args.repository,
             "requested": args.revision,
             "resolved_commit": args.resolved_commit,
             "status": "PASS",
-            "reason": "locked from a local checkpoint",
+            "reason": "verified local snapshot",
         },
-        "license": {
-            "spdx": args.license_spdx,
-            "source": args.license_source,
-            "redistribution": "weights stay local; never committed",
-        },
+        "license": license_record,
+        "provenance": source.get("provenance", {}),
         "availability": {
             "status": "PASS",
-            "reason": f"local checkpoint locked from {root}",
-            "checked_at": args.checked_at,
-            "host": platform.platform(),
+            "reason": "pinned snapshot verified from materialized local bytes",
         },
-        "config": config,
-        "tokenizer": tokenizer,
-        "quantization": quantization,
-        "tensor_inventory": inventory,
-        "tied_aliases": aliases,
         "files": files,
-        "digests": {
-            "config_sha256": digest_json(config),
-            "weight_sha256": weight_digest,
-            "tokenizer_sha256": tokenizer_digest,
-            "quantization_sha256": digest_json(quantization),
-            "inventory_sha256": digest_json(
-                {"tensor_inventory": inventory, "tied_aliases": aliases}
-            ),
-            "fixture_sha256": None,
-        },
         "oracle": {"enabled": False},
         "verification": {
             "real_model_files": "PASS",
@@ -754,18 +1066,24 @@ def run_lock(args):
             "oracle": "NOT_RUN",
             "tokenizer_template": "NOT_RUN",
         },
+        **sections,
     }
-    errors = validate_manifest(manifest, Path(args.out))
-    if errors:
-        for error in errors:
-            print(error, file=sys.stderr)
-        return 2
-    out = Path(args.out)
+    manifest["digests"]["manifest_sha256"] = manifest_digest(manifest)
+    if errors := validate_manifest(manifest, out):
+        raise ValueError("\n".join(errors))
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    temporary = NamedTemporaryFile(mode="w", encoding="utf-8", dir=out.parent, delete=False)
+    temporary_path = Path(temporary.name)
+    try:
+        with temporary:
+            json.dump(manifest, temporary, indent=2, sort_keys=True, allow_nan=False)
+            temporary.write("\n")
+        temporary_path.replace(out)
+    finally:
+        temporary_path.unlink(missing_ok=True)
     print(
-        f"locked {args.id}: {len(inventory)} tensors, "
-        f"weight_sha256={weight_digest}, files={len(files)}"
+        f"locked {args.id}: {len(manifest['tensor_inventory'])} tensors, "
+        f"weight_sha256={manifest['digests']['weight_sha256']}, files={len(files)}"
     )
     return 0
 
@@ -863,6 +1181,11 @@ def main(argv=None):
     validate.add_argument("--manifest", required=True)
     validate.set_defaults(func=run_validate)
 
+    verify = subparsers.add_parser("verify")
+    verify.add_argument("--lock", required=True)
+    verify.add_argument("--model-root", required=True)
+    verify.set_defaults(func=run_verify)
+
     lock = subparsers.add_parser("lock")
     lock.add_argument("--model-root", required=True)
     lock.add_argument("--out", required=True)
@@ -873,6 +1196,8 @@ def main(argv=None):
     lock.add_argument("--license-spdx", required=True)
     lock.add_argument("--license-source", default="model card")
     lock.add_argument("--checked-at", default="2026-12-02")
+    lock.add_argument("--source")
+    lock.add_argument("--license-file")
     lock.set_defaults(func=run_lock)
 
     scaffold = subparsers.add_parser("scaffold")
@@ -891,7 +1216,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         return args.func(args)
-    except (ValueError, KeyError, json.JSONDecodeError) as error:
+    except (ValueError, KeyError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 5
 

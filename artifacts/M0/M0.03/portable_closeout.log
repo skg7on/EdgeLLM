@@ -1,0 +1,51 @@
+/opt/homebrew/opt/python@3.14/bin/python3.14 -I tools/oracle/export_fixture.py verify --manifest fixtures/manifests/tiny-gqa.json --out <fresh-temporary-directory>/clean-a
+generated tiny-gqa: weight_sha256=sha256:29a51c29f42892032858aae54a3657371fa24b158aa2c42e38ef8a5e53661fb3 tensors=54 prefill=6 decode=6
+verified fixtures/manifests/tiny-gqa.json: all deterministic digests match
+/opt/homebrew/opt/python@3.14/bin/python3.14 -I tools/oracle/export_fixture.py verify --manifest fixtures/manifests/tiny-gqa.json --out <fresh-temporary-directory>/clean-b
+generated tiny-gqa: weight_sha256=sha256:29a51c29f42892032858aae54a3657371fa24b158aa2c42e38ef8a5e53661fb3 tensors=54 prefill=6 decode=6
+verified fixtures/manifests/tiny-gqa.json: all deterministic digests match
+cmake --preset macos-arm64-debug -B build/m0.03-native-only -DEDGELLM_MLX=OFF -DCMAKE_DISABLE_FIND_PACKAGE_Python3=ON
+-- The C compiler identification is AppleClang 21.0.0.21000401
+-- The CXX compiler identification is AppleClang 21.0.0.21000401
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/clang - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/clang++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Python3 interpreter not found; T-M0-03 tests are not registered
+-- Configuring done (0.5s)
+-- Generating done (0.0s)
+-- Build files have been written to: <worktree>/build/m0.03-native-only
+cmake --build build/m0.03-native-only
+[1/8] Building C object CMakeFiles/edgellm_abi_c11.dir/tests/conformance/abi_c11.c.o
+[2/8] Linking C executable edgellm_abi_c11
+[3/8] Building CXX object CMakeFiles/edgellm_core.dir/src/runtime/version.cpp.o
+[4/8] Linking CXX static library libedgellm_core.a
+[5/8] Building CXX object CMakeFiles/edgellm_mock.dir/backends/mock/registration.cpp.o
+[6/8] Linking CXX static library libedgellm_mock.a
+[7/8] Building CXX object CMakeFiles/edgellm_cli.dir/apps/cli/main.cpp.o
+[8/8] Linking CXX executable edgellm
+ctest --test-dir build/m0.03-native-only --no-tests=error --output-on-failure
+Test project <worktree>/build/m0.03-native-only
+    Start 1: T-M0-01.abi_c11
+1/4 Test #1: T-M0-01.abi_c11 ..................   Passed    0.45 sec
+    Start 2: T-M0-01.installed
+2/4 Test #2: T-M0-01.installed ................   Passed    0.52 sec
+    Start 3: T-M0-01.core_audit
+3/4 Test #3: T-M0-01.core_audit ...............   Passed    0.01 sec
+    Start 4: T-M0-01.format
+4/4 Test #4: T-M0-01.format ...................   Passed    0.31 sec
+
+100% tests passed, 0 tests failed out of 4
+
+Label Time Summary:
+conformance    =   0.45 sec*proc (1 test)
+integration    =   0.52 sec*proc (1 test)
+unit           =   0.33 sec*proc (2 tests)
+
+Total Test time (real) =   1.30 sec

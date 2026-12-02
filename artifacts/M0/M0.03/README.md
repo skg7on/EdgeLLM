@@ -5,10 +5,7 @@
 **Branch:** `feat/m0.02-mlx-ops-memory-completion` (worktree)
 **Contract:** `T-M0-03` (`tests/golden/fixture_contract.py`)
 
-The work package has two halves. The **tiny synthetic fixture is complete and
-reproducible**. The **real Qwen checkpoints are not present and there is no
-network access**, so their lock digests, tokenizer digests and pinned MLX-LM
-oracle rows are `NOT_RUN`. No real-model parity is claimed.
+The synthetic fixture is reproducible. Both nominated Qwen snapshots now have verified acquisition locks and passing pinned MLX-LM captures on the Apple M5. [Real-model results](real_model_availability.md) · [Machine-readable evidence](real_model_results.json)
 
 ## Evidence states
 
@@ -25,25 +22,26 @@ oracle rows are `NOT_RUN`. No real-model parity is claimed.
 | Frozen per-dtype/per-stage tolerances and greedy margins | **PASS** | `tolerance_table.json` |
 | Independent MLX numerical cross-check (CPU device) | **PASS** | `oracle_cpu.json` |
 | Independent MLX numerical cross-check (GPU device) | **FAIL / precision finding** | `oracle_gpu.json`, `gpu_precision.md` |
-| Qwen2.5-1.5B-Instruct local lock and oracle | **NOT_RUN** | `real_model_availability.md`, `environment.json` |
-| Qwen3-4B local lock and oracle | **NOT_RUN** | `real_model_availability.md`, `environment.json` |
-| Pinned MLX-LM real-model oracle | **NOT_RUN** | `real_model_availability.md` |
+| Qwen2.5-1.5B-Instruct local lock and oracle | **PASS** | `real_model_results.json`, `tolerances/qwen2.5-1.5b-instruct.json` |
+| Qwen3-4B local lock and oracle | **PASS** | `real_model_results.json`, `tolerances/qwen3-4b.json` |
+| Portable closeout and native macOS regression | **PASS** | `portable_closeout.log`, `real_model_ctest.log` |
 
-`NOT_RUN` is not a pass. The real manifests record `null` weight/tokenizer
-digests and `verification.real_model_files = NOT_RUN`.
+`environment.json` records the initial synthetic run. The real-model closeout environment and receipts are in `real_model_results.json`.
 
 ## What was produced
 
 | Artifact | Purpose |
 |---|---|
 | `fixtures/manifests/tiny-gqa.json` | Seeded tiny decoder lock: config, quantization, inventory, digests, oracle. |
-| `fixtures/manifests/qwen2.5-1.5b-instruct.json` | 732-entry architecture-derived acquisition manifest; availability `NOT_RUN`. |
-| `fixtures/manifests/qwen3-4b.json` | 904-entry architecture-derived acquisition manifest with Q/K norm entries; availability `NOT_RUN`. |
+| `fixtures/manifests/qwen2.5-1.5b-instruct.json` | Verified 732-entry acquisition lock for the pinned Qwen2.5 checkpoint. |
+| `fixtures/manifests/qwen3-4b.json` | Verified 904-entry acquisition lock for the pinned Qwen3 checkpoint, with Q/K norm entries. |
 | `fixtures/tiny-gqa/weights/{tensors.bin,index.json}` | Packed affine 4-bit weights and float32 norms (27,520 B). |
 | `fixtures/tiny-gqa/tokenizer.json` | Byte-level tokenizer policy and exact token fixtures. |
 | `fixtures/tiny-gqa/oracle/slices.json` | Prefill and decode layer/logit/KV slices for fp32/fp16/bf16. |
 | `fixtures/tiny-gqa/manifest.json` | Slim fixture manifest; the full lock is `fixtures/manifests/tiny-gqa.json`. |
 | `tools/oracle/export_fixture.py` | Offline, stdlib-only generator, oracle and verify mode. |
+| `tools/oracle/export_mlx_lm.py` | Local-only real-model exporter using the pinned Metal recipes. |
+| `tools/oracle/qualify_fixtures.py` | Calibration, holdout checks and frozen tolerance tables. |
 | `tools/convert/lock_model.py` | Safetensors-aware locker, scaffold and manifest validator. |
 | `tests/golden/fixture_contract.py` | 15-test `T-M0-03` contract. |
 | `tests/golden/oracle_mlx_check.py` | Independent MLX numerical cross-check (CPU reference; GPU calibration). |
@@ -63,17 +61,12 @@ digests and `verification.real_model_files = NOT_RUN`.
    fixtures.** `PASS` for the tiny fixture, which exports all 16 stages per
    layer, six prefill prompts (including empty, whitespace, multilingual,
    added/special, max shape and nonzero position) and three decode steps for
-   two prompts. For the real Qwen profiles the inventories are
-   **architecture-derived and `NOT_RUN`** against local files; layouts, tied
-   identity and tokenizer policy are recorded but unverified.
+   two prompts. The real-model locks and captures verify both physical inventories, tied projections, tokenizer policy and selected layer boundaries on prefill and early decode.
 3. **Run the reference oracle on the nominated Mac and freeze per-tensor/dtype
    tolerances and greedy top-1 margins; record optional model availability.**
    The offline reference oracle ran on the nominated M5 and the tolerances and
    greedy margins are frozen (`tolerance_table.json`). The independent MLX CPU
-   cross-check passes. The MLX **GPU float32** path deviates from the reference
-   and is recorded as a precision finding, not hidden
-   (`gpu_precision.md`). The pinned MLX-LM real-model oracle is `NOT_RUN`
-   because `mlx-lm` is absent and there is no network.
+   cross-check passes. The GPU float32 discrepancy is documented in `gpu_precision.md`. Both pinned MLX-LM matrices passed three calibration runs and three independent holdouts, with fixed per-boundary tolerances and measured greedy margins. [Real-model evidence](real_model_availability.md)
 
 ## Commands
 
@@ -99,19 +92,7 @@ ctest --preset macos-arm64-debug --no-tests=error \
 `ctest.log` records the registered result: `T-M0-03.contract` passed in 3.1 s
 and `T-M0-03.oracle_mlx` passed in 0.1 s (4200 checks per dtype).
 
-## Known gaps and follow-ups
+## Remaining coverage
 
-- **Real checkpoints absent.** Download pinned revisions, run
-  `lock_model.py lock`, then run the pinned MLX-LM oracle and replace the
-  `NOT_RUN` rows. The exact commands are in `docs/model-support.md`.
-- **Real revision commits unresolved.** The manifests pin repository names and
-  request `main`; they do not claim a resolved commit. Resolve it before M1.
-- **Pinned MLX-LM oracle absent.** `mlx-lm` is not installed in this
-  environment; the offline Python oracle is the reference and the MLX direct
-  cross-check is the independent execution check.
-- **GPU float32 precision.** The pinned MLX 0.30.5 GPU path is not a bitwise
-  reference for small float32 matmuls. M1/M5 numerical comparisons on GPU need
-  a device-calibrated envelope or the CPU oracle; do not silently widen the
-  frozen reference tolerances. See `gpu_precision.md`.
-- **Power mode.** `environment.json` records the `pmset -g batt` state. No
-  deliberate low-power or high-power mode switch was made.
+- The 4,096- and 8,192-token real-model oracle probes and additional model profiles are `NOT_RUN`. The nominated profiles each exercised a 2,048-token cap.
+- The synthetic GPU float32 check remains a precision finding for later M1 and M5 calibration. The registered synthetic check uses MLX CPU. [GPU precision evidence](gpu_precision.md)

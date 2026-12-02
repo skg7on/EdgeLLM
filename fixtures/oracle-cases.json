@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "seed": 20261130,
+  "context_cap": 2048,
+  "text_cases": [
+    {
+      "id": "empty",
+      "mode": "raw",
+      "text": ""
+    },
+    {
+      "id": "whitespace",
+      "mode": "raw",
+      "text": " \tA\r\n "
+    },
+    {
+      "id": "multilingual",
+      "mode": "raw",
+      "text": "中é🙂 العربية"
+    },
+    {
+      "id": "decomposed",
+      "mode": "raw",
+      "text": "é"
+    },
+    {
+      "id": "special",
+      "mode": "raw",
+      "text": " <|im_start|> <|im_end|> <|endoftext|> "
+    },
+    {
+      "id": "capital",
+      "mode": "raw",
+      "text": "The capital of France is"
+    },
+    {
+      "id": "numbers",
+      "mode": "raw",
+      "text": "One, two, three, four,"
+    },
+    {
+      "id": "chat",
+      "mode": "chat",
+      "text": "What is 2 plus 2? Reply with a number."
+    },
+    {
+      "id": "thinking",
+      "mode": "thinking",
+      "text": "What is 2 plus 2? Reply with a number."
+    },
+    {
+      "id": "non-thinking",
+      "mode": "non-thinking",
+      "text": "What is 2 plus 2? Reply with a number."
+    }
+  ],
+  "forward_cases": [
+    {
+      "id": "capital-full",
+      "text_case": "capital",
+      "split": false,
+      "new_tokens": 3
+    },
+    {
+      "id": "capital-split",
+      "text_case": "capital",
+      "split": true,
+      "new_tokens": 3
+    },
+    {
+      "id": "capital-forced",
+      "text_case": "capital",
+      "split": true,
+      "new_tokens": 3,
+      "forced": " Paris, France."
+    },
+    {
+      "id": "capital-early-eos",
+      "text_case": "capital",
+      "split": false,
+      "new_tokens": 2,
+      "forced": "<|im_end|> more"
+    },
+    {
+      "id": "numbers-full",
+      "text_case": "numbers",
+      "split": false,
+      "new_tokens": 3
+    },
+    {
+      "id": "chat-full",
+      "text_case": "chat",
+      "split": false,
+      "new_tokens": 3
+    }
+  ]
+}

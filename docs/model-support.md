@@ -1,30 +1,20 @@
 # Model and tokenizer support (M0.03)
 
-Status: **initial lock, not a qualification claim.** The tiny synthetic fixture
-is reproducible and checked in. The two real-model manifests are
-**architecture-derived acquisition manifests**: no local checkpoint, no network
-and no pinned MLX-LM environment were available when they were written, so their
-revision commits, file hashes, tokenizer digests and numerical oracle rows are
-`NOT_RUN`. Do not describe either real model as verified or parity-matched until
-those rows are replaced with local evidence.
+M0.03 locks the tiny synthetic fixture and the two nominated MLX Qwen checkpoints. The table describes reference oracle coverage. Native inference qualification belongs to M1.
 
-Evidence: `artifacts/M0/M0.03/`. Contract: `tests/golden/fixture_contract.py`
-(`T-M0-03`). Manifests: `fixtures/manifests/`.
+Evidence is indexed in [M0.03](../artifacts/M0/M0.03/README.md). Verified snapshots live locally. The manifest, tokenizer and weight digests identify the inputs used by the M0.04 comparison workloads.
 
 ## Support status
 
-| Model | Manifest | Architecture | Quantization | Availability | Oracle | Notes |
-|---|---|---|---|---|---|---|
-| Tiny synthetic GQA | `fixtures/manifests/tiny-gqa.json` | `tiny-gqa` | affine 4-bit, group 16, fp32 scales/biases | **PASS** (generated) | **PASS** | Checked in; deterministic seed `20251202`. |
-| Qwen2.5-1.5B-Instruct | `fixtures/manifests/qwen2.5-1.5b-instruct.json` | `qwen2` | affine 4-bit, group 64, BF16 scales/biases | **NOT_RUN** | **NOT_RUN** | MLX community 4-bit checkpoint; weights stay local. |
-| Qwen3-4B | `fixtures/manifests/qwen3-4b.json` | `qwen3` | affine 4-bit, group 64, BF16 scales/biases | **NOT_RUN** | **NOT_RUN** | Optimization model; per-head Q/K RMSNorm. |
-| Qwen3-8B | — | `qwen3` | — | **NOT_RUN** | **NOT_RUN** | Optional; not nominated for M0.03. |
-| Llama 3.2 1B/3B | — | `llama` | — | **NOT_RUN** | **NOT_RUN** | Second architecture; out of scope until after Qwen parity. |
+| Model | Manifest | Reference | Weight/scales and KV | Context exercised |
+|---|---|---|---|---|
+| Tiny synthetic GQA | `tiny-gqa.json` | Deterministic Python oracle and MLX CPU cross-check | Synthetic uint32 affine weights, FP32 scales/biases, exported FP32/FP16/BF16 cases | 64 |
+| Qwen2.5-1.5B-Instruct | `qwen2.5-1.5b-instruct.json` | MLX-LM Qwen2 recipe on Apple M5 | uint32 packed weights, FP16 scales/biases and FP16 KV | 2,048 |
+| Qwen3-4B | `qwen3-4b.json` | MLX-LM Qwen3 recipe on Apple M5 | uint32 packed weights, BF16 scales/biases and BF16 KV | 2,048 |
+| Qwen3-8B | — | **NOT_RUN**, optional profile outside M0.03 | — | — |
+| Llama 3.2 1B/3B | — | **NOT_RUN**, later architecture | — | — |
 
-`NOT_RUN` is not a pass. It means the required artifact or environment was not
-present. The manifests deliberately record `null` weight/tokenizer digests and
-`verification.real_model_files = NOT_RUN`; the validator rejects a manifest that
-claims `PASS` without the corresponding file hashes.
+Manifests are under `fixtures/manifests/`. The real acquisition locks bind the snapshot bytes and do not change when a new oracle run is recorded. See [real-model evidence](../artifacts/M0/M0.03/real_model_availability.md) for the numerical qualification results.
 
 ## Locked model definitions
 
@@ -56,43 +46,21 @@ IDs are in `fixtures/tiny-gqa/tokenizer.json`. The checked-in
 `oracle/slices.json`; the full lock (including inline oracle records) is
 `fixtures/manifests/tiny-gqa.json`.
 
-### Qwen2.5-1.5B-Instruct (nominated first real model)
+### Qwen2.5-1.5B-Instruct and Qwen3-4B
 
-| Field | Expected value | Status |
+| Field | Qwen2.5-1.5B-Instruct | Qwen3-4B |
 |---|---|---|
-| Repository | `mlx-community/Qwen2.5-1.5B-Instruct-4bit` | Name pinned; commit **NOT_RUN** |
-| License | Apache-2.0 | Recorded; verify against the model card when locking |
-| Hidden / layers | 1536 / 28 | Architecture-derived; **NOT_RUN** against local files |
-| Query heads / KV heads / head dim | 12 / 2 / 128 | Architecture-derived |
-| Intermediate size / vocabulary | 8960 / 151936 | Architecture-derived |
-| Attention bias | Q/K/V biases present | Architecture-derived |
-| Q/K norm | absent | Architecture-derived |
-| Tied embeddings | true | Architecture-derived |
-| RoPE theta / max positions | 1000000 / 32768 | Architecture-derived |
-| Quantization | affine 4-bit, group 64, BF16 scales/biases | Expected MLX layout |
+| Resolved checkpoint commit | `8b403126fc14f14cfc99bb4cfa72ecbc129ea677` | `4dcb3d101c2a062e5c1d4bb173588c54ea6c4d25` |
+| License | Apache-2.0 | Apache-2.0 |
+| Hidden / layers | 1,536 / 28 | 2,560 / 36 |
+| Query heads / KV heads / head dimension | 12 / 2 / 128 | 32 / 8 / 128 |
+| Intermediate / vocabulary | 8,960 / 151,936 | 9,728 / 151,936 |
+| Attention parameters | Q/K/V projection biases | Per-head Q/K RMSNorm, each with shape `[128]` |
+| RoPE theta / configured positions | 1,000,000 / 32,768 | 1,000,000 / 40,960 |
+| Physical tensor entries | 732 | 904 |
+| Output projection | Tied to the input embedding | Tied to the input embedding |
 
-Tensor inventory: 732 entries, including packed weight/scales/biases triples for
-every quantized matrix, Q/K/V attention biases, both layer norms and the tied
-`lm_head.weight -> model.embed_tokens.weight` alias.
-
-### Qwen3-4B (nominated optimization model)
-
-| Field | Expected value | Status |
-|---|---|---|
-| Repository | `mlx-community/Qwen3-4B-4bit` | Name pinned; commit **NOT_RUN** |
-| License | Apache-2.0 | Recorded; verify against the model card when locking |
-| Hidden / layers | 2560 / 36 | Architecture-derived; **NOT_RUN** against local files |
-| Query heads / KV heads / head dim | 32 / 8 / 128 | Architecture-derived; `head_dim` is decoupled from `hidden_size / heads` |
-| Intermediate size / vocabulary | 9728 / 151936 | Architecture-derived |
-| Attention bias | absent | Architecture-derived |
-| Q/K norm | per-head RMSNorm, weight shape `[head_dim]` | Architecture-derived; omission is a hard validation error |
-| Tied embeddings | true | Architecture-derived |
-| RoPE theta / max positions | 1000000 / 40960 | Architecture-derived |
-| Quantization | affine 4-bit, group 64, BF16 scales/biases | Expected MLX layout |
-
-Tensor inventory: 904 entries. The validator derives the expected inventory from
-the config, so a Qwen3 checkpoint that omits any `q_norm.weight` or
-`k_norm.weight` fails by name (`T-M0-03` covers this mutation).
+The shard index agrees with each tensor header, including physical dtype, byte offsets and shape. The Qwen3 recipe uses its explicit head dimension, so its query projection has logical shape `[4096,2560]`. Both real layouts are affine 4-bit, group 64. The tokenizer files and pinned upstream licenses also have SHA-256 receipts. [Snapshot evidence](../artifacts/M0/M0.03/real_model_availability.md)
 
 ## Quantization layout
 
@@ -110,9 +78,8 @@ group_size: 16 for tiny-gqa, 64 for the Qwen profiles
   lowest `bits` of the word. The generator can emit `high-nibble-first` to prove
   that pack orientation is part of the digest.
 - Scaled shapes are `[out_features, in_features / group_size]`.
-- Scales and biases are `float32` in the tiny fixture and expected `bfloat16`
-  in the Qwen MLX checkpoints. A lock records the dtype actually found; a
-  mismatch in packed word dtype is a hard error.
+- Scales and biases are FP32 in the tiny fixture, FP16 in Qwen2.5 and BF16 in Qwen3.
+- The GPU oracle checks low-nibble-first packing and group stride against MLX dequantization with fixed sentinel values.
 - No silent dequantization fallback is permitted: unknown `mode`, `bits`,
   `group_size`, pack order or scale/bias dtype must fail closed.
 
@@ -140,18 +107,14 @@ generation time.
 
 ### Qwen profiles
 
-- HF byte-level BPE tokenizer, no Unicode normalization, byte fallback.
-- Special IDs recorded: `<|endoftext|>` 151643 (pad), `<|im_start|>` 151644,
-  `<|im_end|>` 151645 (EOS for chat).
-- ChatML template: `<|im_start|>user\n{text}<|im_end|>\n<|im_start|>assistant\n`.
-- Qwen3 adds an `enable_thinking` switch. The runtime must select one policy
-  explicitly; it must not silently flip between thinking and non-thinking
-  rendering. The exact template is **NOT_RUN** until verified against the local
-  `tokenizer_config.json`.
-- Token-ID input is mandatory even if a text adapter is delayed. M1 must accept
-  and return token IDs with the locked tokenizer semantics.
+- Both pinned tokenizers use byte-level BPE with NFC and with `byte_fallback: false`. The lock includes the pretokenizer, decoder, added-token options and a digest of the chat template.
+- `<|endoftext|>` is 151643 (pad), `<|im_start|>` is 151644, and `<|im_end|>` is 151645 (effective EOS). Config BOS is 151643. The pinned tokenizer has no tokenizer BOS and the oracle encodes with `add_special_tokens=false`.
+- The oracle records exact input and rendered UTF-8 bytes, token IDs and streaming detokenization. Qwen3 records both explicit `enable_thinking` values. The locked chat policy defaults to `false`.
+- Token-ID input is mandatory even if a text adapter is delayed. M1 must accept and return token IDs with the locked tokenizer semantics.
 
 ## Oracle fixture contract
+
+### Tiny synthetic fixture
 
 Each exported record carries token IDs, absolute positions, a selection
 descriptor and per-stage values for `float32`, `float16` and `bfloat16`:
@@ -183,8 +146,13 @@ k_cache, v_cache
   on the pinned MLX 0.30.5 build, small float32 GPU matmuls deviate from the
   reference (up to ~0.11% here), while CPU agrees to float32 roundoff. That
   device finding is recorded in `artifacts/M0/M0.03/gpu_precision.md`; do not
-  silently widen the frozen tolerances for GPU comparisons. The real-model
-  pinned MLX-LM oracle is **NOT_RUN** in this environment.
+  silently widen the frozen tolerances for GPU comparisons.
+
+### Pinned real-model fixture
+
+The real exporter uses the upstream Qwen recipe with dense, batch-one KV on Metal. It captures embedding, selected layer boundaries and the final logits row. The selected layers are first, middle and last. The receipt records source shapes, observed dtype, absolute query positions, selected KV positions, token history and committed KV length. Stored arrays use little-endian FP32 so downstream tools can inspect FP16 and BF16 observations without MLX.
+
+Each traced call checks its final logits row and all valid KV roots against a separate plain forward with the same inputs. A five-token prompt exercises full prefill and `2/2/1` prefill, followed by early decode from a nonzero cache offset. A teacher-forced case fixes the later inputs and an EOS case checks early termination. The 2,048-token probe exercises the admitted cap and rejects a request beyond it. See the [run evidence](../artifacts/M0/M0.03/real_model_availability.md) for observed FP16/BF16 tolerances and greedy top-1 margins.
 
 ## Reproduce and verify
 
@@ -218,32 +186,45 @@ The contract proves, from an empty output directory:
 6. a missing lock fails naming the path;
 7. a Qwen3 manifest without Q/K norm mappings fails naming both tensors.
 
-## Offline acquisition (when a local copy exists)
+## Verify a local checkpoint and reproduce the oracle
 
-Weights are never committed. To replace a `NOT_RUN` row:
+Keep upstream snapshot files and raw oracle arrays in an ignored local store. Acquire the exact revision above and check the downloaded assets against the pinned Hub metadata. The locker requires that metadata and the pinned upstream license when creating a new lock. The checked-in manifest can verify another local copy directly.
 
 ```sh
-# 1. Download one pinned revision into a local directory. Keep it out of git.
-huggingface-cli download mlx-community/Qwen2.5-1.5B-Instruct-4bit \
-  --revision <commit-or-tag> \
-  --local-dir ~/Models/Qwen2.5-1.5B-Instruct-4bit
-
-# 2. Verify the license and lock the manifest. This computes per-file SHA-256,
-#    validates the full inventory, and records the resolved commit.
-python3 -I tools/convert/lock_model.py lock \
-  --model-root ~/Models/Qwen2.5-1.5B-Instruct-4bit \
-  --out fixtures/manifests/qwen2.5-1.5b-instruct.json \
-  --id qwen2.5-1.5b-instruct-4bit \
-  --repository mlx-community/Qwen2.5-1.5B-Instruct-4bit \
-  --revision <commit-or-tag> --resolved-commit <sha> \
-  --license-spdx Apache-2.0
-
-# 3. Re-run T-M0-03 and record the pinned real-model oracle separately.
+profile=qwen3-4b
+revision=4dcb3d101c2a062e5c1d4bb173588c54ea6c4d25
+model_root="$MODEL_STORE/Qwen3-4B-4bit/$revision"
+python3 -m tools.convert.lock_model verify \
+  --lock "fixtures/manifests/$profile.json" --model-root "$model_root"
 ```
 
-The lock command fails closed on missing, unexpected, duplicate or shape-mismatched
-tensors, on a tied alias that also appears as stored weights, and on a packed
-weight whose dtype is not `uint32`. It reports each offending tensor by name.
+Create a fresh CPython 3.14.8 ARM64 virtual environment and install the checked wheelhouse. See the wheel filenames and release commits in [requirements.lock](../tools/oracle/requirements.lock).
+
+```sh
+"$ORACLE_PYTHON" -m pip install --no-index --find-links "$WHEELHOUSE" \
+  --only-binary=:all: --require-hashes --force-reinstall -r tools/oracle/requirements.lock
+"$ORACLE_PYTHON" -m pip check
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+
+for run in r01 r02 r03 r04 r05 r06; do
+  case "$run" in
+    r01|r02|r03) phase=calibration ;;
+    *) phase=holdout ;;
+  esac
+  "$ORACLE_PYTHON" -m tools.oracle.export_mlx_lm \
+    --lock "fixtures/manifests/$profile.json" --model-root "$model_root" \
+    --cases fixtures/oracle-cases.json --out "$RUN_ROOT/$phase/$run" || exit 1
+done
+
+python3 -m tools.oracle.qualify_fixtures freeze \
+  --calibration "$RUN_ROOT/calibration" --holdout "$RUN_ROOT/holdout" \
+  --out "$RUN_ROOT/tolerances.json"
+python3 -m tools.oracle.qualify_fixtures verify \
+  --reference "$RUN_ROOT/calibration/r01" --candidate "$RUN_ROOT/holdout/r04" \
+  --tolerances "$RUN_ROOT/tolerances.json" --out "$RUN_ROOT/verification.json"
+```
+
+Repeat with `profile=qwen2.5-1.5b-instruct` and its pinned model root for the required baseline. Reproduce each run in a fresh directory. The qualifier checks all required steps and layer boundaries before accepting a tolerance table. It uses the first run as the reference, freezes the envelopes from three calibration runs, and tests them against three independent holdouts.
 
 ## Failure policy
 
