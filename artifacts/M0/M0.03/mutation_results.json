@@ -1,0 +1,122 @@
+{
+  "bits_8": {
+    "args": [
+      "--bits",
+      "8"
+    ],
+    "digests": {
+      "config_sha256": "sha256:853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb",
+      "fixture_sha256": "sha256:72034881901d0651896b7676887a75d72b96bb566bd66e649662cde1ce302e1a",
+      "inventory_sha256": "sha256:cc0e8bb30baedacf79fae3ab0c591c93a8d27747ca37029a6cafde1768cbd84d",
+      "quantization_sha256": "sha256:c1ff7c74f987965ef25f9c085fc41459f96794dc8a01c0cea56f304d9af2a68e",
+      "tokenizer_sha256": "sha256:ac34141bac924f27db46e36089073d4152617ccd18e7ef131ea87d7c88b6c1ad",
+      "weight_sha256": "sha256:bde9592f4a516b31a8b0a2993c0cf0151956814d2db70d975b961b8b6f307f81"
+    },
+    "exit": 0,
+    "quantization": {
+      "bits": 8,
+      "group_size": 16,
+      "mode": "affine",
+      "pack_order": "low-nibble-first"
+    },
+    "stderr": "",
+    "tokenizer_normalization": "none"
+  },
+  "default": {
+    "args": [],
+    "digests": {
+      "config_sha256": "sha256:853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb",
+      "fixture_sha256": "sha256:be5e530503af37dd23fe4e310624d618de0666f138687037ca75c9f5a20dde4c",
+      "inventory_sha256": "sha256:aff049d2c2e4222ce7c908ca90d19fa01a3c2bfa8580639f701c1fb187c5cb53",
+      "quantization_sha256": "sha256:24e324de44df76dff2ce27091b9510b83e52ba462db72a49d238ba8ff3641ee4",
+      "tokenizer_sha256": "sha256:ac34141bac924f27db46e36089073d4152617ccd18e7ef131ea87d7c88b6c1ad",
+      "weight_sha256": "sha256:29a51c29f42892032858aae54a3657371fa24b158aa2c42e38ef8a5e53661fb3"
+    },
+    "exit": 0,
+    "quantization": {
+      "bits": 4,
+      "group_size": 16,
+      "mode": "affine",
+      "pack_order": "low-nibble-first"
+    },
+    "stderr": "",
+    "tokenizer_normalization": "none"
+  },
+  "drop_down_proj_l1": {
+    "args": [
+      "--drop-tensor",
+      "model.layers.1.mlp.down_proj.weight"
+    ],
+    "exit": 4,
+    "stderr": "inventory: missing required tensor 'model.layers.1.mlp.down_proj.weight'"
+  },
+  "group_size_32": {
+    "args": [
+      "--group-size",
+      "32"
+    ],
+    "digests": {
+      "config_sha256": "sha256:853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb",
+      "fixture_sha256": "sha256:a522d7bd337c31a22b40f5175d22f0dc55190d472aeb93b0ccbeda3186811db4",
+      "inventory_sha256": "sha256:43e1a0e5c4a7426a4f1204a55603b94347b29cd0be3c51b9ca2ad3e29c0384a1",
+      "quantization_sha256": "sha256:96539aff0517857bdd5220517180eec75f1cf2fa134f2c9f8f489ffc966f0933",
+      "tokenizer_sha256": "sha256:ac34141bac924f27db46e36089073d4152617ccd18e7ef131ea87d7c88b6c1ad",
+      "weight_sha256": "sha256:0dac11d247c8e119ea4966f24b99f658ad19a6a40267919f6581171e381df246"
+    },
+    "exit": 0,
+    "quantization": {
+      "bits": 4,
+      "group_size": 32,
+      "mode": "affine",
+      "pack_order": "low-nibble-first"
+    },
+    "stderr": "",
+    "tokenizer_normalization": "none"
+  },
+  "pack_high_nibble_first": {
+    "args": [
+      "--pack-order",
+      "high-nibble-first"
+    ],
+    "digests": {
+      "config_sha256": "sha256:853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb",
+      "fixture_sha256": "sha256:fbacd2f3ac29cf650f9a265e6a7b7a857a4c27cacd72299a82c41a6e2dcaf6c0",
+      "inventory_sha256": "sha256:aff049d2c2e4222ce7c908ca90d19fa01a3c2bfa8580639f701c1fb187c5cb53",
+      "quantization_sha256": "sha256:01ca000cc0b50cceca8c702703420b8ebb7de4ee66f40b42c0213d12e07f0f00",
+      "tokenizer_sha256": "sha256:ac34141bac924f27db46e36089073d4152617ccd18e7ef131ea87d7c88b6c1ad",
+      "weight_sha256": "sha256:44d07e414235b494f864708c5bd80436413dea67805963181bea1351e9356dfb"
+    },
+    "exit": 0,
+    "quantization": {
+      "bits": 4,
+      "group_size": 16,
+      "mode": "affine",
+      "pack_order": "high-nibble-first"
+    },
+    "stderr": "",
+    "tokenizer_normalization": "none"
+  },
+  "tokenizer_nfkc": {
+    "args": [
+      "--tokenizer-normalization",
+      "nfkc"
+    ],
+    "digests": {
+      "config_sha256": "sha256:853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb",
+      "fixture_sha256": "sha256:f523edfdb546b100077a21a02b68302aa079e50452220cb7143a2bce922f0401",
+      "inventory_sha256": "sha256:aff049d2c2e4222ce7c908ca90d19fa01a3c2bfa8580639f701c1fb187c5cb53",
+      "quantization_sha256": "sha256:24e324de44df76dff2ce27091b9510b83e52ba462db72a49d238ba8ff3641ee4",
+      "tokenizer_sha256": "sha256:c134b06b13fcd12f87d6f3c340f28467dd57815d072956f2e5927dd0e659c75d",
+      "weight_sha256": "sha256:29a51c29f42892032858aae54a3657371fa24b158aa2c42e38ef8a5e53661fb3"
+    },
+    "exit": 0,
+    "quantization": {
+      "bits": 4,
+      "group_size": 16,
+      "mode": "affine",
+      "pack_order": "low-nibble-first"
+    },
+    "stderr": "",
+    "tokenizer_normalization": "nfkc"
+  }
+}

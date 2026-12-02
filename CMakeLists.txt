@@ -217,6 +217,30 @@ if(EDGELLM_TESTS)
     message(STATUS
       "clang-format not found; T-M0-01.format is not registered")
   endif()
+
+  # Offline fixture tooling is test-only; Python never enters the runtime.
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME T-M0-03.contract
+      COMMAND "${Python3_EXECUTABLE}" -I
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/fixture_contract.py"
+        --repo-root "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(T-M0-03.contract PROPERTIES
+      LABELS "golden;unit"
+      TIMEOUT 300)
+
+    add_test(NAME T-M0-03.oracle_mlx
+      COMMAND "${Python3_EXECUTABLE}" -I
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/oracle_mlx_check.py"
+        --repo-root "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(T-M0-03.oracle_mlx PROPERTIES
+      LABELS "golden;mlx"
+      SKIP_RETURN_CODE 77
+      TIMEOUT 300)
+  else()
+    message(STATUS
+      "Python3 interpreter not found; T-M0-03 tests are not registered")
+  endif()
 endif()
 
 install(TARGETS edgellm_core edgellm_mock edgellm_cli

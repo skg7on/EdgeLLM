@@ -1,0 +1,341 @@
+{
+  "architecture": "tiny-gqa",
+  "config": {
+    "architecture": "tiny-gqa",
+    "attention_bias": false,
+    "attention_kind": "gqa",
+    "head_dim": 8,
+    "hidden_act": "silu",
+    "hidden_size": 32,
+    "intermediate_size": 64,
+    "max_position_embeddings": 64,
+    "mlp_kind": "swiglu",
+    "norm_kind": "rmsnorm",
+    "num_attention_heads": 4,
+    "num_hidden_layers": 2,
+    "num_key_value_heads": 2,
+    "qk_norm": true,
+    "reference_dtype": "float32",
+    "rms_norm_eps": 1e-05,
+    "rope_theta": 10000.0,
+    "tie_word_embeddings": true,
+    "vocab_size": 260
+  },
+  "digests": {
+    "config_sha256": "sha256:853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb",
+    "fixture_sha256": "sha256:e39d397b118881cbcccca4fcfff3fe9e624263f9f7fe7f4dfc0bc5db39778e33",
+    "inventory_sha256": "sha256:aff049d2c2e4222ce7c908ca90d19fa01a3c2bfa8580639f701c1fb187c5cb53",
+    "quantization_sha256": "sha256:24e324de44df76dff2ce27091b9510b83e52ba462db72a49d238ba8ff3641ee4",
+    "tokenizer_sha256": "sha256:ac34141bac924f27db46e36089073d4152617ccd18e7ef131ea87d7c88b6c1ad",
+    "weight_sha256": "sha256:29a51c29f42892032858aae54a3657371fa24b158aa2c42e38ef8a5e53661fb3"
+  },
+  "files": [
+    {
+      "bytes": 27520,
+      "path": "weights/tensors.bin",
+      "sha256": "sha256:9c83b9c5192e27c894a8371184f46b3dbe2bea06434490595fc86a835aaa6e9c"
+    },
+    {
+      "bytes": 13454,
+      "path": "weights/index.json",
+      "sha256": "sha256:41e07cdd8326917fefc5d785db76390a81b3255dfab882f0c202763c46e4512e"
+    },
+    {
+      "bytes": 3759,
+      "path": "tokenizer.json",
+      "sha256": "sha256:0b8d5b9a268750ee4a91d3c32973da8d319857fd7e7ebaa918f430121f21b4d5"
+    },
+    {
+      "bytes": 831562,
+      "path": "oracle/slices.json",
+      "sha256": "sha256:fdb3aedf7201109d21d20cd9818640ddfe7a7a49f36483e3f25e983496acf6bc"
+    }
+  ],
+  "id": "tiny-gqa",
+  "manifest": "fixtures/manifests/tiny-gqa.json",
+  "oracle": {
+    "decode_records": 6,
+    "greedy": {
+      "near_tie": {
+        "expected_argmax": 0,
+        "logits": [
+          1.0,
+          1.0001
+        ],
+        "note": "synthetic numeric diagnostic; not a model output",
+        "policy": "lowest-index-wins"
+      },
+      "policy": "lowest-index-wins",
+      "top1_margin_min": 0.2611808776855469
+    },
+    "prefill_records": 6,
+    "stages": [
+      "embedding",
+      "attn_norm",
+      "q_rot",
+      "k_rot",
+      "v",
+      "attn_out",
+      "residual1",
+      "ffn_norm",
+      "gate",
+      "up",
+      "ffn_out",
+      "residual2",
+      "final_norm",
+      "logits",
+      "k_cache",
+      "v_cache"
+    ]
+  },
+  "quantization": {
+    "biases_dtype": "float32",
+    "bits": 4,
+    "group_size": 16,
+    "mode": "affine",
+    "pack_order": "low-nibble-first",
+    "packing": "row-major, values_per_word = 32 / bits",
+    "scales_dtype": "float32",
+    "semantics": "w = q * scale + bias; q is unsigned in [0, 2^bits - 1]",
+    "word_dtype": "uint32"
+  },
+  "schema": "edgellm.evidence.fixture-digests/1",
+  "tensor_count": 54,
+  "tied_aliases": [
+    {
+      "alias": "lm_head.weight",
+      "target": "model.embed_tokens.weight"
+    }
+  ],
+  "tokenizer": {
+    "added_tokens": [
+      {
+        "id": 259,
+        "special": true,
+        "token": "<|user|>"
+      }
+    ],
+    "fixtures": [
+      {
+        "ids": [],
+        "name": "raw_empty"
+      },
+      {
+        "ids": [
+          104,
+          101,
+          108,
+          108,
+          111
+        ],
+        "name": "raw_hello"
+      },
+      {
+        "ids": [
+          256,
+          259,
+          257
+        ],
+        "name": "templated_empty"
+      },
+      {
+        "ids": [
+          256,
+          259,
+          104,
+          101,
+          108,
+          108,
+          111,
+          257
+        ],
+        "name": "templated_hello"
+      },
+      {
+        "ids": [
+          32,
+          9,
+          10,
+          13,
+          32,
+          32
+        ],
+        "name": "whitespace"
+      },
+      {
+        "ids": [
+          104,
+          195,
+          169,
+          108,
+          108,
+          111,
+          32,
+          228,
+          184,
+          150,
+          231,
+          149,
+          140,
+          32,
+          240,
+          159,
+          140,
+          141
+        ],
+        "name": "multilingual"
+      },
+      {
+        "ids": [
+          104,
+          105,
+          32,
+          259,
+          32,
+          116,
+          104,
+          101,
+          114,
+          101
+        ],
+        "name": "added_token"
+      },
+      {
+        "ids": [
+          60,
+          124,
+          101,
+          111,
+          115,
+          124,
+          62
+        ],
+        "name": "special_literal"
+      },
+      {
+        "ids": [
+          239,
+          172,
+          129
+        ],
+        "name": "nfkc_probe"
+      },
+      {
+        "ids": [
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102
+        ],
+        "name": "max_shape"
+      },
+      {
+        "ids": [
+          256
+        ],
+        "name": "bos_only"
+      },
+      {
+        "ids": [
+          104,
+          105
+        ],
+        "name": "nonzero_position"
+      }
+    ],
+    "kind": "byte-level",
+    "normalization": "none",
+    "special_tokens": {
+      "bos": {
+        "id": 256,
+        "token": "<|bos|>"
+      },
+      "eos": {
+        "id": 257,
+        "token": "<|eos|>"
+      },
+      "pad": {
+        "id": 258,
+        "token": "<|pad|>"
+      }
+    },
+    "template": {
+      "name": "tiny-chatml",
+      "policy": "prefix ids + byte-encoded user text + suffix ids; special tokens are injected, never parsed from user text",
+      "prefix_ids": [
+        256,
+        259
+      ],
+      "suffix_ids": [
+        257
+      ]
+    }
+  },
+  "verification": {
+    "oracle": "PASS",
+    "real_model_files": "N/A",
+    "token_ids": "PASS",
+    "weight_regeneration": "PASS"
+  },
+  "work_package": "M0.03"
+}

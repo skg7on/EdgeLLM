@@ -1,0 +1,1855 @@
+{
+  "architecture": "tiny-gqa",
+  "availability": {
+    "checked_at": "2026-12-02",
+    "host": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "reason": "generated offline from the recorded seed",
+    "status": "PASS"
+  },
+  "config": {
+    "architecture": "tiny-gqa",
+    "attention_bias": false,
+    "attention_kind": "gqa",
+    "head_dim": 8,
+    "hidden_act": "silu",
+    "hidden_size": 32,
+    "intermediate_size": 64,
+    "max_position_embeddings": 64,
+    "mlp_kind": "swiglu",
+    "norm_kind": "rmsnorm",
+    "num_attention_heads": 4,
+    "num_hidden_layers": 2,
+    "num_key_value_heads": 2,
+    "qk_norm": true,
+    "reference_dtype": "float32",
+    "rms_norm_eps": 1e-05,
+    "rope_theta": 10000.0,
+    "tie_word_embeddings": true,
+    "vocab_size": 260
+  },
+  "digests": {
+    "config_sha256": "sha256:853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb",
+    "fixture_sha256": "sha256:e39d397b118881cbcccca4fcfff3fe9e624263f9f7fe7f4dfc0bc5db39778e33",
+    "inventory_sha256": "sha256:aff049d2c2e4222ce7c908ca90d19fa01a3c2bfa8580639f701c1fb187c5cb53",
+    "quantization_sha256": "sha256:24e324de44df76dff2ce27091b9510b83e52ba462db72a49d238ba8ff3641ee4",
+    "tokenizer_sha256": "sha256:ac34141bac924f27db46e36089073d4152617ccd18e7ef131ea87d7c88b6c1ad",
+    "weight_sha256": "sha256:29a51c29f42892032858aae54a3657371fa24b158aa2c42e38ef8a5e53661fb3"
+  },
+  "display_name": "Tiny seeded GQA decoder (synthetic)",
+  "files": [
+    {
+      "bytes": 27520,
+      "path": "weights/tensors.bin",
+      "sha256": "sha256:9c83b9c5192e27c894a8371184f46b3dbe2bea06434490595fc86a835aaa6e9c"
+    },
+    {
+      "bytes": 13454,
+      "path": "weights/index.json",
+      "sha256": "sha256:41e07cdd8326917fefc5d785db76390a81b3255dfab882f0c202763c46e4512e"
+    },
+    {
+      "bytes": 3759,
+      "path": "tokenizer.json",
+      "sha256": "sha256:0b8d5b9a268750ee4a91d3c32973da8d319857fd7e7ebaa918f430121f21b4d5"
+    },
+    {
+      "bytes": 831562,
+      "path": "oracle/slices.json",
+      "sha256": "sha256:fdb3aedf7201109d21d20cd9818640ddfe7a7a49f36483e3f25e983496acf6bc"
+    }
+  ],
+  "generator": {
+    "python": "3.14.8",
+    "seed": 20251202,
+    "tool": "tools/oracle/export_fixture.py",
+    "version": "m0.03.1"
+  },
+  "id": "tiny-gqa",
+  "license": {
+    "redistribution": "checked in; synthetic weights only",
+    "source": "generated in-repository; no third-party weights",
+    "spdx": "Apache-2.0"
+  },
+  "oracle": {
+    "data_file": "oracle/slices.json",
+    "enabled": true,
+    "greedy": {
+      "near_tie": {
+        "expected_argmax": 0,
+        "logits": [
+          1.0,
+          1.0001
+        ],
+        "note": "synthetic numeric diagnostic; not a model output",
+        "policy": "lowest-index-wins"
+      },
+      "policy": "lowest-index-wins",
+      "top1_margin_min": 0.2611808776855469
+    },
+    "record_counts": {
+      "decode": 6,
+      "prefill": 6
+    },
+    "selection": {
+      "axes": {
+        "cache": "[cache_position, kv_head, head_dim]",
+        "hidden": "[position, hidden]",
+        "logits": "[vocab]",
+        "qkv": "[position, head, head_dim]"
+      },
+      "cache_positions": [
+        0,
+        -1
+      ],
+      "dims": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "heads": [
+        0,
+        1
+      ],
+      "layer": [
+        0,
+        1
+      ],
+      "notes": "Slices are flattened row-major in the order position, head, dim. -1 denotes the last position. Logits always export the final position across the full vocabulary.",
+      "positions": [
+        0,
+        -1
+      ],
+      "q_heads": [
+        0,
+        1
+      ]
+    },
+    "stages": [
+      "embedding",
+      "attn_norm",
+      "q_rot",
+      "k_rot",
+      "v",
+      "attn_out",
+      "residual1",
+      "ffn_norm",
+      "gate",
+      "up",
+      "ffn_out",
+      "residual2",
+      "final_norm",
+      "logits",
+      "k_cache",
+      "v_cache"
+    ],
+    "tolerances": {
+      "bfloat16": {
+        "attn_norm": {
+          "atol": 0.05,
+          "observed_max_abs": 0.006071356276875495,
+          "observed_max_rel": 0.003010613669119664,
+          "rtol": 0.05,
+          "stage_scale": 2.0166507377384044
+        },
+        "attn_out": {
+          "atol": 6.9,
+          "observed_max_abs": 1.7110924366574807,
+          "observed_max_rel": 0.003991733750114784,
+          "rtol": 0.05,
+          "stage_scale": 428.65895968344023
+        },
+        "embedding": {
+          "atol": 0.05,
+          "observed_max_abs": 0.0072917938232421875,
+          "observed_max_rel": 0.0018373024910335084,
+          "rtol": 0.05,
+          "stage_scale": 3.968749761581421
+        },
+        "ffn_norm": {
+          "atol": 0.13,
+          "observed_max_abs": 0.03133354936258914,
+          "observed_max_rel": 0.011194137512185107,
+          "rtol": 0.05,
+          "stage_scale": 2.799103488632489
+        },
+        "ffn_out": {
+          "atol": 250,
+          "observed_max_abs": 60.24361484817473,
+          "observed_max_rel": 0.01105089235888832,
+          "rtol": 0.05,
+          "stage_scale": 5451.470604518224
+        },
+        "final_norm": {
+          "atol": 0.3,
+          "observed_max_abs": 0.07481904038665388,
+          "observed_max_rel": 0.022306704853986132,
+          "rtol": 0.09,
+          "stage_scale": 3.354105452885121
+        },
+        "gate": {
+          "atol": 0.93,
+          "observed_max_abs": 0.2304808063836421,
+          "observed_max_rel": 0.00796959887660171,
+          "rtol": 0.05,
+          "stage_scale": 28.92000086231701
+        },
+        "k_cache": {
+          "atol": 0.063,
+          "observed_max_abs": 0.015500744585748016,
+          "observed_max_rel": 0.005255072860285659,
+          "rtol": 0.05,
+          "stage_scale": 2.9496726302107668
+        },
+        "k_rot": {
+          "atol": 0.063,
+          "observed_max_abs": 0.015500744585748016,
+          "observed_max_rel": 0.005255072860285659,
+          "rtol": 0.05,
+          "stage_scale": 2.9496726302107668
+        },
+        "layers.0.attn_norm": {
+          "atol": 0.05,
+          "observed_max_abs": 0.006071356276875495,
+          "observed_max_rel": 0.003010613669119664,
+          "rtol": 0.05,
+          "stage_scale": 2.0166507377384044
+        },
+        "layers.0.attn_out": {
+          "atol": 6.9,
+          "observed_max_abs": 1.7110924366574807,
+          "observed_max_rel": 0.003991733750114784,
+          "rtol": 0.05,
+          "stage_scale": 428.65895968344023
+        },
+        "layers.0.ffn_norm": {
+          "atol": 0.13,
+          "observed_max_abs": 0.03133354936258914,
+          "observed_max_rel": 0.011194137512185107,
+          "rtol": 0.05,
+          "stage_scale": 2.799103488632489
+        },
+        "layers.0.ffn_out": {
+          "atol": 250,
+          "observed_max_abs": 60.24361484817473,
+          "observed_max_rel": 0.01105089235888832,
+          "rtol": 0.05,
+          "stage_scale": 5451.470604518224
+        },
+        "layers.0.gate": {
+          "atol": 0.93,
+          "observed_max_abs": 0.2304808063836421,
+          "observed_max_rel": 0.00796959887660171,
+          "rtol": 0.05,
+          "stage_scale": 28.92000086231701
+        },
+        "layers.0.k_cache": {
+          "atol": 0.063,
+          "observed_max_abs": 0.015500744585748016,
+          "observed_max_rel": 0.005255072860285659,
+          "rtol": 0.05,
+          "stage_scale": 2.9496726302107668
+        },
+        "layers.0.k_rot": {
+          "atol": 0.063,
+          "observed_max_abs": 0.015500744585748016,
+          "observed_max_rel": 0.005255072860285659,
+          "rtol": 0.05,
+          "stage_scale": 2.9496726302107668
+        },
+        "layers.0.q_rot": {
+          "atol": 0.05,
+          "observed_max_abs": 0.0096251905614273,
+          "observed_max_rel": 0.004447704211787507,
+          "rtol": 0.05,
+          "stage_scale": 2.1640806364591834
+        },
+        "layers.0.residual1": {
+          "atol": 8.0,
+          "observed_max_abs": 1.9923424366574807,
+          "observed_max_rel": 0.004650923895372441,
+          "rtol": 0.05,
+          "stage_scale": 428.3756263222914
+        },
+        "layers.0.residual2": {
+          "atol": 260,
+          "observed_max_abs": 62.66959065878541,
+          "observed_max_rel": 0.011708250741950026,
+          "rtol": 0.05,
+          "stage_scale": 5352.6006608522375
+        },
+        "layers.0.up": {
+          "atol": 1.1,
+          "observed_max_abs": 0.25475608426428564,
+          "observed_max_rel": 0.007774327840430795,
+          "rtol": 0.05,
+          "stage_scale": 32.76888876996072
+        },
+        "layers.0.v": {
+          "atol": 0.54,
+          "observed_max_abs": 0.13342017872925283,
+          "observed_max_rel": 0.0035882610853248107,
+          "rtol": 0.05,
+          "stage_scale": 37.182405504134486
+        },
+        "layers.0.v_cache": {
+          "atol": 0.54,
+          "observed_max_abs": 0.13342017872925283,
+          "observed_max_rel": 0.0035882610853248107,
+          "rtol": 0.05,
+          "stage_scale": 37.182405504134486
+        },
+        "layers.1.attn_norm": {
+          "atol": 0.26,
+          "observed_max_abs": 0.06481968946051886,
+          "observed_max_rel": 0.025846911645890553,
+          "rtol": 0.11,
+          "stage_scale": 2.5078311230589385
+        },
+        "layers.1.attn_out": {
+          "atol": 21,
+          "observed_max_abs": 5.02826313701894,
+          "observed_max_rel": 0.01593151293587735,
+          "rtol": 0.064,
+          "stage_scale": 315.6174280030507
+        },
+        "layers.1.ffn_norm": {
+          "atol": 0.17,
+          "observed_max_abs": 0.0421702861671025,
+          "observed_max_rel": 0.016979496346739488,
+          "rtol": 0.068,
+          "stage_scale": 2.4836005324268826
+        },
+        "layers.1.ffn_out": {
+          "atol": 440,
+          "observed_max_abs": 109.4235862926007,
+          "observed_max_rel": 0.018234791332850154,
+          "rtol": 0.073,
+          "stage_scale": 6000.81373541539
+        },
+        "layers.1.gate": {
+          "atol": 2.6,
+          "observed_max_abs": 0.6466040740798533,
+          "observed_max_rel": 0.01779405471154378,
+          "rtol": 0.07200000000000001,
+          "stage_scale": 36.3382087198132
+        },
+        "layers.1.k_cache": {
+          "atol": 0.31,
+          "observed_max_abs": 0.07607031668244324,
+          "observed_max_rel": 0.02937745422484363,
+          "rtol": 0.12,
+          "stage_scale": 2.5894114616001294
+        },
+        "layers.1.k_rot": {
+          "atol": 0.31,
+          "observed_max_abs": 0.07607031668244324,
+          "observed_max_rel": 0.02937745422484363,
+          "rtol": 0.12,
+          "stage_scale": 2.5894114616001294
+        },
+        "layers.1.q_rot": {
+          "atol": 0.17,
+          "observed_max_abs": 0.04159357598500146,
+          "observed_max_rel": 0.018362923127407133,
+          "rtol": 0.074,
+          "stage_scale": 2.2650846870301375
+        },
+        "layers.1.residual1": {
+          "atol": 250,
+          "observed_max_abs": 61.368679047773185,
+          "observed_max_rel": 0.011555919871508669,
+          "rtol": 0.05,
+          "stage_scale": 5310.583642854671
+        },
+        "layers.1.residual2": {
+          "atol": 440,
+          "observed_max_abs": 108.51647256295973,
+          "observed_max_rel": 0.014659832493505444,
+          "rtol": 0.059000000000000004,
+          "stage_scale": 7402.299624571726
+        },
+        "layers.1.up": {
+          "atol": 2.5,
+          "observed_max_abs": 0.6123169485440219,
+          "observed_max_rel": 0.017016914934163487,
+          "rtol": 0.069,
+          "stage_scale": 35.98284124431524
+        },
+        "layers.1.v": {
+          "atol": 3.7,
+          "observed_max_abs": 0.91037712765044,
+          "observed_max_rel": 0.024125189171707185,
+          "rtol": 0.097,
+          "stage_scale": 37.73554359184403
+        },
+        "layers.1.v_cache": {
+          "atol": 3.7,
+          "observed_max_abs": 0.91037712765044,
+          "observed_max_rel": 0.024125189171707185,
+          "rtol": 0.097,
+          "stage_scale": 37.73554359184403
+        },
+        "logits": {
+          "atol": 5.7,
+          "observed_max_abs": 1.41483929125521,
+          "observed_max_rel": 0.026559336765150553,
+          "rtol": 0.11,
+          "stage_scale": 53.27088186598359
+        },
+        "q_rot": {
+          "atol": 0.05,
+          "observed_max_abs": 0.0096251905614273,
+          "observed_max_rel": 0.004447704211787507,
+          "rtol": 0.05,
+          "stage_scale": 2.1640806364591834
+        },
+        "residual1": {
+          "atol": 8.0,
+          "observed_max_abs": 1.9923424366574807,
+          "observed_max_rel": 0.004650923895372441,
+          "rtol": 0.05,
+          "stage_scale": 428.3756263222914
+        },
+        "residual2": {
+          "atol": 260,
+          "observed_max_abs": 62.66959065878541,
+          "observed_max_rel": 0.011708250741950026,
+          "rtol": 0.05,
+          "stage_scale": 5352.6006608522375
+        },
+        "up": {
+          "atol": 1.1,
+          "observed_max_abs": 0.25475608426428564,
+          "observed_max_rel": 0.007774327840430795,
+          "rtol": 0.05,
+          "stage_scale": 32.76888876996072
+        },
+        "v": {
+          "atol": 0.54,
+          "observed_max_abs": 0.13342017872925283,
+          "observed_max_rel": 0.0035882610853248107,
+          "rtol": 0.05,
+          "stage_scale": 37.182405504134486
+        },
+        "v_cache": {
+          "atol": 0.54,
+          "observed_max_abs": 0.13342017872925283,
+          "observed_max_rel": 0.0035882610853248107,
+          "rtol": 0.05,
+          "stage_scale": 37.182405504134486
+        }
+      },
+      "float16": {
+        "attn_norm": {
+          "atol": 0.005,
+          "observed_max_abs": 0.0009273872615955803,
+          "observed_max_rel": 0.00045986508434058796,
+          "rtol": 0.005,
+          "stage_scale": 2.0166507377384044
+        },
+        "attn_out": {
+          "atol": 0.8200000000000001,
+          "observed_max_abs": 0.2045547972528965,
+          "observed_max_rel": 0.0004771970645474386,
+          "rtol": 0.005,
+          "stage_scale": 428.65895968344023
+        },
+        "embedding": {
+          "atol": 0.005,
+          "observed_max_abs": 0.0009114742279052734,
+          "observed_max_rel": 0.00022966281137918855,
+          "rtol": 0.005,
+          "stage_scale": 3.968749761581421
+        },
+        "ffn_norm": {
+          "atol": 0.012,
+          "observed_max_abs": 0.0028461381374108585,
+          "observed_max_rel": 0.0010168034690283454,
+          "rtol": 0.005,
+          "stage_scale": 2.799103488632489
+        },
+        "ffn_out": {
+          "atol": 51,
+          "observed_max_abs": 12.71601494673655,
+          "observed_max_rel": 0.002332584337187366,
+          "rtol": 0.0094,
+          "stage_scale": 5451.470604518224
+        },
+        "final_norm": {
+          "atol": 0.037,
+          "observed_max_abs": 0.009165334613346121,
+          "observed_max_rel": 0.002732571990383403,
+          "rtol": 0.011,
+          "stage_scale": 3.354105452885121
+        },
+        "gate": {
+          "atol": 0.14,
+          "observed_max_abs": 0.034760025806718,
+          "observed_max_rel": 0.0012019372327201616,
+          "rtol": 0.005,
+          "stage_scale": 28.92000086231701
+        },
+        "k_cache": {
+          "atol": 0.005,
+          "observed_max_abs": 0.0012316509501468786,
+          "observed_max_rel": 0.00041755513392646287,
+          "rtol": 0.005,
+          "stage_scale": 2.9496726302107668
+        },
+        "k_rot": {
+          "atol": 0.005,
+          "observed_max_abs": 0.0012316509501468786,
+          "observed_max_rel": 0.00041755513392646287,
+          "rtol": 0.005,
+          "stage_scale": 2.9496726302107668
+        },
+        "layers.0.attn_norm": {
+          "atol": 0.005,
+          "observed_max_abs": 0.0009273872615955803,
+          "observed_max_rel": 0.00045986508434058796,
+          "rtol": 0.005,
+          "stage_scale": 2.0166507377384044
+        },
+        "layers.0.attn_out": {
+          "atol": 0.8200000000000001,
+          "observed_max_abs": 0.2045547972528965,
+          "observed_max_rel": 0.0004771970645474386,
+          "rtol": 0.005,
+          "stage_scale": 428.65895968344023
+        },
+        "layers.0.ffn_norm": {
+          "atol": 0.012,
+          "observed_max_abs": 0.0028461381374108585,
+          "observed_max_rel": 0.0010168034690283454,
+          "rtol": 0.005,
+          "stage_scale": 2.799103488632489
+        },
+        "layers.0.ffn_out": {
+          "atol": 51,
+          "observed_max_abs": 12.71601494673655,
+          "observed_max_rel": 0.002332584337187366,
+          "rtol": 0.0094,
+          "stage_scale": 5451.470604518224
+        },
+        "layers.0.gate": {
+          "atol": 0.14,
+          "observed_max_abs": 0.034760025806718,
+          "observed_max_rel": 0.0012019372327201616,
+          "rtol": 0.005,
+          "stage_scale": 28.92000086231701
+        },
+        "layers.0.k_cache": {
+          "atol": 0.005,
+          "observed_max_abs": 0.0012316509501468786,
+          "observed_max_rel": 0.00041755513392646287,
+          "rtol": 0.005,
+          "stage_scale": 2.9496726302107668
+        },
+        "layers.0.k_rot": {
+          "atol": 0.005,
+          "observed_max_abs": 0.0012316509501468786,
+          "observed_max_rel": 0.00041755513392646287,
+          "rtol": 0.005,
+          "stage_scale": 2.9496726302107668
+        },
+        "layers.0.q_rot": {
+          "atol": 0.005200000000000001,
+          "observed_max_abs": 0.0012961157568658344,
+          "observed_max_rel": 0.0005989221173322394,
+          "rtol": 0.005,
+          "stage_scale": 2.1640806364591834
+        },
+        "layers.0.residual1": {
+          "atol": 0.77,
+          "observed_max_abs": 0.1907280066178174,
+          "observed_max_rel": 0.0004452354310054089,
+          "rtol": 0.005,
+          "stage_scale": 428.3756263222914
+        },
+        "layers.0.residual2": {
+          "atol": 52,
+          "observed_max_abs": 12.778762928991227,
+          "observed_max_rel": 0.0023873932950859446,
+          "rtol": 0.009600000000000001,
+          "stage_scale": 5352.6006608522375
+        },
+        "layers.0.up": {
+          "atol": 0.096,
+          "observed_max_abs": 0.02387979560721476,
+          "observed_max_rel": 0.000728733762528603,
+          "rtol": 0.005,
+          "stage_scale": 32.76888876996072
+        },
+        "layers.0.v": {
+          "atol": 0.058,
+          "observed_max_abs": 0.014352298110676287,
+          "observed_max_rel": 0.00038599703047938595,
+          "rtol": 0.005,
+          "stage_scale": 37.182405504134486
+        },
+        "layers.0.v_cache": {
+          "atol": 0.058,
+          "observed_max_abs": 0.014352298110676287,
+          "observed_max_rel": 0.00038599703047938595,
+          "rtol": 0.005,
+          "stage_scale": 37.182405504134486
+        },
+        "layers.1.attn_norm": {
+          "atol": 0.015,
+          "observed_max_abs": 0.0036296685293658593,
+          "observed_max_rel": 0.001447333712382736,
+          "rtol": 0.0058000000000000005,
+          "stage_scale": 2.5078311230589385
+        },
+        "layers.1.attn_out": {
+          "atol": 1.9000000000000001,
+          "observed_max_abs": 0.4639196735779194,
+          "observed_max_rel": 0.001469879773475105,
+          "rtol": 0.0059,
+          "stage_scale": 315.6174280030507
+        },
+        "layers.1.ffn_norm": {
+          "atol": 0.028,
+          "observed_max_abs": 0.006971409256092631,
+          "observed_max_rel": 0.0028069768729194256,
+          "rtol": 0.012,
+          "stage_scale": 2.4836005324268826
+        },
+        "layers.1.ffn_out": {
+          "atol": 57,
+          "observed_max_abs": 14.207705898259064,
+          "observed_max_rel": 0.0023676298789959984,
+          "rtol": 0.0095,
+          "stage_scale": 6000.81373541539
+        },
+        "layers.1.gate": {
+          "atol": 0.33,
+          "observed_max_abs": 0.08064543899439958,
+          "observed_max_rel": 0.0022193014415272513,
+          "rtol": 0.0089,
+          "stage_scale": 36.3382087198132
+        },
+        "layers.1.k_cache": {
+          "atol": 0.036000000000000004,
+          "observed_max_abs": 0.008911354612806427,
+          "observed_max_rel": 0.0034414594763937773,
+          "rtol": 0.014,
+          "stage_scale": 2.5894114616001294
+        },
+        "layers.1.k_rot": {
+          "atol": 0.036000000000000004,
+          "observed_max_abs": 0.008911354612806427,
+          "observed_max_rel": 0.0034414594763937773,
+          "rtol": 0.014,
+          "stage_scale": 2.5894114616001294
+        },
+        "layers.1.q_rot": {
+          "atol": 0.016,
+          "observed_max_abs": 0.003953818992483704,
+          "observed_max_rel": 0.0017455501841159627,
+          "rtol": 0.007,
+          "stage_scale": 2.2650846870301375
+        },
+        "layers.1.residual1": {
+          "atol": 51,
+          "observed_max_abs": 12.698617626562736,
+          "observed_max_rel": 0.0023911905885615004,
+          "rtol": 0.009600000000000001,
+          "stage_scale": 5310.583642854671
+        },
+        "layers.1.residual2": {
+          "atol": 77,
+          "observed_max_abs": 19.213415811044797,
+          "observed_max_rel": 0.00259560093288664,
+          "rtol": 0.011,
+          "stage_scale": 7402.299624571726
+        },
+        "layers.1.up": {
+          "atol": 0.23,
+          "observed_max_abs": 0.056423676588936544,
+          "observed_max_rel": 0.0015680717430242022,
+          "rtol": 0.0063,
+          "stage_scale": 35.98284124431524
+        },
+        "layers.1.v": {
+          "atol": 0.32,
+          "observed_max_abs": 0.0780853642486381,
+          "observed_max_rel": 0.002069278903021158,
+          "rtol": 0.0083,
+          "stage_scale": 37.73554359184403
+        },
+        "layers.1.v_cache": {
+          "atol": 0.32,
+          "observed_max_abs": 0.0780853642486381,
+          "observed_max_rel": 0.002069278903021158,
+          "rtol": 0.0083,
+          "stage_scale": 37.73554359184403
+        },
+        "logits": {
+          "atol": 0.76,
+          "observed_max_abs": 0.18814869004027202,
+          "observed_max_rel": 0.003531923697332583,
+          "rtol": 0.015,
+          "stage_scale": 53.27088186598359
+        },
+        "q_rot": {
+          "atol": 0.005200000000000001,
+          "observed_max_abs": 0.0012961157568658344,
+          "observed_max_rel": 0.0005989221173322394,
+          "rtol": 0.005,
+          "stage_scale": 2.1640806364591834
+        },
+        "residual1": {
+          "atol": 0.77,
+          "observed_max_abs": 0.1907280066178174,
+          "observed_max_rel": 0.0004452354310054089,
+          "rtol": 0.005,
+          "stage_scale": 428.3756263222914
+        },
+        "residual2": {
+          "atol": 52,
+          "observed_max_abs": 12.778762928991227,
+          "observed_max_rel": 0.0023873932950859446,
+          "rtol": 0.009600000000000001,
+          "stage_scale": 5352.6006608522375
+        },
+        "up": {
+          "atol": 0.096,
+          "observed_max_abs": 0.02387979560721476,
+          "observed_max_rel": 0.000728733762528603,
+          "rtol": 0.005,
+          "stage_scale": 32.76888876996072
+        },
+        "v": {
+          "atol": 0.058,
+          "observed_max_abs": 0.014352298110676287,
+          "observed_max_rel": 0.00038599703047938595,
+          "rtol": 0.005,
+          "stage_scale": 37.182405504134486
+        },
+        "v_cache": {
+          "atol": 0.058,
+          "observed_max_abs": 0.014352298110676287,
+          "observed_max_rel": 0.00038599703047938595,
+          "rtol": 0.005,
+          "stage_scale": 37.182405504134486
+        }
+      },
+      "float32": {
+        "attn_norm": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 6.101110949785493e-08,
+          "observed_max_rel": 3.0253681689213333e-08,
+          "rtol": 1.1e-05,
+          "stage_scale": 2.0166507377384044
+        },
+        "attn_out": {
+          "atol": 9.7e-05,
+          "observed_max_abs": 2.418949134153081e-05,
+          "observed_max_rel": 5.643062111519721e-08,
+          "rtol": 1.1e-05,
+          "stage_scale": 428.65895968344023
+        },
+        "embedding": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 0.0,
+          "observed_max_rel": 0.0,
+          "rtol": 1.1e-05,
+          "stage_scale": 3.968749761581421
+        },
+        "ffn_norm": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 3.4127848269616123e-07,
+          "observed_max_rel": 1.2192421040598752e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 2.799103488632489
+        },
+        "ffn_out": {
+          "atol": 0.0032,
+          "observed_max_abs": 0.0007819282634500269,
+          "observed_max_rel": 1.434343721494083e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 5451.470604518224
+        },
+        "final_norm": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 8.896399912305952e-07,
+          "observed_max_rel": 2.652391237327819e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 3.354105452885121
+        },
+        "gate": {
+          "atol": 1.4999999999999999e-05,
+          "observed_max_abs": 3.5958737636399007e-06,
+          "observed_max_rel": 1.243386464875716e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 28.92000086231701
+        },
+        "k_cache": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 1.9908403903201588e-07,
+          "observed_max_rel": 6.749360488109165e-08,
+          "rtol": 1.1e-05,
+          "stage_scale": 2.9496726302107668
+        },
+        "k_rot": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 1.9908403903201588e-07,
+          "observed_max_rel": 6.749360488109165e-08,
+          "rtol": 1.1e-05,
+          "stage_scale": 2.9496726302107668
+        },
+        "layers.0.attn_norm": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 6.101110949785493e-08,
+          "observed_max_rel": 3.0253681689213333e-08,
+          "rtol": 1.1e-05,
+          "stage_scale": 2.0166507377384044
+        },
+        "layers.0.attn_out": {
+          "atol": 9.7e-05,
+          "observed_max_abs": 2.418949134153081e-05,
+          "observed_max_rel": 5.643062111519721e-08,
+          "rtol": 1.1e-05,
+          "stage_scale": 428.65895968344023
+        },
+        "layers.0.ffn_norm": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 3.4127848269616123e-07,
+          "observed_max_rel": 1.2192421040598752e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 2.799103488632489
+        },
+        "layers.0.ffn_out": {
+          "atol": 0.0032,
+          "observed_max_abs": 0.0007819282634500269,
+          "observed_max_rel": 1.434343721494083e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 5451.470604518224
+        },
+        "layers.0.gate": {
+          "atol": 1.4999999999999999e-05,
+          "observed_max_abs": 3.5958737636399007e-06,
+          "observed_max_rel": 1.243386464875716e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 28.92000086231701
+        },
+        "layers.0.k_cache": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 1.9908403903201588e-07,
+          "observed_max_rel": 6.749360488109165e-08,
+          "rtol": 1.1e-05,
+          "stage_scale": 2.9496726302107668
+        },
+        "layers.0.k_rot": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 1.9908403903201588e-07,
+          "observed_max_rel": 6.749360488109165e-08,
+          "rtol": 1.1e-05,
+          "stage_scale": 2.9496726302107668
+        },
+        "layers.0.q_rot": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 1.3845026614056621e-07,
+          "observed_max_rel": 6.397648211810407e-08,
+          "rtol": 1.1e-05,
+          "stage_scale": 2.1640806364591834
+        },
+        "layers.0.residual1": {
+          "atol": 9.7e-05,
+          "observed_max_abs": 2.418949134153081e-05,
+          "observed_max_rel": 5.646794508175794e-08,
+          "rtol": 1.1e-05,
+          "stage_scale": 428.3756263222914
+        },
+        "layers.0.residual2": {
+          "atol": 0.0032,
+          "observed_max_abs": 0.0007780866337725456,
+          "observed_max_rel": 1.4536609081699347e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 5352.6006608522375
+        },
+        "layers.0.up": {
+          "atol": 1.3e-05,
+          "observed_max_abs": 3.1552597157258333e-06,
+          "observed_max_rel": 9.628827324221821e-08,
+          "rtol": 1.1e-05,
+          "stage_scale": 32.76888876996072
+        },
+        "layers.0.v": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 1.9396813613070663e-06,
+          "observed_max_rel": 5.216664535303893e-08,
+          "rtol": 1.1e-05,
+          "stage_scale": 37.182405504134486
+        },
+        "layers.0.v_cache": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 1.9396813613070663e-06,
+          "observed_max_rel": 5.216664535303893e-08,
+          "rtol": 1.1e-05,
+          "stage_scale": 37.182405504134486
+        },
+        "layers.1.attn_norm": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 5.461991365585117e-07,
+          "observed_max_rel": 2.177974152790172e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 2.5078311230589385
+        },
+        "layers.1.attn_out": {
+          "atol": 0.00021,
+          "observed_max_abs": 5.114410234341449e-05,
+          "observed_max_rel": 1.6204460782476225e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 315.6174280030507
+        },
+        "layers.1.ffn_norm": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 9.397332024763116e-07,
+          "observed_max_rel": 3.7837534265546286e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 2.4836005324268826
+        },
+        "layers.1.ffn_out": {
+          "atol": 0.0076,
+          "observed_max_abs": 0.00189535138406427,
+          "observed_max_rel": 3.1584906108289154e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 6000.81373541539
+        },
+        "layers.1.gate": {
+          "atol": 5.4e-05,
+          "observed_max_abs": 1.3451273167319755e-05,
+          "observed_max_rel": 3.7016885645179103e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 36.3382087198132
+        },
+        "layers.1.k_cache": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 8.860725311254924e-07,
+          "observed_max_rel": 3.421907040520872e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 2.5894114616001294
+        },
+        "layers.1.k_rot": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 8.860725311254924e-07,
+          "observed_max_rel": 3.421907040520872e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 2.5894114616001294
+        },
+        "layers.1.q_rot": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 4.797562997982396e-07,
+          "observed_max_rel": 2.11805016627114e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 2.2650846870301375
+        },
+        "layers.1.residual1": {
+          "atol": 0.0034000000000000002,
+          "observed_max_abs": 0.0008298015791297075,
+          "observed_max_rel": 1.5625430930669853e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 5310.583642854671
+        },
+        "layers.1.residual2": {
+          "atol": 0.0079,
+          "observed_max_abs": 0.001968487608792202,
+          "observed_max_rel": 2.6592919884759363e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 7402.299624571726
+        },
+        "layers.1.up": {
+          "atol": 3.6e-05,
+          "observed_max_abs": 8.95839494052808e-06,
+          "observed_max_rel": 2.489629676462354e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 35.98284124431524
+        },
+        "layers.1.v": {
+          "atol": 2.4e-05,
+          "observed_max_abs": 5.820546673973581e-06,
+          "observed_max_rel": 1.5424573545116771e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 37.73554359184403
+        },
+        "layers.1.v_cache": {
+          "atol": 2.4e-05,
+          "observed_max_abs": 5.820546673973581e-06,
+          "observed_max_rel": 1.5424573545116771e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 37.73554359184403
+        },
+        "logits": {
+          "atol": 9.3e-05,
+          "observed_max_abs": 2.3248505053530266e-05,
+          "observed_max_rel": 4.3642050289345264e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 53.27088186598359
+        },
+        "q_rot": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 1.3845026614056621e-07,
+          "observed_max_rel": 6.397648211810407e-08,
+          "rtol": 1.1e-05,
+          "stage_scale": 2.1640806364591834
+        },
+        "residual1": {
+          "atol": 9.7e-05,
+          "observed_max_abs": 2.418949134153081e-05,
+          "observed_max_rel": 5.646794508175794e-08,
+          "rtol": 1.1e-05,
+          "stage_scale": 428.3756263222914
+        },
+        "residual2": {
+          "atol": 0.0032,
+          "observed_max_abs": 0.0007780866337725456,
+          "observed_max_rel": 1.4536609081699347e-07,
+          "rtol": 1.1e-05,
+          "stage_scale": 5352.6006608522375
+        },
+        "up": {
+          "atol": 1.3e-05,
+          "observed_max_abs": 3.1552597157258333e-06,
+          "observed_max_rel": 9.628827324221821e-08,
+          "rtol": 1.1e-05,
+          "stage_scale": 32.76888876996072
+        },
+        "v": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 1.9396813613070663e-06,
+          "observed_max_rel": 5.216664535303893e-08,
+          "rtol": 1.1e-05,
+          "stage_scale": 37.182405504134486
+        },
+        "v_cache": {
+          "atol": 1.1e-05,
+          "observed_max_abs": 1.9396813613070663e-06,
+          "observed_max_rel": 5.216664535303893e-08,
+          "rtol": 1.1e-05,
+          "stage_scale": 37.182405504134486
+        }
+      }
+    }
+  },
+  "quantization": {
+    "biases_dtype": "float32",
+    "bits": 4,
+    "group_size": 16,
+    "mode": "affine",
+    "pack_order": "low-nibble-first",
+    "packing": "row-major, values_per_word = 32 / bits",
+    "scales_dtype": "float32",
+    "semantics": "w = q * scale + bias; q is unsigned in [0, 2^bits - 1]",
+    "word_dtype": "uint32"
+  },
+  "revision": {
+    "commit": "synthetic-m0.03.1",
+    "reason": "generated deterministically from the recorded seed",
+    "repository": "generated://tiny-gqa",
+    "status": "PASS"
+  },
+  "schema": "edgellm.model-manifest/1",
+  "tensor_inventory": [
+    {
+      "dtype": "float32",
+      "name": "model.embed_tokens.biases",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        260,
+        2
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.embed_tokens.scales",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        260,
+        2
+      ]
+    },
+    {
+      "dtype": "uint32",
+      "name": "model.embed_tokens.weight",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        260,
+        4
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.0.input_layernorm.weight",
+      "quantized": false,
+      "role": "norm_weight",
+      "shape": [
+        32
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.0.mlp.down_proj.biases",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        32,
+        4
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.0.mlp.down_proj.scales",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        32,
+        4
+      ]
+    },
+    {
+      "dtype": "uint32",
+      "name": "model.layers.0.mlp.down_proj.weight",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        32,
+        8
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.0.mlp.gate_proj.biases",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        64,
+        2
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.0.mlp.gate_proj.scales",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        64,
+        2
+      ]
+    },
+    {
+      "dtype": "uint32",
+      "name": "model.layers.0.mlp.gate_proj.weight",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        64,
+        4
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.0.mlp.up_proj.biases",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        64,
+        2
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.0.mlp.up_proj.scales",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        64,
+        2
+      ]
+    },
+    {
+      "dtype": "uint32",
+      "name": "model.layers.0.mlp.up_proj.weight",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        64,
+        4
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.0.post_attention_layernorm.weight",
+      "quantized": false,
+      "role": "norm_weight",
+      "shape": [
+        32
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.0.self_attn.k_norm.weight",
+      "quantized": false,
+      "role": "norm_weight",
+      "shape": [
+        8
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.0.self_attn.k_proj.biases",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        16,
+        2
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.0.self_attn.k_proj.scales",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        16,
+        2
+      ]
+    },
+    {
+      "dtype": "uint32",
+      "name": "model.layers.0.self_attn.k_proj.weight",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        16,
+        4
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.0.self_attn.o_proj.biases",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        32,
+        2
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.0.self_attn.o_proj.scales",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        32,
+        2
+      ]
+    },
+    {
+      "dtype": "uint32",
+      "name": "model.layers.0.self_attn.o_proj.weight",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        32,
+        4
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.0.self_attn.q_norm.weight",
+      "quantized": false,
+      "role": "norm_weight",
+      "shape": [
+        8
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.0.self_attn.q_proj.biases",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        32,
+        2
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.0.self_attn.q_proj.scales",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        32,
+        2
+      ]
+    },
+    {
+      "dtype": "uint32",
+      "name": "model.layers.0.self_attn.q_proj.weight",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        32,
+        4
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.0.self_attn.v_proj.biases",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        16,
+        2
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.0.self_attn.v_proj.scales",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        16,
+        2
+      ]
+    },
+    {
+      "dtype": "uint32",
+      "name": "model.layers.0.self_attn.v_proj.weight",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        16,
+        4
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.1.input_layernorm.weight",
+      "quantized": false,
+      "role": "norm_weight",
+      "shape": [
+        32
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.1.mlp.down_proj.biases",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        32,
+        4
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.1.mlp.down_proj.scales",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        32,
+        4
+      ]
+    },
+    {
+      "dtype": "uint32",
+      "name": "model.layers.1.mlp.down_proj.weight",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        32,
+        8
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.1.mlp.gate_proj.biases",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        64,
+        2
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.1.mlp.gate_proj.scales",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        64,
+        2
+      ]
+    },
+    {
+      "dtype": "uint32",
+      "name": "model.layers.1.mlp.gate_proj.weight",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        64,
+        4
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.1.mlp.up_proj.biases",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        64,
+        2
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.1.mlp.up_proj.scales",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        64,
+        2
+      ]
+    },
+    {
+      "dtype": "uint32",
+      "name": "model.layers.1.mlp.up_proj.weight",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        64,
+        4
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.1.post_attention_layernorm.weight",
+      "quantized": false,
+      "role": "norm_weight",
+      "shape": [
+        32
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.1.self_attn.k_norm.weight",
+      "quantized": false,
+      "role": "norm_weight",
+      "shape": [
+        8
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.1.self_attn.k_proj.biases",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        16,
+        2
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.1.self_attn.k_proj.scales",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        16,
+        2
+      ]
+    },
+    {
+      "dtype": "uint32",
+      "name": "model.layers.1.self_attn.k_proj.weight",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        16,
+        4
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.1.self_attn.o_proj.biases",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        32,
+        2
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.1.self_attn.o_proj.scales",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        32,
+        2
+      ]
+    },
+    {
+      "dtype": "uint32",
+      "name": "model.layers.1.self_attn.o_proj.weight",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        32,
+        4
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.1.self_attn.q_norm.weight",
+      "quantized": false,
+      "role": "norm_weight",
+      "shape": [
+        8
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.1.self_attn.q_proj.biases",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        32,
+        2
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.1.self_attn.q_proj.scales",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        32,
+        2
+      ]
+    },
+    {
+      "dtype": "uint32",
+      "name": "model.layers.1.self_attn.q_proj.weight",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        32,
+        4
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.1.self_attn.v_proj.biases",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        16,
+        2
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.layers.1.self_attn.v_proj.scales",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        16,
+        2
+      ]
+    },
+    {
+      "dtype": "uint32",
+      "name": "model.layers.1.self_attn.v_proj.weight",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        16,
+        4
+      ]
+    },
+    {
+      "dtype": "float32",
+      "name": "model.norm.weight",
+      "quantized": false,
+      "role": "norm_weight",
+      "shape": [
+        32
+      ]
+    }
+  ],
+  "tied_aliases": [
+    {
+      "alias": "lm_head.weight",
+      "target": "model.embed_tokens.weight"
+    }
+  ],
+  "tokenizer": {
+    "added_tokens": [
+      {
+        "id": 259,
+        "special": true,
+        "token": "<|user|>"
+      }
+    ],
+    "byte_fallback": true,
+    "fixtures": [
+      {
+        "ids": [],
+        "name": "raw_empty",
+        "rendered": false,
+        "text": ""
+      },
+      {
+        "ids": [
+          104,
+          101,
+          108,
+          108,
+          111
+        ],
+        "name": "raw_hello",
+        "rendered": false,
+        "text": "hello"
+      },
+      {
+        "ids": [
+          256,
+          259,
+          257
+        ],
+        "name": "templated_empty",
+        "rendered": true,
+        "text": ""
+      },
+      {
+        "ids": [
+          256,
+          259,
+          104,
+          101,
+          108,
+          108,
+          111,
+          257
+        ],
+        "name": "templated_hello",
+        "rendered": true,
+        "text": "hello"
+      },
+      {
+        "ids": [
+          32,
+          9,
+          10,
+          13,
+          32,
+          32
+        ],
+        "name": "whitespace",
+        "rendered": false,
+        "text": " \t\n\r  "
+      },
+      {
+        "ids": [
+          104,
+          195,
+          169,
+          108,
+          108,
+          111,
+          32,
+          228,
+          184,
+          150,
+          231,
+          149,
+          140,
+          32,
+          240,
+          159,
+          140,
+          141
+        ],
+        "name": "multilingual",
+        "rendered": false,
+        "text": "h\u00e9llo \u4e16\u754c \ud83c\udf0d"
+      },
+      {
+        "ids": [
+          104,
+          105,
+          32,
+          259,
+          32,
+          116,
+          104,
+          101,
+          114,
+          101
+        ],
+        "name": "added_token",
+        "rendered": false,
+        "text": "hi <|user|> there"
+      },
+      {
+        "ids": [
+          60,
+          124,
+          101,
+          111,
+          115,
+          124,
+          62
+        ],
+        "name": "special_literal",
+        "rendered": false,
+        "text": "<|eos|>"
+      },
+      {
+        "ids": [
+          239,
+          172,
+          129
+        ],
+        "name": "nfkc_probe",
+        "rendered": false,
+        "text": "\ufb01"
+      },
+      {
+        "ids": [
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102
+        ],
+        "name": "max_shape",
+        "rendered": false,
+        "text": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      },
+      {
+        "ids": [
+          256
+        ],
+        "name": "bos_only",
+        "rendered": false,
+        "text": ""
+      },
+      {
+        "ids": [
+          104,
+          105
+        ],
+        "name": "nonzero_position",
+        "rendered": false,
+        "start_position": 4,
+        "text": "hi"
+      }
+    ],
+    "kind": "byte-level",
+    "normalization": "none",
+    "special_token_matching": "added-only",
+    "special_tokens": {
+      "bos": {
+        "id": 256,
+        "token": "<|bos|>"
+      },
+      "eos": {
+        "id": 257,
+        "token": "<|eos|>"
+      },
+      "pad": {
+        "id": 258,
+        "token": "<|pad|>"
+      }
+    },
+    "template": {
+      "name": "tiny-chatml",
+      "policy": "prefix ids + byte-encoded user text + suffix ids; special tokens are injected, never parsed from user text",
+      "prefix_ids": [
+        256,
+        259
+      ],
+      "suffix_ids": [
+        257
+      ]
+    }
+  },
+  "verification": {
+    "oracle": "PASS",
+    "real_model_files": "N/A",
+    "token_ids": "PASS",
+    "weight_regeneration": "PASS"
+  }
+}

@@ -1,0 +1,251 @@
+{
+  "added_tokens": [
+    {
+      "id": 259,
+      "special": true,
+      "token": "<|user|>"
+    }
+  ],
+  "byte_fallback": true,
+  "fixtures": [
+    {
+      "ids": [],
+      "name": "raw_empty",
+      "rendered": false,
+      "text": ""
+    },
+    {
+      "ids": [
+        104,
+        101,
+        108,
+        108,
+        111
+      ],
+      "name": "raw_hello",
+      "rendered": false,
+      "text": "hello"
+    },
+    {
+      "ids": [
+        256,
+        259,
+        257
+      ],
+      "name": "templated_empty",
+      "rendered": true,
+      "text": ""
+    },
+    {
+      "ids": [
+        256,
+        259,
+        104,
+        101,
+        108,
+        108,
+        111,
+        257
+      ],
+      "name": "templated_hello",
+      "rendered": true,
+      "text": "hello"
+    },
+    {
+      "ids": [
+        32,
+        9,
+        10,
+        13,
+        32,
+        32
+      ],
+      "name": "whitespace",
+      "rendered": false,
+      "text": " \t\n\r  "
+    },
+    {
+      "ids": [
+        104,
+        195,
+        169,
+        108,
+        108,
+        111,
+        32,
+        228,
+        184,
+        150,
+        231,
+        149,
+        140,
+        32,
+        240,
+        159,
+        140,
+        141
+      ],
+      "name": "multilingual",
+      "rendered": false,
+      "text": "h\u00e9llo \u4e16\u754c \ud83c\udf0d"
+    },
+    {
+      "ids": [
+        104,
+        105,
+        32,
+        259,
+        32,
+        116,
+        104,
+        101,
+        114,
+        101
+      ],
+      "name": "added_token",
+      "rendered": false,
+      "text": "hi <|user|> there"
+    },
+    {
+      "ids": [
+        60,
+        124,
+        101,
+        111,
+        115,
+        124,
+        62
+      ],
+      "name": "special_literal",
+      "rendered": false,
+      "text": "<|eos|>"
+    },
+    {
+      "ids": [
+        239,
+        172,
+        129
+      ],
+      "name": "nfkc_probe",
+      "rendered": false,
+      "text": "\ufb01"
+    },
+    {
+      "ids": [
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        97,
+        98,
+        99,
+        100,
+        101,
+        102,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        97,
+        98,
+        99,
+        100,
+        101,
+        102,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        97,
+        98,
+        99,
+        100,
+        101,
+        102,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        97,
+        98,
+        99,
+        100,
+        101,
+        102
+      ],
+      "name": "max_shape",
+      "rendered": false,
+      "text": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    {
+      "ids": [
+        256
+      ],
+      "name": "bos_only",
+      "rendered": false,
+      "text": ""
+    },
+    {
+      "ids": [
+        104,
+        105
+      ],
+      "name": "nonzero_position",
+      "rendered": false,
+      "start_position": 4,
+      "text": "hi"
+    }
+  ],
+  "kind": "byte-level",
+  "normalization": "none",
+  "special_token_matching": "added-only",
+  "special_tokens": {
+    "bos": {
+      "id": 256,
+      "token": "<|bos|>"
+    },
+    "eos": {
+      "id": 257,
+      "token": "<|eos|>"
+    },
+    "pad": {
+      "id": 258,
+      "token": "<|pad|>"
+    }
+  },
+  "template": {
+    "name": "tiny-chatml",
+    "policy": "prefix ids + byte-encoded user text + suffix ids; special tokens are injected, never parsed from user text",
+    "prefix_ids": [
+      256,
+      259
+    ],
+    "suffix_ids": [
+      257
+    ]
+  }
+}
