@@ -1,0 +1,64 @@
+{
+  "device": "Device(gpu, 0)",
+  "dtypes": {
+    "bfloat16": {
+      "checks": 4200,
+      "max_ratio": 0.20846106683016552,
+      "worst": [
+        "templated_empty",
+        "layers.0.up",
+        11,
+        -3.21875,
+        -3.484375,
+        1.2742187500000002
+      ]
+    },
+    "float16": {
+      "checks": 4200,
+      "max_ratio": 0.24357331800445248,
+      "worst": [
+        "templated_hello",
+        "layers.1.attn_out",
+        10,
+        112.25,
+        112.875,
+        2.5659625000000004
+      ]
+    },
+    "float32": {
+      "checks": 4200,
+      "max_ratio": 1582.9944119175639,
+      "worst": [
+        "templated_empty",
+        "layers.0.attn_out",
+        9,
+        5.187141418457031,
+        5.435337066650391,
+        0.0001567887077331543
+      ]
+    }
+  },
+  "failures": [
+    "float32 templated_hello final_norm[0]: got 0.20344166457653046 expected 0.20519600808620453 (atol=1.1e-05, rtol=1.1e-05)",
+    "float32 templated_hello final_norm[1]: got -1.159313440322876 expected -1.1605232954025269 (atol=1.1e-05, rtol=1.1e-05)",
+    "float32 templated_hello final_norm[2]: got 1.2208918333053589 expected 1.2208508253097534 (atol=1.1e-05, rtol=1.1e-05)",
+    "float32 templated_hello final_norm[3]: got -0.09672640264034271 expected -0.09754433482885361 (atol=1.1e-05, rtol=1.1e-05)",
+    "float32 templated_hello final_norm[4]: got -1.1005628108978271 expected -1.1010948419570923 (atol=1.1e-05, rtol=1.1e-05)",
+    "float32 templated_hello final_norm[5]: got 1.1501761674880981 expected 1.149198293685913 (atol=1.1e-05, rtol=1.1e-05)",
+    "float32 templated_hello final_norm[6]: got -0.05612731724977493 expected -0.05392954871058464 (atol=1.1e-05, rtol=1.1e-05)",
+    "float32 templated_hello final_norm[7]: got 1.4657669067382812 expected 1.4650490283966064 (atol=1.1e-05, rtol=1.1e-05)",
+    "float32 templated_hello logits[0]: got -0.4019913673400879 expected -0.40818122029304504 (atol=9.3e-05, rtol=1.1e-05)",
+    "float32 templated_hello logits[1]: got -18.54530143737793 expected -18.547243118286133 (atol=9.3e-05, rtol=1.1e-05)",
+    "float32 templated_hello logits[2]: got -1.2039084434509277 expected -1.2113815546035767 (atol=9.3e-05, rtol=1.1e-05)",
+    "float32 templated_hello logits[3]: got 11.483712196350098 expected 11.519153594970703 (atol=9.3e-05, rtol=1.1e-05)",
+    "float32 templated_hello logits[4]: got -18.59297752380371 expected -18.6247615814209 (atol=9.3e-05, rtol=1.1e-05)",
+    "float32 templated_hello logits[5]: got 5.068332672119141 expected 5.084672927856445 (atol=9.3e-05, rtol=1.1e-05)",
+    "float32 templated_hello logits[6]: got -9.288585662841797 expected -9.276688575744629 (atol=9.3e-05, rtol=1.1e-05)",
+    "float32 templated_hello logits[7]: got -6.374346733093262 expected -6.407787322998047 (atol=9.3e-05, rtol=1.1e-05)",
+    "float32 templated_hello logits[8]: got -11.258851051330566 expected -11.248562812805176 (atol=9.3e-05, rtol=1.1e-05)",
+    "float32 templated_hello logits[9]: got -0.5272374153137207 expected -0.5432843565940857 (atol=9.3e-05, rtol=1.1e-05)",
+    "float32 templated_hello logits[10]: got 24.422405242919922 expected 24.433425903320312 (atol=9.3e-05, rtol=1.1e-05)",
+    "float32 templated_hello logits[11]: got -2.8052308559417725 expected -2.7802298069000244 (atol=9.3e-05, rtol=1.1e-05)"
+  ],
+  "status": "FAIL"
+}

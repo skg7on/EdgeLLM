@@ -1,0 +1,63 @@
+{
+  "captured_at_utc": "2026-12-02T00:42:19Z",
+  "commands": [
+    "python3 -I tools/oracle/export_fixture.py verify --manifest fixtures/manifests/tiny-gqa.json --out /tmp/m003-regenerate",
+    "python3 -I tools/convert/lock_model.py validate --manifest fixtures/manifests/tiny-gqa.json",
+    "python3 -I tests/golden/fixture_contract.py --repo-root .",
+    "python3 -I tests/golden/oracle_mlx_check.py --repo-root . --device cpu",
+    "python3 -I tests/golden/oracle_mlx_check.py --repo-root . --device gpu",
+    "ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M0-03'"
+  ],
+  "fixture": {
+    "digests": {
+      "config_sha256": "sha256:853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb",
+      "fixture_sha256": "sha256:e39d397b118881cbcccca4fcfff3fe9e624263f9f7fe7f4dfc0bc5db39778e33",
+      "inventory_sha256": "sha256:aff049d2c2e4222ce7c908ca90d19fa01a3c2bfa8580639f701c1fb187c5cb53",
+      "quantization_sha256": "sha256:24e324de44df76dff2ce27091b9510b83e52ba462db72a49d238ba8ff3641ee4",
+      "tokenizer_sha256": "sha256:ac34141bac924f27db46e36089073d4152617ccd18e7ef131ea87d7c88b6c1ad",
+      "weight_sha256": "sha256:29a51c29f42892032858aae54a3657371fa24b158aa2c42e38ef8a5e53661fb3"
+    },
+    "generator_version": "m0.03.1",
+    "manifest": "fixtures/manifests/tiny-gqa.json",
+    "seed": 20251202
+  },
+  "git": {
+    "commit": "03af6cb53442e507c55a8d73b3f67cf8cfbd6d41",
+    "status_porcelain": "M  CMakeLists.txt\nA  artifacts/M0/M0.03/README.md\nA  artifacts/M0/M0.03/ctest.log\nA  artifacts/M0/M0.03/environment.json\nA  artifacts/M0/M0.03/fixture_digests.json\nA  artifacts/M0/M0.03/gpu_precision.md\nA  artifacts/M0/M0.03/mutation_results.json\nA  artifacts/M0/M0.03/oracle_cpu.json\nA  artifacts/M0/M0.03/oracle_gpu.json\nA  artifacts/M0/M0.03/real_model_availability.md\nA  artifacts/M0/M0.03/regeneration.log\nA  artifacts/M0/M0.03/tolerance_table.json\nM  docs/implementation/detailed/M0-feasibility.md\nA  docs/model-support.md\nA  fixtures/manifests/qwen2.5-1.5b-instruct.json\nA  fixtures/manifests/qwen3-4b.json\nA  fixtures/manifests/tiny-gqa.json\nA  fixtures/tiny-gqa/README.md\nA  fixtures/tiny-gqa/manifest.json\nA  fixtures/tiny-gqa/oracle/slices.json\nA  fixtures/tiny-gqa/tokenizer.json\nA  fixtures/tiny-gqa/weights/index.json\nA  fixtures/tiny-gqa/weights/tensors.bin\nA  tests/golden/fixture_contract.py\nA  tests/golden/oracle_mlx_check.py\nA  tools/convert/lock_model.py\nA  tools/oracle/export_fixture.py"
+  },
+  "host": {
+    "cpu_brand": "Apple M5",
+    "cpu_count": 10,
+    "machine": "arm64",
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "power": "Now drawing from 'AC Power'\n -InternalBattery-0 (id=36044899)\t80%; AC attached; not charging present: true",
+    "processor": "arm",
+    "ram_bytes": 34359738368
+  },
+  "schema": "edgellm.evidence.environment/1",
+  "toolchain": {
+    "clang": "Homebrew clang version 20.1.8",
+    "cmake": "cmake version 4.2.3",
+    "mlx": "0.30.5",
+    "numpy": "2.4.6",
+    "python": "3.14.8"
+  },
+  "unavailable": [
+    {
+      "artifact": "Qwen2.5-1.5B-Instruct MLX 4-bit checkpoint",
+      "reason": "no local checkpoint and no network access",
+      "status": "NOT_RUN"
+    },
+    {
+      "artifact": "Qwen3-4B MLX 4-bit checkpoint",
+      "reason": "no local checkpoint and no network access",
+      "status": "NOT_RUN"
+    },
+    {
+      "artifact": "pinned MLX-LM real-model oracle",
+      "reason": "mlx-lm is not installed and no network access",
+      "status": "NOT_RUN"
+    }
+  ],
+  "work_package": "M0.03"
+}

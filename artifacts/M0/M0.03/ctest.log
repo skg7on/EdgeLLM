@@ -1,0 +1,14 @@
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m0.02-mlx-ops-memory-completion/build/macos-arm64-debug
+    Start  9: T-M0-03.contract
+1/2 Test  #9: T-M0-03.contract .................   Passed    3.14 sec
+    Start 10: T-M0-03.oracle_mlx
+2/2 Test #10: T-M0-03.oracle_mlx ...............   Passed    0.10 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Label Time Summary:
+golden    =   3.24 sec*proc (2 tests)
+mlx       =   0.10 sec*proc (1 test)
+unit      =   3.14 sec*proc (1 test)
+
+Total Test time (real) =   3.24 sec

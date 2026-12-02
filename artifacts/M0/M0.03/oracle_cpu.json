@@ -1,0 +1,43 @@
+{
+  "device": "Device(cpu, 0)",
+  "dtypes": {
+    "bfloat16": {
+      "checks": 4200,
+      "max_ratio": 0.20846106683016552,
+      "worst": [
+        "templated_empty",
+        "layers.0.up",
+        11,
+        -3.21875,
+        -3.484375,
+        1.2742187500000002
+      ]
+    },
+    "float16": {
+      "checks": 4200,
+      "max_ratio": 0.258170509886757,
+      "worst": [
+        "templated_empty",
+        "layers.1.ffn_out",
+        10,
+        -2948.0,
+        -2970.0,
+        85.215
+      ]
+    },
+    "float32": {
+      "checks": 4200,
+      "max_ratio": 0.5247536117807186,
+      "worst": [
+        "templated_hello",
+        "layers.0.residual2",
+        9,
+        -7.799617767333984,
+        -7.801342010498047,
+        0.0032858147621154785
+      ]
+    }
+  },
+  "failures": [],
+  "status": "PASS"
+}

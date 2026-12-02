@@ -1,0 +1,2 @@
+generated tiny-gqa: weight_sha256=sha256:29a51c29f42892032858aae54a3657371fa24b158aa2c42e38ef8a5e53661fb3 tensors=54 prefill=6 decode=6
+verified fixtures/manifests/tiny-gqa.json: all deterministic digests match
