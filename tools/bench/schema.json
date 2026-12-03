@@ -1,0 +1,450 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EdgeLLM M0.04 benchmark",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/workload"
+    },
+    {
+      "$ref": "#/$defs/event"
+    },
+    {
+      "$ref": "#/$defs/receipt"
+    },
+    {
+      "$ref": "#/$defs/slo"
+    },
+    {
+      "$ref": "#/$defs/summary"
+    }
+  ],
+  "$defs": {
+    "ns": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "cache": {
+      "type": "object",
+      "required": [
+        "kind",
+        "offset"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "empty",
+            "seeded_prefix"
+          ]
+        },
+        "offset": {
+          "$ref": "#/$defs/ns"
+        },
+        "seed_sha256": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "additionalProperties": false
+    },
+    "event": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": 1
+            },
+            "seq": {
+              "$ref": "#/$defs/ns"
+            },
+            "t_ns": {
+              "$ref": "#/$defs/ns"
+            },
+            "event": {
+              "const": "replay_start"
+            }
+          },
+          "required": [
+            "schema",
+            "seq",
+            "t_ns",
+            "event"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": 1
+            },
+            "seq": {
+              "$ref": "#/$defs/ns"
+            },
+            "t_ns": {
+              "$ref": "#/$defs/ns"
+            },
+            "event": {
+              "const": "arrival"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "scheduled_ns": {
+              "$ref": "#/$defs/ns"
+            },
+            "prompt_sha256": {
+              "$ref": "#/$defs/digest"
+            },
+            "max_tokens": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "cache": {
+              "$ref": "#/$defs/cache"
+            }
+          },
+          "required": [
+            "schema",
+            "seq",
+            "t_ns",
+            "event",
+            "id",
+            "scheduled_ns",
+            "prompt_sha256",
+            "max_tokens",
+            "cache"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": 1
+            },
+            "seq": {
+              "$ref": "#/$defs/ns"
+            },
+            "t_ns": {
+              "$ref": "#/$defs/ns"
+            },
+            "event": {
+              "const": "admitted"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "seq",
+            "t_ns",
+            "event",
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": 1
+            },
+            "seq": {
+              "$ref": "#/$defs/ns"
+            },
+            "t_ns": {
+              "$ref": "#/$defs/ns"
+            },
+            "event": {
+              "const": "token"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "ordinal": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "schema",
+            "seq",
+            "t_ns",
+            "event",
+            "id",
+            "ordinal"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": 1
+            },
+            "seq": {
+              "$ref": "#/$defs/ns"
+            },
+            "t_ns": {
+              "$ref": "#/$defs/ns"
+            },
+            "event": {
+              "const": "terminal"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "disposition": {
+              "enum": [
+                "completed",
+                "short",
+                "rejected",
+                "cancelled",
+                "error"
+              ]
+            },
+            "reason": {
+              "$ref": "#/$defs/id"
+            },
+            "emitted": {
+              "$ref": "#/$defs/ns"
+            },
+            "output_sha256": {
+              "$ref": "#/$defs/digest"
+            }
+          },
+          "required": [
+            "schema",
+            "seq",
+            "t_ns",
+            "event",
+            "id",
+            "disposition",
+            "reason",
+            "emitted",
+            "output_sha256"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": 1
+            },
+            "seq": {
+              "$ref": "#/$defs/ns"
+            },
+            "t_ns": {
+              "$ref": "#/$defs/ns"
+            },
+            "event": {
+              "const": "replay_end"
+            },
+            "dropped": {
+              "$ref": "#/$defs/ns"
+            }
+          },
+          "required": [
+            "schema",
+            "seq",
+            "t_ns",
+            "event",
+            "dropped"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "workload": {
+      "type": "object",
+      "required": [
+        "schema",
+        "kind",
+        "cohort",
+        "model",
+        "requests",
+        "input_sha256",
+        "trace_sha256",
+        "workload_sha256",
+        "adapter",
+        "repetitions",
+        "warmups",
+        "kv_dtype",
+        "cache",
+        "eos_policy",
+        "sampler"
+      ],
+      "properties": {
+        "schema": {
+          "const": 1
+        },
+        "kind": {
+          "const": "workload"
+        },
+        "cohort": {},
+        "model": {},
+        "requests": {},
+        "input_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "trace_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "workload_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "adapter": {},
+        "repetitions": {},
+        "warmups": {},
+        "kv_dtype": {},
+        "cache": {},
+        "eos_policy": {},
+        "sampler": {}
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "required": [
+        "schema",
+        "kind",
+        "run_id",
+        "phase",
+        "workload_sha256",
+        "status",
+        "adapter",
+        "device",
+        "boundary",
+        "environment_sha256",
+        "event_sha256",
+        "events"
+      ],
+      "properties": {
+        "schema": {
+          "const": 1
+        },
+        "kind": {
+          "const": "receipt"
+        },
+        "run_id": {},
+        "phase": {
+          "enum": [
+            "cold_load",
+            "first_execution",
+            "warmup",
+            "measured"
+          ]
+        },
+        "workload_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "NOT_RUN",
+            "N/A"
+          ]
+        },
+        "adapter": {},
+        "device": {},
+        "boundary": {},
+        "environment_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "event_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "events": {}
+      }
+    },
+    "slo": {
+      "type": "object",
+      "required": [
+        "schema",
+        "kind",
+        "cohort",
+        "workload_sha256",
+        "ttft_ns",
+        "p95_itl_ns",
+        "calibration_sha256",
+        "samples",
+        "slo_sha256"
+      ],
+      "properties": {
+        "schema": {
+          "const": 1
+        },
+        "kind": {
+          "const": "slo"
+        },
+        "cohort": {},
+        "workload_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "ttft_ns": {
+          "$ref": "#/$defs/ns"
+        },
+        "p95_itl_ns": {
+          "$ref": "#/$defs/ns"
+        },
+        "calibration_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "samples": {},
+        "slo_sha256": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": [
+        "schema",
+        "kind",
+        "cohort",
+        "workload_sha256",
+        "adapter",
+        "repetitions",
+        "status",
+        "sample_counts",
+        "totals",
+        "statistics"
+      ],
+      "properties": {
+        "schema": {
+          "const": 1
+        },
+        "kind": {
+          "const": "summary"
+        },
+        "cohort": {},
+        "workload_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "adapter": {},
+        "repetitions": {},
+        "status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "NOT_RUN",
+            "N/A"
+          ]
+        },
+        "sample_counts": {},
+        "totals": {},
+        "statistics": {}
+      }
+    }
+  }
+}
