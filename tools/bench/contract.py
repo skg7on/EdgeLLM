@@ -13,7 +13,7 @@
 
 """Portable schema, lifecycle validation, and replay metrics."""
 
-from collections import Counter
+from collections import Counter, deque
 import gzip
 import hashlib
 import json
@@ -87,6 +87,9 @@ def assert_matched(left: dict, right: dict) -> None:
                 if key not in a or key not in b:
                     raise ValueError(f"{child}: missing identity field")
                 compare(a[key], b[key], child)
+        elif isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+            for index, (left, right) in enumerate(zip(a, b)):
+                compare(left, right, f"{path}[{index}]")
         elif type(a) is not type(b) or a != b:
             raise ValueError(f"{path}: unmatched identity")
 
@@ -108,6 +111,7 @@ _EVENT_FIELDS = {
     "admitted": {"id"},
     "token": {"id", "ordinal"},
     "terminal": {"id", "disposition", "reason", "emitted", "output_sha256"},
+    "released": {"id"},
     "replay_end": {"dropped"},
 }
 _OUTCOMES = ("completed", "short", "rejected", "cancelled", "error")
@@ -141,7 +145,7 @@ def validate_requests(requests: list[dict]) -> dict:
         if not _digest(request["prompt_sha256"]):
             raise ValueError(f"{request_id}: invalid prompt_sha256")
         cache = request["cache"]
-        if cache != {"kind": "empty", "offset": 0}:
+        if not (cache == {"kind": "empty", "offset": 0} and _uint(cache["offset"])):
             if (not isinstance(cache, dict) or set(cache) != {"kind", "offset", "seed_sha256"}
                     or cache["kind"] != "seeded_prefix" or not _uint(cache["offset"])
                     or cache["offset"] == 0 or not _digest(cache["seed_sha256"])):
@@ -196,10 +200,16 @@ def _read_replay(records: list[dict], workload: dict) -> dict:
                 raise ValueError(f"{request_id}: arrival time precedes schedule")
             requests[request_id] = {
                 "arrival": now, "scheduled": record["scheduled_ns"],
-                "admission": None, "tokens": [], "terminal": None,
+                "admission": None, "tokens": [], "terminal": None, "released": False,
             }
             continue
         request = requests.get(request_id)
+        if event == "released":
+            if (request is None or request["terminal"] is None or request["admission"] is None
+                    or request["released"]):
+                raise ValueError(f"{request_id}: invalid reservation release")
+            request["released"] = True
+            continue
         if request is None or request["terminal"] is not None:
             raise ValueError(f"{request_id}: {event} without live arrival or after terminal")
         if event == "admitted":
@@ -227,6 +237,8 @@ def _read_replay(records: list[dict], workload: dict) -> dict:
             raise ValueError(f"{request_id}: invalid length completion")
         if disposition == "rejected" and request["admission"] is not None:
             raise ValueError(f"{request_id}: rejection after admission")
+        if disposition == "rejected" and "prompt_lengths" in workload and workload["cap_bytes"] is None:
+            raise ValueError(f"{request_id}: uncapped workload has a rejection")
         if disposition == "short" and (len(tokens) == quota or request["admission"] is None):
             raise ValueError(f"{request_id}: invalid short completion")
         request["terminal"] = record
@@ -238,12 +250,52 @@ def _read_replay(records: list[dict], workload: dict) -> dict:
     return requests
 
 
+def replay_capacity(records: list[dict], workload: dict) -> dict:
+    """Reconstruct the active ceiling, fence releases and capped rejections."""
+    pending = deque()
+    active = {}
+    reserved = peak_reserved = peak_active = 0
+    per_step = Counter()
+    cap = workload["cap_bytes"]
+    requests = {row["id"]: row for row in workload["requests"]}
+    for record in records:
+        event = record["event"]
+        if event == "arrival":
+            pending.append(record["id"])
+        elif event == "admitted" or event == "terminal" and record["disposition"] == "rejected":
+            request_id = record["id"]
+            if not pending or pending.popleft() != request_id or len(active) >= workload["batch"]:
+                raise ValueError(f"{request_id}: invalid FIFO admission or exceeded active ceiling")
+            reservation = (workload["prompt_lengths"][request_id] + requests[request_id]["max_tokens"]) * workload["kv_bytes_per_token"]
+            must_reject = cap is not None and reserved + reservation > cap
+            if event == "admitted":
+                if must_reject:
+                    raise ValueError(f"{request_id}: admission exceeded reservation cap")
+                active[request_id] = reservation
+                reserved += reservation
+                peak_reserved = max(peak_reserved, reserved)
+                peak_active = max(peak_active, len(active))
+            elif not must_reject or record["reason"] != "resource_exhausted":
+                raise ValueError(f"{request_id}: invalid reservation rejection")
+        elif event == "released":
+            reserved -= active.pop(record["id"])
+        elif event == "token":
+            per_step[record["t_ns"]] += 1
+    if active or pending:
+        raise ValueError("replay ended with live reservations or unprocessed arrivals")
+    return {"max_active": peak_active, "peak_reserved_kv_bytes": peak_reserved,
+            "jointly_emitting_steps": sum(count > 1 for count in per_step.values())}
+
+
 def validate_replay(records: list[dict], workload: dict) -> None:
     _read_replay(records, workload)
+    if "prompt_lengths" in workload:
+        replay_capacity(records, workload)
 
 
 def summarize_replay(records: list[dict], workload: dict, slo: dict | None) -> dict:
     requests = _read_replay(records, workload)
+    capacity = replay_capacity(records, workload) if "prompt_lengths" in workload else None
     if slo is not None and any(not _uint(slo.get(key)) for key in ("ttft_ns", "p95_itl_ns")):
         raise ValueError("invalid TTFT or P95 ITL SLO")
     counts = Counter({key: 0 for key in _OUTCOMES})
@@ -269,6 +321,7 @@ def summarize_replay(records: list[dict], workload: dict, slo: dict | None) -> d
             "emitted": len(tokens), "output_sha256": terminal["output_sha256"],
             "arrival_lateness_ns": arrival - records[0]["t_ns"] - request["scheduled"],
             "ttft_ns": ttft, "p95_itl_ns": itl, "itl_ns": intervals,
+            "emitted": len(tokens), "disposition": terminal["disposition"],
             "tpot_ns": span / len(intervals) if intervals else None,
             "decode_tokens_per_second": len(intervals) * 1e9 / span if span else None,
             "admission_delay_ns": admission - arrival if admission is not None else None,
@@ -281,5 +334,5 @@ def summarize_replay(records: list[dict], workload: dict, slo: dict | None) -> d
         "qualifying": qualified if slo is not None else None,
         "slo_misses": counts["completed"] - qualified if slo is not None else None,
         "wall_ns": wall, "goodput_rps": qualified * 1e9 / wall if slo is not None else None,
-        "requests": metrics,
+        "requests": metrics, "capacity": capacity,
     }

@@ -17,6 +17,7 @@ import argparse
 from copy import deepcopy
 from pathlib import Path
 import sys
+from threading import Condition, Event
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -120,6 +121,244 @@ class BenchmarkContract(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, path[-1]):
                     self.contract.assert_matched(ref, candidate)
         self.assertEqual(self.contract.digest(ref), self.contract.digest(dict(reversed(list(ref.items())))))
+
+    def test_locked_profile_matrix(self):
+        from tools.bench.workloads import build_workload, load_profile
+
+        model = self.contract.read_json(ROOT / "fixtures/manifests/qwen2.5-1.5b-instruct.json")
+        pool = list(range(100, 500))
+        cases = {
+            "interactive": ("p2048-o256", 1, 2048, 256),
+            "mixed": ("b2", 200, 512, 128),
+            "prefix": ("b4-seeded", 200, 2048, 256),
+            "pressure": ("b2-capped", 40, 7936, 256),
+        }
+        for name, (cohort, arrivals, prompt, quota) in cases.items():
+            with self.subTest(profile=name):
+                profile = load_profile(ROOT / f"configs/bench/{name}.json")
+                lock, fixture = build_workload(profile, cohort, model, pool)
+                self.assertEqual(len(fixture), arrivals)
+                self.assertEqual(len(fixture["r0000"]), prompt)
+                self.assertEqual(lock["requests"][0]["max_tokens"], quota)
+                self.assertEqual(len({row["id"] for row in lock["requests"]}), arrivals)
+                if name == "prefix":
+                    self.assertEqual({tuple(tokens[:1536]) for tokens in fixture.values()},
+                                     {tuple(fixture["r0000"][:1536])})
+                    self.assertEqual(len({tuple(tokens[1536:]) for tokens in fixture.values()}), arrivals)
+
+    def test_fixture_digest_covers_ordered_ids(self):
+        from tools.bench import workloads
+
+        model = self.contract.read_json(ROOT / "fixtures/manifests/qwen2.5-1.5b-instruct.json")
+        profile = workloads.load_profile(ROOT / "configs/bench/interactive.json")
+        pool = list(range(100, 500))
+        lock, fixture = workloads.build_workload(profile, "p512-o128", model, pool)
+        self.assertEqual(workloads.build_workload(profile, "p512-o128", model, pool), (lock, fixture))
+        prompt = fixture["r0000"]
+        index = next(i for i, token in enumerate(prompt) if token != prompt[0])
+        prompt[0], prompt[index] = prompt[index], prompt[0]
+        with self.assertRaisesRegex(ValueError, "r0000"):
+            workloads.validate_fixture(lock, fixture)
+        profile["cohorts"][0]["context"] = 639
+        with self.assertRaisesRegex(ValueError, "context"):
+            workloads.build_workload(profile, "p512-o128", model, pool)
+
+    def test_unverified_snapshot_cannot_start_real_capture(self):
+        from tools.bench.workloads import verify_snapshot
+        from tempfile import TemporaryDirectory
+
+        lock = self.contract.read_json(ROOT / "fixtures/manifests/qwen2.5-1.5b-instruct.json")
+        with TemporaryDirectory() as directory:
+            damaged = deepcopy(lock)
+            damaged["digests"]["tokenizer_sha256"] = None
+            with self.assertRaisesRegex(ValueError, "tokenizer_sha256"):
+                verify_snapshot(Path(directory), damaged)
+            with self.assertRaisesRegex(ValueError, "missing|snapshot"):
+                verify_snapshot(Path(directory), lock)
+
+    def test_arrivals_continue_during_device_step(self):
+        from tools.bench.run_reference import EventSink, TokenResult, replay
+
+        arrived = Event()
+
+        class Clock:
+            now = 0
+            condition = Condition()
+
+            def monotonic_ns(self):
+                return self.now
+
+            def wait_until(self, deadline, stop):
+                with self.condition:
+                    self.condition.wait_for(lambda: self.now >= deadline or stop.is_set(), 2)
+                return not stop.is_set() and self.now >= deadline
+
+            def advance(self, now):
+                with self.condition:
+                    self.now = now
+                    self.condition.notify_all()
+
+        class Sink(EventSink):
+            def emit(self, event, **fields):
+                super().emit(event, **fields)
+                if event == "arrival" and fields["id"] == "B":
+                    arrived.set()
+
+        class Adapter:
+            active = []
+            steps = 0
+
+            def submit(self, request_id, tokens, max_tokens, initial_cache):
+                self.active.append(request_id)
+
+            def step(self):
+                self.steps += 1
+                if self.steps == 1:
+                    clock.advance(20_000_000)
+                    if not arrived.wait(2):
+                        raise AssertionError("arrival was blocked by the device step")
+                    clock.advance(100_000_000)
+                active, self.active = self.active, []
+                return [TokenResult(request_id, 24, "length") for request_id in active]
+
+            def fence(self):
+                clock.advance(clock.now + 1)
+
+            def finish_step(self):
+                pass
+
+            def close(self):
+                pass
+
+        clock = Clock()
+        sink = Sink(clock)
+        requests = deepcopy(REQUESTS[:2])
+        requests[0]["max_tokens"] = requests[1]["max_tokens"] = 1
+        requests[1]["scheduled_ns"] = 20_000_000
+        workload = {"requests": requests, "batch": 2, "cap_bytes": None,
+                    "kv_bytes_per_token": 1}
+        replay(workload, {"A": [1], "B": [2]}, Adapter(), clock, sink)
+        result = self.contract.summarize_replay(sink.records, workload, None)
+        self.assertEqual(result["requests"]["B"]["admission_delay_ns"], 80_000_000)
+        self.assertEqual(result["requests"]["B"]["ttft_ns"], 80_000_000)
+
+    def test_incomplete_capture_cannot_publish_summary(self):
+        from tempfile import TemporaryDirectory
+        from tools.bench.run_reference import EventSink, RealClock, record_replay
+
+        class FailingAdapter:
+            def submit(self, *args):
+                raise RuntimeError("synthetic upstream error")
+
+            def fence(self):
+                pass
+
+            def close(self):
+                pass
+
+        workload = {"requests": REQUESTS[:1], "batch": 1, "cap_bytes": None,
+                    "kv_bytes_per_token": 1}
+        with TemporaryDirectory() as directory:
+            target = Path(directory) / "raw.jsonl.gz"
+            with self.assertRaisesRegex(RuntimeError, "synthetic upstream error"):
+                record_replay(target, workload, {"A": [1]}, FailingAdapter(), RealClock())
+            self.assertFalse(target.exists())
+            self.assertTrue(target.with_name("raw.incomplete.jsonl.gz").is_file())
+            target.touch()
+            with self.assertRaises(FileExistsError):
+                record_replay(target, workload, {"A": [1]}, FailingAdapter(), RealClock())
+
+    def test_freeze_requires_equivalent_repetitions(self):
+        from tools.bench.reporting import derive_slo
+
+        metrics = self.contract.summarize_replay(self.events, self.workload, None)
+        for adapter, count in (("batch", 5), ("single", 10)):
+            workload = dict(cohort="synthetic", adapter=adapter, repetitions=count, workload_sha256=DIGEST)
+            runs = [
+                {"receipt": dict(schema=1, kind="receipt", run_id=f"r{i}", phase="measured",
+                                 workload_sha256=DIGEST, adapter=adapter, status="PASS",
+                                 device={"name": "synthetic"}, boundary="simulated",
+                                 capture_identity={"oracle": "fixture"}),
+                 "metrics": metrics, "receipt_sha256": self.contract.digest(i)}
+                for i in range(count)
+            ]
+            lock = derive_slo(runs, workload)
+            self.assertEqual(lock["ttft_ns"], 400_000_000)
+            self.assertEqual(lock["p95_itl_ns"], 2_300_000_000)
+            self.assertEqual(lock["samples"], count * 3)
+            for bad_runs in (runs[:-1], runs[:-1] + [runs[0]]):
+                with self.assertRaises(ValueError):
+                    derive_slo(bad_runs, workload)
+            for key, bad in (("phase", "warmup"), ("adapter", "different"),
+                             ("workload_sha256", "different"), ("status", "FAIL")):
+                bad_runs = deepcopy(runs)
+                bad_runs[-1]["receipt"][key] = bad
+                with self.assertRaisesRegex(ValueError, key):
+                    derive_slo(bad_runs, workload)
+            with self.assertRaisesRegex(ValueError, "synthetic"):
+                derive_slo(runs, dict(workload, cohort="production"))
+
+    def test_raw_recompute_detects_summary_drift(self):
+        from tools.bench.reporting import verify_evidence
+        from tools.bench.run_reference import _write_journal
+        from tools.bench.workloads import build_workload, load_profile
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            run = root / "r01"
+            run.mkdir()
+            events = run / "measured.jsonl.gz"
+            _write_journal(events, self.events)
+            model = self.contract.read_json(ROOT / "fixtures/manifests/qwen2.5-1.5b-instruct.json")
+            profile = load_profile(ROOT / "configs/bench/interactive.json")
+            workload, _ = build_workload(profile, "p512-o128", model, list(range(100, 500)))
+            self.contract.write_json(root / "workload.json", workload)
+            self.contract.write_json(run / "receipt.json", {
+                "schema": 1, "kind": "receipt", "run_id": "r01", "phase": "measured",
+                "workload_sha256": workload["workload_sha256"], "adapter": "single",
+                "status": "PASS", "events": events.name, "event_sha256": self.contract.file_digest(events),
+            })
+            with events.open("ab") as stream:
+                stream.write(b"changed")
+            with self.assertRaisesRegex(ValueError, "event_sha256"):
+                verify_evidence(root)
+
+    def test_match_device_power_ignores_ephemeral_sleep_assertions(self):
+        from tools.bench.reporting import comparable_device
+
+        device = {"name": "Apple M5", "power": "Now drawing from 'AC Power'",
+                  "power_settings": "sleep 0 (sleep prevented by sharingd)\nlowpowermode 0\n"}
+        other = dict(device, power_settings="sleep 0 (sleep prevented by powerd)\nlowpowermode 0\n")
+        self.assertEqual(comparable_device(device), comparable_device(other))
+        other["power_settings"] = "sleep 0 (sleep prevented by powerd)\nlowpowermode 1\n"
+        self.assertNotEqual(comparable_device(device), comparable_device(other))
+
+    def test_comparison_validates_types_inside_ordered_arrays(self):
+        with self.assertRaisesRegex(ValueError, "ids"):
+            self.contract.assert_matched({"ids": [0, 1]}, {"ids": [False, True]})
+
+    def test_real_admission_policy_rejects_uncapped_rejection(self):
+        workload = dict(self.workload, batch=2, cap_bytes=None, kv_bytes_per_token=1,
+                        prompt_lengths={row["id"]: 1 for row in REQUESTS})
+        with self.assertRaisesRegex(ValueError, "uncapped.*rejection"):
+            self.contract.summarize_replay(self.events, workload, None)
+
+    def test_batch_token_events_share_the_publication_time(self):
+        from tools.bench.run_reference import EventSink
+
+        class Clock:
+            now = 0
+
+            def monotonic_ns(self):
+                self.now += 1
+                return self.now
+
+        sink = EventSink(Clock())
+        sink.emit("replay_start")
+        sink.emit_tokens([("A", 1), ("B", 3)])
+        self.assertEqual([(record["seq"], record["t_ns"]) for record in sink.records],
+                         [(0, 0), (1, 1), (2, 1)])
 
 
 if __name__ == "__main__":

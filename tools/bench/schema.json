@@ -262,6 +262,34 @@
             "dropped"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": 1
+            },
+            "seq": {
+              "$ref": "#/$defs/ns"
+            },
+            "t_ns": {
+              "$ref": "#/$defs/ns"
+            },
+            "event": {
+              "const": "released"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "schema",
+            "seq",
+            "t_ns",
+            "event",
+            "id"
+          ],
+          "additionalProperties": false
         }
       ]
     },
