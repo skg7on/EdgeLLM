@@ -83,15 +83,25 @@
 
 **Owner and entry** C after M0.03. Use the same model and tokenizer digests for the single-request baseline and the batched/serving baseline.
 
-**Files and interface** Create the four benchmark profiles from the file map, `tools/bench/{run_reference.py,schema.json}` and `tests/perf/bench_contract.py`. Run the interactive reference with `python3 tools/bench/run_reference.py --profile configs/bench/interactive.json --out artifacts/M0/M0.04/interactive`. Each profile names its model lock, exact input IDs or fixture digest, arrival trace, output count, EOS policy, sampling, cache initial state, KV precision and repetitions.
+**Files and interface** The four profiles, `tools/bench/{run_reference.py,schema.json}`, and `tests/perf/bench_contract.py` define the reference contract. The compact locks record each workload digest and frozen SLO. Recreate the exact workloads from the checked-in profile recipes, token pool, and model lock. The local captures record checkpoint, input and replay digests, output count, EOS policy, sampling, cache initial state, KV precision, and repetitions. [Benchmark locks](../../../configs/bench/locks/)
 
-- [ ] Use a four-second synthetic replay with two qualifying completions, one SLO miss and one rejection. Assert `goodput_rps == 0.5` and `arrivals == 4`. A changed input digest, output count, cold/warm flag or an event with nonmonotonic time must invalidate the comparison.
-- [ ] Run `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M0-04'`. The missing comparator or a denominator that drops the rejection must fail the fixture.
-- [ ] Define interactive pairs 512/128 and 2K/256 input/output tokens. Include 4K/8K cases when admitted. Freeze burst arrivals, a ≥75% reusable prefix with distinct suffixes, and cap-pressure cases. Record B=1/2/4 and plan the B=8 cohort for later qualification where admitted. Start both systems with identical cache state and exclude cold load/first compile from warm results.
-- [ ] Record API arrival, admission, first/last emission, every per-request inter-token interval and terminal reason. Calculate TTFT from arrival, TPOT from first/last for ≥2 outputs and nearest-rank P95 ITL per request. Freeze TTFT and P95 ITL SLO values from the baseline before optimization. The multi-token goodput profiles require the full requested output count. Keep rejected, cancelled and short requests visible in totals.
-- [ ] Run warmup plus ≥10 independent measured batch-1 runs and ≥5 concurrency replays. Use the pinned MLX-LM batching/server path for the latter. Collect elapsed wall time, load/compile, throughput, thermal/power, peak memory, sample counts, spread and dropped trace records. Preserve input traces, seeds, configuration digests and run order. Mark missing equivalent serving measurements `NOT_RUN` and carry the gap to M3/M5.
-- [ ] Rerun the contract test, validate raw JSONL/CSV and independently recompute the summary from it. Expect identical cohort counts and SLO decisions. Record candidate P99 sample size and uncertainty.
-- [ ] Commit the frozen profiles, schema and reference runner. Place the signed-off workload digests, raw runs and summary in `artifacts/M0/M0.04/`.
+- [x] Verify the four-second fixture has two qualifying completions, one SLO miss, and one rejection. `T-M0-04.contract` confirms 0.5 qualifying requests per second and four arrivals, and rejects input, output, cache, and timing mismatches.
+- [x] Run `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M0-04'`. The initial run failed at the missing benchmark contract. The test passed after implementation.
+- [x] Lock 512/128 and 2,048/256 interactive pairs, admitted 4,096- and 8,192-token total contexts, mixed arrivals, a 75% shared prefix with distinct suffixes, and capped and uncapped pressure traces. B=1/2/4 are covered. B=8 remains a later qualification cohort. [Workload locks](../../../configs/bench/locks/)
+- [x] Record arrival, admission, every emission, and terminal reason. Derive TTFT, TPOT, and nearest-rank P95 ITL. Freeze per-cohort SLOs from full-length completions and account for all terminal dispositions.
+- [x] Capture ten independent warmed runs per batch-1 cohort and five warmed replays per concurrent cohort using the pinned MLX-LM `BatchGenerator` on Apple M5. Record cold execution separately with timing, device, memory, and run identities. All 12 declared cohorts qualified.
+- [x] Verify each summary from raw JSONL and independently recompute goodput for a mixed run and a capped pressure run. Report P99 sample counts and label cohorts below 1,000 observations as descriptive.
+- [x] Commit the frozen workload digests, shared token pool, and complete SLO locks. Use ignored local output directories for per-run journals and generated reports. [Benchmark locks](../../../configs/bench/locks/)
+
+Use the pinned Python environment and verified Qwen2.5 snapshot to reproduce the captures. [M0.03 environment setup](../../model-support.md#verify-a-local-checkpoint-and-reproduce-the-oracle)
+
+```sh
+python3 tools/bench/run_reference.py --profile configs/bench/interactive.json --out .cache/bench/interactive
+cohort=.cache/bench/interactive/p512-o128
+python3 tools/bench/run_reference.py --mode freeze-slo --raw "$cohort" --out "$cohort"
+python3 tools/bench/run_reference.py --mode summarize --raw "$cohort" --slo-lock "$cohort/slo.json" --out "$cohort"
+python3 tools/bench/run_reference.py --mode verify --raw "$cohort"
+```
 
 ### M0.05 — Decide whether direct physical paging is feasible
 

@@ -1,0 +1,134 @@
+{
+  "schema": 1,
+  "profile": "prefix",
+  "model_lock": "fixtures/manifests/qwen2.5-1.5b-instruct.json",
+  "environment_lock": "tools/oracle/requirements.lock",
+  "corpus": "fixtures/bench/prompt-corpus.txt",
+  "seed": 20251202,
+  "cohorts": [
+    {
+      "id": "b2-empty",
+      "batch": 2,
+      "context": 2304,
+      "requests": [
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 0
+        },
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 0
+        },
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 0
+        },
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 0
+        }
+      ],
+      "waves": 50,
+      "interval_ms": 2000,
+      "prefix_tokens": 1536,
+      "seeded": false
+    },
+    {
+      "id": "b2-seeded",
+      "batch": 2,
+      "context": 2304,
+      "requests": [
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 0
+        },
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 0
+        },
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 0
+        },
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 0
+        }
+      ],
+      "waves": 50,
+      "interval_ms": 2000,
+      "prefix_tokens": 1536,
+      "seeded": true
+    },
+    {
+      "id": "b4-empty",
+      "batch": 4,
+      "context": 2304,
+      "requests": [
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 0
+        },
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 0
+        },
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 0
+        },
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 0
+        }
+      ],
+      "waves": 50,
+      "interval_ms": 2000,
+      "prefix_tokens": 1536,
+      "seeded": false
+    },
+    {
+      "id": "b4-seeded",
+      "batch": 4,
+      "context": 2304,
+      "requests": [
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 0
+        },
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 0
+        },
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 0
+        },
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 0
+        }
+      ],
+      "waves": 50,
+      "interval_ms": 2000,
+      "prefix_tokens": 1536,
+      "seeded": true
+    }
+  ]
+}

@@ -221,6 +221,14 @@ if(EDGELLM_TESTS)
   # Offline fixture tooling is test-only; Python never enters the runtime.
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
+    add_test(NAME T-M0-04.contract
+      COMMAND "${Python3_EXECUTABLE}" -I
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/perf/bench_contract.py"
+        --repo-root "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(T-M0-04.contract PROPERTIES
+      LABELS "unit;perf"
+      TIMEOUT 60)
+
     add_test(NAME T-M0-03.contract
       COMMAND "${Python3_EXECUTABLE}" -I
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/fixture_contract.py"

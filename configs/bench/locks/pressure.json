@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "profile": "pressure",
+  "recipe": "../pressure.json",
+  "token_pool": "token-pool.json",
+  "token_pool_sha256": "sha256:48a754c0be232533b5a0e57615bf003ca6ac56519d7f1ff3af1f3d3edc558a19",
+  "cohorts": {
+    "b2-capped": {
+      "workload_sha256": "sha256:071cc4ca48d9e9488a9c1e8b3c2d76e0f4114dda8ec2d8a004a383f7550dfad3",
+      "slo": {
+        "calibration_receipts": [
+          "sha256:9f27ae6a980d923fe499ab777833c75870bfe384aaa249f73f3cc390d9e5a921",
+          "sha256:c72327bcf217f08b1b458899391adef807a98d89a703de5349f753b2407af0ff",
+          "sha256:b77d4f8d0ac9653b97215e01a4b70d10f44493b71e59a380da77f1797c7aaff5",
+          "sha256:5b8a106f5141f18d03984ed1bf5aaea1bd70a3c930ac66a0c8e8347a338b6d37",
+          "sha256:93d049cf513ec2adb3ffd303a2124abffc272add4ec75f6b1ac6aaffcbe0b53d"
+        ],
+        "calibration_sha256": "sha256:0f0bbc0174962b473881bdd98edbdcf7af9bc7f5a8950b651846e11f0f10dcd9",
+        "cohort": "b2-capped",
+        "kind": "slo",
+        "p95_itl_ns": 11363125,
+        "samples": 50,
+        "schema": 1,
+        "slo_sha256": "sha256:7999d62b30724a582c5bfd83bcb848849133b3a4390d7d8961837992fc1a00f1",
+        "ttft_ns": 2598835917,
+        "workload_sha256": "sha256:071cc4ca48d9e9488a9c1e8b3c2d76e0f4114dda8ec2d8a004a383f7550dfad3"
+      }
+    },
+    "b2-uncapped": {
+      "workload_sha256": "sha256:28eef866f59df375bb0b9c3ff9042ce9f3e4650ed3212049ba8617998bc0d51a",
+      "slo": {
+        "calibration_receipts": [
+          "sha256:5ee0e333c3d518538c190d28514141dfd2bcf2c1ba266423d614cf246cdb51bf",
+          "sha256:5d47056f8eb2aaad09097714cc4c9b7ce382364632222326a7e718756186210d",
+          "sha256:2fedfc53c977ee7aede92c4c6ff282dae651dc8eda7201750cefb276cda8b0dc",
+          "sha256:c2b7c03c31eb4da030ae45038963b7fd2f89ff7e6ca996f5aa166f98cdb446ce",
+          "sha256:e17eb7bf0e0a1c0874f28b22d0374423c06b3fb84980a6259f532af49eca7b06"
+        ],
+        "calibration_sha256": "sha256:ea5c6508a95188629c7d9f49c9582fd729ab57ac360f299d3ce7879d96015c92",
+        "cohort": "b2-uncapped",
+        "kind": "slo",
+        "p95_itl_ns": 12962833,
+        "samples": 200,
+        "schema": 1,
+        "slo_sha256": "sha256:74f4957a71b2302f3f6a31e84267872e4e10a70a884f69df5e763a02a39443c2",
+        "ttft_ns": 65675642333,
+        "workload_sha256": "sha256:28eef866f59df375bb0b9c3ff9042ce9f3e4650ed3212049ba8617998bc0d51a"
+      }
+    }
+  }
+}

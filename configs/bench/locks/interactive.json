@@ -1,0 +1,113 @@
+{
+  "schema": 1,
+  "profile": "interactive",
+  "recipe": "../interactive.json",
+  "token_pool": "token-pool.json",
+  "token_pool_sha256": "sha256:48a754c0be232533b5a0e57615bf003ca6ac56519d7f1ff3af1f3d3edc558a19",
+  "cohorts": {
+    "ctx4096": {
+      "workload_sha256": "sha256:21c68d9d1e8c424044aa4a0f2d0fa40577532e8da3b090b3e8694266857790ca",
+      "slo": {
+        "calibration_receipts": [
+          "sha256:f33838964e03b3a1b5cdd83fc0d04e11d6a5d7f4aea7d6a03cfd597658c679fd",
+          "sha256:30864bd37be1f62000e179d0c49c51fca1b8eaf864583944dcd3d8e9c00398af",
+          "sha256:62785ce4ce0a6636190ca4e21d5b734f97dd08f079d359e6fa99616e37669fa5",
+          "sha256:3113c07286635020fc5c81e618414ee616acad4b11738d112b8f29c584556062",
+          "sha256:b1354edbd24b208a294bc2ee6d3d0e76375365929610f3b9580478b29e767af0",
+          "sha256:e96ba65f1c370ccc40253b66ed10fe64cdc3e87f2ff9c4c9cab9cea4fcecfa02",
+          "sha256:1582d2d72d37fd71a007933c9fdc7d204f715ba91e525574595696132194ee88",
+          "sha256:488a06f7867a7736dacc454b442acc2c9d32fa1d2c68b950ff0163ec6a409654",
+          "sha256:47a18bfcf215806b2d10768d48a0de59c4b1a392fed41bf1da78a513f89b4d75",
+          "sha256:7d8ee81a9b1dd53d74aa126d205a12d7aa98320103a3c65a4868bfd6969c92f4"
+        ],
+        "calibration_sha256": "sha256:f00672269260af42d933f2a77c33d2920dcd2645ef5019d99c9dc02213245e92",
+        "cohort": "ctx4096",
+        "kind": "slo",
+        "p95_itl_ns": 11941417,
+        "samples": 10,
+        "schema": 1,
+        "slo_sha256": "sha256:42f6d40fb8b810ef6c19ac201ad19bda0cb6230c9acf766712f4fc09fdbca56a",
+        "ttft_ns": 988314292,
+        "workload_sha256": "sha256:21c68d9d1e8c424044aa4a0f2d0fa40577532e8da3b090b3e8694266857790ca"
+      }
+    },
+    "ctx8192": {
+      "workload_sha256": "sha256:acfdd40e9c2974ac7581104c65bd36e36b121a15e2764e01e734ea538192d2b5",
+      "slo": {
+        "calibration_receipts": [
+          "sha256:8268121d80246f99d00674cfa696b4f7278868d348b62bc767c7fff177927804",
+          "sha256:7c5d2f3f38fc01a1152e6d47aa9976b57d3b1a85f76687d2553054671939e09c",
+          "sha256:fcaf1c5bb0edbbe9944b1efb13dc7052c814a089d42223582016422a33d605f6",
+          "sha256:473ff7dbe49eee433181555c8797f4fb1b11685184536db68755a1ac7f98b442",
+          "sha256:960733b2ad3f38478d91f0f6ca72a40b92a8f4c48db739e302469b872894e19b",
+          "sha256:61013a2cbdbab876b90247513dd97eea4c8607572bd7bf6b232fdfd34733b308",
+          "sha256:fde3eccd668edf635329b3afd9711fe2bb059b7340165493462a7d4b494765cd",
+          "sha256:242f022f8ebc6ef2a4d8b599263c73b01c44306f017b4f5cfb8f3ad92dec78d6",
+          "sha256:df7bffda963073803d08e70e3e7760202e70f0baf0201403a8a620e2be6f708f",
+          "sha256:6a60e8fa9e8ef76e53d65355c2bef9472843745d4f6afaff3f7efac66eee8737"
+        ],
+        "calibration_sha256": "sha256:cb4a47a4e346d6af6858e925e93911dde909ad8a50ec4bca5882647246c1cbcb",
+        "cohort": "ctx8192",
+        "kind": "slo",
+        "p95_itl_ns": 12521125,
+        "samples": 10,
+        "schema": 1,
+        "slo_sha256": "sha256:58cd0c7d90fe4400c1ae46961b224dcd6246cb19b1294cd961e803f7e49a64e2",
+        "ttft_ns": 2322222667,
+        "workload_sha256": "sha256:acfdd40e9c2974ac7581104c65bd36e36b121a15e2764e01e734ea538192d2b5"
+      }
+    },
+    "p2048-o256": {
+      "workload_sha256": "sha256:1bccb11276c79b8f6d4ed8c52876e962d32f6e58ad7973b3ed2292de74fa834f",
+      "slo": {
+        "calibration_receipts": [
+          "sha256:50fd7a4a6de2dfc0a81a84a62ba3c99aed0839717ea87c7b6a738123c1c047fd",
+          "sha256:cb598a9cf4554f68cab95aceee7e142e2525ea3d8f7e2b81c0688eba83b009cd",
+          "sha256:48fec67b57d92b34e12609730550bd10fc3600d24bdcca3c1d7d116280bd72fe",
+          "sha256:276c67b31d3f030d58a6d1bb2d949cf9c39caa2730b768c18409361075647ac8",
+          "sha256:6702d858accf8e7eb5e338b3c370fcdbed7cc845e6a21911b4c1b36be9964b80",
+          "sha256:6ecd1a20fea1d59e4a6c1fc6e30368fe08c65f749266ac38604245f083c1686b",
+          "sha256:c821469fd8562f9b58c1b45672fbfcae2d5889a51b94c92c0758c44ed869fdfd",
+          "sha256:fad942e7ea464ddb919c02ad0e4ed4ecec320b2f34aa7bb0d5112ac589c1ab5c",
+          "sha256:02e4b5e715f4d79c1be58fc0022a2d6af7f92ac85c39f181f06cfcefedff2e49",
+          "sha256:3f239f7bd0f02fcc2286947d3d2e11b90c76354509d8e6242fa274bda9198d05"
+        ],
+        "calibration_sha256": "sha256:a3f8b2301e00780d2589c09a19aabb82aa436633a5a0fb441aa981a542a87003",
+        "cohort": "p2048-o256",
+        "kind": "slo",
+        "p95_itl_ns": 11351708,
+        "samples": 10,
+        "schema": 1,
+        "slo_sha256": "sha256:b48918b0623315b48e768c7cbee260b47e27dd37e7d182f6a2154d2c55c6fb16",
+        "ttft_ns": 502025958,
+        "workload_sha256": "sha256:1bccb11276c79b8f6d4ed8c52876e962d32f6e58ad7973b3ed2292de74fa834f"
+      }
+    },
+    "p512-o128": {
+      "workload_sha256": "sha256:88bd91141123e3496beb9e6b74c21c4e6bc27b387b7651ebc1f2ed4f1bd814b9",
+      "slo": {
+        "calibration_receipts": [
+          "sha256:7f28a1f2a5afd99395ac00ca722f05a57186d89bb5de0f3118c5413939f3f81c",
+          "sha256:59a041a49b6fa30b88e6666c6c5a03742bb12718e72575829a71aff8bd4c5db2",
+          "sha256:c07c94bffab21a6de21b827e0dba2153764f027b2aadd485b9a7dbc67a7a9b75",
+          "sha256:28bd998dea370f938181da69596a4d595bcee16887afc0d4eab5041e6678867a",
+          "sha256:f9cb4b81af300564261c62847af69d9d2dd711388cf03a1fac10fbf729cb21f1",
+          "sha256:6bd822fb08c5fc6892d701a514f4662b319488a6e12d533ee7ccde32d02faf0d",
+          "sha256:66f472a9b919f9f6acf2e5ec1a32eed52a038ee4b48149f99938249a92a332a6",
+          "sha256:a2c0254b4620baab446f264288d77acfe7cca9e80c49735aace3e869110f74d5",
+          "sha256:f48a6058300691fe467753bbaf329e5443a752ecd060e7af091e9c5e4051e0a7",
+          "sha256:d1ca396d73b7ebcf1b5d2f35fc36cb9337064c6bd9f6c747a1672ef87fc66bdd"
+        ],
+        "calibration_sha256": "sha256:b58fb39fea99a48f5b59c6ba03a2dcdd333b00cd59db45b0496b5c535f255e64",
+        "cohort": "p512-o128",
+        "kind": "slo",
+        "p95_itl_ns": 10909333,
+        "samples": 10,
+        "schema": 1,
+        "slo_sha256": "sha256:88fa8470014f8221fa4f572188045bba74085359bd483e133dd36af02fe1bb93",
+        "ttft_ns": 147967167,
+        "workload_sha256": "sha256:88bd91141123e3496beb9e6b74c21c4e6bc27b387b7651ebc1f2ed4f1bd814b9"
+      }
+    }
+  }
+}

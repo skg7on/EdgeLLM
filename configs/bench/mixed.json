@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "profile": "mixed",
+  "model_lock": "fixtures/manifests/qwen2.5-1.5b-instruct.json",
+  "environment_lock": "tools/oracle/requirements.lock",
+  "corpus": "fixtures/bench/prompt-corpus.txt",
+  "seed": 20251202,
+  "cohorts": [
+    {
+      "id": "b2",
+      "batch": 2,
+      "context": 2304,
+      "requests": [
+        {
+          "prompt": 512,
+          "output": 128,
+          "at_ms": 0
+        },
+        {
+          "prompt": 512,
+          "output": 128,
+          "at_ms": 250
+        },
+        {
+          "prompt": 512,
+          "output": 128,
+          "at_ms": 500
+        },
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 750
+        },
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 750
+        }
+      ],
+      "waves": 40,
+      "interval_ms": 2000
+    },
+    {
+      "id": "b4",
+      "batch": 4,
+      "context": 2304,
+      "requests": [
+        {
+          "prompt": 512,
+          "output": 128,
+          "at_ms": 0
+        },
+        {
+          "prompt": 512,
+          "output": 128,
+          "at_ms": 250
+        },
+        {
+          "prompt": 512,
+          "output": 128,
+          "at_ms": 500
+        },
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 750
+        },
+        {
+          "prompt": 2048,
+          "output": 256,
+          "at_ms": 750
+        }
+      ],
+      "waves": 40,
+      "interval_ms": 2000
+    }
+  ]
+}

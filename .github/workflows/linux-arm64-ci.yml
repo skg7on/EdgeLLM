@@ -67,12 +67,12 @@ jobs:
           ci/test-preset.sh linux-arm64-debug -R '^T-M0-01' \
             2>&1 | tee artifacts/ci/linux-arm64-debug-cached.log
 
-      - name: Verify portable M0.03 contracts
+      - name: Verify portable M0.03 and M0.04 contracts
         shell: bash
         run: |
           set -euo pipefail
           ctest --preset linux-arm64-debug --no-tests=error --output-on-failure \
-            -R '^T-M0-03[.].*contract$' 2>&1 | tee artifacts/ci/m0.03-portable.log
+            -R '^T-M0-03[.].*contract$|^T-M0-04[.]contract$' 2>&1 | tee artifacts/ci/m0.03-m0.04-portable.log
 
       - name: Upload evidence
         if: always()
