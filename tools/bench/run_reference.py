@@ -263,6 +263,9 @@ def _paths(args):
     lock_path = args.model_lock or ROOT / profile["model_lock"]
     wheel_lock = args.env_lock or ROOT / profile["environment_lock"]
     lock = contract.read_json(lock_path)
+    if args.model_lock:
+        expected = contract.read_json(ROOT / profile["model_lock"])
+        contract.assert_matched(workloads.model_identity(expected), workloads.model_identity(lock))
     model_root = args.model_root
     if not model_root:
         git_dir = subprocess.check_output(

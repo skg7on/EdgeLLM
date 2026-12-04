@@ -13,7 +13,7 @@
 
 """Portable schema, lifecycle validation, and replay metrics."""
 
-from collections import Counter, deque
+from collections import Counter, defaultdict, deque
 import gzip
 import hashlib
 import json
@@ -157,6 +157,7 @@ def validate_requests(requests: list[dict]) -> dict:
 
 def _read_replay(records: list[dict], workload: dict) -> dict:
     expected = validate_requests(workload["requests"])
+    arrival_order = iter(expected)
     if len(records) < 2 or not all(isinstance(record, dict) for record in records):
         raise ValueError("missing replay records")
     if records[0].get("event") != "replay_start" or records[-1].get("event") != "replay_end":
@@ -194,6 +195,8 @@ def _read_replay(records: list[dict], workload: dict) -> dict:
         if event == "arrival":
             if request_id in requests:
                 raise ValueError(f"{request_id}: duplicate arrival")
+            if request_id != next(arrival_order):
+                raise ValueError(f"{request_id}: arrival order differs from the locked trace")
             actual = {key: record[key] for key in _EVENT_FIELDS["arrival"]}
             assert_matched(expected[request_id], actual)
             if now - start < record["scheduled_ns"]:
@@ -255,7 +258,7 @@ def replay_capacity(records: list[dict], workload: dict) -> dict:
     pending = deque()
     active = {}
     reserved = peak_reserved = peak_active = 0
-    per_step = Counter()
+    per_step = defaultdict(set)
     cap = workload["cap_bytes"]
     requests = {row["id"]: row for row in workload["requests"]}
     for record in records:
@@ -280,11 +283,11 @@ def replay_capacity(records: list[dict], workload: dict) -> dict:
         elif event == "released":
             reserved -= active.pop(record["id"])
         elif event == "token":
-            per_step[record["t_ns"]] += 1
+            per_step[record["t_ns"]].add(record["id"])
     if active or pending:
         raise ValueError("replay ended with live reservations or unprocessed arrivals")
     return {"max_active": peak_active, "peak_reserved_kv_bytes": peak_reserved,
-            "jointly_emitting_steps": sum(count > 1 for count in per_step.values())}
+            "jointly_emitting_steps": sum(len(request_ids) > 1 for request_ids in per_step.values())}
 
 
 def validate_replay(records: list[dict], workload: dict) -> None:

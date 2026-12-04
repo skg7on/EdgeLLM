@@ -167,7 +167,8 @@ def _check_series(runs: list[dict], workload: dict) -> None:
                 raise ValueError(f"{run_id}: observed KV offsets disagree with completed requests")
             capacity = metrics["capacity"]
             contract.assert_matched(capacity, {key: receipt.get(key) for key in capacity})
-            if adapter == "batch" and workload["cap_bytes"] is None and not capacity["jointly_emitting_steps"]:
+            if (adapter == "batch" and workload["cap_bytes"] is None
+                    and (capacity["max_active"] < 2 or not capacity["jointly_emitting_steps"])):
                 raise ValueError(f"{run_id}: no jointly emitted batch tokens")
         if first_identity is None:
             first_identity = identity

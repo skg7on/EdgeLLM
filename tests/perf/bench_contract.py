@@ -360,6 +360,46 @@ class BenchmarkContract(unittest.TestCase):
         self.assertEqual([(record["seq"], record["t_ns"]) for record in sink.records],
                          [(0, 0), (1, 1), (2, 1)])
 
+    def test_equal_offset_arrivals_keep_the_locked_order(self):
+        self.workload["requests"][1]["scheduled_ns"] = 0
+        self.workload["requests"][0], self.workload["requests"][1] = (
+            self.workload["requests"][1], self.workload["requests"][0]
+        )
+        for event in self.events:
+            if event["event"] == "arrival" and event["id"] == "B":
+                event["scheduled_ns"] = 0
+        with self.assertRaisesRegex(ValueError, "arrival order"):
+            self.contract.validate_replay(self.events, self.workload)
+
+    def test_joint_decode_requires_distinct_requests(self):
+        events = [deepcopy(event) for event in self.events if event.get("id") in (None, "A")]
+        events.insert(-1, dict(schema=1, event="released", id="A", t_ns=400_000_000))
+        token_times = [event for event in events if event["event"] == "token"]
+        token_times[1]["t_ns"] = token_times[0]["t_ns"]
+        for seq, event in enumerate(events):
+            event["seq"] = seq
+        workload = {"requests": self.workload["requests"][:1], "batch": 1, "cap_bytes": None,
+                    "prompt_lengths": {"A": 1}, "kv_bytes_per_token": 1}
+        result = self.contract.summarize_replay(events, workload, SLO)
+        self.assertEqual(result["capacity"]["jointly_emitting_steps"], 0)
+
+    def test_model_lock_override_must_match_the_profile(self):
+        from tempfile import TemporaryDirectory
+        from tools.bench.run_reference import _paths
+
+        model = self.contract.read_json(ROOT / "fixtures/manifests/qwen2.5-1.5b-instruct.json")
+        with TemporaryDirectory() as directory:
+            local = Path(directory)
+            override = local / "model.json"
+            args = argparse.Namespace(profile=ROOT / "configs/bench/interactive.json",
+                                      model_lock=override, model_root=local, env_lock=None)
+            self.contract.write_json(override, model)
+            self.assertEqual(_paths(args)[2]["digests"], model["digests"])
+            model["revision"]["resolved_commit"] = "f" * 40
+            self.contract.write_json(override, model)
+            with self.assertRaisesRegex(ValueError, "revision"):
+                _paths(args)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(add_help=False)
