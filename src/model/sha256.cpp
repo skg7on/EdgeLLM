@@ -152,19 +152,22 @@ std::array<std::uint8_t, 32> Sha256::finish() {
   return digest;
 }
 
-std::string sha256_hex(std::string_view text) {
-  Sha256 hasher;
-  hasher.update(std::span<const std::uint8_t>(
-      reinterpret_cast<const std::uint8_t *>(text.data()), text.size()));
-  const std::array<std::uint8_t, 32> digest = hasher.finish();
+std::string hex_encode(std::span<const std::uint8_t> bytes) {
   static constexpr char kHexDigits[] = "0123456789abcdef";
   std::string hex;
-  hex.reserve(digest.size() * 2);
-  for (const std::uint8_t byte : digest) {
+  hex.reserve(bytes.size() * 2);
+  for (const std::uint8_t byte : bytes) {
     hex.push_back(kHexDigits[byte >> 4]);
     hex.push_back(kHexDigits[byte & 0x0Fu]);
   }
   return hex;
+}
+
+std::string sha256_hex(std::string_view text) {
+  Sha256 hasher;
+  hasher.update(std::span<const std::uint8_t>(
+      reinterpret_cast<const std::uint8_t *>(text.data()), text.size()));
+  return hex_encode(hasher.finish());
 }
 
 } // namespace edgellm

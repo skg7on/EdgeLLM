@@ -43,9 +43,18 @@ struct TiedAlias {
   std::string target;
 };
 
+struct ManifestFile {
+  std::string path;
+  std::uint64_t bytes = 0;
+  std::string sha256;
+  std::string role;
+};
+
 struct TensorIndex {
   std::vector<TensorDecl> tensors;
   std::vector<TiedAlias> tied_aliases;
+  std::vector<ManifestFile> files;
+  std::optional<std::string> weight_sha256;
 };
 
 struct TensorBinding {
@@ -63,6 +72,8 @@ struct WeightManifest {
   std::vector<TensorBinding> tensors;
   DType dense_dtype = DType::float32;
   std::vector<TiedAlias> tied_aliases;
+  std::vector<ManifestFile> files;
+  std::optional<std::string> weight_sha256;
   std::string inventory_digest;
   std::string semantic_digest;
 };

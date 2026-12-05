@@ -1,0 +1,26 @@
+{
+  "m0_reference": {
+    "manifest": "fixtures/manifests/tiny-gqa.json",
+    "tensors_bin_sha256": "sha256:9c83b9c5192e27c894a8371184f46b3dbe2bea06434490595fc86a835aaa6e9c",
+    "weight_sha256": "sha256:29a51c29f42892032858aae54a3657371fa24b158aa2c42e38ef8a5e53661fb3",
+    "config_sha256": "sha256:853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb",
+    "quantization_sha256": "sha256:24e324de44df76dff2ce27091b9510b83e52ba462db72a49d238ba8ff3641ee4",
+    "tokenizer_sha256": "sha256:ac34141bac924f27db46e36089073d4152617ccd18e7ef131ea87d7c88b6c1ad"
+  },
+  "fixture": {
+    "manifest": "fixtures/m1-02/manifest.json",
+    "shards": {
+      "model-00001-of-00002.safetensors": "sha256:b56d02fe1a8e5bf911ce2b8baa3452c74805276667bb0871250d03afb43a5b96",
+      "model-00002-of-00002.safetensors": "sha256:982d9fbbca6551dd10fb00658706c98d9f9a02ad423d813802581065a6542bb3",
+      "model.safetensors.index.json": "sha256:91a406ebe917796df7b3c9c52847fbeb14cf8a2e9c5adf5ef0fb3030fb3c03b7"
+    },
+    "weight_sha256": "sha256:e8be63ad120d91fe49da6d3ee593ba9db79b92ed1a0dcc45e68f07efeddd8e97",
+    "config_sha256": "sha256:853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb",
+    "quantization_sha256": "sha256:24e324de44df76dff2ce27091b9510b83e52ba462db72a49d238ba8ff3641ee4",
+    "tokenizer_sha256": "sha256:ac34141bac924f27db46e36089073d4152617ccd18e7ef131ea87d7c88b6c1ad"
+  },
+  "byte_parity": {
+    "reassembled_tensor_bytes_sha256": "sha256:9c83b9c5192e27c894a8371184f46b3dbe2bea06434490595fc86a835aaa6e9c",
+    "matches_tensors_bin": true
+  }
+}
