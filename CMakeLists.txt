@@ -338,6 +338,13 @@ if(EDGELLM_TESTS)
       LABELS "unit;perf"
       TIMEOUT 60)
 
+    add_test(NAME T-M0-06.catalog
+      COMMAND "${Python3_EXECUTABLE}" -I
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/catalog_contract.py")
+    set_tests_properties(T-M0-06.catalog PROPERTIES
+      LABELS "unit;conformance"
+      TIMEOUT 60)
+
     add_test(NAME T-M0-05.contract
       COMMAND "${Python3_EXECUTABLE}" -I
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/paged_gate_contract.py")
