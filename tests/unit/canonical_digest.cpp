@@ -78,6 +78,13 @@ void test_canonical_non_ascii_is_escaped() {
         "{\"s\":\"\\u00e9\",\"t\":\"\\ud83c\\udf0d\"}");
 }
 
+void test_canonical_control_characters_are_escaped() {
+  CHECK(edgellm::canonical_json(edgellm::Json::parse(R"("\u007f")")) ==
+        R"("\u007f")");
+  CHECK(edgellm::canonical_json(edgellm::Json::parse(R"("\u0001")")) ==
+        R"("\u0001")");
+}
+
 void test_canonical_float_matches_python() {
   edgellm::Json value = edgellm::Json::parse(
       R"({"eps":1e-06,"theta":1000000.0,"zero":0.0})");
@@ -93,6 +100,7 @@ int main() {
   test_canonical_key_order_and_escaping();
   test_canonical_arrays_preserve_order();
   test_canonical_non_ascii_is_escaped();
+  test_canonical_control_characters_are_escaped();
   test_canonical_float_matches_python();
   return edgellm::test::failures == 0 ? 0 : 1;
 }

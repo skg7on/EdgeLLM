@@ -75,7 +75,7 @@ void append_escaped(std::string_view text, std::string &out) {
       ++i;
       break;
     default:
-      if (byte < 0x20) {
+      if (byte < 0x20 || byte == 0x7F) {
         append_u_escape(byte, out);
         ++i;
       } else if (byte < 0x80) {
