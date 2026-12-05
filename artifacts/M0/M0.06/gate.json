@@ -4,15 +4,64 @@
   "status": "complete",
   "decision": "PASS",
   "target": "apple-m5",
-  "revision": "8903466badbff2ba8f01f28e2974e2708e1a5d5e",
+  "revision": "857f9eaa0003077288a1c2a86b4889397455de9c",
   "generated": "2026-12-05",
   "rows": [
-    {"id": "abi-c11", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.06/abi-c11.log", "reason": ""},
-    {"id": "abi-cpp", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.06/abi-cpp.log", "reason": ""},
-    {"id": "mock-events", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.06/mock-events.log", "reason": ""},
-    {"id": "catalog", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.06/catalog.log", "reason": ""},
-    {"id": "route-c-fixture", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.06/fixtures.log", "reason": ""},
-    {"id": "gate-contract", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.06/gate-contract.log", "reason": ""},
-    {"id": "linux-arm64", "target": "linux-arm64", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.06/linux-arm64-ci.md", "reason": "https://github.com/skg7on/EdgeLLM/actions/runs/47504034792 (pull_request, success, 5/5 tests)"}
+    {
+      "id": "abi-c11",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.06/abi-c11.log",
+      "reason": ""
+    },
+    {
+      "id": "abi-cpp",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.06/abi-cpp.log",
+      "reason": ""
+    },
+    {
+      "id": "mock-events",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.06/mock-events.log",
+      "reason": ""
+    },
+    {
+      "id": "catalog",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.06/catalog.log",
+      "reason": ""
+    },
+    {
+      "id": "route-c-fixture",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.06/fixtures.log",
+      "reason": ""
+    },
+    {
+      "id": "gate-contract",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.06/gate-contract.log",
+      "reason": ""
+    },
+    {
+      "id": "linux-arm64",
+      "target": "linux-arm64",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.06/linux-arm64-ci.md",
+      "reason": "https://github.com/skg7on/EdgeLLM/actions/runs/47504034792 (pull_request, success, 5/5 tests)"
+    }
   ]
 }
