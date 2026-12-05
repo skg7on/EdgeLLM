@@ -1,0 +1,154 @@
+# ADR 0004: Execution ownership and cursor semantics
+
+- **Status:** Accepted
+- **Date:** 2026-12-05
+- **Work package:** M0.06
+- **Owners:** Runtime (A), Backend (B), Validation (C)
+- **Consumes:** ADR 0001 (platform), ADR 0002 (MLX completion), ADR 0003
+  (physical KV route)
+- **Supersedes:** none
+
+## Context
+
+RFC 0.2 §14.1, §14.2 and §14.7 define cursor, transaction, lease and error
+semantics. M0.01-M0.05 produced the installed build, the operator/completion
+matrix, the model locks, the benchmark locks and the route B paging decision.
+M0.06 must turn those measured contracts into one internal ownership contract
+that M2 can implement without inventing a second state machine.
+
+## Decision
+
+### 1. Cursor and frontier
+
+`Cursor{prompt_len, history_len, committed_kv, emitted}` is the only mutable
+per-request progress record. Invariants:
+
+- `0 <= committed_kv <= history_len`.
+- `history_len` includes a sampled token whose KV may still need processing.
+- `emitted` never decreases and never repeats an output event.
+- Preemption preserves `history_len` and `emitted`; it may reset
+  `committed_kv` only with an explicit replay state.
+
+Worked example: prompt of five tokens, chunks 2/2/1.
+
+| Step | Query tokens | Cursor after step | Output |
+|---|---|---|---|
+| prefill chunk 1 | positions 0-1 | `C=2, H=5, emitted=0` | none |
+| prefill chunk 2 | positions 2-3 | `C=4, H=5, emitted=0` | none |
+| prefill chunk 3 | position 4 | `C=5, H=5, emitted=0` | none |
+| sample first token | none | `C=5, H=6, emitted=1` | token at position 5 |
+| decode next | position 5 | `C=6, H=7, emitted=2` | token at position 6 |
+
+Replay resumes from `committed_kv`, never from `history_len`. The replay
+frontier samples only when the next new output is due. A terminal request
+(max length or EOS) schedules no further work. Empty prompts follow the model
+recipe's explicit reject-or-BOS policy.
+
+### 2. Handle ownership
+
+`ellm_handle` is a 64-bit tagged value:
+`[kind:4][owner:8][generation:20][index:32]`. Zero is invalid.
+
+- `kind` is one of device, model, arena, sequence, reservation, plan, event or
+  result.
+- `owner` scopes the handle to one device/model/arena.
+- `generation` rejects a stale handle after slot or page reuse.
+- Handles are never dereferenced in portable code; they name backend-owned
+  objects through typed read/release operations.
+
+A wrong-kind or wrong-owner handle is `ELLM_STATUS_INVALID_ARGUMENT`, not a
+retryable failure. A stale generation is also `INVALID_ARGUMENT`. A driver
+failure after acceptance is a completion error and keeps its state leased.
+
+### 3. Transaction and lease lifetime
+
+The transaction is `Reserve -> Prepare -> Submit -> Completion -> Commit/Abort`.
+
+| Phase | Lease state | Portable mutation |
+|---|---|---|
+| Reserve | logical pages/slots and bytes charged | none published |
+| Prepare | plan owns immutable metadata and scratch | expected cursor/epoch recorded |
+| Submit | accept increments leases before transfer | no published mutation |
+| Completion | leases held until a real fence | match key/epoch, process once |
+| Commit | verified cursor advance | publish pages and emit once |
+| Abort | release only physically freed charges | suppress emission |
+
+Rules:
+
+1. Submit acceptance is not computation success. `async_eval` return is not a
+   fence; MLX materialization plus `synchronize()` is the conservative fence.
+2. A rejected submit returns with no outstanding work or an explicit
+   quarantined event. It never silently keeps a lease.
+3. A missing or unproven fence quarantines state and stops admission of that
+   state class; it does not free pages.
+4. Cancellation changes the logical lifecycle immediately but physical release
+   waits for the fence.
+5. Device loss keeps every affected lease charged until context destruction is
+   verified safe. Shutdown reports timeout rather than freeing live resources.
+6. A completion is resolved exactly once. A duplicate stale completion is
+   ignored only when its matching lease was already resolved; otherwise it is
+   an internal invariant failure.
+7. Plan metadata is owned by the plan, not a span into mutable request
+   vectors, and survives until completion or abort.
+
+The mock event script is the deterministic reference: pending is reported
+first, then one terminal `ok` or `error`; later polls repeat the terminal
+result. `MockEventStream` in `include/edgellm/backend/mock_events.hpp` is the
+M0.06 implementation of that protocol. M2.05 may extend the script but must
+preserve pending-not-success and terminal-once behavior.
+
+### 4. Descriptor rules
+
+Every versioned descriptor begins with `ellm_header{abi_version,
+struct_size}`. `ellm_check_header` rejects a different major version, a
+structure smaller than the caller's expected size, or a null pointer. All
+outputs are caller-allocated; a backend may copy a descriptor or retain a
+lease, but may not read caller pointers after release.
+
+The M0.06 descriptors are `ellm_estimate_desc`, `ellm_prepare_desc`,
+`ellm_submit_desc`, `ellm_poll_desc`, `ellm_result_item/ellm_result_desc` and
+`ellm_release_desc`. They contain no backend tensor pointers. `ellm_result_item`
+carries the per-item `{request, epoch, processed_count, state_disposition}` and
+a tagged selection handle. Poll status is distinct from completion status and
+from the operation error.
+
+### 5. M2 and M6 ownership
+
+| Item | M0.06 locks | M2 may change | M6 freezes |
+|---|---|---|---|
+| Status values | numeric values and sign convention | add internal-only values before freeze | complete public enum |
+| Handle encoding | bit layout, zero invalid | add kinds if needed | public handle semantics |
+| Descriptors | header-first layout, typed fields | add fields before freeze; may rename internal helpers | offsets and function table |
+| Transaction | phase names and lease rules | implement, add telemetry | public state transitions |
+| Mock events | pending -> terminal protocol | extend scripts | SDK conformance behavior |
+| Function table | not defined here | complete table | exported v1 table |
+
+The ABI remains draft at major 1, minor 1. M2 must not ship a public header
+claim; M6 publishes the authoritative frozen header.
+
+### 6. Trust boundary
+
+The portable core owns cursors, leases, admission and metadata. The backend
+owns device state, streams, fences and physical pages. MLX and Metal types stay
+private to the Apple backend; the route B bridge stays behind the backend
+target. The core never receives a vendor tensor pointer and never infers a
+completion from enqueue.
+
+## Consequences
+
+- M2.01-M2.06 implement this contract and may add internal fields.
+- M4.01/M4.03 reuse the handle generation and lease rules for pages.
+- M6.01 freezes the public names, values and offsets; changes after M6 require
+  a new ABI version.
+- A missing fence is a safety event, not a performance event; the quarantine
+  path must be tested with the mock backend before any hardware path relies on
+  it.
+
+## Evidence
+
+- `artifacts/M0/M0.02/timing.json`, `memory.json`, `trace-reference.json`
+- `artifacts/M0/M0.05/gate.json`, `ordering.jsonl`, `sentinels.json`
+- `include/edgellm/backend/abi.h`, `include/edgellm/types.hpp`,
+  `include/edgellm/backend/mock_events.hpp`
+- `tests/conformance/abi_contract_c11.c`, `tests/conformance/abi_contract_cpp.cpp`,
+  `tests/conformance/mock_events.cpp`
