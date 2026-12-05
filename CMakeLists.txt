@@ -260,7 +260,8 @@ if(EDGELLM_TESTS)
   set_target_properties(edgellm_m1_json PROPERTIES CXX_EXTENSIONS OFF)
   target_link_libraries(edgellm_m1_json PRIVATE edgellm_core)
   target_include_directories(edgellm_m1_json PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_include_directories(edgellm_m1_json SYSTEM PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
   target_compile_definitions(edgellm_m1_json PRIVATE
     EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -273,7 +274,8 @@ if(EDGELLM_TESTS)
   set_target_properties(edgellm_m1_digest PROPERTIES CXX_EXTENSIONS OFF)
   target_link_libraries(edgellm_m1_digest PRIVATE edgellm_core)
   target_include_directories(edgellm_m1_digest PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_include_directories(edgellm_m1_digest SYSTEM PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
   target_compile_definitions(edgellm_m1_digest PRIVATE
     EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -286,7 +288,8 @@ if(EDGELLM_TESTS)
   set_target_properties(edgellm_m1_model_spec PROPERTIES CXX_EXTENSIONS OFF)
   target_link_libraries(edgellm_m1_model_spec PRIVATE edgellm_core)
   target_include_directories(edgellm_m1_model_spec PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_include_directories(edgellm_m1_model_spec SYSTEM PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
   target_compile_definitions(edgellm_m1_model_spec PRIVATE
     EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")

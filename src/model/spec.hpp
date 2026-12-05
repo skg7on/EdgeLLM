@@ -89,6 +89,10 @@ struct ModelSpec {
   std::string quantization_digest;
 };
 
+// Parses the locked `edgellm.model-manifest/1` document, not a bare config
+// object: it reads `schema`, `config`, `quantization`, and the `tokenizer`
+// special token IDs. It derives `required_tensors` from the projection shapes
+// and records the canonical `config` and `quantization` digests in the result.
 Result<ModelSpec> parse_model_spec(std::string_view manifest_json,
                                    const Limits &limits);
 
