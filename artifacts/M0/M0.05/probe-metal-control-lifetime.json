@@ -1,0 +1,10 @@
+{
+  "route": "metal-control",
+  "case": "lifetime",
+  "status": "PASS",
+  "reason": "",
+  "exit_code": 0,
+  "rows": [
+    {"id": "fence-and-reuse", "status": "PASS", "detail": "64 reuse cycles per permutation plus missing-fence and write-failure controls"}
+  ]
+}

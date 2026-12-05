@@ -1,0 +1,115 @@
+{
+  "work_package": "M0.05",
+  "revision": "21dd3f3c9e4cd4432e70716b1b80b853eaddf13f",
+  "target": {
+    "id": "apple-m5",
+    "device": "Apple M5",
+    "cpu_cores": 10,
+    "gpu_cores": 10,
+    "ram_bytes": 34359738368,
+    "os": "macOS 27.2.1 (26B131)",
+    "darwin": "27.2.0",
+    "sdk": "MacOSX 27.2 SDK",
+    "deployment_target": "26.0",
+    "compiler": "Apple clang 21.0.0 (clang-2100.4.1.1)",
+    "cmake": "4.2.3",
+    "ninja": "1.13.2",
+    "xcode": "Command Line Tools only",
+    "power_mode": "AC power"
+  },
+  "dependencies_lock": {
+    "path": "cmake/dependencies.lock.json",
+    "sha256": "3974d9c0cffbee4371cb521b2784e4c9fdbdbe74a7396dbae4d3d2d34419233d"
+  },
+  "dependencies": {
+    "mlx": {
+      "version": "0.30.5",
+      "commit": "adcbb91a9e238e0ede1b41bf032dbbfe15788728",
+      "library_sha256": "fbf4efd845f5a617c43edf278bb408e6ba90f89d18601bbf6a6cc5d426a120b4",
+      "metallib_sha256": "0cc855473cb625fb1f300ac5aef196b6ffbd1d8e0b1b4fe1f777dd8a97470eee"
+    }
+  },
+  "fixture": {
+    "capacity": 8,
+    "page_span": 16,
+    "head_dim": 4,
+    "page_stride": 544,
+    "guard_before": "0xa5a5a5a5",
+    "guard_after": "0x5a5a5a5a",
+    "query": [
+      0.5,
+      -0.25,
+      0.125,
+      0.75
+    ],
+    "append_k": [
+      -0.75,
+      0.625,
+      -0.5,
+      0.375
+    ],
+    "append_v": [
+      11.125,
+      -7.25,
+      5.5,
+      13.75
+    ],
+    "digest": "4ddbbdd20f4cf2ac2c9c4e7c7ebdc8a54d518795ee2730113b9b6b1ca591a661"
+  },
+  "sources": [
+    {
+      "path": "CMakeLists.txt",
+      "sha256": "0a213167c4294d9fc30f3c75204fe35415d33d32de74b63dc7456e971af83243"
+    },
+    {
+      "path": "spikes/paged_kv/fixture.hpp",
+      "sha256": "4ddbbdd20f4cf2ac2c9c4e7c7ebdc8a54d518795ee2730113b9b6b1ca591a661"
+    },
+    {
+      "path": "spikes/paged_kv/arena.hpp",
+      "sha256": "1ee0df92b174c451c5f2f969c7c4a066e02e539c2166da364ab50ec88f8cdd23"
+    },
+    {
+      "path": "spikes/paged_kv/arena.cpp",
+      "sha256": "f25cfac6635f30c4a6e8a6e017ec2d44fc1c2d0a39caabe506cca2dc32e5d51e"
+    },
+    {
+      "path": "spikes/paged_kv/page_write.metal",
+      "sha256": "fe92c9a99aa5f49c81d195523d4d0c4e010add0ae34f34329b41b156fcc5ed00"
+    },
+    {
+      "path": "spikes/paged_kv/direct_read.metal",
+      "sha256": "6c796f352df14d726fca97af85b8c5181f2b49be1d4813d1b5c35802fa2cff8c"
+    },
+    {
+      "path": "spikes/paged_kv/mlx_extension.cpp",
+      "sha256": "37cc0262b3579e5aff4cc146eea9a839596688ebfff14c44e31a093c35c06e1e"
+    },
+    {
+      "path": "spikes/paged_kv/metal_bridge.cpp",
+      "sha256": "db17aef5523a7bce30ac520325f87c3d461759781a746cfbd19b4c64098a768f"
+    },
+    {
+      "path": "spikes/paged_kv/probe_main.cpp",
+      "sha256": "73faa4698397d51613fbede3717fa85a2149f84e59ad9d4709704b7daf788679"
+    },
+    {
+      "path": "tests/integration/paged_spike.cpp",
+      "sha256": "9d0537f1bc1193997a1b58eef974f7239bdf4209e15a13dca8b2f15f28c27bdf"
+    },
+    {
+      "path": "tests/integration/paged_gate_contract.py",
+      "sha256": "a9916cdd62055808403a0e0fca54a24c22c39319522283e4b99e6681dd69e105"
+    },
+    {
+      "path": "tools/gates/m0_05.py",
+      "sha256": "5e61810a2be2cfdc9d03de7f656d0139601674fd48496f63186f2d9def849c64"
+    }
+  ],
+  "tooling": {
+    "metal_capture": "MTL::CaptureManager GPUTraceDocument with MTL_CAPTURE_ENABLED=1",
+    "attribution": "encoder labels embedded in the captured command stream",
+    "xctrace": "NOT_RUN: requires full Xcode; Command Line Tools only",
+    "capture_payload": "not committed; references under build/"
+  }
+}

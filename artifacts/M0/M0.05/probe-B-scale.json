@@ -1,0 +1,14 @@
+{
+  "route": "B",
+  "case": "scale",
+  "status": "PASS",
+  "reason": "",
+  "exit_code": 0,
+  "rows": [
+    {"id": "traffic-control-host", "status": "PASS", "detail": "explicit host read of K/V is 32 bytes; the measured bridge path is zero"},
+    {"id": "traffic-control-host", "status": "PASS", "detail": "explicit host read of K/V is 32 bytes; the measured bridge path is zero"},
+    {"id": "traffic-control-host", "status": "PASS", "detail": "explicit host read of K/V is 32 bytes; the measured bridge path is zero"},
+    {"id": "bounded-traffic", "status": "PASS", "detail": "3 capacities measured; scatter 32 B, bridge 64 B, host KV 0, gather 0, clone 0"},
+    {"id": "trace-attribution", "status": "PASS", "detail": "encoder labels found in the captured bundle"}
+  ]
+}

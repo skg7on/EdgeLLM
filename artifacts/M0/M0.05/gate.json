@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "work_package": "M0.05",
+  "status": "complete",
+  "decision": "PASS",
+  "selected_route": "B",
+  "target": "apple-m5",
+  "revision": "21dd3f3c9e4cd4432e70716b1b80b853eaddf13f",
+  "fixture_digest": "4ddbbdd20f4cf2ac2c9c4e7c7ebdc8a54d518795ee2730113b9b6b1ca591a661",
+  "generated": "2026-12-05",
+  "rows": [
+    {
+      "id": "api-and-ownership",
+      "route": "A",
+      "target": "apple-m5",
+      "required_for": "A",
+      "status": "FAIL",
+      "evidence": "probe-A-direct.json#api-and-ownership",
+      "reason": "fast::metal_kernel generates read-only inputs and MLX-allocated outputs; no caller-owned persistent arena path exists"
+    },
+    {
+      "id": "direct-parity",
+      "route": "A",
+      "target": "apple-m5",
+      "required_for": "A",
+      "status": "NOT_RUN",
+      "evidence": "probe-A-direct.json#direct-parity",
+      "reason": "no route-A adapter can address the arena"
+    },
+    {
+      "id": "write-isolation",
+      "route": "A",
+      "target": "apple-m5",
+      "required_for": "A",
+      "status": "NOT_RUN",
+      "evidence": "probe-A-direct.json#write-isolation",
+      "reason": "no route-A adapter can perform a private slot write"
+    },
+    {
+      "id": "fence-and-reuse",
+      "route": "A",
+      "target": "apple-m5",
+      "required_for": "A",
+      "status": "NOT_RUN",
+      "evidence": "probe-A-direct.json#fence-and-reuse",
+      "reason": "no persistent route-A storage exists to lease"
+    },
+    {
+      "id": "bounded-traffic",
+      "route": "A",
+      "target": "apple-m5",
+      "required_for": "A",
+      "status": "NOT_RUN",
+      "evidence": "probe-A-direct.json#bounded-traffic",
+      "reason": "no route-A append transaction exists"
+    },
+    {
+      "id": "trace-attribution",
+      "route": "A",
+      "target": "apple-m5",
+      "required_for": "A",
+      "status": "NOT_RUN",
+      "evidence": "probe-A-direct.json#trace-attribution",
+      "reason": "no route-A device transaction exists"
+    },
+    {
+      "id": "api-and-ownership",
+      "route": "B",
+      "target": "apple-m5",
+      "required_for": "B",
+      "status": "PASS",
+      "evidence": "probe-B-direct.json#api-and-ownership",
+      "reason": ""
+    },
+    {
+      "id": "direct-parity",
+      "route": "B",
+      "target": "apple-m5",
+      "required_for": "B",
+      "status": "PASS",
+      "evidence": "probe-B-direct.json#direct-parity",
+      "reason": ""
+    },
+    {
+      "id": "write-isolation",
+      "route": "B",
+      "target": "apple-m5",
+      "required_for": "B",
+      "status": "PASS",
+      "evidence": "probe-B-direct.json#write-isolation",
+      "reason": ""
+    },
+    {
+      "id": "fence-and-reuse",
+      "route": "B",
+      "target": "apple-m5",
+      "required_for": "B",
+      "status": "PASS",
+      "evidence": "probe-B-lifetime.json#fence-and-reuse",
+      "reason": ""
+    },
+    {
+      "id": "bounded-traffic",
+      "route": "B",
+      "target": "apple-m5",
+      "required_for": "B",
+      "status": "PASS",
+      "evidence": "probe-B-scale.json#bounded-traffic",
+      "reason": ""
+    },
+    {
+      "id": "trace-attribution",
+      "route": "B",
+      "target": "apple-m5",
+      "required_for": "B",
+      "status": "PASS",
+      "evidence": "probe-B-scale.json#trace-attribution",
+      "reason": ""
+    }
+  ]
+}

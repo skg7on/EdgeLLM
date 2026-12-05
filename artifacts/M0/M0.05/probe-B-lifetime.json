@@ -1,0 +1,15 @@
+{
+  "route": "B",
+  "case": "lifetime",
+  "status": "PASS",
+  "reason": "",
+  "exit_code": 0,
+  "rows": [
+    {"id": "fence-and-reuse", "status": "PASS", "detail": "64 bridge reuse cycles per permutation; a lease is released only after the Metal fence and the MLX consumer synchronizes"},
+    {"id": "api-and-ownership", "status": "NOT_RUN", "detail": "measured by the direct case"},
+    {"id": "direct-parity", "status": "NOT_RUN", "detail": "measured by the direct case"},
+    {"id": "write-isolation", "status": "NOT_RUN", "detail": "measured by the direct case"},
+    {"id": "bounded-traffic", "status": "NOT_RUN", "detail": "measured by the scale case"},
+    {"id": "trace-attribution", "status": "NOT_RUN", "detail": "measured by the scale case"}
+  ]
+}

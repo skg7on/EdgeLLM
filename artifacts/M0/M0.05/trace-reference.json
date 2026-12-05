@@ -1,0 +1,38 @@
+{
+  "work_package": "M0.05",
+  "route": "B",
+  "bulk_payload": "excluded: .gputrace bundles remain under the ignored build tree",
+  "digest_method": "sha256 over sorted '<relative-file>\\0<file-sha256>' lines",
+  "captures": [
+    {
+      "capacity": 8,
+      "path": "build/macos-arm64-debug/m0.05/route-b.gputrace-cap8.gputrace",
+      "files": 21,
+      "bytes": 138851545,
+      "bundle_sha256": "293343c5c86a6aa5d3279a7881344b98f48ec1692beee1a8d2afd828a7794033",
+      "kernel_labels_found": true,
+      "command": "edgellm-paged-kv-probe --route B --case scale --kernel-dir build/macos-arm64-debug/paged-kv-kernels --trace build/macos-arm64-debug/m0.05/route-b.gputrace-cap8.gputrace",
+      "attribution": "encoder labels embedded in the captured command stream"
+    },
+    {
+      "capacity": 512,
+      "path": "build/macos-arm64-debug/m0.05/route-b.gputrace-cap512.gputrace",
+      "files": 52,
+      "bytes": 147513107,
+      "bundle_sha256": "d6db313bbce5c5f317751cbbc4a42cf401db505f1b3c7256409c0a898e62517b",
+      "kernel_labels_found": true,
+      "command": "edgellm-paged-kv-probe --route B --case scale --kernel-dir build/macos-arm64-debug/paged-kv-kernels --trace build/macos-arm64-debug/m0.05/route-b.gputrace-cap512.gputrace",
+      "attribution": "encoder labels embedded in the captured command stream"
+    },
+    {
+      "capacity": 8192,
+      "path": "build/macos-arm64-debug/m0.05/route-b.gputrace-cap8192.gputrace",
+      "files": 53,
+      "bytes": 277330371,
+      "bundle_sha256": "27ad10af505568898bd0735646b566e8e268e6e07719682376740b603adda9a9",
+      "kernel_labels_found": true,
+      "command": "edgellm-paged-kv-probe --route B --case scale --kernel-dir build/macos-arm64-debug/paged-kv-kernels --trace build/macos-arm64-debug/m0.05/route-b.gputrace-cap8192.gputrace",
+      "attribution": "encoder labels embedded in the captured command stream"
+    }
+  ]
+}

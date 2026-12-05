@@ -1,0 +1,21 @@
+{
+  "work_package": "M0.05",
+  "target": "apple-m5",
+  "paging_route": "B",
+  "selected_cache": "dense",
+  "hardware_paging_enabled": false,
+  "m4_physical_eligible": true,
+  "mock_paging_allowed": true,
+  "reason": "Route B qualifies: the backend-owned Metal arena and the bounded MLX bridge pass parity, ownership, fence, reuse and constant-traffic checks. Dense remains the delivery path and hardware paging stays default-off until M4 qualifies it.",
+  "m4_handoff": {
+    "eligible": true,
+    "constraints": [
+      "one submission owner",
+      "explicit Metal completion before lease release",
+      "MLX synchronize before the consumer releases staging",
+      "at most 64 logical bridge bytes per append",
+      "page-aligned staging and a fail-closed null wrapper check"
+    ],
+    "scope": "M4.01-M4.02 may proceed; release enablement stays default-off"
+  }
+}
