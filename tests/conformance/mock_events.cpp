@@ -69,6 +69,24 @@ void test_pending_then_error() {
   CHECK(stream.poll().state == edgellm::CompletionState::error);
 }
 
+void test_pending_only_script_fails_closed() {
+  const edgellm::MockEventStep steps[] = {
+      {edgellm::CompletionState::pending, edgellm::StatusCode::ok, 3},
+  };
+  edgellm::MockEventStream stream(steps);
+
+  CHECK(stream.poll().state == edgellm::CompletionState::pending);
+
+  auto failed = stream.poll();
+  CHECK(failed.state == edgellm::CompletionState::error);
+  CHECK(failed.operation_status == edgellm::StatusCode::internal_invariant);
+  CHECK(stream.exhausted());
+
+  auto repeated = stream.poll();
+  CHECK(repeated.state == edgellm::CompletionState::error);
+  CHECK(repeated.operation_status == edgellm::StatusCode::internal_invariant);
+}
+
 void test_reset_and_empty_script() {
   const edgellm::MockEventStep steps[] = {
       {edgellm::CompletionState::pending, edgellm::StatusCode::ok, 2},
@@ -92,6 +110,7 @@ void test_reset_and_empty_script() {
 int main() {
   test_pending_then_ok();
   test_pending_then_error();
+  test_pending_only_script_fails_closed();
   test_reset_and_empty_script();
   if (failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", failures);

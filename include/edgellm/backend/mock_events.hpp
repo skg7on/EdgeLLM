@@ -39,8 +39,10 @@ struct MockEventPoll {
 };
 
 // Deterministic script interpreter used by M2.05. The stream owns no steps;
-// the caller keeps the step array alive for the stream's lifetime. After the
-// last step, poll() repeats the terminal result.
+// the caller keeps the step array alive for the stream's lifetime. The last
+// scripted step must be terminal; after it, poll() repeats the terminal
+// result. A script that ends in pending fails closed with internal_invariant,
+// because a consumer polling for a terminal state would otherwise hang.
 class MockEventStream {
 public:
   explicit MockEventStream(std::span<const MockEventStep> steps) noexcept
@@ -51,6 +53,9 @@ public:
       return {CompletionState::error, StatusCode::internal_invariant, 0};
     }
     if (index_ >= steps_.size()) {
+      if (last_.state == CompletionState::pending) {
+        return {CompletionState::error, StatusCode::internal_invariant, 0};
+      }
       return last_;
     }
     const MockEventStep &step = steps_[index_++];
