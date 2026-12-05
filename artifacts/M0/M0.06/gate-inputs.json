@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "catalog": {
+    "path": "configs/gates/v0.1.json",
+    "sha256": "ab9e871ce233ad4f085d62278ac9a5b35415aa04da5e29dcb93967e56d6c29ee"
+  },
+  "package_gates": [
+    {
+      "work_package": "M0.01",
+      "path": "artifacts/M0/M0.01/gate.json",
+      "sha256": "4c1554fd40870b7f3bf76a17c46ad1b05a7b355c3ef6e961a60848c89e2ca91c"
+    },
+    {
+      "work_package": "M0.02",
+      "path": "artifacts/M0/M0.02/gate.json",
+      "sha256": "33d86e2576e028b588ee946124ba432dd743b4b1eb5e83ac92d0fcba4568e058"
+    },
+    {
+      "work_package": "M0.03",
+      "path": "artifacts/M0/M0.03/gate.json",
+      "sha256": "ab8b31726323143e42602378627916bc6c7c35254627536170d652abb4fcab7c"
+    },
+    {
+      "work_package": "M0.04",
+      "path": "artifacts/M0/M0.04/gate.json",
+      "sha256": "d48a4c4efa346eb220bd824377e8fe4a026b9b483bc36f0571c156bf3c7c9f26"
+    },
+    {
+      "work_package": "M0.05",
+      "path": "artifacts/M0/M0.05/gate.json",
+      "sha256": "1758e91060563ba2102c681f9446bc422e86591cdf876f28070c15cdb31197a8"
+    },
+    {
+      "work_package": "M0.06",
+      "path": "artifacts/M0/M0.06/gate.json",
+      "sha256": "d3383ebef85eb01660242aae9823498f0d185c15741933a3702852158f1abd8e"
+    }
+  ]
+}

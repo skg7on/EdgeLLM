@@ -1,0 +1,12 @@
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m0-05-physical-kv-paging/build/macos-arm64-debug
+    Start 22: T-M0-06.catalog
+1/1 Test #22: T-M0-06.catalog ..................   Passed    0.03 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Label Time Summary:
+conformance    =   0.03 sec*proc (1 test)
+unit           =   0.03 sec*proc (1 test)
+
+Total Test time (real) =   0.04 sec
+catalog: PASS

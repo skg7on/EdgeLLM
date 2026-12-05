@@ -1,0 +1,7 @@
+{
+  "decision": "PASS",
+  "profile": "dense-stable",
+  "target": "apple-m5",
+  "packages": 6,
+  "acceptance_ids": 6
+}

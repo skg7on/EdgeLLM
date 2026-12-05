@@ -1,0 +1,18 @@
+== catalog ==
+catalog: PASS
+== route C dense evaluation ==
+{
+  "decision": "PASS",
+  "profile": "dense-stable",
+  "target": "apple-m5",
+  "packages": 6,
+  "acceptance_ids": 6
+}
+== paged evaluation (expected missing M4 rows) ==
+validate: FAIL: candidate profile 'dense-stable' does not match 'paged-experimental'
+== paged evaluation with a matching candidate profile (expected missing M4 rows) ==
+# Copy of fixtures/gates/route-c-dense/candidate.json with "profile" set to
+# "paged-experimental"; the evidence references are unchanged.
+validate: FAIL: missing required receipt: M4.01 T-M4-01
+== rollup (expected M0.06 linux-arm64 NOT_RUN) ==
+validate: FAIL: M0.06 linux-arm64 is NOT_RUN

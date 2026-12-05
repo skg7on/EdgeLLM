@@ -1,0 +1,75 @@
+# M0.06 evidence: contract lock and M0 gate
+
+**Package status:** verified on the nominated Apple M5; the Linux ARM64 row is
+recorded in [linux-arm64-ci.md](linux-arm64-ci.md)
+**Decision:** draft contracts locked; M0 gate PASS for `dense-stable`
+**Implementation revision:** `7a8af77649a475d7907320687ce686da2a69ec20`
+**ADRs:** [0004](../../../docs/adr/0004-execution-ownership.md),
+[0005](../../../docs/adr/0005-memory-and-capabilities.md),
+[0006](../../../docs/adr/0006-benchmark.md)
+**Catalog:** [configs/gates/v0.1.json](../../../configs/gates/v0.1.json)
+**Gate:** [artifacts/M0/gate.json](../gate.json)
+**Validator:** `python3 -I tools/gates/validate.py catalog --catalog configs/gates/v0.1.json`
+
+## Target and locks
+
+Apple M5, 10 CPU cores, 10 GPU cores, 32 GiB unified memory, macOS 27.2.1
+(26B131, Darwin 27.2.0), MacOSX 27.2 SDK, deployment target 26.0, Apple clang
+21.0.0, CMake 4.2.3, Ninja 1.13.2, Command Line Tools only, AC power. MLX
+0.30.5 at `adcbb91a9e238e0ede1b41bf032dbbfe15788728`. The dependency-lock,
+catalog and package-gate digests are in [environment.json](environment.json)
+and [gate-inputs.json](gate-inputs.json).
+
+## Result
+
+| Contract | Check | Status | Evidence |
+| --- | --- | --- | --- |
+| C11 descriptors | sizes, offsets, headers, handle encoding | `PASS` | [abi-c11.log](abi-c11.log) |
+| C++ `Result<T>` | value, void, move-only, status mapping | `PASS` | [abi-cpp.log](abi-cpp.log) |
+| Mock events | pending → OK / error, terminal repetition, reset | `PASS` | [mock-events.log](mock-events.log) |
+| Catalog | 48 packages, unique acceptance, acyclic prerequisites | `PASS` | [catalog.log](catalog.log) |
+| Route C fixture | dense M0 rows qualify; paged rows are absent | `PASS` | [fixtures.log](fixtures.log), [validator-report.txt](validator-report.txt) |
+| Gate contract | duplicate IDs, missing receipts, wrong target, route C behavior | `PASS` | [gate-contract.log](gate-contract.log) |
+| M0 rollup | six package gates → `artifacts/M0/gate.json` | `PASS` | [artifacts/M0/gate.json](../gate.json) |
+
+The catalog maps all 48 work packages. `dense-stable` is `PASS`; `paged-stable`,
+`paged-experimental`, `spec-experimental` and `vendor-ready` remain `NOT_RUN` at
+M0. Route B makes M4.01–M4.02 eligible; it does not enable hardware paging.
+
+## Handoff
+
+- Build and installed smoke → M1.
+- Operator/completion matrix and route B bridge → M1/M2.
+- Model/tokenizer/fixture locks → M1.
+- Benchmark workload and SLO locks → M3/M5/M7.
+- Paging decision → M4.
+- Draft ABI, `Result<T>`, ledger and capability rules → M2/M6.
+
+## Reproduce
+
+```sh
+cmake --preset macos-arm64-debug
+cmake --build --preset macos-arm64-debug
+ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M0-06'
+
+python3 -I tools/gates/validate.py catalog \
+  --catalog configs/gates/v0.1.json
+python3 -I tools/gates/validate.py evaluate \
+  --catalog configs/gates/v0.1.json \
+  --candidate fixtures/gates/route-c-dense/candidate.json \
+  --profile dense-stable --milestone M0
+python3 -I tools/gates/validate.py rollup \
+  --catalog configs/gates/v0.1.json \
+  --revision "$(git rev-parse HEAD)" \
+  --out artifacts/M0/gate.json
+```
+
+## Limits
+
+- The Linux ARM64 run is a virtualized `ubuntu-24.04-arm` runner, not physical
+  hardware. Its row records the run URL and conclusion.
+- `xctrace` remains `NOT_RUN` (Command Line Tools only); Metal capture is the
+  attribution source from M0.02/M0.05.
+- M0.06 does not implement a scheduler, model execution, KV state or a frozen
+  public ABI. It locks the draft names and layouts that M2 implements and M6
+  freezes.

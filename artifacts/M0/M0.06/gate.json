@@ -4,7 +4,7 @@
   "status": "complete",
   "decision": "PASS",
   "target": "apple-m5",
-  "revision": "2f3b89f0c1fc63a152af7be5653aec23b8401413",
+  "revision": "7a8af77649a475d7907320687ce686da2a69ec20",
   "generated": "2026-12-05",
   "rows": [
     {"id": "abi-c11", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.06/abi-c11.log", "reason": ""},
