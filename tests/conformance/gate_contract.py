@@ -25,8 +25,10 @@ dense profile at M0.
 import copy
 import importlib.util
 import json
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CATALOG_PATH = REPO_ROOT / "configs" / "gates" / "v0.1.json"
@@ -138,6 +140,16 @@ class CandidateContract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not documented"):
             self.evaluate(candidate)
 
+    def test_bare_evidence_path_is_rejected(self):
+        candidate = copy.deepcopy(self.candidate)
+        for row in candidate["rows"]:
+            if row["package"] == "M0.01":
+                row["evidence"] = (
+                    "fixtures/gates/route-c-dense/evidence/M0.01.json"
+                )
+        with self.assertRaisesRegex(ValueError, "missing a row receipt"):
+            self.evaluate(candidate)
+
     def test_paged_profile_requires_m4_rows(self):
         candidate = copy.deepcopy(self.candidate)
         candidate["profile"] = "paged-experimental"
@@ -152,6 +164,73 @@ class RollupContract(unittest.TestCase):
     def setUpClass(cls):
         cls.validator = load_validator()
         cls.catalog = json.loads(CATALOG_PATH.read_text())
+
+    def synthetic_repo(self, root, m0_05_gate):
+        root = Path(root)
+        catalog_dir = root / "configs" / "gates"
+        catalog_dir.mkdir(parents=True)
+        (catalog_dir / "v0.1.json").write_text(CATALOG_PATH.read_text())
+        for package in ("M0.01", "M0.02", "M0.03", "M0.04", "M0.06"):
+            gate_dir = root / "artifacts" / "M0" / package
+            gate_dir.mkdir(parents=True)
+            (gate_dir / "receipt.json").write_text("{}\n")
+            gate = {
+                "work_package": package,
+                "decision": "PASS",
+                "rows": [
+                    {
+                        "id": f"T-{package}",
+                        "target": "apple-m5",
+                        "status": "PASS",
+                        "evidence": "receipt.json",
+                    }
+                ],
+            }
+            (gate_dir / "gate.json").write_text(json.dumps(gate))
+        gate_dir = root / "artifacts" / "M0" / "M0.05"
+        gate_dir.mkdir(parents=True)
+        (gate_dir / "receipt.json").write_text("{}\n")
+        (gate_dir / "gate.json").write_text(json.dumps(m0_05_gate))
+        return root
+
+    def test_rollup_rejects_selected_route_not_run(self):
+        gate = {
+            "work_package": "M0.05",
+            "decision": "PASS",
+            "selected_route": "B",
+            "rows": [
+                {"id": "T-M0-05", "route": "A", "status": "FAIL",
+                 "target": "apple-m5", "evidence": "receipt.json"},
+                {"id": "T-M0-05", "route": "B", "status": "NOT_RUN",
+                 "target": "apple-m5", "evidence": "receipt.json"},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = self.synthetic_repo(temp_dir, gate)
+            with mock.patch.object(
+                    self.validator, "_package_checks",
+                    lambda package, repo_root: None):
+                with self.assertRaisesRegex(ValueError, "M0.05.*NOT_RUN"):
+                    self.validator.build_rollup(
+                        self.catalog, root, "test-revision", write=False)
+
+    def test_rollup_requires_selected_route(self):
+        gate = {
+            "work_package": "M0.05",
+            "decision": "PASS",
+            "rows": [
+                {"id": "T-M0-05", "route": "A", "status": "PASS",
+                 "target": "apple-m5", "evidence": "receipt.json"},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = self.synthetic_repo(temp_dir, gate)
+            with mock.patch.object(
+                    self.validator, "_package_checks",
+                    lambda package, repo_root: None):
+                with self.assertRaisesRegex(ValueError, "selected_route"):
+                    self.validator.build_rollup(
+                        self.catalog, root, "test-revision", write=False)
 
     @unittest.skipUnless(
         (REPO_ROOT / "artifacts/M0/gate.json").is_file(),

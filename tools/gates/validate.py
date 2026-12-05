@@ -171,17 +171,24 @@ def validate_catalog(catalog):
         visit(node, [])
 
 
-def _resolve_evidence(evidence_root, reference, row, package_dir=None):
+def _resolve_evidence(evidence_root, reference, row, package_dir=None,
+                      require_row=False, gate_path=None):
     _require(isinstance(reference, str) and reference,
              "empty evidence reference")
     path_text, separator, row_id = reference.partition("#")
     _require(path_text, f"evidence {reference!r} has no path")
-    candidates = [Path(evidence_root) / path_text]
+    candidates = []
     if package_dir is not None:
         candidates.append(Path(package_dir) / path_text)
+    candidates.append(Path(evidence_root) / path_text)
     target = next((path for path in candidates if path.is_file()), None)
     _require(target is not None, f"missing evidence file {path_text}")
+    if gate_path is not None:
+        _require(target.resolve() != Path(gate_path).resolve(),
+                 f"evidence {reference!r} cites the gate file itself")
     if not separator:
+        _require(not require_row,
+                 f"evidence {reference!r} is missing a row receipt")
         return None, None
     _require(row_id, f"evidence {reference!r} has an empty row ID")
     payload = _load_json(target)
@@ -246,7 +253,8 @@ def evaluate_candidate(catalog, candidate, *, profile, milestone=None,
         _require(row.get("target") == target,
                  f"{key[0]} {key[1]} ran on {row.get('target')!r}, "
                  f"expected {target}")
-        _resolve_evidence(evidence_root, row.get("evidence"), row)
+        _resolve_evidence(
+            evidence_root, row.get("evidence"), row, require_row=True)
 
     paging = candidate.get("paging", {})
     if paging.get("selected_route") == "C":
@@ -255,9 +263,10 @@ def evaluate_candidate(catalog, candidate, *, profile, milestone=None,
         m005 = seen.get(("M0.05", "T-M0-05"))
         if m005 is not None:
             _, evidence = _resolve_evidence(
-                evidence_root, m005.get("evidence"), m005)
-            _require(evidence.get("decision") == "C",
-                     "route C decision is not documented in M0.05 evidence")
+                evidence_root, m005.get("evidence"), m005, require_row=True)
+            if evidence.get("decision") != "C":
+                raise ValueError(
+                    "route C decision is not documented in M0.05 evidence")
 
     return {
         "decision": "PASS",
@@ -331,18 +340,28 @@ def build_rollup(catalog, repo_root, revision, *, write=True, out=None):
                  f"{package} decision is {gate.get('decision')!r}")
         _package_checks(package, repo_root)
         selected_route = gate.get("selected_route")
-        for row in gate.get("rows", []):
+        gate_rows = gate.get("rows", [])
+        if package == "M0.05":
+            _require(selected_route in ("A", "B", "C"),
+                     f"{package} selected_route is {selected_route!r}")
+            _require(any(row.get("route") == selected_route
+                         for row in gate_rows),
+                     f"{package} has no row for selected route "
+                     f"{selected_route!r}")
+        for row in gate_rows:
             _require(row.get("status") in STATUSES,
                      f"{package} {row.get('id')} has bad status")
-            required = row.get("required", True)
-            if package == "M0.05" and row.get("route") != selected_route:
-                required = False
+            if package == "M0.05":
+                required = row.get("route") == selected_route
+            else:
+                required = row.get("required", True)
             if required and row.get("status") != "PASS":
                 raise ValueError(
                     f"{package} {row.get('id')} is {row.get('status')}")
             _resolve_evidence(
                 repo_root, row.get("evidence"), row,
-                package_dir=gate_path.parent)
+                package_dir=gate_path.parent, require_row=False,
+                gate_path=gate_path)
             suffix = row.get("id")
             if package == "M0.05":
                 suffix = f"{row.get('route')}.{suffix}"
