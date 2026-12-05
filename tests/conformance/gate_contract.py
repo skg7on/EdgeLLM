@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+# Copyright 2026 EdgeLLM contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""T-M0-06.contract: catalog and candidate validation.
+
+The mutation cases prove that a duplicate acceptance ID, an unknown
+prerequisite, a cycle, a missing mandatory receipt, a wrong target, a
+NOT_RUN relabelled as PASS, or a route C candidate with hardware paging
+enabled is rejected. The unmutated route C fixture must qualify for the
+dense profile at M0.
+"""
+
+import copy
+import importlib.util
+import json
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CATALOG_PATH = REPO_ROOT / "configs" / "gates" / "v0.1.json"
+CANDIDATE_PATH = (
+    REPO_ROOT / "fixtures" / "gates" / "route-c-dense" / "candidate.json"
+)
+
+
+def load_validator():
+    path = REPO_ROOT / "tools" / "gates" / "validate.py"
+    spec = importlib.util.spec_from_file_location("gate_validator", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class CatalogContract(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.validator = load_validator()
+        cls.catalog = json.loads(CATALOG_PATH.read_text())
+
+    def test_real_catalog_validates(self):
+        self.validator.validate_catalog(self.catalog)
+
+    def test_duplicate_acceptance_is_rejected(self):
+        catalog = copy.deepcopy(self.catalog)
+        catalog["work_packages"][1]["acceptance"] = ["T-M0-01"]
+        with self.assertRaisesRegex(ValueError, "duplicate acceptance"):
+            self.validator.validate_catalog(catalog)
+
+    def test_unknown_prerequisite_is_rejected(self):
+        catalog = copy.deepcopy(self.catalog)
+        catalog["work_packages"][1]["requires"].append("M9.99")
+        with self.assertRaisesRegex(ValueError, "unknown M9.99"):
+            self.validator.validate_catalog(catalog)
+
+    def test_cycle_is_rejected(self):
+        catalog = copy.deepcopy(self.catalog)
+        catalog["work_packages"][0]["requires"] = ["M0.06"]
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            self.validator.validate_catalog(catalog)
+
+
+class CandidateContract(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.validator = load_validator()
+        cls.catalog = json.loads(CATALOG_PATH.read_text())
+        cls.candidate = json.loads(CANDIDATE_PATH.read_text())
+
+    def evaluate(self, candidate, profile="dense-stable", milestone="M0"):
+        return self.validator.evaluate_candidate(
+            self.catalog,
+            candidate,
+            profile=profile,
+            milestone=milestone,
+            evidence_root=REPO_ROOT,
+        )
+
+    def test_route_c_dense_candidate_qualifies(self):
+        result = self.evaluate(self.candidate)
+        self.assertEqual(result["decision"], "PASS")
+        self.assertEqual(result["profile"], "dense-stable")
+        self.assertEqual(result["target"], "apple-m5")
+        self.assertEqual(result["acceptance_ids"], 6)
+
+    def test_missing_hardware_receipt_is_rejected(self):
+        candidate = copy.deepcopy(self.candidate)
+        candidate["rows"] = [
+            row for row in candidate["rows"] if row["package"] != "M0.02"
+        ]
+        with self.assertRaisesRegex(ValueError, "missing required receipt.*M0.02"):
+            self.evaluate(candidate)
+
+    def test_wrong_target_is_rejected(self):
+        candidate = copy.deepcopy(self.candidate)
+        for row in candidate["rows"]:
+            if row["package"] == "M0.02":
+                row["target"] = "linux-arm64"
+        with self.assertRaisesRegex(ValueError, "M0.02.*expected apple-m5"):
+            self.evaluate(candidate)
+
+    def test_not_run_is_not_pass(self):
+        candidate = copy.deepcopy(self.candidate)
+        for row in candidate["rows"]:
+            if row["package"] == "M0.01":
+                row["status"] = "NOT_RUN"
+                row["reason"] = "no receipt"
+        with self.assertRaisesRegex(ValueError, "M0.01.*NOT_RUN"):
+            self.evaluate(candidate)
+
+    def test_route_c_cannot_enable_hardware_paging(self):
+        candidate = copy.deepcopy(self.candidate)
+        candidate["paging"]["hardware_paging_enabled"] = True
+        with self.assertRaisesRegex(ValueError, "route C cannot enable"):
+            self.evaluate(candidate)
+
+    def test_route_c_requires_documented_decision(self):
+        candidate = copy.deepcopy(self.candidate)
+        for row in candidate["rows"]:
+            if row["package"] == "M0.05":
+                row["evidence"] = (
+                    "fixtures/gates/route-c-dense/evidence/M0.05-unspecified.json"
+                    "#T-M0-05"
+                )
+        with self.assertRaisesRegex(ValueError, "not documented"):
+            self.evaluate(candidate)
+
+    def test_paged_profile_requires_m4_rows(self):
+        candidate = copy.deepcopy(self.candidate)
+        candidate["profile"] = "paged-experimental"
+        with self.assertRaisesRegex(ValueError, "missing required receipt.*M4.01"):
+            self.evaluate(
+                candidate, profile="paged-experimental", milestone="M4"
+            )
+
+
+class RollupContract(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.validator = load_validator()
+        cls.catalog = json.loads(CATALOG_PATH.read_text())
+
+    @unittest.skipUnless(
+        (REPO_ROOT / "artifacts/M0/gate.json").is_file(),
+        "artifacts/M0/gate.json is generated after the Linux ARM64 run",
+    )
+    def test_checked_in_m0_gate_matches_rollup(self):
+        generated = self.validator.build_rollup(
+            self.catalog, REPO_ROOT, "test-revision", write=False
+        )
+        checked = json.loads((REPO_ROOT / "artifacts/M0/gate.json").read_text())
+        generated_rows = {
+            (row["work_package"], row["id"], row["status"])
+            for row in generated["rows"]
+        }
+        checked_rows = {
+            (row["work_package"], row["id"], row["status"])
+            for row in checked["rows"]
+        }
+        self.assertEqual(generated_rows, checked_rows)
+        self.assertEqual(
+            generated["catalog"]["sha256"], checked["catalog"]["sha256"]
+        )
+        self.assertEqual(generated["decision"], "PASS")
+        self.assertEqual(checked["decision"], "PASS")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
