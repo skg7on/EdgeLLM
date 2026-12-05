@@ -1,0 +1,142 @@
+# ADR 0005: Memory ledger and capability negotiation
+
+- **Status:** Accepted
+- **Date:** 2026-12-05
+- **Work package:** M0.06
+- **Owners:** Runtime (A), Backend (B), Validation (C)
+- **Consumes:** ADR 0002 (MLX memory/completion), ADR 0003 (route B)
+- **Supersedes:** none
+
+## Context
+
+Apple unified memory is one physical resource. MLX allocator counters,
+Metal allocations and OS `phys_footprint` overlap; summing them double-counts.
+RFC §14.3 defines a budget over tracked allocations, not an exact process
+footprint. RFC §14.4 defines device/SDK capabilities intersected with a
+model-specific execution profile. M0.02 measured allocation/cache/footprint
+behavior; M0.05 produced the candidate capability matrix.
+
+## Decision
+
+### 1. Ledger fields
+
+`MemoryEstimate{extra_resident_bytes, extra_peak_temp_bytes,
+required_free_slots, confidence_margin}` describes the incremental cost of one
+admission. The ledger separately tracks:
+
+- `charged_resident_bytes`: persistent allocations already charged.
+- `reserved_incremental_peak_bytes`: simultaneous staging, old+new growth and
+  scratch reserved but not yet committed.
+- `slot_occupancy`: logical page/slot use from a preallocated pool. A slot is
+  occupancy, not another page's worth of resident bytes.
+- `retiring_bytes`: state awaiting safe reclaim; still charged.
+
+A shared arena, mmap view or aliased tensor counts once. A page from a
+preallocated pool consumes occupancy, not a second full page allocation.
+Dense growth reserves the simultaneous old and new allocation. A compiled
+graph cache has independent byte and count caps.
+
+### 2. Admission predicate
+
+Check with overflow-safe arithmetic:
+
+```text
+charged_resident
++ reserved_incremental_peak
++ new.extra_resident_bytes
++ new.extra_peak_temp_bytes
++ new.confidence_margin
+<= configured_application_limit
+```
+
+and, independently:
+
+```text
+slot_occupancy + new.required_free_slots <= configured_slot_limit
+```
+
+A backend may return a larger estimate before allocation. The runtime rejects
+or reduces the chunk; it never knowingly exceeds the reservation. On commit,
+unused transient reservation is released and actual resident is updated. On
+abort, only physically freed charges are released. Retiring state stays charged
+until reclaim is proven.
+
+### 3. Observation sources
+
+Report MLX allocator counters, Metal/native allocations and OS `phys_footprint`
+as separate observations with their own provenance. Never sum them as if they
+were disjoint. Pressure handling order: disable optional overlap/speculation,
+stop admission, evict inactive prefix, preempt a safe low-priority session and
+replay if justified, else reject. Use hysteresis. Do not claim swap/offload
+capacity on UMA and do not silently truncate attention.
+
+### 4. Capability negotiation
+
+Negotiation has two levels:
+
+1. **Device/SDK**: what the pinned runtime and hardware support.
+2. **Model profile**: what the loaded model, shape, layout and dtype permit.
+
+A feature is advertised only when both levels allow it. `ellm_model_caps`
+carries `state_mode`, `layout_id`, `dtype`, `max_batch`, `max_context`,
+`max_query`, `page_span`, `feature_flags` and `device_memory_limit`. The
+M0.06 feature bits are:
+
+| Bit | Feature | Default |
+|---|---|---|
+| `ELLM_FEATURE_DENSE` | contiguous dense KV | required |
+| `ELLM_FEATURE_PAGED` | physical paged KV | off |
+| `ELLM_FEATURE_OPAQUE` | backend-owned opaque state | off |
+| `ELLM_FEATURE_RAGGED_BATCH` | true ragged/mixed batch | off |
+| `ELLM_FEATURE_SNAPSHOT` | snapshot/restore | off |
+| `ELLM_FEATURE_DEVICE_SAMPLING` | on-device sampling | off |
+| `ELLM_FEATURE_PREFIX_SHARING` | snapshot-based prefix reuse | off |
+
+Dense, paged and opaque state are distinct tagged alternatives. They cannot be
+swapped mid-session without a validated migration or replay. A required feature
+that is absent fails closed with `ELLM_STATUS_UNSUPPORTED_CAPABILITY`; no silent
+fallback from fused-quantized to dequantized, full attention to sliding window,
+or paged to dense.
+
+### 5. M0 inputs
+
+M0.02 measured enqueue, `synchronize()` and readback separately, and recorded
+MLX active/cache/clear stages against `phys_footprint`. M0.05 selected route B
+and recorded:
+
+```json
+{
+  "paging_route": "B",
+  "selected_cache": "dense",
+  "hardware_paging_enabled": false,
+  "m4_physical_eligible": true,
+  "mock_paging_allowed": true
+}
+```
+
+M0.06 consumes that matrix unchanged. Dense remains the delivery cache;
+physical paging is default-off and M4 must qualify it separately. A route C
+decision removes the physical rows and leaves logical paging available on mock.
+
+### 6. Trust boundary
+
+The ledger and capability decision live in the portable core. Device probes,
+allocator counters and native Metal measurements live in the backend. The
+backend reports facts and estimates; it does not decide admission. The core
+does not read vendor pointers or count device bytes itself.
+
+## Consequences
+
+- M2.04 implements the ledger and reservation reconciliation.
+- M2.02 implements negotiation and fail-closed capability checks.
+- M4.06 must replay the matrix with measured paged rows; it may not infer a
+  capability from route B eligibility.
+- Pressure tests use internal caps and mock backends; OS-wide OOM and swap are
+  never success criteria.
+
+## Evidence
+
+- `artifacts/M0/M0.02/memory.json`, `timing.json`
+- `artifacts/M0/M0.05/capability-matrix.json`, `gate.json`
+- `docs/adr/0003-physical-kv.md`
+- `include/edgellm/backend/abi.h` (`ELLM_FEATURE_*`, `ellm_model_caps`)
