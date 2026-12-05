@@ -39,7 +39,7 @@ the fault explicitly as `contiguous-control` before checking physical parity.
 
 ## Device write-disabled control
 
-The native control was run with `--disable-write` at revision `21dd3f3c9e4cd4432e70716b1b80b853eaddf13f`.
+The native control was run with `--disable-write` at revision `e0d84aea55946d406215d3c394d009c6e4eac089`.
 Without the scatter, A's position 32 keeps page 1's sentinel instead of the
 appended K/V, the changed-word set is empty, and the new-A attention differs
 from the appended dense oracle.

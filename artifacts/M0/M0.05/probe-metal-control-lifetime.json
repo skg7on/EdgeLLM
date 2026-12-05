@@ -5,6 +5,7 @@
   "reason": "",
   "exit_code": 0,
   "rows": [
+    {"id": "allocation-identity", "status": "PASS", "detail": "arena_identity=1099512152064 unchanged_across_128_recycles=true"},
     {"id": "fence-and-reuse", "status": "PASS", "detail": "64 reuse cycles per permutation plus missing-fence and write-failure controls"}
   ]
 }

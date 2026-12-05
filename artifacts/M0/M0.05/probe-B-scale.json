@@ -5,9 +5,21 @@
   "reason": "",
   "exit_code": 0,
   "rows": [
+    {"id": "allocation-cap", "status": "PASS", "detail": "arena_bytes=4352 cap_bytes=33554432 capacity=8"},
+    {"id": "traffic-control-gather", "status": "PASS", "detail": "dense history gather accounted as 1056 bytes"},
+    {"id": "traffic-control-clone", "status": "PASS", "detail": "arena clone accounted as 4352 bytes"},
     {"id": "traffic-control-host", "status": "PASS", "detail": "explicit host read of K/V is 32 bytes; the measured bridge path is zero"},
+    {"id": "allocation-identity", "status": "PASS", "detail": "arena_identity=1099512152064 stable_across_repetitions=true"},
+    {"id": "allocation-cap", "status": "PASS", "detail": "arena_bytes=278528 cap_bytes=33554432 capacity=512"},
+    {"id": "traffic-control-gather", "status": "PASS", "detail": "dense history gather accounted as 1056 bytes"},
+    {"id": "traffic-control-clone", "status": "PASS", "detail": "arena clone accounted as 278528 bytes"},
     {"id": "traffic-control-host", "status": "PASS", "detail": "explicit host read of K/V is 32 bytes; the measured bridge path is zero"},
+    {"id": "allocation-identity", "status": "PASS", "detail": "arena_identity=1099531976704 stable_across_repetitions=true"},
+    {"id": "allocation-cap", "status": "PASS", "detail": "arena_bytes=4456448 cap_bytes=33554432 capacity=8192"},
+    {"id": "traffic-control-gather", "status": "PASS", "detail": "dense history gather accounted as 1056 bytes"},
+    {"id": "traffic-control-clone", "status": "PASS", "detail": "arena clone accounted as 4456448 bytes"},
     {"id": "traffic-control-host", "status": "PASS", "detail": "explicit host read of K/V is 32 bytes; the measured bridge path is zero"},
+    {"id": "allocation-identity", "status": "PASS", "detail": "arena_identity=1099532599296 stable_across_repetitions=true"},
     {"id": "bounded-traffic", "status": "PASS", "detail": "3 capacities measured; scatter 32 B, bridge 64 B, host KV 0, gather 0, clone 0"},
     {"id": "trace-attribution", "status": "PASS", "detail": "encoder labels found in the captured bundle"}
   ]

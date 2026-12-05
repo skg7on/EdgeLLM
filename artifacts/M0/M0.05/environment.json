@@ -1,6 +1,6 @@
 {
   "work_package": "M0.05",
-  "revision": "21dd3f3c9e4cd4432e70716b1b80b853eaddf13f",
+  "revision": "e0d84aea55946d406215d3c394d009c6e4eac089",
   "target": {
     "id": "apple-m5",
     "device": "Apple M5",
@@ -67,11 +67,11 @@
     },
     {
       "path": "spikes/paged_kv/arena.hpp",
-      "sha256": "1ee0df92b174c451c5f2f969c7c4a066e02e539c2166da364ab50ec88f8cdd23"
+      "sha256": "2d10b8d2064c89f5fb8556334ca280a6d025c5eec3003eb011c5040d140b95e7"
     },
     {
       "path": "spikes/paged_kv/arena.cpp",
-      "sha256": "f25cfac6635f30c4a6e8a6e017ec2d44fc1c2d0a39caabe506cca2dc32e5d51e"
+      "sha256": "2a4a3e3b1d88902e27249d94aed3a096cc8ef5ceadeaa395e10fb2fc1e225655"
     },
     {
       "path": "spikes/paged_kv/page_write.metal",
@@ -87,7 +87,7 @@
     },
     {
       "path": "spikes/paged_kv/metal_bridge.cpp",
-      "sha256": "db17aef5523a7bce30ac520325f87c3d461759781a746cfbd19b4c64098a768f"
+      "sha256": "0a1b63c7cd40189d8929c999fa9a4447c5e984ee523c7f00f57b6f3fcf1ba27c"
     },
     {
       "path": "spikes/paged_kv/probe_main.cpp",

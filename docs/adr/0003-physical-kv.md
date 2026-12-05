@@ -79,11 +79,14 @@ For a fixed private append and 33-token direct attention, route B performs 64
 logical GPU bridge bytes per transaction (16 Q, 32 K/V, 16 output) and a
 32-byte scatter. Host KV transfer, dense gather and arena-sized copy are zero
 at 8, 512 and 8,192 resident pages. Metadata and scratch stay constant across
-capacities (route B `48/0`, control `96/16`). The MLX consumer wrapper is a
+capacities (route B `48/0`, control `96/16`). The largest arena is 4,456,448
+bytes, under the 32 MiB probe-allocation cap. The MLX consumer wrapper is a
 constant 16 KiB page allocation per transaction; it is an ownership wrapper,
-not an arena copy, and is recorded separately. Deliberate gather, arena clone
-and host-read controls are accounted (1,056 bytes, the full guarded arena, and
-32 bytes respectively).
+not an arena copy, and is recorded separately. The arena device address is
+stable across repetitions and 128 lifetime recycles. Process `phys_footprint`
+and the MLX peak counter are reported independently of allocator totals.
+Deliberate gather, arena clone and host-read controls are accounted (1,056
+bytes, the full guarded arena, and 32 bytes respectively).
 
 ### 4. Capability matrix
 

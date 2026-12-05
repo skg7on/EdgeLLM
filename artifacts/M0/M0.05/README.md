@@ -3,7 +3,7 @@
 **Package status:** verified on the nominated Apple M5
 **Decision:** route **B** — a backend-owned Metal arena with a bounded,
 tested MLX bridge
-**Implementation revision:** `21dd3f3c9e4cd4432e70716b1b80b853eaddf13f`
+**Implementation revision:** `e0d84aea55946d406215d3c394d009c6e4eac089`
 **ADR:** [docs/adr/0003-physical-kv.md](../../../docs/adr/0003-physical-kv.md)
 **Gate:** `python3 -I tools/gates/m0_05.py --package artifacts/M0/M0.05`
 
@@ -105,6 +105,11 @@ controls copy 1,056 bytes of gathered history, the full guarded arena, and 32
 bytes to the host; each is accounted. Metadata and scratch stay constant across
 capacities (`48/0` for route B, `96/16` for the control); the bridge wrapper is
 a constant 16 KiB page allocation per transaction, distinct from an arena copy.
+Every arena stays under the 32 MiB probe-allocation cap (the largest is
+4,456,448 bytes). The arena device address is recorded before and after the
+sweep; it is stable across the ten repetitions per capacity and across the 128
+lifetime recycles. Process `phys_footprint` and the MLX peak counter are
+recorded independently of allocator totals.
 
 GPU capture uses `MTL::CaptureManager` with `MTL_CAPTURE_ENABLED=1`. The three
 bundles are 21/52/53 files and 138,851,481 / 147,513,092 / 277,330,284 bytes.

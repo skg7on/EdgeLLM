@@ -5,9 +5,15 @@
   "reason": "",
   "exit_code": 0,
   "rows": [
+    {"id": "allocation-cap", "status": "PASS", "detail": "arena_bytes=4352 cap_bytes=33554432 capacity=8"},
     {"id": "traffic-controls", "status": "PASS", "detail": "gather_bytes=1056 clone_bytes=4352 host_bytes=32 capacity=8"},
+    {"id": "allocation-identity", "status": "PASS", "detail": "arena_identity=1099512152064 stable_across_repetitions=true"},
+    {"id": "allocation-cap", "status": "PASS", "detail": "arena_bytes=278528 cap_bytes=33554432 capacity=512"},
     {"id": "traffic-controls", "status": "PASS", "detail": "gather_bytes=1056 clone_bytes=278528 host_bytes=32 capacity=512"},
+    {"id": "allocation-identity", "status": "PASS", "detail": "arena_identity=1099512152064 stable_across_repetitions=true"},
+    {"id": "allocation-cap", "status": "PASS", "detail": "arena_bytes=4456448 cap_bytes=33554432 capacity=8192"},
     {"id": "traffic-controls", "status": "PASS", "detail": "gather_bytes=1056 clone_bytes=4456448 host_bytes=32 capacity=8192"},
+    {"id": "allocation-identity", "status": "PASS", "detail": "arena_identity=1099512152064 stable_across_repetitions=true"},
     {"id": "bounded-traffic", "status": "PASS", "detail": "3 capacities x 10 measured append/read transactions; host transfer, dense gather and arena clone are zero on the positive path"}
   ]
 }

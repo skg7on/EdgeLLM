@@ -8,8 +8,8 @@
       "capacity": 8,
       "path": "build/macos-arm64-debug/m0.05/route-b.gputrace-cap8.gputrace",
       "files": 21,
-      "bytes": 138851545,
-      "bundle_sha256": "293343c5c86a6aa5d3279a7881344b98f48ec1692beee1a8d2afd828a7794033",
+      "bytes": 138850257,
+      "bundle_sha256": "9354bca8ee7095c0083683ea7220fae6f30deb5cdc70599fbe02ef8a6ae0f534",
       "kernel_labels_found": true,
       "command": "edgellm-paged-kv-probe --route B --case scale --kernel-dir build/macos-arm64-debug/paged-kv-kernels --trace build/macos-arm64-debug/m0.05/route-b.gputrace-cap8.gputrace",
       "attribution": "encoder labels embedded in the captured command stream"
@@ -18,8 +18,8 @@
       "capacity": 512,
       "path": "build/macos-arm64-debug/m0.05/route-b.gputrace-cap512.gputrace",
       "files": 52,
-      "bytes": 147513107,
-      "bundle_sha256": "d6db313bbce5c5f317751cbbc4a42cf401db505f1b3c7256409c0a898e62517b",
+      "bytes": 147517123,
+      "bundle_sha256": "96208a8341303d66c2ed3006d4c49a91b1ec2f904aa102a861275e9cf99ad7df",
       "kernel_labels_found": true,
       "command": "edgellm-paged-kv-probe --route B --case scale --kernel-dir build/macos-arm64-debug/paged-kv-kernels --trace build/macos-arm64-debug/m0.05/route-b.gputrace-cap512.gputrace",
       "attribution": "encoder labels embedded in the captured command stream"
@@ -27,9 +27,9 @@
     {
       "capacity": 8192,
       "path": "build/macos-arm64-debug/m0.05/route-b.gputrace-cap8192.gputrace",
-      "files": 53,
-      "bytes": 277330371,
-      "bundle_sha256": "27ad10af505568898bd0735646b566e8e268e6e07719682376740b603adda9a9",
+      "files": 54,
+      "bytes": 277616024,
+      "bundle_sha256": "380653cbc1b3bacbcaa88fa919a7fd740ece3dd84bcc74d38054e0ed1ee4823b",
       "kernel_labels_found": true,
       "command": "edgellm-paged-kv-probe --route B --case scale --kernel-dir build/macos-arm64-debug/paged-kv-kernels --trace build/macos-arm64-debug/m0.05/route-b.gputrace-cap8192.gputrace",
       "attribution": "encoder labels embedded in the captured command stream"
