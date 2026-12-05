@@ -198,6 +198,20 @@ if(EDGELLM_TESTS)
   add_test(NAME T-M0-01.abi_c11 COMMAND edgellm_abi_c11)
   set_tests_properties(T-M0-01.abi_c11 PROPERTIES LABELS conformance)
 
+  add_executable(edgellm_abi_contract_c11
+    tests/conformance/abi_contract_c11.c)
+  target_include_directories(edgellm_abi_contract_c11 PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include")
+  set_target_properties(edgellm_abi_contract_c11 PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF)
+  target_compile_features(edgellm_abi_contract_c11 PRIVATE c_std_11)
+  edgellm_apply_warnings(edgellm_abi_contract_c11)
+  add_test(NAME T-M0-06.abi_c11 COMMAND edgellm_abi_contract_c11)
+  set_tests_properties(T-M0-06.abi_c11 PROPERTIES
+    LABELS "conformance")
+
   if(DEFINED ENV{TMPDIR})
     set(_edgellm_test_tmp "$ENV{TMPDIR}")
   else()

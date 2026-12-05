@@ -20,7 +20,7 @@
 
 #include <edgellm/backend/abi.h>
 
-_Static_assert(ELLM_ABI_VERSION == ((uint32_t)0x00010000u),
+_Static_assert(ELLM_ABI_VERSION == ((uint32_t)0x00010001u),
                "unexpected ABI version");
 _Static_assert(sizeof(ellm_header) == 8, "ellm_header layout");
 _Static_assert(sizeof(ellm_request_key) == 8, "ellm_request_key layout");
