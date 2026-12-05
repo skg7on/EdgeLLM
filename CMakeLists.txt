@@ -297,6 +297,19 @@ if(EDGELLM_TESTS)
   add_test(NAME T-M1-01.model_spec COMMAND edgellm_m1_model_spec)
   set_tests_properties(T-M1-01.model_spec PROPERTIES LABELS unit TIMEOUT 60)
 
+  # GCC 13's -Warray-bounds reports false positives inside libstdc++/nlohmann
+  # templates instantiated in these test translation units. Keep the warning
+  # on project code and suppress it only for the nlohmann-consuming tests.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    foreach(_edgellm_nlohmann_test IN ITEMS
+        edgellm_m1_json
+        edgellm_m1_digest
+        edgellm_m1_model_spec)
+      target_compile_options(${_edgellm_nlohmann_test} PRIVATE
+        -Wno-array-bounds)
+    endforeach()
+  endif()
+
   if(DEFINED ENV{TMPDIR})
     set(_edgellm_test_tmp "$ENV{TMPDIR}")
   else()
