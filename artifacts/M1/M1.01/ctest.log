@@ -1,0 +1,19 @@
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m0-05-physical-kv-paging/build/macos-arm64-debug
+    Start 14: T-M1-01.types
+1/5 Test #14: T-M1-01.types ....................   Passed    0.81 sec
+    Start 15: T-M1-01.json
+2/5 Test #15: T-M1-01.json .....................   Passed    0.44 sec
+    Start 16: T-M1-01.digest
+3/5 Test #16: T-M1-01.digest ...................   Passed    0.62 sec
+    Start 17: T-M1-01.model_spec
+4/5 Test #17: T-M1-01.model_spec ...............   Passed    0.78 sec
+    Start 25: T-M1-01.dependency
+5/5 Test #25: T-M1-01.dependency ...............   Passed    0.03 sec
+
+100% tests passed, 0 tests failed out of 5
+
+Label Time Summary:
+conformance    =   0.03 sec*proc (1 test)
+unit           =   2.68 sec*proc (5 tests)
+
+Total Test time (real) =   2.69 sec

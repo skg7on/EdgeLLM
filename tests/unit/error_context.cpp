@@ -48,8 +48,8 @@ void test_copy_and_move_keep_context() {
 }
 
 void test_literal_context_still_works() {
-  const edgellm::Error error(
-      edgellm::StatusCode::unsupported_capability, "sliding attention");
+  const edgellm::Error error(edgellm::StatusCode::unsupported_capability,
+                             "sliding attention");
   CHECK(error.context() == "sliding attention");
   CHECK(!error.ok());
 }

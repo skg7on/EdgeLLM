@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "work_package": "M1.01",
+  "target": "apple-m5",
+  "host": "macOS-27.2.1-arm64",
+  "compiler": "Apple clang 21.0.0",
+  "cmake": "4.2.3",
+  "preset": "macos-arm64-debug",
+  "revision": "2ae85f7a78e68cbad2ad07d14d64e96535bf5dd4",
+  "commands": [
+    "cmake --preset macos-arm64-debug",
+    "cmake --build --preset macos-arm64-debug",
+    "ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-01'",
+    "./ci/test-preset.sh macos-arm64-debug"
+  ]
+}

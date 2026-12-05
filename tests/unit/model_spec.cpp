@@ -204,18 +204,21 @@ void test_inventory_rejections() {
   {
     json m = base;
     auto &inventory = m["tensor_inventory"];
-    inventory.erase(std::remove_if(inventory.begin(), inventory.end(),
-                                   [](const json &entry) {
-                                     return entry["name"] ==
-                                            "model.layers.0.self_attn.k_proj.biases";
-                                   }),
-                    inventory.end());
+    inventory.erase(
+        std::remove_if(inventory.begin(), inventory.end(),
+                       [](const json &entry) {
+                         return entry["name"] ==
+                                "model.layers.0.self_attn.k_proj.biases";
+                       }),
+        inventory.end());
     const auto spec = edgellm::parse_model_spec(m.dump(), {});
     const auto index = edgellm::parse_tensor_index(m.dump(), {});
-    const auto manifest = edgellm::validate_inventory(spec.value(), index.value());
+    const auto manifest =
+        edgellm::validate_inventory(spec.value(), index.value());
     CHECK(!manifest.has_value());
     CHECK(manifest.error().code() == edgellm::StatusCode::invalid_argument);
-    CHECK(manifest.error().context().find("k_proj.biases") != std::string::npos);
+    CHECK(manifest.error().context().find("k_proj.biases") !=
+          std::string::npos);
   }
   {
     json m = base;
@@ -224,25 +227,27 @@ void test_inventory_rejections() {
     const auto spec = edgellm::parse_model_spec(m.dump(), {});
     CHECK(spec.has_value());
     const auto index = edgellm::parse_tensor_index(m.dump(), {});
-    const auto manifest = edgellm::validate_inventory(spec.value(), index.value());
+    const auto manifest =
+        edgellm::validate_inventory(spec.value(), index.value());
     CHECK(!manifest.has_value());
     CHECK(manifest.error().code() == edgellm::StatusCode::invalid_argument);
     CHECK(manifest.error().context().find("lm_head.") != std::string::npos);
   }
   {
     json m = base;
-    m["tensor_inventory"].push_back(
-        json{{"dtype", "uint32"},
-             {"name", "lm_head.weight"},
-             {"quantized", true},
-             {"role", "packed_affine_weight"},
-             {"shape", {100, 8}}});
+    m["tensor_inventory"].push_back(json{{"dtype", "uint32"},
+                                         {"name", "lm_head.weight"},
+                                         {"quantized", true},
+                                         {"role", "packed_affine_weight"},
+                                         {"shape", {100, 8}}});
     const auto spec = edgellm::parse_model_spec(m.dump(), {});
     const auto index = edgellm::parse_tensor_index(m.dump(), {});
-    const auto manifest = edgellm::validate_inventory(spec.value(), index.value());
+    const auto manifest =
+        edgellm::validate_inventory(spec.value(), index.value());
     CHECK(!manifest.has_value());
     CHECK(manifest.error().code() == edgellm::StatusCode::invalid_argument);
-    CHECK(manifest.error().context().find("lm_head.weight") != std::string::npos);
+    CHECK(manifest.error().context().find("lm_head.weight") !=
+          std::string::npos);
   }
   {
     json m = base;
@@ -253,10 +258,12 @@ void test_inventory_rejections() {
     }
     const auto spec = edgellm::parse_model_spec(m.dump(), {});
     const auto index = edgellm::parse_tensor_index(m.dump(), {});
-    const auto manifest = edgellm::validate_inventory(spec.value(), index.value());
+    const auto manifest =
+        edgellm::validate_inventory(spec.value(), index.value());
     CHECK(!manifest.has_value());
     CHECK(manifest.error().code() == edgellm::StatusCode::invalid_argument);
-    CHECK(manifest.error().context().find("q_proj.weight") != std::string::npos);
+    CHECK(manifest.error().context().find("q_proj.weight") !=
+          std::string::npos);
   }
   {
     json m = base;
@@ -267,10 +274,10 @@ void test_inventory_rejections() {
     }
     const auto spec = edgellm::parse_model_spec(m.dump(), {});
     const auto index = edgellm::parse_tensor_index(m.dump(), {});
-    const auto manifest = edgellm::validate_inventory(spec.value(), index.value());
+    const auto manifest =
+        edgellm::validate_inventory(spec.value(), index.value());
     CHECK(!manifest.has_value());
-    CHECK(manifest.error().code() ==
-          edgellm::StatusCode::resource_exhausted);
+    CHECK(manifest.error().code() == edgellm::StatusCode::resource_exhausted);
     CHECK(manifest.error().context().find("model.norm.weight") !=
           std::string::npos);
   }
@@ -283,10 +290,12 @@ void test_inventory_rejections() {
     }
     const auto spec = edgellm::parse_model_spec(m.dump(), {});
     const auto index = edgellm::parse_tensor_index(m.dump(), {});
-    const auto manifest = edgellm::validate_inventory(spec.value(), index.value());
+    const auto manifest =
+        edgellm::validate_inventory(spec.value(), index.value());
     CHECK(!manifest.has_value());
     CHECK(manifest.error().code() == edgellm::StatusCode::invalid_argument);
-    CHECK(manifest.error().context().find("q_proj.scales") != std::string::npos);
+    CHECK(manifest.error().context().find("q_proj.scales") !=
+          std::string::npos);
   }
 }
 
@@ -298,14 +307,20 @@ void test_locked_manifest_digests() {
   };
   const Expected expected[] = {
       {"fixtures/manifests/tiny-gqa.json",
-       "sha256:24e324de44df76dff2ce27091b9510b83e52ba462db72a49d238ba8ff3641ee4",
-       "sha256:027a8a56c930890102e597d1549bee3d9ea343d481942d7de6d42bbdc0301ff1"},
+       "sha256:"
+       "24e324de44df76dff2ce27091b9510b83e52ba462db72a49d238ba8ff3641ee4",
+       "sha256:"
+       "027a8a56c930890102e597d1549bee3d9ea343d481942d7de6d42bbdc0301ff1"},
       {"fixtures/manifests/qwen2.5-1.5b-instruct.json",
-       "sha256:cca50755bc93eb073234abf41d2f77cc06a0213b5a8c75c4a288a49b22915f5e",
-       "sha256:afb1bcef241125189d9c076fbe61902ac2d79b439b5b1e8651a03aadd031c5e3"},
+       "sha256:"
+       "cca50755bc93eb073234abf41d2f77cc06a0213b5a8c75c4a288a49b22915f5e",
+       "sha256:"
+       "afb1bcef241125189d9c076fbe61902ac2d79b439b5b1e8651a03aadd031c5e3"},
       {"fixtures/manifests/qwen3-4b.json",
-       "sha256:3f5b7055cdb6db775321bda13fba7990b00403e86369821bdefd6790500265e3",
-       "sha256:5e92b21ed077b86a24adc67d5942b23203f87d4ce67e30d50f598e3e7cce7941"},
+       "sha256:"
+       "3f5b7055cdb6db775321bda13fba7990b00403e86369821bdefd6790500265e3",
+       "sha256:"
+       "5e92b21ed077b86a24adc67d5942b23203f87d4ce67e30d50f598e3e7cce7941"},
   };
   for (const char *relative : {"fixtures/manifests/tiny-gqa.json",
                                "fixtures/manifests/qwen2.5-1.5b-instruct.json",
@@ -325,15 +340,15 @@ void test_locked_manifest_digests() {
     if (!index) {
       continue;
     }
-    const auto manifest = edgellm::validate_inventory(spec.value(), index.value());
+    const auto manifest =
+        edgellm::validate_inventory(spec.value(), index.value());
     CHECK(manifest.has_value());
     if (!manifest) {
       continue;
     }
     CHECK(manifest.value().inventory_digest ==
           lock["digests"]["inventory_sha256"].get<std::string>());
-    CHECK(spec.value().required_tensors.size() ==
-          index.value().tensors.size());
+    CHECK(spec.value().required_tensors.size() == index.value().tensors.size());
 
     const Expected *matched = nullptr;
     for (const Expected &entry : expected) {
@@ -416,7 +431,8 @@ void test_digest_stability_and_sensitivity() {
   if (!manifest2) {
     return;
   }
-  CHECK(manifest2.value().inventory_digest != manifest0.value().inventory_digest);
+  CHECK(manifest2.value().inventory_digest !=
+        manifest0.value().inventory_digest);
   CHECK(manifest2.value().semantic_digest != manifest0.value().semantic_digest);
 }
 

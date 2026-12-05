@@ -55,8 +55,7 @@ void test_python_float_repr() {
   CHECK(edgellm::python_float_repr(1e15) == "1000000000000000.0");
   CHECK(edgellm::python_float_repr(1e16) == "1e+16");
   CHECK(edgellm::python_float_repr(1.5e16) == "1.5e+16");
-  CHECK(edgellm::python_float_repr(1.2345678901234567) ==
-        "1.2345678901234567");
+  CHECK(edgellm::python_float_repr(1.2345678901234567) == "1.2345678901234567");
   CHECK(edgellm::python_float_repr(1.2345678901234567e20) ==
         "1.2345678901234567e+20");
   CHECK(edgellm::python_float_repr(2.2250738585072014e-308) ==
@@ -90,8 +89,8 @@ void test_canonical_control_characters_are_escaped() {
 }
 
 void test_canonical_float_matches_python() {
-  edgellm::Json value = edgellm::Json::parse(
-      R"({"eps":1e-06,"theta":1000000.0,"zero":0.0})");
+  edgellm::Json value =
+      edgellm::Json::parse(R"({"eps":1e-06,"theta":1000000.0,"zero":0.0})");
   CHECK(edgellm::canonical_json(value) ==
         R"({"eps":1e-06,"theta":1000000.0,"zero":0.0})");
 }
@@ -120,8 +119,8 @@ nlohmann::ordered_json reorder_keys(const edgellm::Json &value) {
 }
 
 void test_key_order_does_not_change_digest() {
-  const std::string text = edgellm::test::read_file(
-      "fixtures/manifests/qwen2.5-1.5b-instruct.json");
+  const std::string text =
+      edgellm::test::read_file("fixtures/manifests/qwen2.5-1.5b-instruct.json");
   const edgellm::Json lock = edgellm::Json::parse(text);
   const auto original_spec = edgellm::parse_model_spec(text, {});
   const auto original_index = edgellm::parse_tensor_index(text, {});
@@ -130,8 +129,8 @@ void test_key_order_does_not_change_digest() {
   if (!original_spec || !original_index) {
     return;
   }
-  const auto original_manifest =
-      edgellm::validate_inventory(original_spec.value(), original_index.value());
+  const auto original_manifest = edgellm::validate_inventory(
+      original_spec.value(), original_index.value());
   CHECK(original_manifest.has_value());
   if (!original_manifest) {
     return;
@@ -145,8 +144,8 @@ void test_key_order_does_not_change_digest() {
   if (!permuted_spec || !permuted_index) {
     return;
   }
-  const auto permuted_manifest =
-      edgellm::validate_inventory(permuted_spec.value(), permuted_index.value());
+  const auto permuted_manifest = edgellm::validate_inventory(
+      permuted_spec.value(), permuted_index.value());
   CHECK(permuted_manifest.has_value());
   if (!permuted_manifest) {
     return;
