@@ -52,7 +52,10 @@ add_library(edgellm_core STATIC
   src/model/canonical_json.cpp
   src/model/spec.cpp
   src/model/registry.cpp
-  src/weights/manifest.cpp)
+  src/weights/manifest.cpp
+  src/weights/safetensors.cpp
+  src/weights/weight_manifest.cpp
+  src/weights/loader.cpp)
 target_compile_features(edgellm_core PUBLIC cxx_std_20)
 set_target_properties(edgellm_core PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(edgellm_core PUBLIC
@@ -116,6 +119,14 @@ if(EDGELLM_MLX)
       tests/golden/mlx_ops.cpp)
     edgellm_add_mlx_executable(edgellm_mlx_completion edgellm-mlx-completion
       tests/integration/mlx_completion.cpp)
+    edgellm_add_mlx_executable(edgellm_m1_weight_load edgellm-m1-weight-load
+      tests/integration/weight_load.cpp
+      backends/mlx/model/weights.cpp)
+    target_include_directories(edgellm_m1_weight_load PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/backends/mlx/model"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+    target_compile_definitions(edgellm_m1_weight_load PRIVATE
+      EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   endif()
 
   set(_edgellm_paged_kv_kernel_dir "${CMAKE_BINARY_DIR}/paged-kv-kernels")
@@ -297,6 +308,30 @@ if(EDGELLM_TESTS)
   add_test(NAME T-M1-01.model_spec COMMAND edgellm_m1_model_spec)
   set_tests_properties(T-M1-01.model_spec PROPERTIES LABELS unit TIMEOUT 60)
 
+  add_executable(edgellm_m1_safetensors tests/unit/safetensors.cpp)
+  target_compile_features(edgellm_m1_safetensors PRIVATE cxx_std_20)
+  set_target_properties(edgellm_m1_safetensors PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_m1_safetensors PRIVATE edgellm_core)
+  target_include_directories(edgellm_m1_safetensors PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_compile_definitions(edgellm_m1_safetensors PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  edgellm_apply_warnings(edgellm_m1_safetensors)
+  add_test(NAME T-M1-02.safetensors COMMAND edgellm_m1_safetensors)
+  set_tests_properties(T-M1-02.safetensors PROPERTIES LABELS unit TIMEOUT 60)
+
+  add_executable(edgellm_m1_local_budget tests/unit/local_budget.cpp)
+  target_compile_features(edgellm_m1_local_budget PRIVATE cxx_std_20)
+  set_target_properties(edgellm_m1_local_budget PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_m1_local_budget PRIVATE edgellm_core)
+  target_include_directories(edgellm_m1_local_budget PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_compile_definitions(edgellm_m1_local_budget PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  edgellm_apply_warnings(edgellm_m1_local_budget)
+  add_test(NAME T-M1-02.budget COMMAND edgellm_m1_local_budget)
+  set_tests_properties(T-M1-02.budget PROPERTIES LABELS unit TIMEOUT 60)
+
   # GCC 13's -Warray-bounds reports false positives inside libstdc++/nlohmann
   # templates instantiated in these test translation units. Keep the warning
   # on project code and suppress it only for the nlohmann-consuming tests.
@@ -347,6 +382,16 @@ if(EDGELLM_TESTS)
     add_test(NAME T-M0-02.completion COMMAND edgellm_mlx_completion)
     set_tests_properties(T-M0-02.completion PROPERTIES
       LABELS "integration;mlx"
+      TIMEOUT 300)
+
+    add_test(NAME T-M1-02.load COMMAND edgellm_m1_weight_load load)
+    set_tests_properties(T-M1-02.load PROPERTIES
+      LABELS "integration;mlx"
+      TIMEOUT 300)
+
+    add_test(NAME T-M1-02.cycles COMMAND edgellm_m1_weight_load cycles)
+    set_tests_properties(T-M1-02.cycles PROPERTIES
+      LABELS "integration;mlx;perf"
       TIMEOUT 300)
 
     set(_edgellm_m002_prefix

@@ -39,4 +39,8 @@ private:
 
 std::string sha256_hex(std::string_view text);
 
+// Lowercase hex encoding of an arbitrary byte buffer (used for streaming file
+// hashes where the input is not text).
+std::string hex_encode(std::span<const std::uint8_t> bytes);
+
 } // namespace edgellm

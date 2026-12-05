@@ -15,8 +15,8 @@
 # T-M0-01 core include and linkage audit.
 #
 # The portable core, mock, and CLI must not compile against MLX or Python
-# headers, and the CLI must not link an accelerator or Python runtime. The
-# MLX smoke is the only translation unit allowed to see MLX.
+# headers, and the CLI must not link an accelerator or Python runtime. Only the
+# MLX target (spikes/mlx and backends/mlx) may see MLX.
 
 cmake_minimum_required(VERSION 3.25)
 
@@ -51,7 +51,7 @@ foreach(_index RANGE ${_entry_last})
   string(JSON _command GET "${_json}" ${_index} "command")
   string(TOLOWER "${_command}" _command_lower)
 
-  if(_file MATCHES "/(src|apps|backends)/")
+  if(_file MATCHES "/(src|apps|backends)/" AND NOT _file MATCHES "/backends/mlx/")
     if(DEFINED EDGELLM_MLX_INCLUDE_DIR
         AND NOT "${EDGELLM_MLX_INCLUDE_DIR}" STREQUAL "")
       string(FIND "${_command}" "${EDGELLM_MLX_INCLUDE_DIR}" _mlx_pos)
@@ -72,7 +72,7 @@ foreach(_index RANGE ${_entry_last})
     endforeach()
   endif()
 
-  if(_file MATCHES "/spikes/mlx/")
+  if(_file MATCHES "/(spikes|backends)/mlx/")
     set(_mlx_seen TRUE)
     if(DEFINED EDGELLM_MLX_INCLUDE_DIR
         AND NOT "${EDGELLM_MLX_INCLUDE_DIR}" STREQUAL "")

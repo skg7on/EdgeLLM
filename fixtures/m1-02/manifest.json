@@ -1,0 +1,1129 @@
+{
+  "schema": "edgellm.model-manifest/1",
+  "id": "tiny-gqa-m1-02",
+  "display_name": "Tiny GQA two-shard safetensors fixture (M1.02)",
+  "architecture": "tiny-gqa",
+  "config": {
+    "architecture": "tiny-gqa",
+    "attention_bias": false,
+    "attention_kind": "gqa",
+    "head_dim": 8,
+    "hidden_act": "silu",
+    "hidden_size": 32,
+    "intermediate_size": 64,
+    "max_position_embeddings": 64,
+    "mlp_kind": "swiglu",
+    "norm_kind": "rmsnorm",
+    "num_attention_heads": 4,
+    "num_hidden_layers": 2,
+    "num_key_value_heads": 2,
+    "qk_norm": true,
+    "reference_dtype": "float32",
+    "rms_norm_eps": 1e-05,
+    "rope_theta": 10000.0,
+    "tie_word_embeddings": true,
+    "vocab_size": 260
+  },
+  "quantization": {
+    "biases_dtype": "float32",
+    "bits": 4,
+    "group_size": 16,
+    "mode": "affine",
+    "pack_order": "low-nibble-first",
+    "packing": "row-major, values_per_word = 32 / bits",
+    "scales_dtype": "float32",
+    "semantics": "w = q * scale + bias; q is unsigned in [0, 2^bits - 1]",
+    "word_dtype": "uint32"
+  },
+  "tokenizer": {
+    "added_tokens": [
+      {
+        "id": 259,
+        "special": true,
+        "token": "<|user|>"
+      }
+    ],
+    "byte_fallback": true,
+    "fixtures": [
+      {
+        "ids": [],
+        "name": "raw_empty",
+        "rendered": false,
+        "text": ""
+      },
+      {
+        "ids": [
+          104,
+          101,
+          108,
+          108,
+          111
+        ],
+        "name": "raw_hello",
+        "rendered": false,
+        "text": "hello"
+      },
+      {
+        "ids": [
+          256,
+          259,
+          257
+        ],
+        "name": "templated_empty",
+        "rendered": true,
+        "text": ""
+      },
+      {
+        "ids": [
+          256,
+          259,
+          104,
+          101,
+          108,
+          108,
+          111,
+          257
+        ],
+        "name": "templated_hello",
+        "rendered": true,
+        "text": "hello"
+      },
+      {
+        "ids": [
+          32,
+          9,
+          10,
+          13,
+          32,
+          32
+        ],
+        "name": "whitespace",
+        "rendered": false,
+        "text": " \t\n\r  "
+      },
+      {
+        "ids": [
+          104,
+          195,
+          169,
+          108,
+          108,
+          111,
+          32,
+          228,
+          184,
+          150,
+          231,
+          149,
+          140,
+          32,
+          240,
+          159,
+          140,
+          141
+        ],
+        "name": "multilingual",
+        "rendered": false,
+        "text": "h\u00e9llo \u4e16\u754c \ud83c\udf0d"
+      },
+      {
+        "ids": [
+          104,
+          105,
+          32,
+          259,
+          32,
+          116,
+          104,
+          101,
+          114,
+          101
+        ],
+        "name": "added_token",
+        "rendered": false,
+        "text": "hi <|user|> there"
+      },
+      {
+        "ids": [
+          60,
+          124,
+          101,
+          111,
+          115,
+          124,
+          62
+        ],
+        "name": "special_literal",
+        "rendered": false,
+        "text": "<|eos|>"
+      },
+      {
+        "ids": [
+          239,
+          172,
+          129
+        ],
+        "name": "nfkc_probe",
+        "rendered": false,
+        "text": "\ufb01"
+      },
+      {
+        "ids": [
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          57,
+          97,
+          98,
+          99,
+          100,
+          101,
+          102
+        ],
+        "name": "max_shape",
+        "rendered": false,
+        "text": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      },
+      {
+        "ids": [
+          256
+        ],
+        "name": "bos_only",
+        "rendered": false,
+        "text": ""
+      },
+      {
+        "ids": [
+          104,
+          105
+        ],
+        "name": "nonzero_position",
+        "rendered": false,
+        "start_position": 4,
+        "text": "hi"
+      }
+    ],
+    "kind": "byte-level",
+    "normalization": "none",
+    "special_token_matching": "added-only",
+    "special_tokens": {
+      "bos": {
+        "id": 256,
+        "token": "<|bos|>"
+      },
+      "eos": {
+        "id": 257,
+        "token": "<|eos|>"
+      },
+      "pad": {
+        "id": 258,
+        "token": "<|pad|>"
+      }
+    },
+    "template": {
+      "name": "tiny-chatml",
+      "policy": "prefix ids + byte-encoded user text + suffix ids; special tokens are injected, never parsed from user text",
+      "prefix_ids": [
+        256,
+        259
+      ],
+      "suffix_ids": [
+        257
+      ]
+    }
+  },
+  "tensor_inventory": [
+    {
+      "name": "model.embed_tokens.biases",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        260,
+        2
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        0,
+        2080
+      ]
+    },
+    {
+      "name": "model.embed_tokens.scales",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        260,
+        2
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        2080,
+        4160
+      ]
+    },
+    {
+      "name": "model.embed_tokens.weight",
+      "dtype": "uint32",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        260,
+        4
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        4160,
+        8320
+      ]
+    },
+    {
+      "name": "model.layers.0.input_layernorm.weight",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "norm_weight",
+      "shape": [
+        32
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        8320,
+        8448
+      ]
+    },
+    {
+      "name": "model.layers.0.mlp.down_proj.biases",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        32,
+        4
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        8448,
+        8960
+      ]
+    },
+    {
+      "name": "model.layers.0.mlp.down_proj.scales",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        32,
+        4
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        8960,
+        9472
+      ]
+    },
+    {
+      "name": "model.layers.0.mlp.down_proj.weight",
+      "dtype": "uint32",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        32,
+        8
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        9472,
+        10496
+      ]
+    },
+    {
+      "name": "model.layers.0.mlp.gate_proj.biases",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        64,
+        2
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        10496,
+        11008
+      ]
+    },
+    {
+      "name": "model.layers.0.mlp.gate_proj.scales",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        64,
+        2
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        11008,
+        11520
+      ]
+    },
+    {
+      "name": "model.layers.0.mlp.gate_proj.weight",
+      "dtype": "uint32",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        64,
+        4
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        11520,
+        12544
+      ]
+    },
+    {
+      "name": "model.layers.0.mlp.up_proj.biases",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        64,
+        2
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        12544,
+        13056
+      ]
+    },
+    {
+      "name": "model.layers.0.mlp.up_proj.scales",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        64,
+        2
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        13056,
+        13568
+      ]
+    },
+    {
+      "name": "model.layers.0.mlp.up_proj.weight",
+      "dtype": "uint32",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        64,
+        4
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        13568,
+        14592
+      ]
+    },
+    {
+      "name": "model.layers.0.post_attention_layernorm.weight",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "norm_weight",
+      "shape": [
+        32
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        14592,
+        14720
+      ]
+    },
+    {
+      "name": "model.layers.0.self_attn.k_norm.weight",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "norm_weight",
+      "shape": [
+        8
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        14720,
+        14752
+      ]
+    },
+    {
+      "name": "model.layers.0.self_attn.k_proj.biases",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        16,
+        2
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        14752,
+        14880
+      ]
+    },
+    {
+      "name": "model.layers.0.self_attn.k_proj.scales",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        16,
+        2
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        14880,
+        15008
+      ]
+    },
+    {
+      "name": "model.layers.0.self_attn.k_proj.weight",
+      "dtype": "uint32",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        16,
+        4
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        15008,
+        15264
+      ]
+    },
+    {
+      "name": "model.layers.0.self_attn.o_proj.biases",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        32,
+        2
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        15264,
+        15520
+      ]
+    },
+    {
+      "name": "model.layers.0.self_attn.o_proj.scales",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        32,
+        2
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        15520,
+        15776
+      ]
+    },
+    {
+      "name": "model.layers.0.self_attn.o_proj.weight",
+      "dtype": "uint32",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        32,
+        4
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        15776,
+        16288
+      ]
+    },
+    {
+      "name": "model.layers.0.self_attn.q_norm.weight",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "norm_weight",
+      "shape": [
+        8
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        16288,
+        16320
+      ]
+    },
+    {
+      "name": "model.layers.0.self_attn.q_proj.biases",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        32,
+        2
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        16320,
+        16576
+      ]
+    },
+    {
+      "name": "model.layers.0.self_attn.q_proj.scales",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        32,
+        2
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        16576,
+        16832
+      ]
+    },
+    {
+      "name": "model.layers.0.self_attn.q_proj.weight",
+      "dtype": "uint32",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        32,
+        4
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        16832,
+        17344
+      ]
+    },
+    {
+      "name": "model.layers.0.self_attn.v_proj.biases",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        16,
+        2
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        17344,
+        17472
+      ]
+    },
+    {
+      "name": "model.layers.0.self_attn.v_proj.scales",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        16,
+        2
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        17472,
+        17600
+      ]
+    },
+    {
+      "name": "model.layers.0.self_attn.v_proj.weight",
+      "dtype": "uint32",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        16,
+        4
+      ],
+      "shard": "model-00001-of-00002.safetensors",
+      "data_offsets": [
+        17600,
+        17856
+      ]
+    },
+    {
+      "name": "model.layers.1.input_layernorm.weight",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "norm_weight",
+      "shape": [
+        32
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        0,
+        128
+      ]
+    },
+    {
+      "name": "model.layers.1.mlp.down_proj.biases",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        32,
+        4
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        128,
+        640
+      ]
+    },
+    {
+      "name": "model.layers.1.mlp.down_proj.scales",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        32,
+        4
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        640,
+        1152
+      ]
+    },
+    {
+      "name": "model.layers.1.mlp.down_proj.weight",
+      "dtype": "uint32",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        32,
+        8
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        1152,
+        2176
+      ]
+    },
+    {
+      "name": "model.layers.1.mlp.gate_proj.biases",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        64,
+        2
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        2176,
+        2688
+      ]
+    },
+    {
+      "name": "model.layers.1.mlp.gate_proj.scales",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        64,
+        2
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        2688,
+        3200
+      ]
+    },
+    {
+      "name": "model.layers.1.mlp.gate_proj.weight",
+      "dtype": "uint32",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        64,
+        4
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        3200,
+        4224
+      ]
+    },
+    {
+      "name": "model.layers.1.mlp.up_proj.biases",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        64,
+        2
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        4224,
+        4736
+      ]
+    },
+    {
+      "name": "model.layers.1.mlp.up_proj.scales",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        64,
+        2
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        4736,
+        5248
+      ]
+    },
+    {
+      "name": "model.layers.1.mlp.up_proj.weight",
+      "dtype": "uint32",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        64,
+        4
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        5248,
+        6272
+      ]
+    },
+    {
+      "name": "model.layers.1.post_attention_layernorm.weight",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "norm_weight",
+      "shape": [
+        32
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        6272,
+        6400
+      ]
+    },
+    {
+      "name": "model.layers.1.self_attn.k_norm.weight",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "norm_weight",
+      "shape": [
+        8
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        6400,
+        6432
+      ]
+    },
+    {
+      "name": "model.layers.1.self_attn.k_proj.biases",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        16,
+        2
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        6432,
+        6560
+      ]
+    },
+    {
+      "name": "model.layers.1.self_attn.k_proj.scales",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        16,
+        2
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        6560,
+        6688
+      ]
+    },
+    {
+      "name": "model.layers.1.self_attn.k_proj.weight",
+      "dtype": "uint32",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        16,
+        4
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        6688,
+        6944
+      ]
+    },
+    {
+      "name": "model.layers.1.self_attn.o_proj.biases",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        32,
+        2
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        6944,
+        7200
+      ]
+    },
+    {
+      "name": "model.layers.1.self_attn.o_proj.scales",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        32,
+        2
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        7200,
+        7456
+      ]
+    },
+    {
+      "name": "model.layers.1.self_attn.o_proj.weight",
+      "dtype": "uint32",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        32,
+        4
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        7456,
+        7968
+      ]
+    },
+    {
+      "name": "model.layers.1.self_attn.q_norm.weight",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "norm_weight",
+      "shape": [
+        8
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        7968,
+        8000
+      ]
+    },
+    {
+      "name": "model.layers.1.self_attn.q_proj.biases",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        32,
+        2
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        8000,
+        8256
+      ]
+    },
+    {
+      "name": "model.layers.1.self_attn.q_proj.scales",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        32,
+        2
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        8256,
+        8512
+      ]
+    },
+    {
+      "name": "model.layers.1.self_attn.q_proj.weight",
+      "dtype": "uint32",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        32,
+        4
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        8512,
+        9024
+      ]
+    },
+    {
+      "name": "model.layers.1.self_attn.v_proj.biases",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_bias",
+      "shape": [
+        16,
+        2
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        9024,
+        9152
+      ]
+    },
+    {
+      "name": "model.layers.1.self_attn.v_proj.scales",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "affine_scale",
+      "shape": [
+        16,
+        2
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        9152,
+        9280
+      ]
+    },
+    {
+      "name": "model.layers.1.self_attn.v_proj.weight",
+      "dtype": "uint32",
+      "quantized": true,
+      "role": "packed_affine_weight",
+      "shape": [
+        16,
+        4
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        9280,
+        9536
+      ]
+    },
+    {
+      "name": "model.norm.weight",
+      "dtype": "float32",
+      "quantized": false,
+      "role": "norm_weight",
+      "shape": [
+        32
+      ],
+      "shard": "model-00002-of-00002.safetensors",
+      "data_offsets": [
+        9536,
+        9664
+      ]
+    }
+  ],
+  "tied_aliases": [
+    {
+      "alias": "lm_head.weight",
+      "target": "model.embed_tokens.weight"
+    }
+  ],
+  "files": [
+    {
+      "path": "model-00001-of-00002.safetensors",
+      "bytes": 20605,
+      "sha256": "sha256:b56d02fe1a8e5bf911ce2b8baa3452c74805276667bb0871250d03afb43a5b96",
+      "role": "shard"
+    },
+    {
+      "path": "model-00002-of-00002.safetensors",
+      "bytes": 12181,
+      "sha256": "sha256:982d9fbbca6551dd10fb00658706c98d9f9a02ad423d813802581065a6542bb3",
+      "role": "shard"
+    },
+    {
+      "path": "model.safetensors.index.json",
+      "bytes": 4386,
+      "sha256": "sha256:91a406ebe917796df7b3c9c52847fbeb14cf8a2e9c5adf5ef0fb3030fb3c03b7",
+      "role": "shard_index"
+    }
+  ],
+  "digests": {
+    "config_sha256": "sha256:853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb",
+    "quantization_sha256": "sha256:24e324de44df76dff2ce27091b9510b83e52ba462db72a49d238ba8ff3641ee4",
+    "tokenizer_sha256": "sha256:ac34141bac924f27db46e36089073d4152617ccd18e7ef131ea87d7c88b6c1ad",
+    "weight_sha256": "sha256:e8be63ad120d91fe49da6d3ee593ba9db79b92ed1a0dcc45e68f07efeddd8e97"
+  },
+  "source": {
+    "manifest": "fixtures/manifests/tiny-gqa.json",
+    "weights": "fixtures/tiny-gqa/weights/",
+    "weight_sha256": "sha256:29a51c29f42892032858aae54a3657371fa24b158aa2c42e38ef8a5e53661fb3"
+  }
+}

@@ -413,6 +413,64 @@ Result<TensorIndex> parse_tensor_index(std::string_view manifest_json,
     }
   }
 
+  const Json *files = member(root, "files");
+  if (files != nullptr) {
+    if (!files->is_array()) {
+      return fail<TensorIndex>(invalid("files: expected an array"));
+    }
+    index.files.reserve(files->size());
+    for (const Json &entry : *files) {
+      ManifestFile file;
+      auto path = read_string(entry, "path", "files[].path");
+      if (!path) {
+        return fail<TensorIndex>(path.error());
+      }
+      file.path = path.value();
+
+      const Json *bytes = member(entry, "bytes");
+      if (bytes == nullptr ||
+          !(bytes->is_number_unsigned() || bytes->is_number_integer())) {
+        return fail<TensorIndex>(invalid("files[].bytes: expected an integer"));
+      }
+      const std::int64_t signed_bytes =
+          bytes->is_number_unsigned()
+              ? static_cast<std::int64_t>(bytes->get<std::uint64_t>())
+              : bytes->get<std::int64_t>();
+      if (signed_bytes < 0) {
+        return fail<TensorIndex>(
+            invalid("files[].bytes: expected a non-negative integer"));
+      }
+      file.bytes = static_cast<std::uint64_t>(signed_bytes);
+
+      auto sha = read_string(entry, "sha256", "files[].sha256");
+      if (!sha) {
+        return fail<TensorIndex>(sha.error());
+      }
+      file.sha256 = sha.value();
+
+      const Json *role = member(entry, "role");
+      if (role != nullptr) {
+        if (!role->is_string()) {
+          return fail<TensorIndex>(invalid("files[].role: expected a string"));
+        }
+        file.role = role->get<std::string>();
+      }
+      index.files.push_back(std::move(file));
+    }
+  }
+
+  const Json *digests = member(root, "digests");
+  if (digests != nullptr && digests->is_object()) {
+    const Json *weight = member(*digests, "weight_sha256");
+    if (weight != nullptr) {
+      if (!weight->is_string()) {
+        return fail<TensorIndex>(
+            invalid("digests.weight_sha256: expected a string"));
+      }
+      index.weight_sha256 = weight->get<std::string>();
+    }
+  }
+
   return ok(std::move(index));
 }
 
@@ -607,6 +665,8 @@ Result<WeightManifest> validate_inventory(const ModelSpec &spec,
   WeightManifest manifest;
   manifest.dense_dtype = dense_dtype.value_or(DType::float32);
   manifest.tied_aliases = index.tied_aliases;
+  manifest.files = index.files;
+  manifest.weight_sha256 = index.weight_sha256;
   manifest.tensors.reserve(index.tensors.size());
   for (const TensorDecl &decl : index.tensors) {
     TensorBinding binding;
