@@ -17,8 +17,10 @@ same per-stage summary.
 | Reference | `backends/cpu_ref` (no MLX; builds on any ARM64 target) |
 
 The revision is the parent of the commit that adds this evidence; the code under
-test is that commit's working tree (`tests/golden/cpu_decoder.cpp`,
-`tools/oracle/compare.py`).
+test is that commit's working tree (`tests/golden/cpu_decoder.cpp`). Note that
+`tools/oracle/compare.py` and the `--dump`/`--report` modes are not part of
+`4a20f38`; they were committed in `738284a`, so checking out `4a20f38` alone
+will not reproduce the compare commands below.
 
 ## Commands
 
@@ -44,8 +46,10 @@ rtol * abs(ref)` for every element of every stage:
 
 - `rtol = 1.1e-5` for all 42 stages.
 - `atol` is per stage, taken from `tolerances.float32[<stage>]`; it ranges from
-  `1.1e-5` (embedding and the RMSNorm stages) to `7.9e-3` (the accumulated FFN
-  output stage). The exact per-stage values are in `layer_report.json`.
+  `1.1e-5` on 21 of the 42 stages (embedding, the RMSNorm stages, and the
+  `q_rot`/`k_rot`/`v`/`k_cache`/`v_cache` stages) to `7.9e-3` on
+  `layers.1.residual2` (the post-FFN residual; the `layers.1.ffn_out` stage
+  itself uses `7.6e-3`). The exact per-stage values are in `layer_report.json`.
 
 No tolerance was widened for this gate.
 
@@ -56,11 +60,16 @@ No tolerance was widened for this gate.
 | `T-M1-03.attention` | PASS |
 | `T-M1-03.golden` | PASS |
 | `compare.py --check` (self-test) | PASS |
-| `./ci/test-preset.sh macos-arm64-debug` | 40/40 tests PASS |
+| `./ci/test-preset.sh macos-arm64-debug` | 40/40 tests PASS (local observation) |
 | `layer_report.json` status | PASS |
 | Stages | 42/42 PASS |
 | First divergence | none |
 | Observed `max_abs` | `0` on every stage (reference matches the oracle exactly) |
+
+The committed `ctest.log` is the `T-M1-03` gate log only, produced by the
+`-R '^T-M1-03'` run above (2/2 tests); the full
+`./ci/test-preset.sh macos-arm64-debug` loop passing 40/40 was a local
+observation and is not captured in a committed log.
 
 Greedy agreement across the 12 dumped records (6 prefill + 6 decode):
 
