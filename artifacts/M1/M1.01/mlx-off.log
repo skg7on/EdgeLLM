@@ -1,0 +1,100 @@
+# M1.01 MLX-off package run
+# revision: 882d722ca6b551f3171d74d1e1f2ee49c40377be
+# branch: feat/m1-01-model-spec
+# target: apple-m5 (arm64, Darwin 27.2.0)
+# date: 2026-12-05T12:44:47Z
+# cmake: cmake version 4.2.3
+# build directory: build/m1-mlx-off
+# configuration: -DEDGELLM_MLX=OFF -DEDGELLM_TESTS=ON -DCMAKE_BUILD_TYPE=Debug
+
+$ cmake -S . -B build/m1-mlx-off -DEDGELLM_MLX=OFF -DEDGELLM_TESTS=ON -DCMAKE_BUILD_TYPE=Debug
+-- The C compiler identification is Clang 20.1.8
+-- The CXX compiler identification is Clang 20.1.8
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /opt/homebrew/opt/llvm@20/bin/clang - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /opt/homebrew/opt/llvm@20/bin/clang++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Verified vendored nlohmann/json 3.12.0
+-- Configuring done (0.7s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m0-05-physical-kv-paging/build/m1-mlx-off
+configure exit: 0
+
+$ cmake --build build/m1-mlx-off
+[  3%] Building CXX object CMakeFiles/edgellm_core.dir/src/runtime/version.cpp.o
+[  6%] Building CXX object CMakeFiles/edgellm_core.dir/src/model/json.cpp.o
+[ 10%] Building CXX object CMakeFiles/edgellm_core.dir/src/model/sha256.cpp.o
+[ 13%] Building CXX object CMakeFiles/edgellm_core.dir/src/model/canonical_json.cpp.o
+[ 16%] Building CXX object CMakeFiles/edgellm_core.dir/src/model/spec.cpp.o
+[ 20%] Building CXX object CMakeFiles/edgellm_core.dir/src/model/registry.cpp.o
+[ 23%] Building CXX object CMakeFiles/edgellm_core.dir/src/weights/manifest.cpp.o
+[ 26%] Linking CXX static library libedgellm_core.a
+[ 26%] Built target edgellm_core
+[ 30%] Building CXX object CMakeFiles/edgellm_mock.dir/backends/mock/registration.cpp.o
+[ 33%] Linking CXX static library libedgellm_mock.a
+[ 33%] Built target edgellm_mock
+[ 36%] Building CXX object CMakeFiles/edgellm_cli.dir/apps/cli/main.cpp.o
+[ 40%] Linking CXX executable edgellm
+[ 40%] Built target edgellm_cli
+[ 43%] Building CXX object CMakeFiles/edgellm_paged_kv_fixture.dir/tests/integration/paged_spike.cpp.o
+[ 46%] Linking CXX executable edgellm_paged_kv_fixture
+[ 46%] Built target edgellm_paged_kv_fixture
+[ 50%] Building C object CMakeFiles/edgellm_abi_c11.dir/tests/conformance/abi_c11.c.o
+[ 53%] Linking C executable edgellm_abi_c11
+[ 53%] Built target edgellm_abi_c11
+[ 56%] Building C object CMakeFiles/edgellm_abi_contract_c11.dir/tests/conformance/abi_contract_c11.c.o
+[ 60%] Linking C executable edgellm_abi_contract_c11
+[ 60%] Built target edgellm_abi_contract_c11
+[ 63%] Building CXX object CMakeFiles/edgellm_abi_contract_cpp.dir/tests/conformance/abi_contract_cpp.cpp.o
+[ 66%] Linking CXX executable edgellm_abi_contract_cpp
+[ 66%] Built target edgellm_abi_contract_cpp
+[ 70%] Building CXX object CMakeFiles/edgellm_mock_events.dir/tests/conformance/mock_events.cpp.o
+[ 73%] Linking CXX executable edgellm_mock_events
+[ 73%] Built target edgellm_mock_events
+[ 76%] Building CXX object CMakeFiles/edgellm_m1_types.dir/tests/unit/error_context.cpp.o
+[ 80%] Linking CXX executable edgellm_m1_types
+[ 80%] Built target edgellm_m1_types
+[ 83%] Building CXX object CMakeFiles/edgellm_m1_json.dir/tests/unit/bounded_json.cpp.o
+[ 86%] Linking CXX executable edgellm_m1_json
+[ 86%] Built target edgellm_m1_json
+[ 90%] Building CXX object CMakeFiles/edgellm_m1_digest.dir/tests/unit/canonical_digest.cpp.o
+[ 93%] Linking CXX executable edgellm_m1_digest
+[ 93%] Built target edgellm_m1_digest
+[ 96%] Building CXX object CMakeFiles/edgellm_m1_model_spec.dir/tests/unit/model_spec.cpp.o
+[100%] Linking CXX executable edgellm_m1_model_spec
+[100%] Built target edgellm_m1_model_spec
+build exit: 0
+
+$ ctest --test-dir build/m1-mlx-off --no-tests=error --output-on-failure -R ^T-M1-01
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m0-05-physical-kv-paging/build/m1-mlx-off
+    Start  6: T-M1-01.types
+1/5 Test  #6: T-M1-01.types ....................   Passed    0.49 sec
+    Start  7: T-M1-01.json
+2/5 Test  #7: T-M1-01.json .....................   Passed    0.85 sec
+    Start  8: T-M1-01.digest
+3/5 Test  #8: T-M1-01.digest ...................   Passed    0.59 sec
+    Start  9: T-M1-01.model_spec
+4/5 Test  #9: T-M1-01.model_spec ...............   Passed    1.06 sec
+    Start 13: T-M1-01.dependency
+5/5 Test #13: T-M1-01.dependency ...............   Passed    0.03 sec
+
+100% tests passed, 0 tests failed out of 5
+
+Label Time Summary:
+conformance    =   0.03 sec*proc (1 test)
+unit           =   3.02 sec*proc (5 tests)
+
+Total Test time (real) =   3.02 sec
+ctest exit: 0
+
+# CMake cache checks
+CMAKE_BUILD_TYPE:STRING=Debug
+CMAKE_CXX_COMPILER:FILEPATH=/opt/homebrew/opt/llvm@20/bin/clang++
+EDGELLM_MLX:BOOL=OFF
+EDGELLM_TESTS:BOOL=ON

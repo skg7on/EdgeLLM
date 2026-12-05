@@ -14,6 +14,7 @@
     {"id": "model-spec", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.01/layouts.json", "reason": ""},
     {"id": "rejection-matrix", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.01/rejection_matrix.json", "reason": ""},
     {"id": "full-preset", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.01/full-preset.log", "reason": ""},
+    {"id": "portable-mlx-off", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.01/mlx-off.log", "reason": ""},
     {"id": "linux-arm64", "target": "linux-arm64", "status": "NOT_RUN", "required": false, "evidence": "artifacts/M1/M1.01/linux-arm64-ci.md", "reason": "PR/Linux ARM64 CI deferred pending user authorization to push"}
   ]
 }

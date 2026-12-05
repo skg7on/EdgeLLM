@@ -6,6 +6,7 @@ Status: PASS on apple-m5; Linux ARM64 NOT_RUN (push/PR deferred pending user aut
 |---|---|
 | `ctest.log` | `ctest -R '^T-M1-01'` on `macos-arm64-debug` |
 | `full-preset.log` | `ci/test-preset.sh macos-arm64-debug` |
+| `mlx-off.log` | MLX-off (`-DEDGELLM_MLX=OFF`) configure/build/`ctest -R '^T-M1-01'` run |
 | `environment.json` | revision, target, compiler, commands |
 | `layouts.json` | validated projection and packed shapes |
 | `digests.json` | C++ vs M0.03 config/inventory digests and mutation results |
