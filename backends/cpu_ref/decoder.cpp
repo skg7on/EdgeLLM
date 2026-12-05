@@ -458,7 +458,16 @@ Result<RefStep> reference_forward(const ModelSpec &spec,
     slices[key_prefix + ".v"] =
         slice_heads(v_all, position_indices, kv_head_range, dims_four);
 
-    std::vector<float> q_full(q_len * heads * head_dim);
+    const auto token_heads = checked_element_count(q_len, heads);
+    if (!token_heads) {
+      return edgellm::fail<RefStep>(token_heads.error());
+    }
+    const auto query_elements =
+        checked_element_count(token_heads.value(), head_dim);
+    if (!query_elements) {
+      return edgellm::fail<RefStep>(query_elements.error());
+    }
+    std::vector<float> q_full(query_elements.value());
     for (std::size_t token = 0; token < q_len; ++token) {
       for (std::size_t head = 0; head < heads; ++head) {
         for (std::size_t dim = 0; dim < head_dim; ++dim) {
