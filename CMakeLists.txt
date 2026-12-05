@@ -212,6 +212,16 @@ if(EDGELLM_TESTS)
   set_tests_properties(T-M0-06.abi_c11 PROPERTIES
     LABELS "conformance")
 
+  add_executable(edgellm_abi_contract_cpp
+    tests/conformance/abi_contract_cpp.cpp)
+  target_compile_features(edgellm_abi_contract_cpp PRIVATE cxx_std_20)
+  set_target_properties(edgellm_abi_contract_cpp PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_abi_contract_cpp PRIVATE edgellm_core)
+  edgellm_apply_warnings(edgellm_abi_contract_cpp)
+  add_test(NAME T-M0-06.abi_cpp COMMAND edgellm_abi_contract_cpp)
+  set_tests_properties(T-M0-06.abi_cpp PROPERTIES
+    LABELS "conformance;unit")
+
   if(DEFINED ENV{TMPDIR})
     set(_edgellm_test_tmp "$ENV{TMPDIR}")
   else()
