@@ -63,11 +63,17 @@ Result<DenseMatrix> affine_unpack(const PackedMatrix &packed) {
   const std::uint32_t groups = packed.cols / packed.group_size;
 
   const auto word_count = checked_element_count(packed.rows, words_per_row);
-  if (!word_count || packed.words.size() != word_count.value()) {
+  if (!word_count) {
+    return edgellm::fail<DenseMatrix>(word_count.error());
+  }
+  if (packed.words.size() != word_count.value()) {
     return invalid("affine_unpack: words length does not match the packing");
   }
   const auto group_count = checked_element_count(packed.rows, groups);
-  if (!group_count || packed.scales.size() != group_count.value() ||
+  if (!group_count) {
+    return edgellm::fail<DenseMatrix>(group_count.error());
+  }
+  if (packed.scales.size() != group_count.value() ||
       packed.biases.size() != group_count.value()) {
     return invalid("affine_unpack: scales/biases length does not match");
   }

@@ -355,6 +355,20 @@ if(EDGELLM_TESTS)
   add_test(NAME T-M1-03.attention COMMAND edgellm_m1_attention_ref)
   set_tests_properties(T-M1-03.attention PROPERTIES LABELS unit TIMEOUT 60)
 
+  add_executable(edgellm_m1_cpu_decoder tests/golden/cpu_decoder.cpp)
+  target_compile_features(edgellm_m1_cpu_decoder PRIVATE cxx_std_20)
+  set_target_properties(edgellm_m1_cpu_decoder PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_m1_cpu_decoder PRIVATE edgellm_cpu_ref)
+  target_include_directories(edgellm_m1_cpu_decoder PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_include_directories(edgellm_m1_cpu_decoder SYSTEM PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
+  target_compile_definitions(edgellm_m1_cpu_decoder PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  edgellm_apply_warnings(edgellm_m1_cpu_decoder)
+  add_test(NAME T-M1-03.golden COMMAND edgellm_m1_cpu_decoder)
+  set_tests_properties(T-M1-03.golden PROPERTIES LABELS "golden;unit" TIMEOUT 300)
+
   # GCC 13's -Warray-bounds reports false positives inside libstdc++/nlohmann
   # templates instantiated in these test translation units. Keep the warning
   # on project code and suppress it only for the nlohmann-consuming tests.
@@ -362,7 +376,8 @@ if(EDGELLM_TESTS)
     foreach(_edgellm_nlohmann_test IN ITEMS
         edgellm_m1_json
         edgellm_m1_digest
-        edgellm_m1_model_spec)
+        edgellm_m1_model_spec
+        edgellm_m1_cpu_decoder)
       target_compile_options(${_edgellm_nlohmann_test} PRIVATE
         -Wno-array-bounds)
     endforeach()

@@ -44,8 +44,10 @@ rms_norm(std::span<const float> x, std::span<const float> weight, float eps);
 // Numerically stable softmax. An empty input yields an empty output.
 [[nodiscard]] std::vector<float> softmax(std::span<const float> scores);
 
-// SiLU / swish: v>=0 ? v/(1+exp(-v)) : v*exp(v)/(1+exp(v)), rounded to float.
-[[nodiscard]] float silu(float x);
+// SiLU / swish: v>=0 ? v/(1+exp(-v)) : v*exp(v)/(1+exp(v)), computed and
+// returned in double so callers can round the product once (matching
+// export_fixture.py's `rnd(silu(gate) * up)`).
+[[nodiscard]] double silu(double x);
 
 // Causal grouped-query attention. `q` is [q_len][heads][head_dim]; the caches
 // are [kv_heads][cache_len][head_dim] with cache_len == prior_kv + q_len. Query

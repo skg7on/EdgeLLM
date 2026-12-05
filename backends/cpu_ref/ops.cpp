@@ -31,10 +31,9 @@ namespace {
 } // namespace
 
 std::vector<float> linear(std::span<const float> x, const DenseMatrix &w) {
-  const std::size_t expected =
-      static_cast<std::size_t>(w.rows) * static_cast<std::size_t>(w.cols);
-  if (x.size() != static_cast<std::size_t>(w.cols) ||
-      w.data.size() != expected) {
+  const auto expected = checked_element_count(w.rows, w.cols);
+  if (!expected || x.size() != static_cast<std::size_t>(w.cols) ||
+      w.data.size() != expected.value()) {
     return {};
   }
   std::vector<float> out(w.rows);
@@ -110,13 +109,12 @@ std::vector<float> softmax(std::span<const float> scores) {
   return out;
 }
 
-float silu(float x) {
-  const double value = static_cast<double>(x);
+double silu(double value) {
   if (value >= 0.0) {
-    return f32(value / (1.0 + std::exp(-value)));
+    return value / (1.0 + std::exp(-value));
   }
   const double exponential = std::exp(value);
-  return f32(value * exponential / (1.0 + exponential));
+  return value * exponential / (1.0 + exponential);
 }
 
 Result<std::vector<float>>
