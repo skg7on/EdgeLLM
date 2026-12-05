@@ -47,7 +47,9 @@ endforeach()
 
 add_library(edgellm_core STATIC
   src/runtime/version.cpp
-  src/model/json.cpp)
+  src/model/json.cpp
+  src/model/sha256.cpp
+  src/model/canonical_json.cpp)
 target_compile_features(edgellm_core PUBLIC cxx_std_20)
 set_target_properties(edgellm_core PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(edgellm_core PUBLIC
@@ -262,6 +264,19 @@ if(EDGELLM_TESTS)
   edgellm_apply_warnings(edgellm_m1_json)
   add_test(NAME T-M1-01.json COMMAND edgellm_m1_json)
   set_tests_properties(T-M1-01.json PROPERTIES LABELS unit TIMEOUT 60)
+
+  add_executable(edgellm_m1_digest tests/unit/canonical_digest.cpp)
+  target_compile_features(edgellm_m1_digest PRIVATE cxx_std_20)
+  set_target_properties(edgellm_m1_digest PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_m1_digest PRIVATE edgellm_core)
+  target_include_directories(edgellm_m1_digest PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
+  target_compile_definitions(edgellm_m1_digest PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  edgellm_apply_warnings(edgellm_m1_digest)
+  add_test(NAME T-M1-01.digest COMMAND edgellm_m1_digest)
+  set_tests_properties(T-M1-01.digest PROPERTIES LABELS unit TIMEOUT 60)
 
   if(DEFINED ENV{TMPDIR})
     set(_edgellm_test_tmp "$ENV{TMPDIR}")
