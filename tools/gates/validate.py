@@ -277,7 +277,7 @@ def evaluate_candidate(catalog, candidate, *, profile, milestone=None,
             evidence_root, m005.get("evidence"), m005, require_row=True)
         documented_route = evidence.get("decision")
         _require(documented_route in ("A", "B", "C"),
-                 "route C decision is not documented in M0.05 evidence")
+                 "M0.05 route decision is missing or invalid")
     declared_route = paging.get("selected_route")
     if declared_route is not None:
         _require(documented_route is not None,

@@ -13,10 +13,12 @@ Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m0-
 100% tests passed, 0 tests failed out of 5
 
 Label Time Summary:
-conformance    =   0.09 sec*proc (5 tests)
-unit           =   0.09 sec*proc (4 tests)
+conformance    =   0.10 sec*proc (5 tests)
+unit           =   0.10 sec*proc (4 tests)
 
 Total Test time (real) =   0.10 sec
+
+== Direct unittest output: python3 -I tests/conformance/gate_contract.py -v ==
 test_bare_evidence_path_is_rejected (__main__.CandidateContract.test_bare_evidence_path_is_rejected) ... ok
 test_documented_route_c_forbids_hidden_hardware_paging (__main__.CandidateContract.test_documented_route_c_forbids_hidden_hardware_paging) ... ok
 test_missing_hardware_receipt_is_rejected (__main__.CandidateContract.test_missing_hardware_receipt_is_rejected) ... ok

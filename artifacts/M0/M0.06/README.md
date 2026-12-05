@@ -40,7 +40,7 @@ https://github.com/skg7on/EdgeLLM/actions/runs/47504034792 (databaseId
 "Verify portable M0.06 contracts" step on the virtualized `ubuntu-24.04-arm`
 runner. The earlier pre-PR `workflow_dispatch` run
 https://github.com/skg7on/EdgeLLM/actions/runs/47503536162 (5/5 `T-M0-06`
-tests at head `857f9eaa0003077288a1c2a86b4889397455de9c`) qualified the CI
+tests at head `8903466badbff2ba8f01f28e2974e2708e1a5d5e`) qualified the CI
 commit. Both runs, the command and results are in
 [linux-arm64-ci.md](linux-arm64-ci.md).
 

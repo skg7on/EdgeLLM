@@ -144,7 +144,8 @@ class CandidateContract(unittest.TestCase):
                     "fixtures/gates/route-c-dense/evidence/M0.05-unspecified.json"
                     "#T-M0-05"
                 )
-        with self.assertRaisesRegex(ValueError, "not documented"):
+        with self.assertRaisesRegex(
+                ValueError, "route decision is missing or invalid"):
             self.evaluate(candidate)
 
     def test_unknown_target_is_rejected(self):
