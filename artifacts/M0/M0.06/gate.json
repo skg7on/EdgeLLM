@@ -13,6 +13,6 @@
     {"id": "catalog", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.06/catalog.log", "reason": ""},
     {"id": "route-c-fixture", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.06/fixtures.log", "reason": ""},
     {"id": "gate-contract", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.06/gate-contract.log", "reason": ""},
-    {"id": "linux-arm64", "target": "linux-arm64", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.06/linux-arm64-ci.md", "reason": "https://github.com/skg7on/EdgeLLM/actions/runs/47503536162 (workflow_dispatch, success, 5/5 tests)"}
+    {"id": "linux-arm64", "target": "linux-arm64", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.06/linux-arm64-ci.md", "reason": "https://github.com/skg7on/EdgeLLM/actions/runs/47504034792 (pull_request, success, 5/5 tests)"}
   ]
 }

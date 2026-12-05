@@ -43,7 +43,7 @@
     {
       "work_package": "M0.06",
       "path": "artifacts/M0/M0.06/gate.json",
-      "sha256": "d4d3485640e371055b7196f7d7f69e2f0e22de407d7cfe46c4348ed8f5ad240d",
+      "sha256": "93f317f70c5045b0ece6b13484deccda59426412f7fe7cd10ddc867c48246b16",
       "decision": "PASS"
     }
   ],

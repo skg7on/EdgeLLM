@@ -33,12 +33,16 @@ and [gate-inputs.json](gate-inputs.json).
 
 ## Linux ARM64 verification
 
-Linux ARM64 CI run
-https://github.com/skg7on/EdgeLLM/actions/runs/47503536162 (databaseId
-`47503536162`, `workflow_dispatch`, head
-`8903466badbff2ba8f01f28e2974e2708e1a5d5e`) passed 5/5 `T-M0-06` tests on the
-virtualized `ubuntu-24.04-arm` runner. The run URL, command and result are in
-[linux-arm64-ci.md](linux-arm64-ci.md). The pull-request-triggered run follows.
+The canonical evidence is the PR-triggered Linux ARM64 CI run
+https://github.com/skg7on/EdgeLLM/actions/runs/47504034792 (databaseId
+`47504034792`, `pull_request`, head
+`e673d005917a46bc8379f7316a742a555498d860`), which passed the
+"Verify portable M0.06 contracts" step on the virtualized `ubuntu-24.04-arm`
+runner. The earlier pre-PR `workflow_dispatch` run
+https://github.com/skg7on/EdgeLLM/actions/runs/47503536162 (5/5 `T-M0-06`
+tests at head `8903466badbff2ba8f01f28e2974e2708e1a5d5e`) qualified the CI
+commit. Both runs, the command and results are in
+[linux-arm64-ci.md](linux-arm64-ci.md).
 
 ## Catalog and profiles
 

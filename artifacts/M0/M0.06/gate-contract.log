@@ -13,7 +13,7 @@ Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m0-
 100% tests passed, 0 tests failed out of 5
 
 Label Time Summary:
-conformance    =   0.10 sec*proc (5 tests)
-unit           =   0.10 sec*proc (4 tests)
+conformance    =   0.09 sec*proc (5 tests)
+unit           =   0.09 sec*proc (4 tests)
 
 Total Test time (real) =   0.10 sec
