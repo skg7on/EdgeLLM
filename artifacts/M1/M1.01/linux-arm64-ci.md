@@ -1,24 +1,26 @@
 # Linux ARM64 evidence
 
-**Status:** `NOT_RUN`
+**Status:** `PASS`
 
-**Reason:** PR/Linux ARM64 CI deferred pending user authorization to push.
+**Run:** https://github.com/skg7on/EdgeLLM/actions/runs/47522127214
+**Pull request:** #65
+**Commit:** `4f822dcf823a2f3b5b7fa23eb0f2af21af7bda28`
+**Workflow:** `.github/workflows/linux-arm64-ci.yml`
 
-The portable suite has not been exercised on Linux ARM64 for M1.01. The
-implementation branch has not been pushed, no pull request exists, and the
-GitHub Actions `linux-arm64-ci.yml` workflow has not run for this work package.
-This row is therefore `NOT_RUN`, not `PASS`.
+The PR-triggered job passed every step:
 
-## Local Mac
+- configure, build and test for `linux-arm64-debug`, `linux-arm64-release`,
+  `linux-arm64-asan` and `linux-arm64-tsan` with `EDGELLM_MLX=OFF`;
+- the repeated debug preset with cached inputs;
+- the portable M0.03/M0.04, M0.05 and M0.06 contract checks.
 
-The nominated Apple M5 host runs macOS 27.2.1 (arm64) and has no Linux host, VM,
-or container runtime. The Linux presets (`linux-arm64-debug`,
-`linux-arm64-release`, `linux-arm64-asan`, `linux-arm64-tsan`) were not run
-locally.
+The first two runs failed and drove real portability fixes on the branch:
 
-## When unblocked
+1. `8637996` renamed the SAX handler's member `fail` to `reject` so GCC
+   resolves the namespace `fail<T>` template, and enlarged the escape buffer
+   to satisfy GCC 13 `-Wformat-truncation`.
+2. `4f822dc` scoped `-Wno-array-bounds` to the three nlohmann-consuming test
+   targets, where GCC 13 reports a known libstdc++/nlohmann false positive.
 
-After the controller pushes `feat/m1-01-model-spec` and opens the pull request,
-the existing `.github/workflows/linux-arm64-ci.yml` workflow runs the portable
-suite with `EDGELLM_MLX=OFF`. Record the run URL and per-preset results here
-before changing this row to `PASS`.
+The local Mac results remain in `ctest.log` and `full-preset.log`; this file is
+the Linux ARM64 row of the gate.
