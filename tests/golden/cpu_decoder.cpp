@@ -22,8 +22,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -74,6 +76,23 @@ struct StageMetrics {
   double stage_scale = 0.0;
   double sum_squared = 0.0;
   std::size_t count = 0;
+};
+
+// One compared record, kept so --dump and --report can expose exactly what the
+// default pass/fail path already computed. `oracle` points into the parsed
+// slices.json, which outlives every record.
+struct RecordResult {
+  std::string name;
+  std::string kind;
+  std::vector<std::int32_t> token_ids;
+  std::vector<std::uint32_t> positions;
+  std::map<std::string, std::vector<float>> stages;
+  std::vector<float> logits;
+  int actual_argmax = 0;
+  double actual_margin = 0.0;
+  int expected_argmax = 0;
+  double expected_margin = 0.0;
+  const json *oracle = nullptr;
 };
 
 void tensor_error(const std::string &name, const std::string &detail) {
@@ -384,6 +403,218 @@ struct Greedy {
   return greedy;
 }
 
+// Highest positions in descending value order, breaking ties by lowest index.
+[[nodiscard]] std::vector<std::size_t>
+top_indices(const std::vector<float> &values, std::size_t count) {
+  std::vector<std::size_t> indices(values.size());
+  std::iota(indices.begin(), indices.end(), std::size_t{0});
+  const std::size_t keep = std::min(count, indices.size());
+  std::partial_sort(
+      indices.begin(), indices.begin() + static_cast<std::ptrdiff_t>(keep),
+      indices.end(), [&values](std::size_t left, std::size_t right) {
+        if (values[left] != values[right]) {
+          return values[left] > values[right];
+        }
+        return left < right;
+      });
+  indices.resize(keep);
+  return indices;
+}
+
+void capture_record(std::vector<RecordResult> &records, std::string name,
+                    std::string kind, const json &record, const RefStep &step) {
+  RecordResult result;
+  result.name = std::move(name);
+  result.kind = std::move(kind);
+  result.token_ids = record.at("token_ids").get<std::vector<std::int32_t>>();
+  result.positions = record.at("positions").get<std::vector<std::uint32_t>>();
+  result.stages = step.slices;
+  result.logits = step.logits;
+  const Greedy greedy = greedy_of(step.logits);
+  result.actual_argmax = greedy.argmax;
+  result.actual_margin = greedy.margin;
+  result.expected_argmax = record.at("greedy").at("argmax").get<int>();
+  result.expected_margin = record.at("greedy").at("top1_margin").get<double>();
+  result.oracle = &record;
+  records.push_back(std::move(result));
+}
+
+[[nodiscard]] bool write_json_file(const std::string &path,
+                                   const std::string &text) {
+  std::ofstream output(path, std::ios::binary);
+  if (!output) {
+    std::fprintf(stderr, "FAIL: cannot open %s for writing\n", path.c_str());
+    return false;
+  }
+  output << text;
+  if (!output) {
+    std::fprintf(stderr, "FAIL: cannot write %s\n", path.c_str());
+    return false;
+  }
+  return true;
+}
+
+// The --dump payload: the records the comparison ran, with float32-only stage
+// values in stage_keys order so first-divergence ordering matches the checks.
+[[nodiscard]] nlohmann::ordered_json
+build_dump(const std::vector<RecordResult> &records, const ModelSpec &spec) {
+  nlohmann::ordered_json dump;
+  dump["profile"] = "tiny-gqa";
+  nlohmann::ordered_json entries = nlohmann::ordered_json::array();
+  for (const RecordResult &record : records) {
+    nlohmann::ordered_json entry;
+    entry["name"] = record.name;
+    entry["kind"] = record.kind;
+    entry["token_ids"] = record.token_ids;
+    entry["positions"] = record.positions;
+    nlohmann::ordered_json stages = nlohmann::ordered_json::object();
+    for (const std::string &stage : edgellm::cpuref::stage_keys(spec)) {
+      const auto found = record.stages.find(stage);
+      if (found != record.stages.end()) {
+        stages[stage] = found->second;
+      }
+    }
+    entry["stages"] = std::move(stages);
+    entry["logits"] = record.logits;
+    entry["argmax"] = record.actual_argmax;
+    entry["margin"] = record.actual_margin;
+    entries.push_back(std::move(entry));
+  }
+  dump["records"] = std::move(entries);
+  return dump;
+}
+
+// The --report payload: the same fields compare.py writes, derived from the
+// collected records and their oracle references.
+[[nodiscard]] json build_report(const std::vector<RecordResult> &records,
+                                const ModelSpec &spec, const json &tolerances) {
+  struct Accumulator {
+    double max_abs = 0.0;
+    double scale = 0.0;
+    double sum_squared = 0.0;
+    std::uint64_t count = 0;
+    bool passed = true;
+  };
+  std::map<std::string, Accumulator> accumulators;
+  json first_divergence = nullptr;
+  json logits = json::array();
+  bool passed = true;
+
+  const auto note_divergence = [&](const RecordResult &record,
+                                   const std::string &stage,
+                                   std::size_t index) {
+    passed = false;
+    if (first_divergence.is_null()) {
+      first_divergence = json{{"record", record.name},
+                              {"kind", record.kind},
+                              {"stage", stage},
+                              {"index", index}};
+    }
+  };
+
+  for (const RecordResult &record : records) {
+    for (const std::string &stage : edgellm::cpuref::stage_keys(spec)) {
+      Accumulator &accumulator = accumulators[stage];
+      const auto actual = record.stages.find(stage);
+      if (actual == record.stages.end() || record.oracle == nullptr ||
+          !record.oracle->at("stages").contains(stage)) {
+        accumulator.passed = false;
+        note_divergence(record, stage, 0);
+        continue;
+      }
+      const auto &reference =
+          record.oracle->at("stages").at(stage).at("float32");
+      const double atol = tolerances.at(stage).at("atol").get<double>();
+      const double rtol = tolerances.at(stage).at("rtol").get<double>();
+      if (actual->second.size() != reference.size()) {
+        accumulator.passed = false;
+        note_divergence(record, stage, 0);
+      }
+      const std::size_t extent =
+          std::min(actual->second.size(), reference.size());
+      for (std::size_t index = 0; index < extent; ++index) {
+        const double expected = reference.at(index).get<double>();
+        const double difference =
+            std::fabs(static_cast<double>(actual->second[index]) - expected);
+        accumulator.max_abs = std::max(accumulator.max_abs, difference);
+        accumulator.scale = std::max(accumulator.scale, std::fabs(expected));
+        accumulator.sum_squared += difference * difference;
+        ++accumulator.count;
+        if (difference > atol + rtol * std::fabs(expected)) {
+          accumulator.passed = false;
+          note_divergence(record, stage, index);
+        }
+      }
+    }
+
+    json entry;
+    entry["record"] = record.name;
+    entry["kind"] = record.kind;
+    entry["positions"] = record.positions;
+    entry["expected_argmax"] = record.expected_argmax;
+    entry["actual_argmax"] = record.actual_argmax;
+    entry["top1_agreement"] = record.actual_argmax == record.expected_argmax;
+    entry["margin"] = record.actual_margin;
+    entry["expected_margin"] = record.expected_margin;
+    entry["stable"] = record.expected_margin >= kStableMargin;
+    std::size_t overlap = 0;
+    if (record.oracle != nullptr &&
+        record.oracle->at("stages").contains("logits")) {
+      const auto &reference =
+          record.oracle->at("stages").at("logits").at("float32");
+      std::vector<float> expected_logits;
+      expected_logits.reserve(reference.size());
+      for (const auto &value : reference) {
+        expected_logits.push_back(value.get<float>());
+      }
+      const auto actual_top = top_indices(record.logits, 5);
+      const auto expected_top = top_indices(expected_logits, 5);
+      for (const std::size_t left : actual_top) {
+        for (const std::size_t right : expected_top) {
+          if (left == right) {
+            ++overlap;
+          }
+        }
+      }
+    }
+    entry["top5_overlap"] = overlap;
+    if (record.expected_margin >= kStableMargin &&
+        record.actual_argmax != record.expected_argmax) {
+      passed = false;
+      if (first_divergence.is_null()) {
+        first_divergence = json{{"record", record.name},
+                                {"kind", record.kind},
+                                {"stage", "logits"},
+                                {"index", record.expected_argmax}};
+      }
+    }
+    logits.push_back(std::move(entry));
+  }
+
+  json per_stage = json::object();
+  for (const auto &[stage, accumulator] : accumulators) {
+    json entry;
+    entry["max_abs"] = accumulator.max_abs;
+    entry["max_rel"] = accumulator.max_abs / std::max(accumulator.scale, 1e-12);
+    entry["rms"] = accumulator.count == 0
+                       ? 0.0
+                       : std::sqrt(accumulator.sum_squared /
+                                   static_cast<double>(accumulator.count));
+    entry["elements"] = accumulator.count;
+    entry["status"] = accumulator.passed ? "PASS" : "FAIL";
+    per_stage[stage] = std::move(entry);
+  }
+
+  json report;
+  report["schema_version"] = 1;
+  report["profile"] = "tiny-gqa";
+  report["status"] = passed ? "PASS" : "FAIL";
+  report["per_stage"] = std::move(per_stage);
+  report["first_divergence"] = std::move(first_divergence);
+  report["logits"] = std::move(logits);
+  return report;
+}
+
 [[nodiscard]] RefPast fresh_past(const ModelSpec &spec) {
   RefPast past;
   past.layers = spec.num_hidden_layers;
@@ -469,7 +700,20 @@ void report_divergence(const ModelSpec &spec, const Divergence &divergence,
 
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+  std::string dump_path;
+  std::string report_path;
+  for (int index = 1; index < argc; ++index) {
+    const std::string_view argument = argv[index];
+    if ((argument != "--dump" && argument != "--report") || index + 1 >= argc) {
+      std::fprintf(stderr, "usage: %s [--dump <path>] [--report <path>]\n",
+                   argv[0]);
+      return 2;
+    }
+    std::string &target = argument == "--dump" ? dump_path : report_path;
+    target = argv[++index];
+  }
+
   const std::string manifest =
       edgellm::test::read_file("fixtures/manifests/tiny-gqa.json");
   const auto spec_result =
@@ -506,6 +750,7 @@ int main() {
   const json &decodes = oracle.at("decode");
   std::vector<bool> decode_used(decodes.size(), false);
   std::map<std::string, StageMetrics> metrics;
+  std::vector<RecordResult> records;
   bool checked_perturbation = false;
 
   for (std::size_t prefill_index = 0; prefill_index < prefills.size();
@@ -521,6 +766,7 @@ int main() {
     const Divergence divergence =
         first_divergence(spec, step, record, tolerances);
     report_divergence(spec, divergence, "prefill " + name, prefill_index);
+    capture_record(records, name, "prefill", record, step);
     if (!divergence.found) {
       accumulate_metrics(spec, step, record, metrics);
     }
@@ -588,6 +834,7 @@ int main() {
       const Divergence decode_divergence =
           first_divergence(spec, decode_step, candidate, tolerances);
       report_divergence(spec, decode_divergence, "decode " + name, matched);
+      capture_record(records, name, "decode", candidate, decode_step);
       if (!decode_divergence.found) {
         accumulate_metrics(spec, decode_step, candidate, metrics);
       }
@@ -623,6 +870,21 @@ int main() {
     const double max_rel = slot.max_abs / std::max(slot.stage_scale, 1e-12);
     std::printf("metrics: %-24s max_abs=%.9g max_rel=%.9g rms=%.9g\n",
                 stage.c_str(), slot.max_abs, max_rel, rms);
+  }
+
+  if (!dump_path.empty()) {
+    const std::string text = build_dump(records, spec).dump(2);
+    if (!write_json_file(dump_path, text + "\n")) {
+      return 1;
+    }
+    std::printf("cpu_decoder: wrote dump %s\n", dump_path.c_str());
+  }
+  if (!report_path.empty()) {
+    const std::string text = build_report(records, spec, tolerances).dump(2);
+    if (!write_json_file(report_path, text + "\n")) {
+      return 1;
+    }
+    std::printf("cpu_decoder: wrote report %s\n", report_path.c_str());
   }
 
   if (edgellm::test::failures == 0) {

@@ -1,0 +1,82 @@
+# M1.03 — independent CPU numerical oracle: gate evidence
+
+This directory records the evidence for the M1.03 acceptance gate: the
+independent `cpu_ref` decoder is compared against the locked tiny-GQA oracle in
+`float32`, and the offline comparator `tools/oracle/compare.py` reproduces the
+same per-stage summary.
+
+## Revision and inputs
+
+| Field | Value |
+| --- | --- |
+| Revision (`git rev-parse HEAD`) | `4a20f38894de3c3cf7f9fc35fe89014279cb79a5` (`4a20f38`) |
+| Manifest | `fixtures/manifests/tiny-gqa.json` |
+| `digests.config_sha256` | `sha256:853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb` |
+| `digests.inventory_sha256` | `sha256:aff049d2c2e4222ce7c908ca90d19fa01a3c2bfa8580639f701c1fb187c5cb53` |
+| Oracle | `fixtures/tiny-gqa/oracle/slices.json` |
+| Reference | `backends/cpu_ref` (no MLX; builds on any ARM64 target) |
+
+The revision is the parent of the commit that adds this evidence; the code under
+test is that commit's working tree (`tests/golden/cpu_decoder.cpp`,
+`tools/oracle/compare.py`).
+
+## Commands
+
+```sh
+cmake --build --preset macos-arm64-debug
+ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-03' \
+  > artifacts/M1/M1.03/ctest.log 2>&1
+./build/macos-arm64-debug/edgellm_m1_cpu_decoder \
+  --dump build/macos-arm64-debug/m1.03-dump.json \
+  --report artifacts/M1/M1.03/layer_report_cpp.json
+python3 -I tools/oracle/compare.py \
+  --dump build/macos-arm64-debug/m1.03-dump.json \
+  --oracle fixtures/tiny-gqa/oracle/slices.json \
+  --out artifacts/M1/M1.03/layer_report.json
+python3 -I tools/oracle/compare.py --check
+./ci/test-preset.sh macos-arm64-debug
+```
+
+## Tolerance model
+
+The comparison uses the `float32` column with `abs(actual - ref) <= atol +
+rtol * abs(ref)` for every element of every stage:
+
+- `rtol = 1.1e-5` for all 42 stages.
+- `atol` is per stage, taken from `tolerances.float32[<stage>]`; it ranges from
+  `1.1e-5` (embedding and the RMSNorm stages) to `7.9e-3` (the accumulated FFN
+  output stage). The exact per-stage values are in `layer_report.json`.
+
+No tolerance was widened for this gate.
+
+## Results
+
+| Check | Result |
+| --- | --- |
+| `T-M1-03.attention` | PASS |
+| `T-M1-03.golden` | PASS |
+| `compare.py --check` (self-test) | PASS |
+| `./ci/test-preset.sh macos-arm64-debug` | 40/40 tests PASS |
+| `layer_report.json` status | PASS |
+| Stages | 42/42 PASS |
+| First divergence | none |
+| Observed `max_abs` | `0` on every stage (reference matches the oracle exactly) |
+
+Greedy agreement across the 12 dumped records (6 prefill + 6 decode):
+
+- `top1_agreement`: 12/12 records agree with the oracle `greedy.argmax`.
+- `top5_overlap`: 5/5 on every record.
+- Greedy `top1_margin_min` (oracle): `0.2611808776855469`; every shipped record
+  clears the stable-margin gate, so greedy agreement is required rather than
+  informational.
+
+`layer_report.json` (produced by `compare.py`) and `layer_report_cpp.json`
+(produced by the in-C++ `--report` mode) are semantically identical.
+
+## Evidence states
+
+| Environment | State | Note |
+| --- | --- | --- |
+| macOS ARM64 (local, M5) | PASS | Commands above. |
+| Linux ARM64 (`ubuntu-24.04-arm`, GitHub Actions) | NOT_RUN | Exercised by the PR workflow; the CPU reference is MLX-free, so `T-M1-03.attention` and `T-M1-03.golden` are expected to pass there. Not run locally in this worktree. |
+| Device / vendor NPU | N/A | No device evidence applies to the portable CPU reference. |
