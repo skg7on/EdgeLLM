@@ -146,3 +146,26 @@ function(edgellm_find_mlx)
     "Found MLX ${_mlx_version}: ${EDGELLM_MLX_LIBRARY} "
     "(install name ${_mlx_install_name})")
 endfunction()
+
+function(edgellm_verify_vendored_json)
+  set(_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../third_party/nlohmann_json")
+  set(_header "${_root}/nlohmann/json.hpp")
+  set(_provenance "${_root}/PROVENANCE.json")
+  if(NOT EXISTS "${_header}" OR NOT EXISTS "${_provenance}")
+    message(FATAL_ERROR "vendored nlohmann/json files are missing under ${_root}")
+  endif()
+  file(SHA256 "${_header}" _actual)
+  file(READ "${_provenance}" _provenance_json)
+  string(JSON _version GET "${_provenance_json}" "version")
+  string(JSON _locked GET "${_provenance_json}" "single_header_sha256")
+  if(NOT _version STREQUAL "3.12.0")
+    message(FATAL_ERROR
+      "vendored nlohmann/json version ${_version} does not match 3.12.0")
+  endif()
+  if(NOT _actual STREQUAL _locked)
+    message(FATAL_ERROR
+      "vendored nlohmann/json sha256 ${_actual} does not match the pinned "
+      "${_locked}")
+  endif()
+  message(STATUS "Verified vendored nlohmann/json ${_version}")
+endfunction()

@@ -1,0 +1,12 @@
+{
+  "name": "nlohmann_json",
+  "version": "3.12.0",
+  "tag": "v3.12.0",
+  "source": "https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp",
+  "source_sha256": "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63",
+  "single_header_sha256": "aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63",
+  "license": "MIT",
+  "vendored_path": "third_party/nlohmann_json/nlohmann/json.hpp",
+  "license_path": "third_party/nlohmann_json/LICENSE.MIT",
+  "runtime_python_dependency": false
+}

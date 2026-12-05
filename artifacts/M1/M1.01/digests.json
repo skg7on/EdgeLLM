@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "work_package": "M1.01",
+  "note": "config_sha256 and inventory_sha256 are produced by the C++ core and must equal the M0.03 lock. quantization_sha256 is SHA-256 of the canonical quantization object; semantic_sha256 is the M1 identity composition over the three component digests. The tiny quantization digest equals its M0.03 scaffold digest; the real-model M0.03 quantization digests also fold in inventory bindings and aliases, so they are not expected to match this simpler component digest.",
+  "models": [
+    {
+      "id": "tiny-gqa",
+      "config_sha256": "sha256:853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb",
+      "inventory_sha256": "sha256:aff049d2c2e4222ce7c908ca90d19fa01a3c2bfa8580639f701c1fb187c5cb53",
+      "quantization_sha256": "sha256:24e324de44df76dff2ce27091b9510b83e52ba462db72a49d238ba8ff3641ee4",
+      "semantic_sha256": "sha256:027a8a56c930890102e597d1549bee3d9ea343d481942d7de6d42bbdc0301ff1"
+    },
+    {
+      "id": "qwen2.5-1.5b-instruct",
+      "config_sha256": "sha256:f4c47af769de46ac59942d5b1dfb5b080faced0392aebd57985d78dcaf5af9ef",
+      "inventory_sha256": "sha256:1b98e9d492f39c5585a039ef357435e6240baeda7ae408ff44c97692aaf5f427",
+      "quantization_sha256": "sha256:cca50755bc93eb073234abf41d2f77cc06a0213b5a8c75c4a288a49b22915f5e",
+      "semantic_sha256": "sha256:afb1bcef241125189d9c076fbe61902ac2d79b439b5b1e8651a03aadd031c5e3"
+    },
+    {
+      "id": "qwen3-4b",
+      "config_sha256": "sha256:d7f0811a4ce2947516e3c173c05eba5b612208d9b2ccad71d0ca4b03700fe23b",
+      "inventory_sha256": "sha256:b6fc89cb5c7ce7c106c0c74820710e5234b361a5c4d45959dd63d28abf0759e9",
+      "quantization_sha256": "sha256:3f5b7055cdb6db775321bda13fba7990b00403e86369821bdefd6790500265e3",
+      "semantic_sha256": "sha256:5e92b21ed077b86a24adc67d5942b23203f87d4ce67e30d50f598e3e7cce7941"
+    }
+  ],
+  "mutations": {
+    "key_order": "unchanged for all three digests",
+    "max_position_embeddings_change": "config and semantic changed; inventory unchanged",
+    "quantization_bits_change": "quantization, inventory and semantic changed; config unchanged"
+  }
+}

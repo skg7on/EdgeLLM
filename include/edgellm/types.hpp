@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <exception>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -52,26 +53,27 @@ static_assert(static_cast<std::int32_t>(StatusCode::backpressure) ==
 static_assert(static_cast<std::int32_t>(StatusCode::abi_mismatch) ==
               ELLM_STATUS_ABI_MISMATCH);
 
-// Error carries a typed code plus a non-owning context string. The context
-// must be a string literal or outlive the Error; Result does not own it.
+// Token IDs are fixed-width and signed: -1 is reserved as an invalid sentinel
+// by callers, and the stable C ABI uses the same width.
+using TokenId = std::int32_t;
+
+// Error carries a typed code plus an owning context string. The context is
+// either a literal or a dynamically built field/tensor name; Error owns it
+// so a Result can outlive the temporary that produced the name.
 class [[nodiscard]] Error {
 public:
-  constexpr Error() noexcept = default;
-  constexpr explicit Error(StatusCode code) noexcept : code_(code) {}
-  constexpr Error(StatusCode code, std::string_view context) noexcept
-      : code_(code), context_(context) {}
+  Error() noexcept = default;
+  explicit Error(StatusCode code) noexcept : code_(code) {}
+  Error(StatusCode code, std::string context)
+      : code_(code), context_(std::move(context)) {}
 
-  [[nodiscard]] constexpr StatusCode code() const noexcept { return code_; }
-  [[nodiscard]] constexpr std::string_view context() const noexcept {
-    return context_;
-  }
-  [[nodiscard]] constexpr bool ok() const noexcept {
-    return code_ == StatusCode::ok;
-  }
+  [[nodiscard]] StatusCode code() const noexcept { return code_; }
+  [[nodiscard]] std::string_view context() const noexcept { return context_; }
+  [[nodiscard]] bool ok() const noexcept { return code_ == StatusCode::ok; }
 
 private:
   StatusCode code_ = StatusCode::ok;
-  std::string_view context_{};
+  std::string context_{};
 };
 
 constexpr StatusCode to_status_code(ellm_status status) noexcept {
@@ -140,7 +142,7 @@ public:
   const T &value() const & { return *require_value(); }
   T &&value() && { return std::move(*require_value()); }
 
-  [[nodiscard]] Error error() const noexcept { return require_error(); }
+  [[nodiscard]] Error error() const { return require_error(); }
 
 private:
   T *require_value() noexcept {
@@ -159,7 +161,7 @@ private:
     return value;
   }
 
-  [[nodiscard]] Error require_error() const noexcept {
+  [[nodiscard]] Error require_error() const {
     const Error *error = std::get_if<1>(&storage_);
     if (error == nullptr) {
       std::terminate();
@@ -173,7 +175,7 @@ private:
 template <> class [[nodiscard]] Result<void> {
 public:
   Result() noexcept = default;
-  Result(Error error) noexcept : error_(error) {
+  Result(Error error) : error_(error) {
     if (error.ok()) {
       std::terminate();
     }
@@ -188,7 +190,7 @@ public:
     }
   }
 
-  [[nodiscard]] Error error() const noexcept {
+  [[nodiscard]] Error error() const {
     if (!error_.has_value()) {
       std::terminate();
     }

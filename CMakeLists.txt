@@ -30,6 +30,7 @@ set(EDGELLM_MLX_ROOT "" CACHE PATH
   "MLX installation prefix; empty uses the Homebrew defaults")
 
 include(Dependencies)
+edgellm_verify_vendored_json()
 include(GNUInstallDirs)
 
 if(EDGELLM_MLX)
@@ -44,12 +45,23 @@ foreach(_inert_option IN ITEMS EDGELLM_CPU_REF EDGELLM_SERVER EDGELLM_DYNAMIC_PL
   endif()
 endforeach()
 
-add_library(edgellm_core STATIC src/runtime/version.cpp)
+add_library(edgellm_core STATIC
+  src/runtime/version.cpp
+  src/model/json.cpp
+  src/model/sha256.cpp
+  src/model/canonical_json.cpp
+  src/model/spec.cpp
+  src/model/registry.cpp
+  src/weights/manifest.cpp)
 target_compile_features(edgellm_core PUBLIC cxx_std_20)
 set_target_properties(edgellm_core PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(edgellm_core PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
   "$<INSTALL_INTERFACE:include>")
+target_include_directories(edgellm_core SYSTEM PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
+target_include_directories(edgellm_core PUBLIC
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>")
 edgellm_apply_warnings(edgellm_core)
 
 add_library(edgellm_mock STATIC backends/mock/registration.cpp)
@@ -231,6 +243,73 @@ if(EDGELLM_TESTS)
   set_tests_properties(T-M0-06.mock_events PROPERTIES
     LABELS "unit;conformance")
 
+  add_executable(edgellm_m1_types tests/unit/error_context.cpp)
+  target_compile_features(edgellm_m1_types PRIVATE cxx_std_20)
+  set_target_properties(edgellm_m1_types PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_m1_types PRIVATE edgellm_core)
+  target_include_directories(edgellm_m1_types PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_compile_definitions(edgellm_m1_types PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  edgellm_apply_warnings(edgellm_m1_types)
+  add_test(NAME T-M1-01.types COMMAND edgellm_m1_types)
+  set_tests_properties(T-M1-01.types PROPERTIES LABELS unit TIMEOUT 60)
+
+  add_executable(edgellm_m1_json tests/unit/bounded_json.cpp)
+  target_compile_features(edgellm_m1_json PRIVATE cxx_std_20)
+  set_target_properties(edgellm_m1_json PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_m1_json PRIVATE edgellm_core)
+  target_include_directories(edgellm_m1_json PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_include_directories(edgellm_m1_json SYSTEM PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
+  target_compile_definitions(edgellm_m1_json PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  edgellm_apply_warnings(edgellm_m1_json)
+  add_test(NAME T-M1-01.json COMMAND edgellm_m1_json)
+  set_tests_properties(T-M1-01.json PROPERTIES LABELS unit TIMEOUT 60)
+
+  add_executable(edgellm_m1_digest tests/unit/canonical_digest.cpp)
+  target_compile_features(edgellm_m1_digest PRIVATE cxx_std_20)
+  set_target_properties(edgellm_m1_digest PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_m1_digest PRIVATE edgellm_core)
+  target_include_directories(edgellm_m1_digest PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_include_directories(edgellm_m1_digest SYSTEM PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
+  target_compile_definitions(edgellm_m1_digest PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  edgellm_apply_warnings(edgellm_m1_digest)
+  add_test(NAME T-M1-01.digest COMMAND edgellm_m1_digest)
+  set_tests_properties(T-M1-01.digest PROPERTIES LABELS unit TIMEOUT 60)
+
+  add_executable(edgellm_m1_model_spec tests/unit/model_spec.cpp)
+  target_compile_features(edgellm_m1_model_spec PRIVATE cxx_std_20)
+  set_target_properties(edgellm_m1_model_spec PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_m1_model_spec PRIVATE edgellm_core)
+  target_include_directories(edgellm_m1_model_spec PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_include_directories(edgellm_m1_model_spec SYSTEM PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
+  target_compile_definitions(edgellm_m1_model_spec PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  edgellm_apply_warnings(edgellm_m1_model_spec)
+  add_test(NAME T-M1-01.model_spec COMMAND edgellm_m1_model_spec)
+  set_tests_properties(T-M1-01.model_spec PROPERTIES LABELS unit TIMEOUT 60)
+
+  # GCC 13's -Warray-bounds reports false positives inside libstdc++/nlohmann
+  # templates instantiated in these test translation units. Keep the warning
+  # on project code and suppress it only for the nlohmann-consuming tests.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    foreach(_edgellm_nlohmann_test IN ITEMS
+        edgellm_m1_json
+        edgellm_m1_digest
+        edgellm_m1_model_spec)
+      target_compile_options(${_edgellm_nlohmann_test} PRIVATE
+        -Wno-array-bounds)
+    endforeach()
+  endif()
+
   if(DEFINED ENV{TMPDIR})
     set(_edgellm_test_tmp "$ENV{TMPDIR}")
   else()
@@ -330,6 +409,14 @@ if(EDGELLM_TESTS)
   # Offline fixture tooling is test-only; Python never enters the runtime.
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
+    add_test(NAME T-M1-01.dependency
+      COMMAND "${Python3_EXECUTABLE}" -I
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/vendored_dependency_contract.py"
+        --repo-root "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(T-M1-01.dependency PROPERTIES
+      LABELS "unit;conformance"
+      TIMEOUT 60)
+
     add_test(NAME T-M0-04.contract
       COMMAND "${Python3_EXECUTABLE}" -I
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/perf/bench_contract.py"
