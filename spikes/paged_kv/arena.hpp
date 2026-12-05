@@ -76,6 +76,7 @@ struct ProbeResult {
 std::string json_escape(const std::string &value);
 bool write_text_file(const std::string &path, const std::string &text);
 void write_probe_result(const ProbeOptions &options, const ProbeResult &result);
+std::uint64_t process_footprint_bytes();
 
 // One lease per in-flight command that can still read a page. Recycling a
 // page requires the lease to be released only after a real fence, and the
@@ -142,6 +143,7 @@ public:
   MTL::CommandQueue *queue() const noexcept;
   std::uint32_t capacity() const noexcept;
   std::size_t arena_bytes() const noexcept;
+  std::uintptr_t arena_identity() const noexcept;
   std::string device_summary() const;
 
   std::span<const std::byte> host_snapshot();

@@ -32,6 +32,10 @@
 #include <sstream>
 #include <utility>
 
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#endif
+
 namespace edgellm::spike::paged_kv {
 namespace {
 
@@ -253,6 +257,7 @@ struct TrafficSample {
   std::uint32_t capacity = 0;
   std::uint32_t repetition = 0;
   std::uint64_t arena_bytes = 0;
+  std::uint64_t arena_identity = 0;
   std::uint64_t scatter_bytes = 0;
   std::uint64_t bridge_bytes = 0;
   std::uint64_t host_transfer_bytes = 0;
@@ -260,6 +265,7 @@ struct TrafficSample {
   std::uint64_t clone_bytes = 0;
   std::uint64_t metadata_bytes = 0;
   std::uint64_t scratch_bytes = 0;
+  std::uint64_t phys_footprint_bytes = 0;
   double elapsed_us = 0.0;
   bool completion_observed = false;
 };
@@ -269,6 +275,7 @@ std::string sample_json(const TrafficSample &sample) {
   out << "{\"capacity\":" << sample.capacity
       << ",\"repetition\":" << sample.repetition
       << ",\"arena_bytes\":" << sample.arena_bytes
+      << ",\"arena_identity\":" << sample.arena_identity
       << ",\"scatter_bytes\":" << sample.scatter_bytes
       << ",\"bridge_bytes\":" << sample.bridge_bytes
       << ",\"host_transfer_bytes\":" << sample.host_transfer_bytes
@@ -276,6 +283,7 @@ std::string sample_json(const TrafficSample &sample) {
       << ",\"clone_bytes\":" << sample.clone_bytes
       << ",\"metadata_bytes\":" << sample.metadata_bytes
       << ",\"scratch_bytes\":" << sample.scratch_bytes
+      << ",\"phys_footprint_bytes\":" << sample.phys_footprint_bytes
       << ",\"elapsed_us\":" << sample.elapsed_us << ",\"completion_observed\":"
       << (sample.completion_observed ? "true" : "false") << "}";
   return out.str();
@@ -317,6 +325,18 @@ std::string json_escape(const std::string &value) {
     }
   }
   return escaped;
+}
+
+std::uint64_t process_footprint_bytes() {
+#if defined(__APPLE__)
+  task_vm_info_data_t info{};
+  mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+  if (task_info(mach_task_self(), TASK_VM_INFO,
+                reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS) {
+    return static_cast<std::uint64_t>(info.phys_footprint);
+  }
+#endif
+  return 0;
 }
 
 bool write_text_file(const std::string &path, const std::string &text) {
@@ -676,6 +696,10 @@ std::uint32_t MetalHarness::capacity() const noexcept {
 
 std::size_t MetalHarness::arena_bytes() const noexcept {
   return static_cast<std::size_t>(impl_->capacity) * kPageStride;
+}
+
+std::uintptr_t MetalHarness::arena_identity() const noexcept {
+  return static_cast<std::uintptr_t>(impl_->arena->gpuAddress());
 }
 
 std::string MetalHarness::device_summary() const {
@@ -1348,6 +1372,7 @@ void run_control_lifetime(const ProbeOptions &options, ProbeResult &result,
                           std::uint64_t &sequence) {
   LeaseTable leases(8);
   bool all = true;
+  const std::uintptr_t identity_before = harness.arena_identity();
   struct Permutation {
     const PageTable &table;
     const PageTable &sibling;
@@ -1514,6 +1539,13 @@ void run_control_lifetime(const ProbeOptions &options, ProbeResult &result,
             ",\"completion\":\"injected\""));
   }
   (void)options;
+  const std::uintptr_t identity_after = harness.arena_identity();
+  add_row(result, "allocation-identity",
+          identity_before != 0 && identity_before == identity_after ? "PASS"
+                                                                    : "FAIL",
+          "arena_identity=" + std::to_string(identity_before) +
+              " unchanged_across_128_recycles=" +
+              (identity_before == identity_after ? "true" : "false"));
   add_row(result, "fence-and-reuse", all ? "PASS" : "FAIL",
           "64 reuse cycles per permutation plus missing-fence and "
           "write-failure controls");
@@ -1564,6 +1596,48 @@ ProbeResult run_control_scale(const ProbeOptions &options) {
       reset();
     }
 
+    const std::uintptr_t identity = harness.arena_identity();
+    constexpr std::uint64_t kProbeAllocationCap = 32ULL * 1024ULL * 1024ULL;
+    const bool within_cap = harness.arena_bytes() <= kProbeAllocationCap;
+    add_row(result, "allocation-cap", within_cap ? "PASS" : "FAIL",
+            "arena_bytes=" + std::to_string(harness.arena_bytes()) +
+                " cap_bytes=" + std::to_string(kProbeAllocationCap) +
+                " capacity=" + std::to_string(capacity));
+
+    // Establish the traffic controls before recording positive evidence.
+    std::string control_error;
+    harness.reset_counters();
+    const std::uint64_t gather =
+        harness.submit_gather_control(fixture.table_a, 33, control_error);
+    const bool gathered = gather != 0 && harness.wait(gather, control_error);
+    const std::uint64_t recorded_gather = harness.gather_bytes();
+    const bool gather_detected =
+        gathered && recorded_gather == 33 * kLanesPerToken * sizeof(float);
+    harness.reset_counters();
+    const std::uint64_t clone =
+        harness.submit_clone_control(capacity, control_error);
+    const bool cloned = clone != 0 && harness.wait(clone, control_error);
+    const std::uint64_t recorded_clone = harness.clone_bytes();
+    const bool clone_detected =
+        cloned &&
+        recorded_clone == static_cast<std::uint64_t>(capacity) * kPageStride;
+    const std::uint64_t host_command =
+        harness.submit_slot_read(fixture.table_a, 32, false, control_error);
+    TokenKv host_slot{};
+    const bool host_read =
+        host_command != 0 &&
+        harness.wait_slot(host_command, host_slot, control_error);
+    const std::uint64_t host_bytes = host_read ? sizeof(host_slot) : 0;
+    const bool controls = gather_detected && clone_detected && host_bytes > 0;
+    if (!controls) {
+      all = false;
+    }
+    add_row(result, "traffic-controls", controls ? "PASS" : "FAIL",
+            "gather_bytes=" + std::to_string(recorded_gather) +
+                " clone_bytes=" + std::to_string(recorded_clone) +
+                " host_bytes=" + std::to_string(host_bytes) +
+                " capacity=" + std::to_string(capacity));
+
     std::string trace_path;
     std::string trace_error;
     if (!options.trace_path.empty()) {
@@ -1576,6 +1650,7 @@ ProbeResult run_control_scale(const ProbeOptions &options) {
       }
     }
 
+    bool identity_stable = true;
     for (int repetition = 0; repetition < options.repetitions; ++repetition) {
       reset();
       harness.reset_counters();
@@ -1594,6 +1669,7 @@ ProbeResult run_control_scale(const ProbeOptions &options) {
       sample.capacity = capacity;
       sample.repetition = repetition;
       sample.arena_bytes = harness.arena_bytes();
+      sample.arena_identity = harness.arena_identity();
       sample.scatter_bytes = harness.scatter_bytes();
       sample.bridge_bytes = harness.bridge_bytes();
       sample.host_transfer_bytes = 0;
@@ -1601,15 +1677,24 @@ ProbeResult run_control_scale(const ProbeOptions &options) {
       sample.clone_bytes = harness.clone_bytes();
       sample.metadata_bytes = harness.metadata_bytes();
       sample.scratch_bytes = harness.scratch_bytes();
+      sample.phys_footprint_bytes = process_footprint_bytes();
       sample.elapsed_us = elapsed;
       sample.completion_observed = scattered && observed;
       records << sample_json(sample) << "\n";
+      if (sample.arena_identity != identity) {
+        identity_stable = false;
+      }
       if (!sample.completion_observed || sample.host_transfer_bytes != 0 ||
           sample.gather_bytes != 0 || sample.clone_bytes != 0 ||
           sample.scatter_bytes != kLanesPerToken * sizeof(float)) {
         all = false;
       }
     }
+    add_row(result, "allocation-identity",
+            identity_stable && identity != 0 ? "PASS" : "FAIL",
+            "arena_identity=" + std::to_string(identity) +
+                " stable_across_repetitions=" +
+                (identity_stable ? "true" : "false"));
 
     if (!options.trace_path.empty()) {
       const std::string command =
@@ -1629,43 +1714,6 @@ ProbeResult run_control_scale(const ProbeOptions &options) {
                                            command);
       }
     }
-
-    // Traffic controls: each deliberate copy must be identified by the
-    // accounting so it cannot hide in a positive measurement.
-    harness.reset_counters();
-    std::string error;
-    const std::uint64_t gather =
-        harness.submit_gather_control(fixture.table_a, 33, error);
-    const bool gathered = gather != 0 && harness.wait(gather, error);
-    const std::uint64_t recorded_gather = harness.gather_bytes();
-    const bool gather_detected =
-        gathered && recorded_gather == 33 * kLanesPerToken * sizeof(float);
-    harness.reset_counters();
-    const std::uint64_t clone = harness.submit_clone_control(capacity, error);
-    const bool cloned = clone != 0 && harness.wait(clone, error);
-    const std::uint64_t recorded_clone = harness.clone_bytes();
-    const bool clone_detected =
-        cloned &&
-        recorded_clone == static_cast<std::uint64_t>(capacity) * kPageStride;
-    const std::uint64_t host_command =
-        harness.submit_slot_read(fixture.table_a, 32, false, error);
-    TokenKv host_slot{};
-    const bool host_read =
-        host_command != 0 && harness.wait_slot(host_command, host_slot, error);
-    std::uint64_t host_bytes = 0;
-    if (host_read) {
-      const TokenKv copy = host_slot;
-      host_bytes = sizeof(copy);
-    }
-    const bool controls = gather_detected && clone_detected && host_bytes > 0;
-    if (!controls) {
-      all = false;
-    }
-    add_row(result, "traffic-controls", controls ? "PASS" : "FAIL",
-            "gather_bytes=" + std::to_string(recorded_gather) +
-                " clone_bytes=" + std::to_string(recorded_clone) +
-                " host_bytes=" + std::to_string(host_bytes) +
-                " capacity=" + std::to_string(capacity));
 
     if (!trace_path.empty()) {
       harness.stop_capture();

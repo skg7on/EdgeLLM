@@ -354,12 +354,15 @@ double now_us() {
 
 std::string
 bridge_sample_json(std::uint32_t capacity, int repetition,
-                   std::uint64_t scatter_bytes, std::uint64_t bridge_bytes,
-                   std::uint64_t scratch_bytes, std::uint64_t metadata_bytes,
-                   std::uint64_t wrapper_bytes, std::uint64_t mlx_active_bytes,
-                   double elapsed_us, bool completion) {
+                   std::uint64_t arena_id, std::uint64_t scatter_bytes,
+                   std::uint64_t bridge_bytes, std::uint64_t scratch_bytes,
+                   std::uint64_t metadata_bytes, std::uint64_t wrapper_bytes,
+                   std::uint64_t mlx_active_bytes, std::uint64_t mlx_peak_bytes,
+                   std::uint64_t phys_footprint_bytes, double elapsed_us,
+                   bool completion) {
   std::ostringstream out;
   out << "{\"capacity\":" << capacity << ",\"repetition\":" << repetition
+      << ",\"arena_identity\":" << arena_id
       << ",\"scatter_bytes\":" << scatter_bytes
       << ",\"bridge_bytes\":" << bridge_bytes << ",\"host_transfer_bytes\":0"
       << ",\"gather_bytes\":0,\"clone_bytes\":0"
@@ -367,6 +370,8 @@ bridge_sample_json(std::uint32_t capacity, int repetition,
       << ",\"scratch_bytes\":" << scratch_bytes
       << ",\"bridge_wrapper_bytes\":" << wrapper_bytes
       << ",\"mlx_active_delta\":" << mlx_active_bytes
+      << ",\"mlx_peak_bytes\":" << mlx_peak_bytes
+      << ",\"phys_footprint_bytes\":" << phys_footprint_bytes
       << ",\"elapsed_us\":" << elapsed_us
       << ",\"completion_observed\":" << (completion ? "true" : "false") << "}";
   return out.str();
@@ -495,6 +500,7 @@ void lifetime_checks(ProbeResult &result, BridgeSession &session,
   MetalHarness &harness = session.harness();
   LeaseTable leases(8);
   bool all = true;
+  const std::uintptr_t identity_before = harness.arena_identity();
   struct Permutation {
     const PageTable &table;
     const PageTable &sibling;
@@ -590,6 +596,13 @@ void lifetime_checks(ProbeResult &result, BridgeSession &session,
       current = next;
     }
   }
+  const std::uintptr_t identity_after = harness.arena_identity();
+  add_row(result, "allocation-identity",
+          identity_before != 0 && identity_before == identity_after ? "PASS"
+                                                                    : "FAIL",
+          "arena_identity=" + std::to_string(identity_before) +
+              " unchanged_across_128_recycles=" +
+              (identity_before == identity_after ? "true" : "false"));
   add_row(result, "fence-and-reuse", all ? "PASS" : "FAIL",
           "64 bridge reuse cycles per permutation; a lease is released only "
           "after the Metal fence and the MLX consumer synchronizes");
@@ -647,6 +660,51 @@ ProbeResult run_bridge_scale(const ProbeOptions &options) {
       reset();
     }
 
+    const std::uintptr_t identity = harness.arena_identity();
+    constexpr std::uint64_t kProbeAllocationCap = 32ULL * 1024ULL * 1024ULL;
+    const bool within_cap = harness.arena_bytes() <= kProbeAllocationCap;
+    add_row(result, "allocation-cap", within_cap ? "PASS" : "FAIL",
+            "arena_bytes=" + std::to_string(harness.arena_bytes()) +
+                " cap_bytes=" + std::to_string(kProbeAllocationCap) +
+                " capacity=" + std::to_string(capacity));
+
+    // Establish the traffic controls before recording positive evidence.
+    std::string control_error;
+    harness.reset_counters();
+    const std::uint64_t gather =
+        harness.submit_gather_control(fixture.table_a, 33, control_error);
+    const bool gathered = gather != 0 && harness.wait(gather, control_error);
+    const std::uint64_t recorded_gather = harness.gather_bytes();
+    add_row(result, "traffic-control-gather",
+            gathered && recorded_gather == 33 * kLanesPerToken * sizeof(float)
+                ? "PASS"
+                : "FAIL",
+            "dense history gather accounted as " +
+                std::to_string(recorded_gather) + " bytes");
+    harness.reset_counters();
+    const std::uint64_t clone =
+        harness.submit_clone_control(capacity, control_error);
+    const bool cloned = clone != 0 && harness.wait(clone, control_error);
+    const std::uint64_t recorded_clone = harness.clone_bytes();
+    add_row(result, "traffic-control-clone",
+            cloned && recorded_clone ==
+                          static_cast<std::uint64_t>(capacity) * kPageStride
+                ? "PASS"
+                : "FAIL",
+            "arena clone accounted as " + std::to_string(recorded_clone) +
+                " bytes");
+    const std::uint64_t host_command =
+        harness.submit_slot_read(fixture.table_a, 32, false, control_error);
+    TokenKv host_slot{};
+    const bool host_read =
+        host_command != 0 &&
+        harness.wait_slot(host_command, host_slot, control_error);
+    const std::uint64_t host_bytes = host_read ? sizeof(host_slot) : 0;
+    add_row(result, "traffic-control-host", host_bytes == 32 ? "PASS" : "FAIL",
+            "explicit host read of K/V is " + std::to_string(host_bytes) +
+                " bytes; the measured bridge path is zero");
+    mlx::core::reset_peak_memory();
+
     std::string trace_path;
     if (!options.trace_path.empty()) {
       trace_path =
@@ -659,6 +717,7 @@ ProbeResult run_bridge_scale(const ProbeOptions &options) {
       }
     }
 
+    bool identity_stable = true;
     for (int repetition = 0; repetition < options.repetitions; ++repetition) {
       reset();
       harness.reset_counters();
@@ -675,12 +734,17 @@ ProbeResult run_bridge_scale(const ProbeOptions &options) {
       const std::uint64_t after_active = mlx::core::get_active_memory();
       const std::uint64_t active_delta =
           after_active > before_active ? after_active - before_active : 0;
+      const std::uint64_t arena_id = harness.arena_identity();
       records << bridge_sample_json(
-                     capacity, repetition, harness.scatter_bytes(),
+                     capacity, repetition, arena_id, harness.scatter_bytes(),
                      harness.bridge_bytes(), harness.scratch_bytes(),
                      harness.metadata_bytes(), wrapper_bytes, active_delta,
+                     mlx::core::get_peak_memory(), process_footprint_bytes(),
                      elapsed, observed && consumer.consumed)
               << "\n";
+      if (arena_id != identity) {
+        identity_stable = false;
+      }
       if (!observed || !consumer.consumed || harness.bridge_bytes() != 64 ||
           harness.scatter_bytes() != 32 || harness.gather_bytes() != 0 ||
           harness.clone_bytes() != 0) {
@@ -688,21 +752,11 @@ ProbeResult run_bridge_scale(const ProbeOptions &options) {
       }
     }
     ++observed_capacities;
-
-    // Host KV transfer control: deliberately read K/V back inside a control
-    // interval. The positive path never performs this.
-    std::string error;
-    std::uint64_t host_bytes = 0;
-    const std::uint64_t host_command =
-        harness.submit_slot_read(fixture.table_a, 32, false, error);
-    TokenKv host_slot{};
-    if (host_command != 0 &&
-        harness.wait_slot(host_command, host_slot, error)) {
-      host_bytes = sizeof(host_slot);
-    }
-    add_row(result, "traffic-control-host", host_bytes == 32 ? "PASS" : "FAIL",
-            "explicit host read of K/V is " + std::to_string(host_bytes) +
-                " bytes; the measured bridge path is zero");
+    add_row(result, "allocation-identity",
+            identity_stable && identity != 0 ? "PASS" : "FAIL",
+            "arena_identity=" + std::to_string(identity) +
+                " stable_across_repetitions=" +
+                (identity_stable ? "true" : "false"));
 
     if (!trace_path.empty()) {
       harness.stop_capture();
