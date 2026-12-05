@@ -222,6 +222,15 @@ if(EDGELLM_TESTS)
   set_tests_properties(T-M0-06.abi_cpp PROPERTIES
     LABELS "conformance;unit")
 
+  add_executable(edgellm_mock_events tests/conformance/mock_events.cpp)
+  target_compile_features(edgellm_mock_events PRIVATE cxx_std_20)
+  set_target_properties(edgellm_mock_events PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_mock_events PRIVATE edgellm_core)
+  edgellm_apply_warnings(edgellm_mock_events)
+  add_test(NAME T-M0-06.mock_events COMMAND edgellm_mock_events)
+  set_tests_properties(T-M0-06.mock_events PROPERTIES
+    LABELS "unit;conformance")
+
   if(DEFINED ENV{TMPDIR})
     set(_edgellm_test_tmp "$ENV{TMPDIR}")
   else()
