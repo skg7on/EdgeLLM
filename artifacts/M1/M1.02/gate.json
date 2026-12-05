@@ -13,6 +13,6 @@
     {"id": "byte-parity", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.02/digests.json", "reason": "reassembled tensor bytes hash to the M0 tensors.bin digest"},
     {"id": "cycles", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.02/cycles.json", "reason": "20 load/unload cycles: 27520 live bytes, peak 27520, cache 0, post-drain 0"},
     {"id": "portable-mlx-off", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.02/mlx-off.log", "reason": ""},
-    {"id": "linux-arm64", "target": "linux-arm64", "status": "NOT_RUN", "required": true, "evidence": "", "reason": "deferred to the PR-triggered linux-arm64 workflow"}
+    {"id": "linux-arm64", "target": "linux-arm64", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.02/linux-arm64-ci.md", "reason": "https://github.com/skg7on/EdgeLLM/actions/runs/47525428180 (pull_request, success, Linux ARM64 presets)"}
   ]
 }
