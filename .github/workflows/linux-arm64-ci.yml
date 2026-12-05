@@ -74,6 +74,14 @@ jobs:
           ctest --preset linux-arm64-debug --no-tests=error --output-on-failure \
             -R '^T-M0-03[.].*contract$|^T-M0-04[.]contract$' 2>&1 | tee artifacts/ci/m0.03-m0.04-portable.log
 
+      - name: Verify portable M0.05 fixture and gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          ctest --preset linux-arm64-debug --no-tests=error --output-on-failure \
+            -R '^T-M0-05[.](fixture|contract)$' \
+            2>&1 | tee artifacts/ci/m0.05-portable.log
+
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4

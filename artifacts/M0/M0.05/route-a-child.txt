@@ -1,0 +1,7 @@
+input-constness probe: exited with code 42: [metal::Device] Unable to build metal library from source
+mlx/backend/metal/kernels/utils.h:448:12: error: read-only variable is not assignable
+      x[v] = 0.0f;
+      ~~~~ ^
+
+
+
