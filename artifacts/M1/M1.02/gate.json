@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "work_package": "M1.02",
+  "status": "complete",
+  "decision": "PASS",
+  "target": "apple-m5",
+  "revision": "b5e0064d3ad01e3da5e6d3dfdd3413719f6dc31b",
+  "generated": "2026-12-05",
+  "rows": [
+    {"id": "safetensors-parse", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.02/ctest.log", "reason": ""},
+    {"id": "budget", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.02/ctest.log", "reason": ""},
+    {"id": "load-atomic", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.02/ctest.log", "reason": "injected second-shard failure leaves live_models==0 and releases the first-shard charge"},
+    {"id": "byte-parity", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.02/digests.json", "reason": "reassembled tensor bytes hash to the M0 tensors.bin digest"},
+    {"id": "cycles", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.02/cycles.json", "reason": "20 load/unload cycles: 27520 live bytes, peak 27520, cache 0, post-drain 0"},
+    {"id": "portable-mlx-off", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.02/mlx-off.log", "reason": ""},
+    {"id": "linux-arm64", "target": "linux-arm64", "status": "NOT_RUN", "required": true, "evidence": "", "reason": "deferred to the PR-triggered linux-arm64 workflow"}
+  ]
+}
