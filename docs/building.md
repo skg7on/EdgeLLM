@@ -166,6 +166,8 @@ python3 -I tools/gates/validate.py rollup \
   --out artifacts/M0/gate.json
 ```
 
-Each command prints a one-line decision and exits non-zero on failure. The
-rollup rejects any required row that is `NOT_RUN`, a selected route that is not
-`PASS`, a missing receipt, or a target other than the declared one.
+`catalog` and `rollup` print a one-line decision; `evaluate` prints a JSON
+decision. Every command exits non-zero on failure. `evaluate` rejects a
+candidate whose receipts do not match the declared target. `rollup` rejects any
+required row that is `NOT_RUN`, a selected route that is not `PASS`, or a
+missing receipt.

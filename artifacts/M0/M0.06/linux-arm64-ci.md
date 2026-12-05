@@ -27,6 +27,9 @@ This `workflow_dispatch` run qualified the CI commit before the PR existed.
 - Trigger: `workflow_dispatch`
 - Head SHA: `8903466badbff2ba8f01f28e2974e2708e1a5d5e`
 - Conclusion: `success`
+- Runner: `ubuntu-24.04-arm` (virtualized, not physical hardware)
+- Presets exercised by the workflow: `linux-arm64-debug`,
+  `linux-arm64-release`, `linux-arm64-asan`, `linux-arm64-tsan`
 - Result: PASS, 5/5 tests (`T-M0.06.abi_c11`, `T-M0.06.abi_cpp`,
   `T-M0.06.mock_events`, `T-M0.06.catalog`, `T-M0.06.contract`).
 
