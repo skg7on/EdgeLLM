@@ -6,7 +6,7 @@
   "compiler": "Apple clang 21.0.0",
   "cmake": "4.2.3",
   "preset": "macos-arm64-debug",
-  "revision": "2ae85f7a78e68cbad2ad07d14d64e96535bf5dd4",
+  "revision": "3e2a8d8a9d7161ff8b8befc46ca703d1ede9b1e2",
   "commands": [
     "cmake --preset macos-arm64-debug",
     "cmake --build --preset macos-arm64-debug",

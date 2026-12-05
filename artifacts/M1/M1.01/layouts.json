@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "work_package": "M1.01",
+  "recipes": {
+    "schema-gqa": {
+      "hidden": 64,
+      "query_heads": 6,
+      "kv_heads": 2,
+      "head_dim": 16,
+      "q_proj_logical": [96, 64],
+      "k_proj_logical": [32, 64],
+      "v_proj_logical": [32, 64],
+      "o_proj_logical": [64, 96],
+      "q_proj_physical": [96, 8],
+      "o_proj_physical": [64, 12],
+      "required_tensors": 27,
+      "tied_output": "lm_head.weight -> model.embed_tokens.weight"
+    },
+    "tiny-gqa": {"required_tensors": 54},
+    "qwen2.5-1.5b-instruct": {"required_tensors": 732},
+    "qwen3-4b": {"required_tensors": 904}
+  }
+}

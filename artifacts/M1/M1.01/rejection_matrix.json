@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "work_package": "M1.01",
+  "cases": [
+    {"case": "malformed_json", "status": "invalid_argument", "context": "json"},
+    {"case": "duplicate_json_key", "status": "invalid_argument", "context": "manifest"},
+    {"case": "depth_limit", "status": "invalid_argument", "context": "json"},
+    {"case": "string_limit", "status": "invalid_argument", "context": "json"},
+    {"case": "byte_limit", "status": "resource_exhausted", "context": "manifest"},
+    {"case": "missing_field", "status": "invalid_argument", "context": "config.head_dim"},
+    {"case": "unknown_architecture", "status": "unsupported_capability", "context": "config.architecture"},
+    {"case": "gqa_division", "status": "invalid_argument", "context": "config.num_attention_heads"},
+    {"case": "unsupported_attention_mask", "status": "unsupported_capability", "context": "config.attention_mask"},
+    {"case": "unknown_rope_scaling", "status": "unsupported_capability", "context": "config.rope_scaling"},
+    {"case": "invalid_context", "status": "invalid_argument", "context": "config.max_position_embeddings"},
+    {"case": "dimension_over_limit", "status": "resource_exhausted", "context": "config.hidden_size"},
+    {"case": "recipe_qk_norm_mismatch", "status": "unsupported_capability", "context": "config.qk_norm"},
+    {"case": "unsupported_quantization_mode", "status": "unsupported_capability", "context": "quantization.mode"},
+    {"case": "unsupported_quantization_bits", "status": "unsupported_capability", "context": "quantization.bits"},
+    {"case": "invalid_group_layout", "status": "invalid_argument", "context": "quantization.group_size"},
+    {"case": "duplicate_tensor", "status": "invalid_argument", "context": "tensor:"},
+    {"case": "missing_tensor", "status": "invalid_argument", "context": "tensor:"},
+    {"case": "unexpected_tensor", "status": "invalid_argument", "context": "tensor:"},
+    {"case": "packed_shape_mismatch", "status": "invalid_argument", "context": "tensor:"},
+    {"case": "scale_dtype_mismatch", "status": "invalid_argument", "context": "tensor:"},
+    {"case": "tensor_shape_overflow", "status": "resource_exhausted", "context": "tensor:model.norm.weight"},
+    {"case": "untied_missing_lm_head", "status": "invalid_argument", "context": "tensor:lm_head.weight"},
+    {"case": "tied_head_also_stored", "status": "invalid_argument", "context": "tensor:lm_head.weight"}
+  ]
+}

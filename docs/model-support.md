@@ -16,6 +16,14 @@ Evidence is indexed in [M0.03](../artifacts/M0/M0.03/README.md). Verified snapsh
 
 Manifests are under `fixtures/manifests/`. The real acquisition locks bind the snapshot bytes and do not change when a new oracle run is recorded. See [real-model evidence](../artifacts/M0/M0.03/real_model_availability.md) for the numerical qualification results.
 
+## Native recipe validation (M1.01)
+
+`parse_model_spec` and `validate_inventory` validate the locked tiny-GQA,
+Qwen2.5-1.5B and Qwen3-4B recipes before any weight allocation. The C++ core
+reproduces the M0.03 `config_sha256` and `inventory_sha256` values exactly and
+records an M1 semantic identity digest. The validated projection layouts and the
+typed rejection matrix are in `artifacts/M1/M1.01/`.
+
 ## Locked model definitions
 
 ### Tiny synthetic GQA decoder

@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "work_package": "M1.01",
+  "status": "complete",
+  "decision": "PASS",
+  "target": "apple-m5",
+  "revision": "3e2a8d8a9d7161ff8b8befc46ca703d1ede9b1e2",
+  "generated": "2026-12-05",
+  "rows": [
+    {"id": "dependency", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.01/ctest.log", "reason": ""},
+    {"id": "types", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.01/ctest.log", "reason": ""},
+    {"id": "json-limits", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.01/ctest.log", "reason": ""},
+    {"id": "digest-parity", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.01/digests.json", "reason": ""},
+    {"id": "model-spec", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.01/layouts.json", "reason": ""},
+    {"id": "rejection-matrix", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.01/rejection_matrix.json", "reason": ""},
+    {"id": "full-preset", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.01/full-preset.log", "reason": ""},
+    {"id": "linux-arm64", "target": "linux-arm64", "status": "NOT_RUN", "required": false, "evidence": "artifacts/M1/M1.01/linux-arm64-ci.md", "reason": "PR/Linux ARM64 CI deferred pending user authorization to push"}
+  ]
+}
