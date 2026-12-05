@@ -45,12 +45,18 @@ foreach(_inert_option IN ITEMS EDGELLM_CPU_REF EDGELLM_SERVER EDGELLM_DYNAMIC_PL
   endif()
 endforeach()
 
-add_library(edgellm_core STATIC src/runtime/version.cpp)
+add_library(edgellm_core STATIC
+  src/runtime/version.cpp
+  src/model/json.cpp)
 target_compile_features(edgellm_core PUBLIC cxx_std_20)
 set_target_properties(edgellm_core PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(edgellm_core PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
   "$<INSTALL_INTERFACE:include>")
+target_include_directories(edgellm_core SYSTEM PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
+target_include_directories(edgellm_core PUBLIC
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>")
 edgellm_apply_warnings(edgellm_core)
 
 add_library(edgellm_mock STATIC backends/mock/registration.cpp)
@@ -243,6 +249,19 @@ if(EDGELLM_TESTS)
   edgellm_apply_warnings(edgellm_m1_types)
   add_test(NAME T-M1-01.types COMMAND edgellm_m1_types)
   set_tests_properties(T-M1-01.types PROPERTIES LABELS unit TIMEOUT 60)
+
+  add_executable(edgellm_m1_json tests/unit/bounded_json.cpp)
+  target_compile_features(edgellm_m1_json PRIVATE cxx_std_20)
+  set_target_properties(edgellm_m1_json PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_m1_json PRIVATE edgellm_core)
+  target_include_directories(edgellm_m1_json PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
+  target_compile_definitions(edgellm_m1_json PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  edgellm_apply_warnings(edgellm_m1_json)
+  add_test(NAME T-M1-01.json COMMAND edgellm_m1_json)
+  set_tests_properties(T-M1-01.json PROPERTIES LABELS unit TIMEOUT 60)
 
   if(DEFINED ENV{TMPDIR})
     set(_edgellm_test_tmp "$ENV{TMPDIR}")
