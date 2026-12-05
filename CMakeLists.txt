@@ -232,6 +232,18 @@ if(EDGELLM_TESTS)
   set_tests_properties(T-M0-06.mock_events PROPERTIES
     LABELS "unit;conformance")
 
+  add_executable(edgellm_m1_types tests/unit/error_context.cpp)
+  target_compile_features(edgellm_m1_types PRIVATE cxx_std_20)
+  set_target_properties(edgellm_m1_types PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_m1_types PRIVATE edgellm_core)
+  target_include_directories(edgellm_m1_types PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_compile_definitions(edgellm_m1_types PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  edgellm_apply_warnings(edgellm_m1_types)
+  add_test(NAME T-M1-01.types COMMAND edgellm_m1_types)
+  set_tests_properties(T-M1-01.types PROPERTIES LABELS unit TIMEOUT 60)
+
   if(DEFINED ENV{TMPDIR})
     set(_edgellm_test_tmp "$ENV{TMPDIR}")
   else()
