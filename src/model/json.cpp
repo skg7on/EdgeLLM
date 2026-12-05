@@ -86,7 +86,7 @@ public:
   }
   bool number_float(number_float_t val, const string_t &) override {
     if (!std::isfinite(val)) {
-      return fail("non-finite number is not valid JSON");
+      return reject("non-finite number is not valid JSON");
     }
     return value(Json(val));
   }
@@ -97,20 +97,20 @@ public:
     return value(Json(val));
   }
   bool binary(binary_t &) override {
-    return fail("binary values are not supported");
+    return reject("binary values are not supported");
   }
   bool start_object(std::size_t) override {
     return start(Json::object(), true);
   }
   bool key(string_t &val) override {
     if (stack_.empty() || !stack_.back().is_object) {
-      return fail("object key outside object");
+      return reject("object key outside object");
     }
     if (!check_string(val)) {
       return false;
     }
     if (!stack_.back().keys.insert(val).second) {
-      return fail("duplicate key \"" + val + "\"");
+      return reject("duplicate key \"" + val + "\"");
     }
     stack_.back().pending_key = val;
     stack_.back().has_key = true;
@@ -121,8 +121,8 @@ public:
   bool end_array() override { return end(); }
   bool parse_error(std::size_t position, const std::string &,
                    const nlohmann::detail::exception &ex) override {
-    return fail("malformed JSON at byte " + std::to_string(position) + ": " +
-                ex.what());
+    return reject("malformed JSON at byte " + std::to_string(position) + ": " +
+                  ex.what());
   }
 
   [[nodiscard]] const Error &error() const { return error_; }
@@ -146,7 +146,7 @@ private:
     bool has_key = false;
   };
 
-  bool fail(std::string message) {
+  bool reject(std::string message) {
     if (error_.ok()) {
       error_ = invalid(std::move(message));
     }
@@ -155,20 +155,20 @@ private:
 
   bool check_string(const std::string &text) {
     if (text.size() > limits_.max_json_string_bytes) {
-      return fail("string exceeds max_json_string_bytes");
+      return reject("string exceeds max_json_string_bytes");
     }
     if (!valid_utf8(text)) {
-      return fail("string is not valid UTF-8");
+      return reject("string is not valid UTF-8");
     }
     return true;
   }
 
   bool start(Json value, bool is_object) {
     if (stack_.size() >= limits_.max_json_depth) {
-      return fail("document exceeds max_json_depth");
+      return reject("document exceeds max_json_depth");
     }
     if (++node_count_ > limits_.max_json_nodes) {
-      return fail("document exceeds max_json_nodes");
+      return reject("document exceeds max_json_nodes");
     }
     stack_.push_back(Frame{std::move(value), is_object, {}, {}, false});
     return true;
@@ -176,7 +176,7 @@ private:
 
   bool value(Json value) {
     if (++node_count_ > limits_.max_json_nodes) {
-      return fail("document exceeds max_json_nodes");
+      return reject("document exceeds max_json_nodes");
     }
     return attach(std::move(value));
   }
@@ -186,7 +186,7 @@ private:
   bool attach(Json value) {
     if (stack_.empty()) {
       if (root_seen_) {
-        return fail("document has more than one root value");
+        return reject("document has more than one root value");
       }
       root_ = std::move(value);
       root_seen_ = true;
@@ -195,7 +195,7 @@ private:
     Frame &top = stack_.back();
     if (top.is_object) {
       if (!top.has_key) {
-        return fail("object value without a key");
+        return reject("object value without a key");
       }
       top.value[top.pending_key] = std::move(value);
       top.pending_key.clear();
@@ -208,12 +208,12 @@ private:
 
   bool end() {
     if (stack_.empty()) {
-      return fail("unbalanced object or array");
+      return reject("unbalanced object or array");
     }
     Frame frame = std::move(stack_.back());
     stack_.pop_back();
     if (frame.is_object && frame.has_key) {
-      return fail("object has a key without a value");
+      return reject("object has a key without a value");
     }
     return attach(std::move(frame.value));
   }

@@ -28,7 +28,7 @@ namespace edgellm {
 namespace {
 
 void append_u_escape(std::uint32_t code_point, std::string &out) {
-  char buffer[13];
+  char buffer[32];
   if (code_point <= 0xFFFF) {
     std::snprintf(buffer, sizeof buffer, "\\u%04x", code_point);
     out += buffer;
