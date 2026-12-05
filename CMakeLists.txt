@@ -105,10 +105,86 @@ if(EDGELLM_MLX)
     edgellm_add_mlx_executable(edgellm_mlx_completion edgellm-mlx-completion
       tests/integration/mlx_completion.cpp)
   endif()
+
+  set(_edgellm_paged_kv_kernel_dir "${CMAKE_BINARY_DIR}/paged-kv-kernels")
+  file(COPY
+    "${CMAKE_CURRENT_SOURCE_DIR}/spikes/paged_kv/page_write.metal"
+    "${CMAKE_CURRENT_SOURCE_DIR}/spikes/paged_kv/direct_read.metal"
+    DESTINATION "${_edgellm_paged_kv_kernel_dir}")
+
+  if(EDGELLM_TESTS)
+    edgellm_add_mlx_executable(edgellm_paged_kv_probe edgellm-paged-kv-probe
+      spikes/paged_kv/probe_main.cpp
+      spikes/paged_kv/arena.cpp
+      spikes/paged_kv/mlx_extension.cpp
+      spikes/paged_kv/metal_bridge.cpp)
+    target_include_directories(edgellm_paged_kv_probe PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/spikes/paged_kv")
+
+    set(_edgellm_m005_out "${CMAKE_BINARY_DIR}/m0.05")
+
+    foreach(_entry IN ITEMS
+        "metal_control|metal-control|direct"
+        "metal_control_lifetime|metal-control|lifetime"
+        "mlx_extension|A|direct"
+        "mlx_extension_lifetime|A|lifetime"
+        "metal_bridge|B|direct"
+        "metal_bridge_lifetime|B|lifetime")
+      string(REPLACE "|" ";" _fields "${_entry}")
+      list(GET _fields 0 _test_name)
+      list(GET _fields 1 _route)
+      list(GET _fields 2 _case)
+      add_test(NAME "T-M0-05.${_test_name}"
+        COMMAND edgellm_paged_kv_probe
+          --route "${_route}"
+          --case "${_case}"
+          --kernel-dir "${_edgellm_paged_kv_kernel_dir}"
+          --out "${_edgellm_m005_out}/${_test_name}")
+      set_tests_properties("T-M0-05.${_test_name}" PROPERTIES
+        LABELS "integration;mlx"
+        SKIP_RETURN_CODE 77
+        TIMEOUT 600)
+    endforeach()
+
+    add_test(NAME T-M0-05.traffic
+      COMMAND edgellm_paged_kv_probe
+        --route metal-control
+        --case scale
+        --kernel-dir "${_edgellm_paged_kv_kernel_dir}"
+        --out "${_edgellm_m005_out}/traffic-control")
+    set_tests_properties(T-M0-05.traffic PROPERTIES
+      LABELS "integration;mlx;perf"
+      SKIP_RETURN_CODE 77
+      TIMEOUT 600)
+
+    add_test(NAME T-M0-05.traffic_bridge
+      COMMAND edgellm_paged_kv_probe
+        --route B
+        --case scale
+        --kernel-dir "${_edgellm_paged_kv_kernel_dir}"
+        --out "${_edgellm_m005_out}/traffic-bridge"
+        --trace "${_edgellm_m005_out}/route-b.gputrace")
+    set_tests_properties(T-M0-05.traffic_bridge PROPERTIES
+      LABELS "integration;mlx;perf"
+      ENVIRONMENT "MTL_CAPTURE_ENABLED=1"
+      SKIP_RETURN_CODE 77
+      TIMEOUT 900)
+  endif()
 endif()
 
 if(EDGELLM_TESTS)
   enable_testing()
+
+  add_executable(edgellm_paged_kv_fixture tests/integration/paged_spike.cpp)
+  target_compile_features(edgellm_paged_kv_fixture PRIVATE cxx_std_20)
+  set_target_properties(edgellm_paged_kv_fixture PROPERTIES CXX_EXTENSIONS OFF)
+  target_include_directories(edgellm_paged_kv_fixture PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/spikes/paged_kv")
+  edgellm_apply_warnings(edgellm_paged_kv_fixture)
+  add_test(NAME T-M0-05.fixture COMMAND edgellm_paged_kv_fixture)
+  set_tests_properties(T-M0-05.fixture PROPERTIES
+    LABELS "integration;unit"
+    TIMEOUT 60)
 
   add_executable(edgellm_abi_c11 tests/conformance/abi_c11.c)
   target_include_directories(edgellm_abi_c11 PRIVATE
@@ -228,6 +304,13 @@ if(EDGELLM_TESTS)
     set_tests_properties(T-M0-04.contract PROPERTIES
       LABELS "unit;perf"
       TIMEOUT 60)
+
+    add_test(NAME T-M0-05.contract
+      COMMAND "${Python3_EXECUTABLE}" -I
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/paged_gate_contract.py")
+    set_tests_properties(T-M0-05.contract PROPERTIES
+      LABELS "unit;conformance"
+      TIMEOUT 120)
 
     add_test(NAME T-M0-03.contract
       COMMAND "${Python3_EXECUTABLE}" -I
