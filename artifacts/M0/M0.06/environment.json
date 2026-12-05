@@ -1,0 +1,36 @@
+{
+  "work_package": "M0.06",
+  "revision": "857f9eaa0003077288a1c2a86b4889397455de9c",
+  "target": {
+    "id": "apple-m5",
+    "device": "Apple M5",
+    "cpu_cores": 10,
+    "gpu_cores": 10,
+    "ram_bytes": 34359738368,
+    "os": "macOS 27.2.1 (26B131)",
+    "darwin": "27.2.0",
+    "sdk": "MacOSX 27.2 SDK",
+    "deployment_target": "26.0",
+    "compiler": "Apple clang 21.0.0 (clang-2100.4.1.1)",
+    "cmake": "4.2.3",
+    "ninja": "1.13.2",
+    "xcode": "Command Line Tools only",
+    "power_mode": "AC power"
+  },
+  "dependencies_lock": {
+    "path": "cmake/dependencies.lock.json",
+    "sha256": "3974d9c0cffbee4371cb521b2784e4c9fdbdbe74a7396dbae4d3d2d34419233d"
+  },
+  "catalog": {
+    "path": "configs/gates/v0.1.json",
+    "sha256": "ab9e871ce233ad4f085d62278ac9a5b35415aa04da5e29dcb93967e56d6c29ee"
+  },
+  "commands": [
+    "cmake --preset macos-arm64-debug",
+    "cmake --build --preset macos-arm64-debug",
+    "ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M0-06'",
+    "python3 -I tools/gates/validate.py catalog --catalog configs/gates/v0.1.json",
+    "python3 -I tools/gates/validate.py evaluate --catalog configs/gates/v0.1.json --candidate fixtures/gates/route-c-dense/candidate.json --profile dense-stable --milestone M0",
+    "python3 -I tools/gates/validate.py rollup --catalog configs/gates/v0.1.json --revision 857f9eaa0003077288a1c2a86b4889397455de9c --out artifacts/M0/gate.json"
+  ]
+}

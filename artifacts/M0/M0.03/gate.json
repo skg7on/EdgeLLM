@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "work_package": "M0.03",
+  "status": "complete",
+  "decision": "PASS",
+  "target": "apple-m5",
+  "generated": "2026-12-05",
+  "rows": [
+    {"id": "fixture-regeneration", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.03/regeneration.log", "reason": ""},
+    {"id": "model-locks", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.03/real_model_results.json", "reason": ""},
+    {"id": "oracle-slices", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "fixtures/tiny-gqa/oracle/slices.json", "reason": ""},
+    {"id": "tolerances", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.03/tolerance_table.json", "reason": ""},
+    {"id": "gpu-precision", "target": "apple-m5", "status": "FAIL", "required": false, "evidence": "artifacts/M0/M0.03/gpu_precision.md", "reason": "Recorded GPU precision finding; the CPU oracle is authoritative and the real-model receipt is PASS."}
+  ]
+}

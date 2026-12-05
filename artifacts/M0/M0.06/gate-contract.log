@@ -1,0 +1,47 @@
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m0-05-physical-kv-paging/build/macos-arm64-debug
+    Start 11: T-M0-06.abi_c11
+1/5 Test #11: T-M0-06.abi_c11 ..................   Passed    0.00 sec
+    Start 12: T-M0-06.abi_cpp
+2/5 Test #12: T-M0-06.abi_cpp ..................   Passed    0.00 sec
+    Start 13: T-M0-06.mock_events
+3/5 Test #13: T-M0-06.mock_events ..............   Passed    0.00 sec
+    Start 22: T-M0-06.catalog
+4/5 Test #22: T-M0-06.catalog ..................   Passed    0.02 sec
+    Start 23: T-M0-06.contract
+5/5 Test #23: T-M0-06.contract .................   Passed    0.07 sec
+
+100% tests passed, 0 tests failed out of 5
+
+Label Time Summary:
+conformance    =   0.10 sec*proc (5 tests)
+unit           =   0.10 sec*proc (4 tests)
+
+Total Test time (real) =   0.10 sec
+
+== Direct unittest output: python3 -I tests/conformance/gate_contract.py -v ==
+test_bare_evidence_path_is_rejected (__main__.CandidateContract.test_bare_evidence_path_is_rejected) ... ok
+test_documented_route_c_forbids_hidden_hardware_paging (__main__.CandidateContract.test_documented_route_c_forbids_hidden_hardware_paging) ... ok
+test_missing_hardware_receipt_is_rejected (__main__.CandidateContract.test_missing_hardware_receipt_is_rejected) ... ok
+test_not_run_is_not_pass (__main__.CandidateContract.test_not_run_is_not_pass) ... ok
+test_paged_profile_requires_m4_rows (__main__.CandidateContract.test_paged_profile_requires_m4_rows) ... ok
+test_receipt_from_another_package_is_rejected (__main__.CandidateContract.test_receipt_from_another_package_is_rejected) ... ok
+test_route_c_cannot_enable_hardware_paging (__main__.CandidateContract.test_route_c_cannot_enable_hardware_paging) ... ok
+test_route_c_dense_candidate_qualifies (__main__.CandidateContract.test_route_c_dense_candidate_qualifies) ... ok
+test_route_c_requires_documented_decision (__main__.CandidateContract.test_route_c_requires_documented_decision) ... ok
+test_target_unsupported_by_package_is_rejected (__main__.CandidateContract.test_target_unsupported_by_package_is_rejected) ... ok
+test_unknown_target_is_rejected (__main__.CandidateContract.test_unknown_target_is_rejected) ... ok
+test_wrong_target_is_rejected (__main__.CandidateContract.test_wrong_target_is_rejected) ... ok
+test_cycle_is_rejected (__main__.CatalogContract.test_cycle_is_rejected) ... ok
+test_duplicate_acceptance_is_rejected (__main__.CatalogContract.test_duplicate_acceptance_is_rejected) ... ok
+test_real_catalog_validates (__main__.CatalogContract.test_real_catalog_validates) ... ok
+test_unknown_prerequisite_is_rejected (__main__.CatalogContract.test_unknown_prerequisite_is_rejected) ... ok
+test_m0_06_package_check_rejects_missing_row (__main__.PackageCheckContract.test_m0_06_package_check_rejects_missing_row) ... ok
+test_checked_in_m0_gate_matches_rollup (__main__.RollupContract.test_checked_in_m0_gate_matches_rollup) ... ok
+test_rollup_rejects_selected_route_not_run (__main__.RollupContract.test_rollup_rejects_selected_route_not_run) ... ok
+test_rollup_rejects_unknown_row_target (__main__.RollupContract.test_rollup_rejects_unknown_row_target) ... ok
+test_rollup_requires_selected_route (__main__.RollupContract.test_rollup_requires_selected_route) ... ok
+
+----------------------------------------------------------------------
+Ran 21 tests in 0.019s
+
+OK

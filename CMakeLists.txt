@@ -198,6 +198,39 @@ if(EDGELLM_TESTS)
   add_test(NAME T-M0-01.abi_c11 COMMAND edgellm_abi_c11)
   set_tests_properties(T-M0-01.abi_c11 PROPERTIES LABELS conformance)
 
+  add_executable(edgellm_abi_contract_c11
+    tests/conformance/abi_contract_c11.c)
+  target_include_directories(edgellm_abi_contract_c11 PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include")
+  set_target_properties(edgellm_abi_contract_c11 PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF)
+  target_compile_features(edgellm_abi_contract_c11 PRIVATE c_std_11)
+  edgellm_apply_warnings(edgellm_abi_contract_c11)
+  add_test(NAME T-M0-06.abi_c11 COMMAND edgellm_abi_contract_c11)
+  set_tests_properties(T-M0-06.abi_c11 PROPERTIES
+    LABELS "conformance")
+
+  add_executable(edgellm_abi_contract_cpp
+    tests/conformance/abi_contract_cpp.cpp)
+  target_compile_features(edgellm_abi_contract_cpp PRIVATE cxx_std_20)
+  set_target_properties(edgellm_abi_contract_cpp PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_abi_contract_cpp PRIVATE edgellm_core)
+  edgellm_apply_warnings(edgellm_abi_contract_cpp)
+  add_test(NAME T-M0-06.abi_cpp COMMAND edgellm_abi_contract_cpp)
+  set_tests_properties(T-M0-06.abi_cpp PROPERTIES
+    LABELS "conformance;unit")
+
+  add_executable(edgellm_mock_events tests/conformance/mock_events.cpp)
+  target_compile_features(edgellm_mock_events PRIVATE cxx_std_20)
+  set_target_properties(edgellm_mock_events PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_mock_events PRIVATE edgellm_core)
+  edgellm_apply_warnings(edgellm_mock_events)
+  add_test(NAME T-M0-06.mock_events COMMAND edgellm_mock_events)
+  set_tests_properties(T-M0-06.mock_events PROPERTIES
+    LABELS "unit;conformance")
+
   if(DEFINED ENV{TMPDIR})
     set(_edgellm_test_tmp "$ENV{TMPDIR}")
   else()
@@ -304,6 +337,20 @@ if(EDGELLM_TESTS)
     set_tests_properties(T-M0-04.contract PROPERTIES
       LABELS "unit;perf"
       TIMEOUT 60)
+
+    add_test(NAME T-M0-06.catalog
+      COMMAND "${Python3_EXECUTABLE}" -I
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/catalog_contract.py")
+    set_tests_properties(T-M0-06.catalog PROPERTIES
+      LABELS "unit;conformance"
+      TIMEOUT 60)
+
+    add_test(NAME T-M0-06.contract
+      COMMAND "${Python3_EXECUTABLE}" -I
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/gate_contract.py")
+    set_tests_properties(T-M0-06.contract PROPERTIES
+      LABELS "unit;conformance"
+      TIMEOUT 120)
 
     add_test(NAME T-M0-05.contract
       COMMAND "${Python3_EXECUTABLE}" -I

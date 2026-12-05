@@ -21,7 +21,7 @@ namespace {
 
 constexpr std::string_view kVersion = "0.1.0-dev";
 
-static_assert(ELLM_ABI_VERSION == 0x00010000u,
+static_assert(ELLM_ABI_VERSION == 0x00010001u,
               "the C++ core must include the current C ABI header");
 
 } // namespace

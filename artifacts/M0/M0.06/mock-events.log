@@ -1,0 +1,11 @@
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m0-05-physical-kv-paging/build/macos-arm64-debug
+    Start 13: T-M0-06.mock_events
+1/1 Test #13: T-M0-06.mock_events ..............   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Label Time Summary:
+conformance    =   0.00 sec*proc (1 test)
+unit           =   0.00 sec*proc (1 test)
+
+Total Test time (real) =   0.00 sec

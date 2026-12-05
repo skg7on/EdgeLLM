@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "name": "route-c-dense",
+  "profile": "dense-stable",
+  "target": "apple-m5",
+  "paging": {
+    "selected_route": "C",
+    "hardware_paging_enabled": false,
+    "reason": "No documented persistent-storage path with retained ownership was established; dense remains the delivery cache."
+  },
+  "rows": [
+    {"package": "M0.01", "acceptance": "T-M0-01", "target": "apple-m5", "status": "PASS", "evidence": "fixtures/gates/route-c-dense/evidence/M0.01.json#T-M0-01"},
+    {"package": "M0.02", "acceptance": "T-M0-02", "target": "apple-m5", "status": "PASS", "evidence": "fixtures/gates/route-c-dense/evidence/M0.02.json#T-M0-02"},
+    {"package": "M0.03", "acceptance": "T-M0-03", "target": "apple-m5", "status": "PASS", "evidence": "fixtures/gates/route-c-dense/evidence/M0.03.json#T-M0-03"},
+    {"package": "M0.04", "acceptance": "T-M0-04", "target": "apple-m5", "status": "PASS", "evidence": "fixtures/gates/route-c-dense/evidence/M0.04.json#T-M0-04"},
+    {"package": "M0.05", "acceptance": "T-M0-05", "target": "apple-m5", "status": "PASS", "evidence": "fixtures/gates/route-c-dense/evidence/M0.05.json#T-M0-05"},
+    {"package": "M0.06", "acceptance": "T-M0-06", "target": "apple-m5", "status": "PASS", "evidence": "fixtures/gates/route-c-dense/evidence/M0.06.json#T-M0-06"}
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "work_package": "M0.01",
+  "status": "complete",
+  "decision": "PASS",
+  "target": "apple-m5",
+  "generated": "2026-12-05",
+  "rows": [
+    {"id": "build-macos", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.01/environment.json", "reason": ""},
+    {"id": "build-linux-arm64", "target": "linux-arm64", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.01/linux-arm64-ci.md", "reason": "Virtualized ubuntu-24.04-arm runner, not physical hardware."},
+    {"id": "installed-smoke", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.01/linkage/installed-mlx-smoke-empty-env-summary.txt", "reason": ""},
+    {"id": "core-portable", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.01/linkage/installed-files-mlx-off.txt", "reason": ""}
+  ]
+}

@@ -1,0 +1,80 @@
+{
+  "schema": 1,
+  "catalog": "v0.1",
+  "revision": "2026-12-05",
+  "release_profiles": [
+    "dense-stable",
+    "paged-stable",
+    "paged-experimental",
+    "spec-experimental",
+    "vendor-ready"
+  ],
+  "profile_sets": {
+    "all": ["dense-stable", "paged-stable", "paged-experimental", "spec-experimental", "vendor-ready"],
+    "dense": ["dense-stable", "paged-stable", "paged-experimental", "spec-experimental"],
+    "paged": ["paged-stable", "paged-experimental"],
+    "spec": ["spec-experimental"],
+    "vendor": ["vendor-ready"]
+  },
+  "target_sets": {
+    "mac": ["apple-m5"],
+    "portable": ["apple-m5", "linux-arm64"]
+  },
+  "work_packages": [
+    {"id": "M0.01", "title": "Build the smallest installed native program", "owners": ["A"], "requires": [], "acceptance": ["T-M0-01"], "evidence": "artifacts/M0/M0.01/", "profiles": "all", "targets": "portable"},
+    {"id": "M0.02", "title": "Establish native operator, memory and completion behavior", "owners": ["B"], "requires": ["M0.01"], "acceptance": ["T-M0-02"], "evidence": "artifacts/M0/M0.02/", "profiles": "dense", "targets": "mac"},
+    {"id": "M0.03", "title": "Lock models and produce numerical and tokenizer fixtures", "owners": ["C", "B"], "requires": ["M0.01"], "acceptance": ["T-M0-03"], "evidence": "artifacts/M0/M0.03/", "profiles": "all", "targets": "portable"},
+    {"id": "M0.04", "title": "Freeze the comparison protocol and reference workloads", "owners": ["C"], "requires": ["M0.03"], "acceptance": ["T-M0-04"], "evidence": "artifacts/M0/M0.04/", "profiles": "dense", "targets": "mac"},
+    {"id": "M0.05", "title": "Decide whether direct physical paging is feasible", "owners": ["B"], "requires": ["M0.02"], "acceptance": ["T-M0-05"], "evidence": "artifacts/M0/M0.05/", "profiles": "all", "targets": "mac"},
+    {"id": "M0.06", "title": "Lock the contracts and declare the first gate", "owners": ["A", "B", "C"], "requires": ["M0.01", "M0.02", "M0.03", "M0.04", "M0.05"], "acceptance": ["T-M0-06"], "evidence": "artifacts/M0/M0.06/", "profiles": "all", "targets": "portable"},
+
+    {"id": "M1.01", "title": "Validate the recipe before allocating weights", "owners": ["A"], "requires": ["M0.01", "M0.03"], "acceptance": ["T-M1-01"], "evidence": "artifacts/M1/M1.01/", "profiles": "dense", "targets": "mac"},
+    {"id": "M1.02", "title": "Validate shards and load packed weights transactionally", "owners": ["A", "B"], "requires": ["M1.01"], "acceptance": ["T-M1-02"], "evidence": "artifacts/M1/M1.02/", "profiles": "dense", "targets": "mac"},
+    {"id": "M1.03", "title": "Build an independent tiny numerical reference", "owners": ["C"], "requires": ["M1.01"], "acceptance": ["T-M1-03"], "evidence": "artifacts/M1/M1.03/", "profiles": "dense", "targets": "mac"},
+    {"id": "M1.04", "title": "Lower the dense Qwen2.5 forward pass to MLX", "owners": ["B"], "requires": ["M1.01", "M1.02"], "acceptance": ["T-M1-04"], "evidence": "artifacts/M1/M1.04/", "profiles": "dense", "targets": "mac"},
+    {"id": "M1.05", "title": "Append dense KV and commit the token cursor", "owners": ["B", "A"], "requires": ["M1.04"], "acceptance": ["T-M1-05"], "evidence": "artifacts/M1/M1.05/", "profiles": "dense", "targets": "mac"},
+    {"id": "M1.06", "title": "Expose token-ID generation, sampling and streaming", "owners": ["A", "C"], "requires": ["M1.01", "M1.05"], "acceptance": ["T-M1-06"], "evidence": "artifacts/M1/M1.06/", "profiles": "dense", "targets": "mac"},
+    {"id": "M1.07", "title": "Qualify Qwen3 and measure the batch-1 gap", "owners": ["B", "C"], "requires": ["M1.04", "M1.05", "M1.06"], "acceptance": ["T-M1-07"], "evidence": "artifacts/M1/M1.07/", "profiles": "dense", "targets": "mac"},
+
+    {"id": "M2.01", "title": "Request table, event loop and ingress", "owners": ["A"], "requires": ["M0.06", "M1.06"], "acceptance": ["T-M2-01"], "evidence": "artifacts/M2/M2.01/", "profiles": "all", "targets": "mac"},
+    {"id": "M2.02", "title": "Backend contract and registry", "owners": ["A", "B"], "requires": ["M0.06", "M1.02"], "acceptance": ["T-M2-02"], "evidence": "artifacts/M2/M2.02/", "profiles": "all", "targets": "portable"},
+    {"id": "M2.03", "title": "Completion adapter and transactional state", "owners": ["B", "A"], "requires": ["M2.01", "M2.02"], "acceptance": ["T-M2-03"], "evidence": "artifacts/M2/M2.03/", "profiles": "all", "targets": "mac"},
+    {"id": "M2.04", "title": "Budget governor and reservation ledger", "owners": ["A", "B"], "requires": ["M2.02", "M2.03"], "acceptance": ["T-M2-04"], "evidence": "artifacts/M2/M2.04/", "profiles": "all", "targets": "mac"},
+    {"id": "M2.05", "title": "Mock backend, deterministic trace and property tests", "owners": ["C"], "requires": ["M2.01", "M2.02", "M2.03", "M2.04"], "acceptance": ["T-M2-05"], "evidence": "artifacts/M2/M2.05/", "profiles": "all", "targets": "portable"},
+    {"id": "M2.06", "title": "ARM64 portability and embedding API", "owners": ["A", "C"], "requires": ["M2.01", "M2.02", "M2.03", "M2.04", "M2.05"], "acceptance": ["T-M2-06"], "evidence": "artifacts/M2/M2.06/", "profiles": "all", "targets": "portable"},
+
+    {"id": "M3.01", "title": "Scheduler input/output and progress accounting", "owners": ["A"], "requires": ["M1.05", "M2.01", "M2.02", "M2.03", "M2.04", "M2.05"], "acceptance": ["T-M3-01"], "evidence": "artifacts/M3/M3.01/", "profiles": "dense", "targets": "mac"},
+    {"id": "M3.02", "title": "Admission, fairness and memory pressure policy", "owners": ["A"], "requires": ["M3.01"], "acceptance": ["T-M3-02"], "evidence": "artifacts/M3/M3.02/", "profiles": "dense", "targets": "mac"},
+    {"id": "M3.03", "title": "Dense compatible batched execution", "owners": ["B"], "requires": ["M1.04", "M1.05", "M2.02", "M3.01"], "acceptance": ["T-M3-03"], "evidence": "artifacts/M3/M3.03/", "profiles": "dense", "targets": "mac"},
+    {"id": "M3.04", "title": "Chunked prefill and selected logits", "owners": ["B", "A"], "requires": ["M3.01", "M3.03"], "acceptance": ["T-M3-04"], "evidence": "artifacts/M3/M3.04/", "profiles": "dense", "targets": "mac"},
+    {"id": "M3.05", "title": "Cost model and scheduler calibration", "owners": ["A", "C"], "requires": ["M3.03", "M3.04"], "acceptance": ["T-M3-05"], "evidence": "artifacts/M3/M3.05/", "profiles": "dense", "targets": "mac"},
+    {"id": "M3.06", "title": "Trace-driven benchmark and optional loopback server", "owners": ["C", "A"], "requires": ["M0.04", "M1.07", "M3.01", "M3.02", "M3.03", "M3.04", "M3.05"], "acceptance": ["T-M3-06"], "evidence": "artifacts/M3/M3.06/", "profiles": "dense", "targets": "mac"},
+
+    {"id": "M4.01", "title": "Page pool, generation and reference ownership", "owners": ["A"], "requires": ["M2.03", "M2.04"], "acceptance": ["T-M4-01"], "evidence": "artifacts/M4/M4.01/", "profiles": "paged", "targets": "mac"},
+    {"id": "M4.02", "title": "Page-aligned radix index", "owners": ["A"], "requires": ["M4.01"], "acceptance": ["T-M4-02"], "evidence": "artifacts/M4/M4.02/", "profiles": "paged", "targets": "mac"},
+    {"id": "M4.03", "title": "Physical layout and GPU page-write", "owners": ["B"], "requires": ["M0.05", "M4.01"], "conditional_requires": {"M0.05": "physical route A or B; route C records exclusion"}, "acceptance": ["T-M4-03"], "evidence": "artifacts/M4/M4.03/", "profiles": "paged", "targets": "mac"},
+    {"id": "M4.04", "title": "Direct paged decode attention", "owners": ["B"], "requires": ["M4.03"], "acceptance": ["T-M4-04"], "evidence": "artifacts/M4/M4.04/", "profiles": "paged", "targets": "mac"},
+    {"id": "M4.05", "title": "Paged prefill and full-model integration", "owners": ["B", "A"], "requires": ["M4.02", "M4.03", "M4.04"], "acceptance": ["T-M4-05"], "evidence": "artifacts/M4/M4.05/", "profiles": "paged", "targets": "mac"},
+    {"id": "M4.06", "title": "Profile and feature gate", "owners": ["C", "B", "A"], "requires": ["M4.01", "M4.02", "M4.03", "M4.04", "M4.05"], "acceptance": ["T-M4-06"], "evidence": "artifacts/M4/M4.06/", "profiles": "paged", "targets": "mac"},
+
+    {"id": "M5.01", "title": "Critical-path measurement and optimization backlog", "owners": ["C", "B"], "requires": ["M3.06"], "acceptance": ["T-M5-01"], "evidence": "artifacts/M5/M5.01/", "profiles": "dense", "targets": "mac"},
+    {"id": "M5.02", "title": "Persistent request and batch buffers", "owners": ["A", "B"], "requires": ["M5.01"], "acceptance": ["T-M5-02"], "evidence": "artifacts/M5/M5.02/", "profiles": "dense", "targets": "mac"},
+    {"id": "M5.03", "title": "Asynchronous execution and bounded overlap", "owners": ["A", "B"], "requires": ["M2.03", "M5.02"], "acceptance": ["T-M5-03"], "evidence": "artifacts/M5/M5.03/", "profiles": "dense", "targets": "mac"},
+    {"id": "M5.04", "title": "Device sampling and graph/shape specialization", "owners": ["B"], "requires": ["M5.01", "M5.02"], "acceptance": ["T-M5-04"], "evidence": "artifacts/M5/M5.04/", "profiles": "dense", "targets": "mac"},
+    {"id": "M5.05", "title": "Kernel optimization experiments", "owners": ["B", "C"], "requires": ["M5.01"], "acceptance": ["T-M5-05"], "evidence": "artifacts/M5/M5.05/", "profiles": "dense", "targets": "mac"},
+    {"id": "M5.06", "title": "Policy calibration and matched qualification", "owners": ["A", "C"], "requires": ["M5.02", "M5.03", "M5.04", "M5.05"], "acceptance": ["T-M5-06"], "evidence": "artifacts/M5/M5.06/", "profiles": "dense", "targets": "mac"},
+
+    {"id": "M6.01", "title": "Freeze v1 C ABI and SDK", "owners": ["A"], "requires": ["M2.02", "M2.03"], "acceptance": ["T-M6-01"], "evidence": "artifacts/M6/M6.01/", "profiles": "all", "targets": "portable"},
+    {"id": "M6.02", "title": "Self-registering dynamic plugin loader", "owners": ["A", "B"], "requires": ["M2.02", "M6.01"], "acceptance": ["T-M6-02"], "evidence": "artifacts/M6/M6.02/", "profiles": "all", "targets": "portable"},
+    {"id": "M6.03", "title": "Graph-only and optional CPU backend examples", "owners": ["B", "C"], "requires": ["M2.04", "M6.01", "M6.02"], "acceptance": ["T-M6-03"], "evidence": "artifacts/M6/M6.03/", "profiles": "all", "targets": "portable"},
+    {"id": "M6.04", "title": "Common backend conformance suite", "owners": ["C"], "requires": ["M6.01", "M6.02", "M6.03"], "acceptance": ["T-M6-04"], "evidence": "artifacts/M6/M6.04/", "profiles": "all", "targets": "portable"},
+    {"id": "M6.05", "title": "Optional greedy n-gram speculation", "owners": ["A", "B", "C"], "requires": ["M2.03", "M2.04", "M5.06"], "conditional_requires": {"M4.05": "paged speculation only"}, "acceptance": ["T-M6-05"], "evidence": "artifacts/M6/M6.05/", "profiles": "spec", "targets": "mac"},
+
+    {"id": "M7.01", "title": "Freeze release candidate and capability matrix", "owners": ["A", "B", "C"], "requires": ["M3.06", "M5.06", "M6.04"], "acceptance": ["T-M7-01"], "evidence": "artifacts/M7/M7.01/", "profiles": "all", "targets": "portable"},
+    {"id": "M7.02", "title": "Correctness, security and fault regression", "owners": ["C", "A"], "requires": ["M7.01"], "acceptance": ["T-M7-02"], "evidence": "artifacts/M7/M7.02/", "profiles": "all", "targets": "mac"},
+    {"id": "M7.03", "title": "Real hardware stress, memory pressure and soak", "owners": ["B", "C"], "requires": ["M7.01"], "acceptance": ["T-M7-03"], "evidence": "artifacts/M7/M7.03/", "profiles": "all", "targets": "mac"},
+    {"id": "M7.04", "title": "Final benchmark and resource qualification", "owners": ["C", "B"], "requires": ["M0.04", "M5.06", "M7.01"], "acceptance": ["T-M7-04"], "evidence": "artifacts/M7/M7.04/", "profiles": "all", "targets": "mac"},
+    {"id": "M7.05", "title": "Packaging, SDK integration and deployment docs", "owners": ["A", "B"], "requires": ["M6.01", "M7.02"], "acceptance": ["T-M7-05"], "evidence": "artifacts/M7/M7.05/", "profiles": "all", "targets": "portable"},
+    {"id": "M7.06", "title": "Release decision and follow-up", "owners": ["A", "B", "C"], "requires": ["M7.01", "M7.02", "M7.03", "M7.04", "M7.05"], "acceptance": ["T-M7-06"], "evidence": "artifacts/M7/M7.06/", "profiles": "all", "targets": "portable"}
+  ]
+}

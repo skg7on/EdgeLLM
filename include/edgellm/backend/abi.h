@@ -23,6 +23,7 @@
 #ifndef EDGELLM_BACKEND_ABI_H_
 #define EDGELLM_BACKEND_ABI_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -30,7 +31,7 @@ extern "C" {
 #endif
 
 #define ELLM_ABI_MAJOR 1u
-#define ELLM_ABI_MINOR 0u
+#define ELLM_ABI_MINOR 1u
 #define ELLM_ABI_VERSION                                                       \
   ((uint32_t)((((uint32_t)(ELLM_ABI_MAJOR)) << 16) |                           \
               (uint32_t)(ELLM_ABI_MINOR)))
@@ -52,7 +53,8 @@ enum {
   ELLM_STATUS_DEVICE_LOST = -6,
   ELLM_STATUS_INTERNAL_INVARIANT = -7,
   ELLM_STATUS_IO_ERROR = -8,
-  ELLM_STATUS_ABI_MISMATCH = -9
+  ELLM_STATUS_ABI_MISMATCH = -9,
+  ELLM_STATUS_BACKPRESSURE = -10
 };
 
 // State is a tagged alternative. A backend must advertise only the modes it
@@ -71,6 +73,33 @@ enum {
   ELLM_EMIT_GREEDY_VERIFY = 2
 };
 
+// Negotiated execution features. Device/SDK capabilities intersect with the
+// model-specific execution profile; a required feature that is absent fails
+// closed.
+enum {
+  ELLM_FEATURE_DENSE = 1u << 0,
+  ELLM_FEATURE_PAGED = 1u << 1,
+  ELLM_FEATURE_OPAQUE = 1u << 2,
+  ELLM_FEATURE_RAGGED_BATCH = 1u << 3,
+  ELLM_FEATURE_SNAPSHOT = 1u << 4,
+  ELLM_FEATURE_DEVICE_SAMPLING = 1u << 5,
+  ELLM_FEATURE_PREFIX_SHARING = 1u << 6
+};
+
+// Result selection and state disposition. A preserved state is still valid;
+// a replaced state has a new committed prefix; an invalid state must replay.
+enum {
+  ELLM_SELECTION_NONE = 0,
+  ELLM_SELECTION_LOGITS = 1,
+  ELLM_SELECTION_TOKEN = 2
+};
+
+enum {
+  ELLM_STATE_PRESERVED = 0,
+  ELLM_STATE_REPLACED = 1,
+  ELLM_STATE_INVALID = 2
+};
+
 // Completion state reported by a polled event. Readiness is not success.
 enum {
   ELLM_COMPLETION_PENDING = 0,
@@ -80,6 +109,57 @@ enum {
 
 typedef uint64_t ellm_handle;
 
+#define ELLM_HANDLE_INVALID ((ellm_handle)0)
+
+// Handle kinds. Zero is never a valid handle, so a zeroed descriptor cannot
+// name a live object.
+enum {
+  ELLM_HANDLE_NONE = 0,
+  ELLM_HANDLE_DEVICE = 1,
+  ELLM_HANDLE_MODEL = 2,
+  ELLM_HANDLE_ARENA = 3,
+  ELLM_HANDLE_SEQUENCE = 4,
+  ELLM_HANDLE_RESERVATION = 5,
+  ELLM_HANDLE_PLAN = 6,
+  ELLM_HANDLE_EVENT = 7,
+  ELLM_HANDLE_RESULT = 8
+};
+
+// Layout: [kind:4][owner:8][generation:20][index:32]. The owner scopes the
+// handle to one device/model/arena; the generation rejects stale handles.
+#define ELLM_HANDLE_KIND_BITS 4u
+#define ELLM_HANDLE_OWNER_BITS 8u
+#define ELLM_HANDLE_GENERATION_BITS 20u
+#define ELLM_HANDLE_INDEX_BITS 32u
+
+static inline ellm_handle ellm_handle_make(uint32_t kind, uint32_t owner,
+                                           uint32_t generation,
+                                           uint32_t index) {
+  if (kind == ELLM_HANDLE_NONE || kind >= (1u << ELLM_HANDLE_KIND_BITS) ||
+      owner >= (1u << ELLM_HANDLE_OWNER_BITS) ||
+      generation >= (1u << ELLM_HANDLE_GENERATION_BITS)) {
+    return ELLM_HANDLE_INVALID;
+  }
+  return ((ellm_handle)kind << 60) | ((ellm_handle)owner << 52) |
+         ((ellm_handle)generation << 32) | (ellm_handle)index;
+}
+
+static inline uint32_t ellm_handle_kind(ellm_handle handle) {
+  return (uint32_t)((handle >> 60) & 0xfu);
+}
+
+static inline uint32_t ellm_handle_owner(ellm_handle handle) {
+  return (uint32_t)((handle >> 52) & 0xffu);
+}
+
+static inline uint32_t ellm_handle_generation(ellm_handle handle) {
+  return (uint32_t)((handle >> 32) & 0xfffffu);
+}
+
+static inline uint32_t ellm_handle_index(ellm_handle handle) {
+  return (uint32_t)(handle & 0xffffffffu);
+}
+
 // Every versioned structure starts with this header. `struct_size` is the
 // caller's full structure size; a backend must reject an incompatible major
 // version and must not write past the reported size.
@@ -87,6 +167,23 @@ typedef struct ellm_header {
   uint32_t abi_version;
   uint32_t struct_size;
 } ellm_header;
+
+// Validate a versioned descriptor. The caller passes the full size it
+// allocated. A newer minor version with a larger structure is accepted; a
+// smaller structure or a different major version is an ABI mismatch.
+static inline ellm_status ellm_check_header(const ellm_header *header,
+                                            uint32_t expected_size) {
+  if (header == NULL) {
+    return ELLM_STATUS_INVALID_ARGUMENT;
+  }
+  if ((header->abi_version >> 16) != ELLM_ABI_MAJOR) {
+    return ELLM_STATUS_ABI_MISMATCH;
+  }
+  if (header->struct_size < expected_size) {
+    return ELLM_STATUS_ABI_MISMATCH;
+  }
+  return ELLM_STATUS_OK;
+}
 
 typedef struct ellm_request_key {
   uint32_t slot;
@@ -165,6 +262,81 @@ typedef struct ellm_completion {
   int32_t operation_status;
   ellm_handle result;
 } ellm_completion;
+
+// Typed operation descriptors. Every descriptor starts with a header and
+// every output pointer is caller-allocated. These are tentative: M2 owns the
+// implementation and the complete function table; M6 freezes the public v1
+// offsets.
+typedef struct ellm_estimate_desc {
+  ellm_header header;
+  ellm_handle model;
+  const ellm_batch_desc *batch;
+  ellm_memory_estimate *estimate_out;
+} ellm_estimate_desc;
+
+typedef struct ellm_prepare_desc {
+  ellm_header header;
+  ellm_handle model;
+  ellm_handle reservation;
+  const ellm_batch_desc *batch;
+  uint64_t epoch;
+  ellm_handle *plan_out;
+} ellm_prepare_desc;
+
+typedef struct ellm_submit_desc {
+  ellm_header header;
+  ellm_handle plan;
+  ellm_handle *event_out;
+} ellm_submit_desc;
+
+typedef struct ellm_poll_desc {
+  ellm_header header;
+  ellm_handle event;
+  uint64_t timeout_ns;
+  ellm_completion *completion_out;
+} ellm_poll_desc;
+
+typedef struct ellm_result_item {
+  ellm_request_key request;
+  uint64_t epoch;
+  uint32_t processed_count;
+  uint32_t state_disposition;
+  ellm_range selected;
+  ellm_handle selected_data;
+  uint32_t selected_count;
+  uint32_t reserved;
+} ellm_result_item;
+
+typedef struct ellm_result_desc {
+  ellm_header header;
+  ellm_handle model;
+  uint32_t selection_mode;
+  uint32_t item_capacity;
+  ellm_result_item *items;
+  uint64_t item_count;
+} ellm_result_desc;
+
+typedef struct ellm_release_desc {
+  ellm_header header;
+  ellm_handle handle;
+  uint32_t kind;
+  uint32_t flags;
+} ellm_release_desc;
+
+// Deterministic mock event script. A pending step is observed first; a
+// terminal step is repeated on later polls. The operation status is
+// meaningful only when completion_state is COMPLETION_OK or ERROR.
+typedef struct ellm_mock_event_step {
+  uint32_t completion_state;
+  int32_t operation_status;
+  uint64_t delay_ns;
+} ellm_mock_event_step;
+
+typedef struct ellm_mock_event_script {
+  ellm_header header;
+  const ellm_mock_event_step *steps;
+  uint64_t step_count;
+} ellm_mock_event_script;
 
 // Initializer for the leading header of any versioned structure. Remaining
 // members must be zero-initialized by the caller.
