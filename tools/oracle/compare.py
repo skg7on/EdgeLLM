@@ -174,6 +174,14 @@ def compare(dump, oracle):
         if not isinstance(stages, dict):
             raise CompareError(f"{label} is missing a stages object")
         reference_stages = reference.get("stages", {})
+        if not isinstance(reference_stages, dict):
+            raise CompareError(f"oracle {label} stages must be an object")
+        missing_stages = sorted(set(reference_stages) - set(stages))
+        if missing_stages:
+            raise CompareError(
+                f"dump {label} omits oracle stage(s): "
+                + ", ".join(missing_stages)
+            )
 
         for stage, actual in stages.items():
             if not isinstance(actual, list):
