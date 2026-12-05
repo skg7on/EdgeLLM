@@ -73,6 +73,17 @@ set_target_properties(edgellm_mock PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(edgellm_mock PUBLIC edgellm_core)
 edgellm_apply_warnings(edgellm_mock)
 
+add_library(edgellm_cpu_ref STATIC
+  backends/cpu_ref/tensor.cpp
+  backends/cpu_ref/ops.cpp
+  backends/cpu_ref/decoder.cpp)
+target_compile_features(edgellm_cpu_ref PUBLIC cxx_std_20)
+set_target_properties(edgellm_cpu_ref PROPERTIES CXX_EXTENSIONS OFF)
+target_link_libraries(edgellm_cpu_ref PUBLIC edgellm_core)
+target_include_directories(edgellm_cpu_ref PUBLIC
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/backends/cpu_ref>")
+edgellm_apply_warnings(edgellm_cpu_ref)
+
 add_executable(edgellm_cli apps/cli/main.cpp)
 target_compile_features(edgellm_cli PRIVATE cxx_std_20)
 set_target_properties(edgellm_cli PROPERTIES
@@ -331,6 +342,18 @@ if(EDGELLM_TESTS)
   edgellm_apply_warnings(edgellm_m1_local_budget)
   add_test(NAME T-M1-02.budget COMMAND edgellm_m1_local_budget)
   set_tests_properties(T-M1-02.budget PROPERTIES LABELS unit TIMEOUT 60)
+
+  add_executable(edgellm_m1_attention_ref tests/unit/attention_reference.cpp)
+  target_compile_features(edgellm_m1_attention_ref PRIVATE cxx_std_20)
+  set_target_properties(edgellm_m1_attention_ref PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_m1_attention_ref PRIVATE edgellm_cpu_ref)
+  target_include_directories(edgellm_m1_attention_ref PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_compile_definitions(edgellm_m1_attention_ref PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  edgellm_apply_warnings(edgellm_m1_attention_ref)
+  add_test(NAME T-M1-03.attention COMMAND edgellm_m1_attention_ref)
+  set_tests_properties(T-M1-03.attention PROPERTIES LABELS unit TIMEOUT 60)
 
   # GCC 13's -Warray-bounds reports false positives inside libstdc++/nlohmann
   # templates instantiated in these test translation units. Keep the warning
