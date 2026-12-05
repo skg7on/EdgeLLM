@@ -51,7 +51,8 @@ add_library(edgellm_core STATIC
   src/model/sha256.cpp
   src/model/canonical_json.cpp
   src/model/spec.cpp
-  src/model/registry.cpp)
+  src/model/registry.cpp
+  src/weights/manifest.cpp)
 target_compile_features(edgellm_core PUBLIC cxx_std_20)
 set_target_properties(edgellm_core PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(edgellm_core PUBLIC

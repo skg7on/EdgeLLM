@@ -15,12 +15,16 @@
 // T-M1-01.digest: SHA-256 and canonical JSON are byte-compatible with the
 // M0.03 Python lock tooling.
 
+#include <algorithm>
 #include <string>
+#include <vector>
 
 #include "model/canonical_json.hpp"
 #include "model/json.hpp"
 #include "model/sha256.hpp"
+#include "model/spec.hpp"
 #include "test_support.hpp"
+#include "weights/manifest.hpp"
 
 namespace {
 
@@ -92,6 +96,69 @@ void test_canonical_float_matches_python() {
         R"({"eps":1e-06,"theta":1000000.0,"zero":0.0})");
 }
 
+nlohmann::ordered_json reorder_keys(const edgellm::Json &value) {
+  if (value.is_object()) {
+    std::vector<std::string> keys;
+    for (auto it = value.begin(); it != value.end(); ++it) {
+      keys.push_back(it.key());
+    }
+    std::reverse(keys.begin(), keys.end());
+    nlohmann::ordered_json out = nlohmann::ordered_json::object();
+    for (const auto &key : keys) {
+      out[key] = reorder_keys(value.at(key));
+    }
+    return out;
+  }
+  if (value.is_array()) {
+    nlohmann::ordered_json out = nlohmann::ordered_json::array();
+    for (const auto &element : value) {
+      out.push_back(reorder_keys(element));
+    }
+    return out;
+  }
+  return nlohmann::ordered_json(value);
+}
+
+void test_key_order_does_not_change_digest() {
+  const std::string text = edgellm::test::read_file(
+      "fixtures/manifests/qwen2.5-1.5b-instruct.json");
+  const edgellm::Json lock = edgellm::Json::parse(text);
+  const auto original_spec = edgellm::parse_model_spec(text, {});
+  const auto original_index = edgellm::parse_tensor_index(text, {});
+  CHECK(original_spec.has_value());
+  CHECK(original_index.has_value());
+  if (!original_spec || !original_index) {
+    return;
+  }
+  const auto original_manifest =
+      edgellm::validate_inventory(original_spec.value(), original_index.value());
+  CHECK(original_manifest.has_value());
+  if (!original_manifest) {
+    return;
+  }
+
+  const std::string permuted = reorder_keys(lock).dump();
+  const auto permuted_spec = edgellm::parse_model_spec(permuted, {});
+  const auto permuted_index = edgellm::parse_tensor_index(permuted, {});
+  CHECK(permuted_spec.has_value());
+  CHECK(permuted_index.has_value());
+  if (!permuted_spec || !permuted_index) {
+    return;
+  }
+  const auto permuted_manifest =
+      edgellm::validate_inventory(permuted_spec.value(), permuted_index.value());
+  CHECK(permuted_manifest.has_value());
+  if (!permuted_manifest) {
+    return;
+  }
+  CHECK(permuted_spec.value().config_digest ==
+        original_spec.value().config_digest);
+  CHECK(permuted_manifest.value().inventory_digest ==
+        original_manifest.value().inventory_digest);
+  CHECK(permuted_manifest.value().semantic_digest ==
+        original_manifest.value().semantic_digest);
+}
+
 } // namespace
 
 int main() {
@@ -102,5 +169,6 @@ int main() {
   test_canonical_non_ascii_is_escaped();
   test_canonical_control_characters_are_escaped();
   test_canonical_float_matches_python();
+  test_key_order_does_not_change_digest();
   return edgellm::test::failures == 0 ? 0 : 1;
 }
