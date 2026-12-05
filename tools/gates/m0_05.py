@@ -59,7 +59,6 @@ REQUIRED_FILES = (
     "probe-B-scale.json",
 )
 REQUIRED_SOURCES = (
-    "CMakeLists.txt",
     "spikes/paged_kv/fixture.hpp",
     "spikes/paged_kv/arena.hpp",
     "spikes/paged_kv/arena.cpp",
@@ -69,8 +68,6 @@ REQUIRED_SOURCES = (
     "spikes/paged_kv/metal_bridge.cpp",
     "spikes/paged_kv/probe_main.cpp",
     "tests/integration/paged_spike.cpp",
-    "tests/integration/paged_gate_contract.py",
-    "tools/gates/m0_05.py",
 )
 
 

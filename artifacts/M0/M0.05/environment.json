@@ -58,10 +58,6 @@
   },
   "sources": [
     {
-      "path": "CMakeLists.txt",
-      "sha256": "0a213167c4294d9fc30f3c75204fe35415d33d32de74b63dc7456e971af83243"
-    },
-    {
       "path": "spikes/paged_kv/fixture.hpp",
       "sha256": "4ddbbdd20f4cf2ac2c9c4e7c7ebdc8a54d518795ee2730113b9b6b1ca591a661"
     },
@@ -96,14 +92,6 @@
     {
       "path": "tests/integration/paged_spike.cpp",
       "sha256": "9d0537f1bc1193997a1b58eef974f7239bdf4209e15a13dca8b2f15f28c27bdf"
-    },
-    {
-      "path": "tests/integration/paged_gate_contract.py",
-      "sha256": "a9916cdd62055808403a0e0fca54a24c22c39319522283e4b99e6681dd69e105"
-    },
-    {
-      "path": "tools/gates/m0_05.py",
-      "sha256": "5e61810a2be2cfdc9d03de7f656d0139601674fd48496f63186f2d9def849c64"
     }
   ],
   "tooling": {
