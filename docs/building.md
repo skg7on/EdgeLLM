@@ -146,3 +146,26 @@ CMake 3.31.6, and clang-format 20.1.8. The runner is a virtualized ARM64 Azure
 VM, not physical hardware; the raw logs live in the 14-day Actions artifact and
 are not committed. Details are in
 [`artifacts/M0/M0.01/linux-arm64-ci.md`](../artifacts/M0/M0.01/linux-arm64-ci.md).
+
+## Gate catalog and M0 rollup
+
+The offline gate tooling validates the work-package catalog, evaluates a
+candidate receipt against a release profile, and rolls the six M0 package gates
+into `artifacts/M0/gate.json`:
+
+```sh
+python3 -I tools/gates/validate.py catalog \
+  --catalog configs/gates/v0.1.json
+python3 -I tools/gates/validate.py evaluate \
+  --catalog configs/gates/v0.1.json \
+  --candidate fixtures/gates/route-c-dense/candidate.json \
+  --profile dense-stable --milestone M0
+python3 -I tools/gates/validate.py rollup \
+  --catalog configs/gates/v0.1.json \
+  --revision "$(git rev-parse HEAD)" \
+  --out artifacts/M0/gate.json
+```
+
+Each command prints a one-line decision and exits non-zero on failure. The
+rollup rejects any required row that is `NOT_RUN`, a selected route that is not
+`PASS`, a missing receipt, or a target other than the declared one.

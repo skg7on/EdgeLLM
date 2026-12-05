@@ -1,0 +1,464 @@
+{
+  "schema": 1,
+  "milestone": "M0",
+  "decision": "PASS",
+  "target": "apple-m5",
+  "revision": "8903466badbff2ba8f01f28e2974e2708e1a5d5e",
+  "generated": "2026-12-05",
+  "catalog": {
+    "path": "configs/gates/v0.1.json",
+    "sha256": "ab9e871ce233ad4f085d62278ac9a5b35415aa04da5e29dcb93967e56d6c29ee"
+  },
+  "package_gates": [
+    {
+      "work_package": "M0.01",
+      "path": "artifacts/M0/M0.01/gate.json",
+      "sha256": "4c1554fd40870b7f3bf76a17c46ad1b05a7b355c3ef6e961a60848c89e2ca91c",
+      "decision": "PASS"
+    },
+    {
+      "work_package": "M0.02",
+      "path": "artifacts/M0/M0.02/gate.json",
+      "sha256": "33d86e2576e028b588ee946124ba432dd743b4b1eb5e83ac92d0fcba4568e058",
+      "decision": "PASS"
+    },
+    {
+      "work_package": "M0.03",
+      "path": "artifacts/M0/M0.03/gate.json",
+      "sha256": "ab8b31726323143e42602378627916bc6c7c35254627536170d652abb4fcab7c",
+      "decision": "PASS"
+    },
+    {
+      "work_package": "M0.04",
+      "path": "artifacts/M0/M0.04/gate.json",
+      "sha256": "d48a4c4efa346eb220bd824377e8fe4a026b9b483bc36f0571c156bf3c7c9f26",
+      "decision": "PASS"
+    },
+    {
+      "work_package": "M0.05",
+      "path": "artifacts/M0/M0.05/gate.json",
+      "sha256": "1758e91060563ba2102c681f9446bc422e86591cdf876f28070c15cdb31197a8",
+      "decision": "PASS"
+    },
+    {
+      "work_package": "M0.06",
+      "path": "artifacts/M0/M0.06/gate.json",
+      "sha256": "d4d3485640e371055b7196f7d7f69e2f0e22de407d7cfe46c4348ed8f5ad240d",
+      "decision": "PASS"
+    }
+  ],
+  "profiles": {
+    "dense-stable": {
+      "status": "PASS",
+      "reason": "M0 build, fixtures, benchmark, contracts and the paging decision passed on the declared target."
+    },
+    "paged-stable": {
+      "status": "NOT_RUN",
+      "reason": "M4 physical qualification has not been attempted."
+    },
+    "paged-experimental": {
+      "status": "NOT_RUN",
+      "reason": "Route B is eligible for M4; no paged gate is claimed at M0."
+    },
+    "spec-experimental": {
+      "status": "NOT_RUN",
+      "reason": "The M6.05 speculation gate has not been attempted."
+    },
+    "vendor-ready": {
+      "status": "NOT_RUN",
+      "reason": "The public v1 ABI is not frozen until M6."
+    }
+  },
+  "handoffs": [
+    {
+      "from": "M0.01",
+      "to": [
+        "M1"
+      ],
+      "decision": "PASS"
+    },
+    {
+      "from": "M0.02",
+      "to": [
+        "M1",
+        "M2"
+      ],
+      "decision": "PASS"
+    },
+    {
+      "from": "M0.03",
+      "to": [
+        "M1"
+      ],
+      "decision": "PASS"
+    },
+    {
+      "from": "M0.04",
+      "to": [
+        "M3",
+        "M5",
+        "M7"
+      ],
+      "decision": "PASS"
+    },
+    {
+      "from": "M0.05",
+      "to": [
+        "M4"
+      ],
+      "decision": "PASS"
+    },
+    {
+      "from": "M0.06",
+      "to": [
+        "M2",
+        "M6"
+      ],
+      "decision": "PASS"
+    }
+  ],
+  "rows": [
+    {
+      "id": "M0.01.build-macos",
+      "work_package": "M0.01",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.01/environment.json",
+      "source_gate": "artifacts/M0/M0.01/gate.json"
+    },
+    {
+      "id": "M0.01.build-linux-arm64",
+      "work_package": "M0.01",
+      "target": "linux-arm64",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.01/linux-arm64-ci.md",
+      "source_gate": "artifacts/M0/M0.01/gate.json"
+    },
+    {
+      "id": "M0.01.installed-smoke",
+      "work_package": "M0.01",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.01/linkage/installed-mlx-smoke-empty-env-summary.txt",
+      "source_gate": "artifacts/M0/M0.01/gate.json"
+    },
+    {
+      "id": "M0.01.core-portable",
+      "work_package": "M0.01",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.01/linkage/installed-files-mlx-off.txt",
+      "source_gate": "artifacts/M0/M0.01/gate.json"
+    },
+    {
+      "id": "M0.02.operator-matrix",
+      "work_package": "M0.02",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/mlx_api_matrix.json",
+      "source_gate": "artifacts/M0/M0.02/gate.json"
+    },
+    {
+      "id": "M0.02.completion",
+      "work_package": "M0.02",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.02/timing.json",
+      "source_gate": "artifacts/M0/M0.02/gate.json"
+    },
+    {
+      "id": "M0.02.memory",
+      "work_package": "M0.02",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.02/memory.json",
+      "source_gate": "artifacts/M0/M0.02/gate.json"
+    },
+    {
+      "id": "M0.02.trace-attribution",
+      "work_package": "M0.02",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.02/trace-reference.json",
+      "source_gate": "artifacts/M0/M0.02/gate.json"
+    },
+    {
+      "id": "M0.02.xctrace",
+      "work_package": "M0.02",
+      "target": "apple-m5",
+      "status": "NOT_RUN",
+      "required": false,
+      "evidence": "artifacts/M0/M0.02/linkage/xctrace-not-run.txt",
+      "source_gate": "artifacts/M0/M0.02/gate.json"
+    },
+    {
+      "id": "M0.03.fixture-regeneration",
+      "work_package": "M0.03",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.03/regeneration.log",
+      "source_gate": "artifacts/M0/M0.03/gate.json"
+    },
+    {
+      "id": "M0.03.model-locks",
+      "work_package": "M0.03",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.03/real_model_results.json",
+      "source_gate": "artifacts/M0/M0.03/gate.json"
+    },
+    {
+      "id": "M0.03.oracle-slices",
+      "work_package": "M0.03",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "fixtures/tiny-gqa/oracle/slices.json",
+      "source_gate": "artifacts/M0/M0.03/gate.json"
+    },
+    {
+      "id": "M0.03.tolerances",
+      "work_package": "M0.03",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.03/tolerance_table.json",
+      "source_gate": "artifacts/M0/M0.03/gate.json"
+    },
+    {
+      "id": "M0.03.gpu-precision",
+      "work_package": "M0.03",
+      "target": "apple-m5",
+      "status": "FAIL",
+      "required": false,
+      "evidence": "artifacts/M0/M0.03/gpu_precision.md",
+      "source_gate": "artifacts/M0/M0.03/gate.json"
+    },
+    {
+      "id": "M0.04.interactive-lock",
+      "work_package": "M0.04",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "configs/bench/locks/interactive.json",
+      "source_gate": "artifacts/M0/M0.04/gate.json"
+    },
+    {
+      "id": "M0.04.mixed-lock",
+      "work_package": "M0.04",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "configs/bench/locks/mixed.json",
+      "source_gate": "artifacts/M0/M0.04/gate.json"
+    },
+    {
+      "id": "M0.04.prefix-lock",
+      "work_package": "M0.04",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "configs/bench/locks/prefix.json",
+      "source_gate": "artifacts/M0/M0.04/gate.json"
+    },
+    {
+      "id": "M0.04.pressure-lock",
+      "work_package": "M0.04",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "configs/bench/locks/pressure.json",
+      "source_gate": "artifacts/M0/M0.04/gate.json"
+    },
+    {
+      "id": "M0.04.slo-freeze",
+      "work_package": "M0.04",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "configs/bench/locks/token-pool.json",
+      "source_gate": "artifacts/M0/M0.04/gate.json"
+    },
+    {
+      "id": "M0.05.A.api-and-ownership",
+      "work_package": "M0.05",
+      "target": "apple-m5",
+      "status": "FAIL",
+      "required": false,
+      "evidence": "probe-A-direct.json#api-and-ownership",
+      "source_gate": "artifacts/M0/M0.05/gate.json"
+    },
+    {
+      "id": "M0.05.A.direct-parity",
+      "work_package": "M0.05",
+      "target": "apple-m5",
+      "status": "NOT_RUN",
+      "required": false,
+      "evidence": "probe-A-direct.json#direct-parity",
+      "source_gate": "artifacts/M0/M0.05/gate.json"
+    },
+    {
+      "id": "M0.05.A.write-isolation",
+      "work_package": "M0.05",
+      "target": "apple-m5",
+      "status": "NOT_RUN",
+      "required": false,
+      "evidence": "probe-A-direct.json#write-isolation",
+      "source_gate": "artifacts/M0/M0.05/gate.json"
+    },
+    {
+      "id": "M0.05.A.fence-and-reuse",
+      "work_package": "M0.05",
+      "target": "apple-m5",
+      "status": "NOT_RUN",
+      "required": false,
+      "evidence": "probe-A-direct.json#fence-and-reuse",
+      "source_gate": "artifacts/M0/M0.05/gate.json"
+    },
+    {
+      "id": "M0.05.A.bounded-traffic",
+      "work_package": "M0.05",
+      "target": "apple-m5",
+      "status": "NOT_RUN",
+      "required": false,
+      "evidence": "probe-A-direct.json#bounded-traffic",
+      "source_gate": "artifacts/M0/M0.05/gate.json"
+    },
+    {
+      "id": "M0.05.A.trace-attribution",
+      "work_package": "M0.05",
+      "target": "apple-m5",
+      "status": "NOT_RUN",
+      "required": false,
+      "evidence": "probe-A-direct.json#trace-attribution",
+      "source_gate": "artifacts/M0/M0.05/gate.json"
+    },
+    {
+      "id": "M0.05.B.api-and-ownership",
+      "work_package": "M0.05",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "probe-B-direct.json#api-and-ownership",
+      "source_gate": "artifacts/M0/M0.05/gate.json"
+    },
+    {
+      "id": "M0.05.B.direct-parity",
+      "work_package": "M0.05",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "probe-B-direct.json#direct-parity",
+      "source_gate": "artifacts/M0/M0.05/gate.json"
+    },
+    {
+      "id": "M0.05.B.write-isolation",
+      "work_package": "M0.05",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "probe-B-direct.json#write-isolation",
+      "source_gate": "artifacts/M0/M0.05/gate.json"
+    },
+    {
+      "id": "M0.05.B.fence-and-reuse",
+      "work_package": "M0.05",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "probe-B-lifetime.json#fence-and-reuse",
+      "source_gate": "artifacts/M0/M0.05/gate.json"
+    },
+    {
+      "id": "M0.05.B.bounded-traffic",
+      "work_package": "M0.05",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "probe-B-scale.json#bounded-traffic",
+      "source_gate": "artifacts/M0/M0.05/gate.json"
+    },
+    {
+      "id": "M0.05.B.trace-attribution",
+      "work_package": "M0.05",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "probe-B-scale.json#trace-attribution",
+      "source_gate": "artifacts/M0/M0.05/gate.json"
+    },
+    {
+      "id": "M0.06.abi-c11",
+      "work_package": "M0.06",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.06/abi-c11.log",
+      "source_gate": "artifacts/M0/M0.06/gate.json"
+    },
+    {
+      "id": "M0.06.abi-cpp",
+      "work_package": "M0.06",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.06/abi-cpp.log",
+      "source_gate": "artifacts/M0/M0.06/gate.json"
+    },
+    {
+      "id": "M0.06.mock-events",
+      "work_package": "M0.06",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.06/mock-events.log",
+      "source_gate": "artifacts/M0/M0.06/gate.json"
+    },
+    {
+      "id": "M0.06.catalog",
+      "work_package": "M0.06",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.06/catalog.log",
+      "source_gate": "artifacts/M0/M0.06/gate.json"
+    },
+    {
+      "id": "M0.06.route-c-fixture",
+      "work_package": "M0.06",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.06/fixtures.log",
+      "source_gate": "artifacts/M0/M0.06/gate.json"
+    },
+    {
+      "id": "M0.06.gate-contract",
+      "work_package": "M0.06",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.06/gate-contract.log",
+      "source_gate": "artifacts/M0/M0.06/gate.json"
+    },
+    {
+      "id": "M0.06.linux-arm64",
+      "work_package": "M0.06",
+      "target": "linux-arm64",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M0/M0.06/linux-arm64-ci.md",
+      "source_gate": "artifacts/M0/M0.06/gate.json"
+    }
+  ]
+}

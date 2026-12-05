@@ -1,14 +1,13 @@
 # M0.06 evidence: contract lock and M0 gate
 
-**Package status:** verified on the nominated Apple M5; the Linux ARM64 row is
-pending the Task 11 verification run
-**Decision:** draft contracts locked; M0 gate PASS for `dense-stable`
-**Implementation revision:** `7a8af77649a475d7907320687ce686da2a69ec20`
+**Package status:** verified on the nominated Apple M5 and in Linux ARM64 CI
+**Decision:** draft contracts locked; M0 rollup PASS for `dense-stable`
+**Implementation revision:** `8903466badbff2ba8f01f28e2974e2708e1a5d5e`
 **ADRs:** [0004](../../../docs/adr/0004-execution-ownership.md),
 [0005](../../../docs/adr/0005-memory-and-capabilities.md),
 [0006](../../../docs/adr/0006-benchmark.md)
 **Catalog:** [configs/gates/v0.1.json](../../../configs/gates/v0.1.json)
-**Gate:** `artifacts/M0/gate.json` (pending Task 11)
+**Gate:** [`artifacts/M0/gate.json`](../gate.json) (rollup PASS)
 **Validator:** `python3 -I tools/gates/validate.py catalog --catalog configs/gates/v0.1.json`
 
 ## Target and locks
@@ -30,14 +29,18 @@ and [gate-inputs.json](gate-inputs.json).
 | Catalog | 48 packages, unique acceptance, acyclic prerequisites | `PASS` | [catalog.log](catalog.log) |
 | Route C fixture | dense M0 rows qualify; paged rows are absent | `PASS` | [fixtures.log](fixtures.log), [validator-report.txt](validator-report.txt) |
 | Gate contract | duplicate IDs, missing receipts, wrong target, route C behavior | `PASS` | [gate-contract.log](gate-contract.log) |
-| M0 rollup | six package gates → `artifacts/M0/gate.json` | `PENDING (Task 11)` | Pending the Linux ARM64 verification run |
+| M0 rollup | six package gates → `artifacts/M0/gate.json` | `PASS` | [gate.json](../gate.json) |
 
-## Pending outputs
+## Linux ARM64 verification
 
-`linux-arm64-ci.md` and `artifacts/M0/gate.json` are produced by the Task 11
-Linux ARM64 verification run. The M0 rollup row stays pending until that run is
-recorded; Task 11 replaces these pending markers with the actual PASS rows and
-run URL.
+Linux ARM64 CI run
+https://github.com/skg7on/EdgeLLM/actions/runs/47503536162 (databaseId
+`47503536162`, `workflow_dispatch`, head
+`8903466badbff2ba8f01f28e2974e2708e1a5d5e`) passed 5/5 `T-M0-06` tests on the
+virtualized `ubuntu-24.04-arm` runner. The run URL, command and result are in
+[linux-arm64-ci.md](linux-arm64-ci.md). The pull-request-triggered run follows.
+
+## Catalog and profiles
 
 The catalog maps all 48 work packages. `dense-stable` is `PASS`; `paged-stable`,
 `paged-experimental`, `spec-experimental` and `vendor-ready` remain `NOT_RUN` at

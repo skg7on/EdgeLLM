@@ -4,7 +4,7 @@
   "status": "complete",
   "decision": "PASS",
   "target": "apple-m5",
-  "revision": "7a8af77649a475d7907320687ce686da2a69ec20",
+  "revision": "8903466badbff2ba8f01f28e2974e2708e1a5d5e",
   "generated": "2026-12-05",
   "rows": [
     {"id": "abi-c11", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.06/abi-c11.log", "reason": ""},
@@ -13,6 +13,6 @@
     {"id": "catalog", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.06/catalog.log", "reason": ""},
     {"id": "route-c-fixture", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.06/fixtures.log", "reason": ""},
     {"id": "gate-contract", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.06/gate-contract.log", "reason": ""},
-    {"id": "linux-arm64", "target": "linux-arm64", "status": "NOT_RUN", "required": true, "evidence": "artifacts/M0/M0.06/linux-arm64-ci.md", "reason": "Pending the Linux ARM64 GitHub Actions run."}
+    {"id": "linux-arm64", "target": "linux-arm64", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.06/linux-arm64-ci.md", "reason": "https://github.com/skg7on/EdgeLLM/actions/runs/47503536162 (workflow_dispatch, success, 5/5 tests)"}
   ]
 }

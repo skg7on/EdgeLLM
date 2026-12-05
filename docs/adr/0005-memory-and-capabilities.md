@@ -13,7 +13,8 @@ Apple unified memory is one physical resource. MLX allocator counters,
 Metal allocations and OS `phys_footprint` overlap; summing them double-counts.
 RFC §14.3 defines a budget over tracked allocations, not an exact process
 footprint. RFC §14.4 defines device/SDK capabilities intersected with a
-model-specific execution profile. M0.02 measured allocation/cache/footprint
+model-specific execution profile; RFC §14.5 defines the dense and paged
+execution gates those capabilities feed. M0.02 measured allocation/cache/footprint
 behavior; M0.05 produced the candidate capability matrix.
 
 ## Decision
@@ -102,7 +103,7 @@ or paged to dense.
 
 M0.02 measured enqueue, `synchronize()` and readback separately, and recorded
 MLX active/cache/clear stages against `phys_footprint`. M0.05 selected route B
-and recorded:
+and recorded the following excerpt of the capability matrix:
 
 ```json
 {

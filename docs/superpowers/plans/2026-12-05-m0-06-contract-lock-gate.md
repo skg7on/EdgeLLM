@@ -1202,6 +1202,10 @@ private:
 } // namespace edgellm
 ```
 
+Note: the shipped implementation hardens this reference. A script that ends in
+`pending` fails closed with `internal_invariant` instead of repeating pending
+forever, so pending is never treated as success.
+
 - [ ] **Step 5: Run the test**
 
 ```sh

@@ -1,6 +1,6 @@
 {
   "work_package": "M0.06",
-  "revision": "7a8af77649a475d7907320687ce686da2a69ec20",
+  "revision": "8903466badbff2ba8f01f28e2974e2708e1a5d5e",
   "target": {
     "id": "apple-m5",
     "device": "Apple M5",
@@ -31,6 +31,6 @@
     "ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M0-06'",
     "python3 -I tools/gates/validate.py catalog --catalog configs/gates/v0.1.json",
     "python3 -I tools/gates/validate.py evaluate --catalog configs/gates/v0.1.json --candidate fixtures/gates/route-c-dense/candidate.json --profile dense-stable --milestone M0",
-    "python3 -I tools/gates/validate.py rollup --catalog configs/gates/v0.1.json --revision 7a8af77649a475d7907320687ce686da2a69ec20 --out artifacts/M0/gate.json"
+    "python3 -I tools/gates/validate.py rollup --catalog configs/gates/v0.1.json --revision 8903466badbff2ba8f01f28e2974e2708e1a5d5e --out artifacts/M0/gate.json"
   ]
 }

@@ -41,8 +41,9 @@ observation.
 - `ITL` = interval between consecutive emitted tokens of one request.
   Per-request P95 uses nearest rank.
 - `TPOT` = `(last - first) / (output_count - 1)` for at least two tokens.
-- `Goodput` = requests satisfying both the frozen TTFT and per-request
-  ITL/TPOT SLO per elapsed wall second, including the final drain.
+- `Goodput` = requests satisfying the frozen TTFT SLO and the per-request ITL
+  SLO, or TPOT when a TPOT SLO is frozen, per elapsed wall second, including the
+  final drain.
 - Report arrivals, completions, rejections and cancellations separately. Never
   change the denominator silently.
 - For device timing distinguish submit, device execution when observable, and
@@ -53,9 +54,9 @@ observation.
 
 - Batch 1: at least 10 independent warmed runs after warmup.
 - Concurrency: at least five trace replays with enough requests for a
-  meaningful percentile; aim for at least 1,000 requests for P99 TTFT.
+  meaningful percentile; aim for at least 1,000 TTFT observations for P99.
 - Report median plus spread and the sample count. Label cohorts with fewer than
-  1,000 observations as descriptive.
+  1,000 TTFT observations as descriptive.
 - Report cold load and first compilation separately from warm service.
 - Record thermal state and power mode; alternate A/B order when feasible.
 
@@ -70,7 +71,7 @@ M0.04 locks are the baseline:
 - `configs/bench/locks/token-pool.json`.
 
 Raw per-run journals and generated reports are not committed; the lock records
-the workload digest, SLO digest, calibration receipts and sample count. A test
+the workload digest, SLO digest, calibration receipt digests and sample count. A test
 must be able to rebuild the workload from the checked-in recipe and token pool.
 
 A baseline change requires an ADR and a rerun before tuning. After a baseline
@@ -102,5 +103,6 @@ semantic is not a qualification.
 - `configs/bench/locks/interactive.json`, `mixed.json`, `prefix.json`,
   `pressure.json`, `token-pool.json`
 - `artifacts/M0/M0.03/tolerance_table.json`
+- `artifacts/M0/M0.04/gate.json`
 - `tests/perf/bench_contract.py`
 - `tools/bench/run_reference.py`

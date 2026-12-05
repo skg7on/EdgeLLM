@@ -202,7 +202,8 @@ class RollupContract(unittest.TestCase):
                 {"id": "T-M0-05", "route": "A", "status": "FAIL",
                  "target": "apple-m5", "evidence": "receipt.json"},
                 {"id": "T-M0-05", "route": "B", "status": "NOT_RUN",
-                 "target": "apple-m5", "evidence": "receipt.json"},
+                 "required": False, "target": "apple-m5",
+                 "evidence": "receipt.json"},
             ],
         }
         with tempfile.TemporaryDirectory() as temp_dir:

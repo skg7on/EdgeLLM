@@ -93,9 +93,11 @@ Rules:
 
 The mock event script is the deterministic reference: pending is reported
 first, then one terminal `ok` or `error`; later polls repeat the terminal
-result. `MockEventStream` in `include/edgellm/backend/mock_events.hpp` is the
-M0.06 implementation of that protocol. M2.05 may extend the script but must
-preserve pending-not-success and terminal-once behavior.
+result. A script that ends without a terminal event fails closed with
+`internal_invariant`; pending is never treated as success. `MockEventStream` in
+`include/edgellm/backend/mock_events.hpp` is the M0.06 implementation of that
+protocol. M2.05 may extend the script but must preserve pending-not-success and
+terminal-once behavior.
 
 ### 4. Descriptor rules
 
