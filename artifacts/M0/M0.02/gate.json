@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "work_package": "M0.02",
+  "status": "complete",
+  "decision": "PASS",
+  "target": "apple-m5",
+  "generated": "2026-12-05",
+  "rows": [
+    {"id": "operator-matrix", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/mlx_api_matrix.json", "reason": ""},
+    {"id": "completion", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.02/timing.json", "reason": ""},
+    {"id": "memory", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.02/memory.json", "reason": ""},
+    {"id": "trace-attribution", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.02/trace-reference.json", "reason": ""},
+    {"id": "xctrace", "target": "apple-m5", "status": "NOT_RUN", "required": false, "evidence": "artifacts/M0/M0.02/linkage/xctrace-not-run.txt", "reason": "Only Command Line Tools are installed; Metal capture is the attribution source."}
+  ]
+}

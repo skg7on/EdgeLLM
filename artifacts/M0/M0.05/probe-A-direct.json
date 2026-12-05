@@ -5,11 +5,11 @@
   "reason": "route A preflight failed: const inputs and MLX-owned outputs",
   "exit_code": 0,
   "rows": [
-    {"id": "api-and-ownership", "status": "FAIL", "detail": "fast::metal_kernel links and runs (control {3,5,7}), but the generated shader treats inputs as const (writing an input exited with code 42: [metal::Device] Unable to build metal library from source\nmlx/backend/metal/kernels/utils.h:448:12: error: read-only variable is not assignable\n      x[v] = 0.0f;\n      ~~~~ ^\n\n\n) and every output is allocated by MLX. There is no documented parameter for a caller-owned output or persistent arena, so bounded private writes with retained ownership cannot be implemented through route A."},
-    {"id": "direct-parity", "status": "NOT_RUN", "detail": "no route-A adapter can address the arena"},
-    {"id": "write-isolation", "status": "NOT_RUN", "detail": "no route-A adapter can perform a private slot write"},
-    {"id": "fence-and-reuse", "status": "NOT_RUN", "detail": "no persistent route-A storage exists to lease"},
-    {"id": "bounded-traffic", "status": "NOT_RUN", "detail": "no route-A append transaction exists"},
-    {"id": "trace-attribution", "status": "NOT_RUN", "detail": "no route-A device transaction exists"}
+    {"id": "api-and-ownership", "target": "apple-m5", "status": "FAIL", "detail": "fast::metal_kernel links and runs (control {3,5,7}), but the generated shader treats inputs as const (writing an input exited with code 42: [metal::Device] Unable to build metal library from source\nmlx/backend/metal/kernels/utils.h:448:12: error: read-only variable is not assignable\n      x[v] = 0.0f;\n      ~~~~ ^\n\n\n) and every output is allocated by MLX. There is no documented parameter for a caller-owned output or persistent arena, so bounded private writes with retained ownership cannot be implemented through route A."},
+    {"id": "direct-parity", "target": "apple-m5", "status": "NOT_RUN", "detail": "no route-A adapter can address the arena"},
+    {"id": "write-isolation", "target": "apple-m5", "status": "NOT_RUN", "detail": "no route-A adapter can perform a private slot write"},
+    {"id": "fence-and-reuse", "target": "apple-m5", "status": "NOT_RUN", "detail": "no persistent route-A storage exists to lease"},
+    {"id": "bounded-traffic", "target": "apple-m5", "status": "NOT_RUN", "detail": "no route-A append transaction exists"},
+    {"id": "trace-attribution", "target": "apple-m5", "status": "NOT_RUN", "detail": "no route-A device transaction exists"}
   ]
 }

@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "work_package": "M0.04",
+  "status": "complete",
+  "decision": "PASS",
+  "target": "apple-m5",
+  "generated": "2026-12-05",
+  "rows": [
+    {"id": "interactive-lock", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "configs/bench/locks/interactive.json", "reason": ""},
+    {"id": "mixed-lock", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "configs/bench/locks/mixed.json", "reason": ""},
+    {"id": "prefix-lock", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "configs/bench/locks/prefix.json", "reason": ""},
+    {"id": "pressure-lock", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "configs/bench/locks/pressure.json", "reason": ""},
+    {"id": "slo-freeze", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "configs/bench/locks/token-pool.json", "reason": "12 cohorts: 10 batch-1 runs, 5 replays per concurrent cohort; raw journals are intentionally not committed."}
+  ]
+}

@@ -5,12 +5,12 @@
   "reason": "",
   "exit_code": 0,
   "rows": [
-    {"id": "write-isolation", "status": "PASS", "detail": "changed_words=8 expected=8 guards=true shared=true sibling=true"},
-    {"id": "direct-parity", "status": "PASS", "detail": "MLX consumer observed doubled output; wrapper_ok=true released=true"},
-    {"id": "direct-parity-stale-control", "status": "PASS", "detail": "changing MLX producer values changed the consumed output"},
-    {"id": "api-and-ownership", "status": "PASS", "detail": "Metal bytes-no-copy over a page-aligned MLX allocation and allocator::make_buffer plus a buffer-backed array were both observed; the output wrapper was released after the MLX consumer synchronized"},
-    {"id": "fence-and-reuse", "status": "NOT_RUN", "detail": "measured by the lifetime case"},
-    {"id": "bounded-traffic", "status": "NOT_RUN", "detail": "measured by the scale case"},
-    {"id": "trace-attribution", "status": "NOT_RUN", "detail": "measured by the scale case"}
+    {"id": "write-isolation", "target": "apple-m5", "status": "PASS", "detail": "changed_words=8 expected=8 guards=true shared=true sibling=true"},
+    {"id": "direct-parity", "target": "apple-m5", "status": "PASS", "detail": "MLX consumer observed doubled output; wrapper_ok=true released=true"},
+    {"id": "direct-parity-stale-control", "target": "apple-m5", "status": "PASS", "detail": "changing MLX producer values changed the consumed output"},
+    {"id": "api-and-ownership", "target": "apple-m5", "status": "PASS", "detail": "Metal bytes-no-copy over a page-aligned MLX allocation and allocator::make_buffer plus a buffer-backed array were both observed; the output wrapper was released after the MLX consumer synchronized"},
+    {"id": "fence-and-reuse", "target": "apple-m5", "status": "NOT_RUN", "detail": "measured by the lifetime case"},
+    {"id": "bounded-traffic", "target": "apple-m5", "status": "NOT_RUN", "detail": "measured by the scale case"},
+    {"id": "trace-attribution", "target": "apple-m5", "status": "NOT_RUN", "detail": "measured by the scale case"}
   ]
 }
