@@ -30,6 +30,7 @@ set(EDGELLM_MLX_ROOT "" CACHE PATH
   "MLX installation prefix; empty uses the Homebrew defaults")
 
 include(Dependencies)
+edgellm_verify_vendored_json()
 include(GNUInstallDirs)
 
 if(EDGELLM_MLX)
@@ -330,6 +331,14 @@ if(EDGELLM_TESTS)
   # Offline fixture tooling is test-only; Python never enters the runtime.
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
+    add_test(NAME T-M1-01.dependency
+      COMMAND "${Python3_EXECUTABLE}" -I
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/vendored_dependency_contract.py"
+        --repo-root "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(T-M1-01.dependency PROPERTIES
+      LABELS "unit;conformance"
+      TIMEOUT 60)
+
     add_test(NAME T-M0-04.contract
       COMMAND "${Python3_EXECUTABLE}" -I
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/perf/bench_contract.py"
