@@ -129,6 +129,13 @@ class CandidateContract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "route C cannot enable"):
             self.evaluate(candidate)
 
+    def test_documented_route_c_forbids_hidden_hardware_paging(self):
+        candidate = copy.deepcopy(self.candidate)
+        candidate["paging"].pop("selected_route")
+        candidate["paging"]["hardware_paging_enabled"] = True
+        with self.assertRaisesRegex(ValueError, "route C cannot enable"):
+            self.evaluate(candidate)
+
     def test_route_c_requires_documented_decision(self):
         candidate = copy.deepcopy(self.candidate)
         for row in candidate["rows"]:
@@ -138,6 +145,32 @@ class CandidateContract(unittest.TestCase):
                     "#T-M0-05"
                 )
         with self.assertRaisesRegex(ValueError, "not documented"):
+            self.evaluate(candidate)
+
+    def test_unknown_target_is_rejected(self):
+        candidate = copy.deepcopy(self.candidate)
+        candidate["target"] = "intel-x86"
+        for row in candidate["rows"]:
+            row["target"] = "intel-x86"
+        with self.assertRaisesRegex(ValueError, "intel-x86"):
+            self.evaluate(candidate)
+
+    def test_target_unsupported_by_package_is_rejected(self):
+        candidate = copy.deepcopy(self.candidate)
+        candidate["target"] = "linux-arm64"
+        for row in candidate["rows"]:
+            row["target"] = "linux-arm64"
+        with self.assertRaisesRegex(ValueError, "M0.02.*linux-arm64"):
+            self.evaluate(candidate)
+
+    def test_receipt_from_another_package_is_rejected(self):
+        candidate = copy.deepcopy(self.candidate)
+        for row in candidate["rows"]:
+            if row["package"] == "M0.01":
+                row["evidence"] = (
+                    "fixtures/gates/route-c-dense/evidence/M0.02.json#T-M0-02"
+                )
+        with self.assertRaisesRegex(ValueError, "resolves to row"):
             self.evaluate(candidate)
 
     def test_bare_evidence_path_is_rejected(self):
@@ -165,7 +198,7 @@ class RollupContract(unittest.TestCase):
         cls.validator = load_validator()
         cls.catalog = json.loads(CATALOG_PATH.read_text())
 
-    def synthetic_repo(self, root, m0_05_gate):
+    def synthetic_repo(self, root, m0_05_gate, m0_01_target="apple-m5"):
         root = Path(root)
         catalog_dir = root / "configs" / "gates"
         catalog_dir.mkdir(parents=True)
@@ -174,13 +207,15 @@ class RollupContract(unittest.TestCase):
             gate_dir = root / "artifacts" / "M0" / package
             gate_dir.mkdir(parents=True)
             (gate_dir / "receipt.json").write_text("{}\n")
+            row_target = (
+                m0_01_target if package == "M0.01" else "apple-m5")
             gate = {
                 "work_package": package,
                 "decision": "PASS",
                 "rows": [
                     {
                         "id": f"T-{package}",
-                        "target": "apple-m5",
+                        "target": row_target,
                         "status": "PASS",
                         "evidence": "receipt.json",
                     }
@@ -233,6 +268,26 @@ class RollupContract(unittest.TestCase):
                     self.validator.build_rollup(
                         self.catalog, root, "test-revision", write=False)
 
+    def test_rollup_rejects_unknown_row_target(self):
+        gate = {
+            "work_package": "M0.05",
+            "decision": "PASS",
+            "selected_route": "B",
+            "rows": [
+                {"id": "T-M0-05", "route": "B", "status": "PASS",
+                 "target": "apple-m5", "evidence": "receipt.json"},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = self.synthetic_repo(
+                temp_dir, gate, m0_01_target="intel-x86")
+            with mock.patch.object(
+                    self.validator, "_package_checks",
+                    lambda package, repo_root: None):
+                with self.assertRaisesRegex(ValueError, "intel-x86"):
+                    self.validator.build_rollup(
+                        self.catalog, root, "test-revision", write=False)
+
     @unittest.skipUnless(
         (REPO_ROOT / "artifacts/M0/gate.json").is_file(),
         "artifacts/M0/gate.json is generated after the Linux ARM64 run",
@@ -256,6 +311,25 @@ class RollupContract(unittest.TestCase):
         )
         self.assertEqual(generated["decision"], "PASS")
         self.assertEqual(checked["decision"], "PASS")
+
+
+class PackageCheckContract(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.validator = load_validator()
+
+    def test_m0_06_package_check_rejects_missing_row(self):
+        gate = json.loads(
+            (REPO_ROOT / "artifacts/M0/M0.06/gate.json").read_text())
+        gate["rows"] = [
+            row for row in gate["rows"] if row["id"] != "mock-events"
+        ]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            gate_dir = Path(temp_dir) / "artifacts" / "M0" / "M0.06"
+            gate_dir.mkdir(parents=True)
+            (gate_dir / "gate.json").write_text(json.dumps(gate))
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                self.validator._package_checks("M0.06", Path(temp_dir))
 
 
 if __name__ == "__main__":

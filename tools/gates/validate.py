@@ -35,6 +35,10 @@ if str(REPO_ROOT) not in sys.path:
 
 STATUSES = ("PASS", "FAIL", "NOT_RUN", "N/A")
 M0_PACKAGES = ("M0.01", "M0.02", "M0.03", "M0.04", "M0.05", "M0.06")
+M0_06_REQUIRED_ROWS = (
+    "abi-c11", "abi-cpp", "mock-events", "catalog", "route-c-fixture",
+    "gate-contract", "linux-arm64",
+)
 EXPECTED_IDS = (
     [f"M0.{index:02d}" for index in range(1, 7)]
     + [f"M1.{index:02d}" for index in range(1, 8)]
@@ -216,6 +220,9 @@ def evaluate_candidate(catalog, candidate, *, profile, milestone=None,
              f"{profile!r}")
     target = candidate.get("target")
     _require(isinstance(target, str) and target, "candidate target is missing")
+    known_targets = set().union(*catalog["target_sets"].values())
+    _require(target in known_targets,
+             f"candidate target {target!r} is not a declared target")
 
     packages = [
         package for package in catalog["work_packages"]
@@ -223,6 +230,9 @@ def evaluate_candidate(catalog, candidate, *, profile, milestone=None,
         and (milestone is None
              or package["id"].startswith(milestone + "."))
     ]
+    for package in packages:
+        _require(target in _targets(package, catalog),
+                 f"{package['id']} does not support target {target!r}")
     required = {
         (package["id"], acceptance)
         for package in packages
@@ -253,20 +263,32 @@ def evaluate_candidate(catalog, candidate, *, profile, milestone=None,
         _require(row.get("target") == target,
                  f"{key[0]} {key[1]} ran on {row.get('target')!r}, "
                  f"expected {target}")
-        _resolve_evidence(
+        _, evidence = _resolve_evidence(
             evidence_root, row.get("evidence"), row, require_row=True)
+        _require(evidence.get("id") == key[1],
+                 f"evidence for {key[0]} {key[1]} resolves to row "
+                 f"{evidence.get('id')!r}")
 
     paging = candidate.get("paging", {})
-    if paging.get("selected_route") == "C":
+    documented_route = None
+    m005 = seen.get(("M0.05", "T-M0-05"))
+    if m005 is not None:
+        _, evidence = _resolve_evidence(
+            evidence_root, m005.get("evidence"), m005, require_row=True)
+        documented_route = evidence.get("decision")
+        _require(documented_route in ("A", "B", "C"),
+                 "route C decision is not documented in M0.05 evidence")
+    declared_route = paging.get("selected_route")
+    if declared_route is not None:
+        _require(documented_route is not None,
+                 f"candidate declares route {declared_route!r} but M0.05 "
+                 f"evidence is absent")
+        _require(declared_route == documented_route,
+                 f"candidate route {declared_route!r} does not match "
+                 f"documented route {documented_route!r}")
+    if documented_route == "C":
         _require(paging.get("hardware_paging_enabled") is False,
                  "route C cannot enable hardware paging")
-        m005 = seen.get(("M0.05", "T-M0-05"))
-        if m005 is not None:
-            _, evidence = _resolve_evidence(
-                evidence_root, m005.get("evidence"), m005, require_row=True)
-            if evidence.get("decision") != "C":
-                raise ValueError(
-                    "route C decision is not documented in M0.05 evidence")
 
     return {
         "decision": "PASS",
@@ -322,6 +344,15 @@ def _package_checks(package, repo_root):
         gate = _load_json(repo_root / "artifacts/M0/M0.06/gate.json")
         _require(gate.get("decision") == "PASS",
                  "M0.06 decision is not PASS")
+        required_rows = {
+            row.get("id"): row for row in gate.get("rows", [])
+            if row.get("required", True)
+        }
+        _require(set(required_rows) == set(M0_06_REQUIRED_ROWS),
+                 "M0.06 required rows are incomplete")
+        for row_id in M0_06_REQUIRED_ROWS:
+            _require(required_rows[row_id].get("status") == "PASS",
+                     f"M0.06 {row_id} is not PASS")
     else:
         raise ValueError(f"no M0 package check for {package}")
 
@@ -329,6 +360,9 @@ def _package_checks(package, repo_root):
 def build_rollup(catalog, repo_root, revision, *, write=True, out=None):
     validate_catalog(catalog)
     repo_root = Path(repo_root)
+    package_by_id = {
+        package["id"]: package for package in catalog["work_packages"]
+    }
     rows = []
     package_gates = []
     for package in M0_PACKAGES:
@@ -348,7 +382,11 @@ def build_rollup(catalog, repo_root, revision, *, write=True, out=None):
                          for row in gate_rows),
                      f"{package} has no row for selected route "
                      f"{selected_route!r}")
+        allowed_targets = _targets(package_by_id[package], catalog)
         for row in gate_rows:
+            _require(row.get("target") in allowed_targets,
+                     f"{package} {row.get('id')} target "
+                     f"{row.get('target')!r} is not allowed")
             _require(row.get("status") in STATUSES,
                      f"{package} {row.get('id')} has bad status")
             if package == "M0.05":
