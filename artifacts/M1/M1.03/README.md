@@ -12,7 +12,7 @@ same per-stage summary.
 | Revision (`git rev-parse HEAD`) | `4a20f38894de3c3cf7f9fc35fe89014279cb79a5` (`4a20f38`) |
 | Manifest | `fixtures/manifests/tiny-gqa.json` |
 | `digests.config_sha256` | `sha256:853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb` |
-| `digests.inventory_sha256` | `sha256:aff049d2c2e4222ce7c908ca90d19fa01a3c2bfa8580639f701c1fb187c5cb53` |
+| `digests.inventory_sha256` | `sha256:43e1a0e5c4a7426a4f1204a55603b94347b29cd0be3c51b9ca2ad3e29c0384a1` |
 | Oracle | `fixtures/tiny-gqa/oracle/slices.json` |
 | Reference | `backends/cpu_ref` (no MLX; builds on any ARM64 target) |
 

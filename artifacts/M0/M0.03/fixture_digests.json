@@ -23,22 +23,22 @@
   },
   "digests": {
     "config_sha256": "sha256:853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb",
-    "fixture_sha256": "sha256:e39d397b118881cbcccca4fcfff3fe9e624263f9f7fe7f4dfc0bc5db39778e33",
-    "inventory_sha256": "sha256:aff049d2c2e4222ce7c908ca90d19fa01a3c2bfa8580639f701c1fb187c5cb53",
-    "quantization_sha256": "sha256:24e324de44df76dff2ce27091b9510b83e52ba462db72a49d238ba8ff3641ee4",
+    "fixture_sha256": "sha256:6f22aaf2fde84569ecf9569fd0a944a4e9aa4a662e8d474a79bf93966b9ffc78",
+    "inventory_sha256": "sha256:43e1a0e5c4a7426a4f1204a55603b94347b29cd0be3c51b9ca2ad3e29c0384a1",
+    "quantization_sha256": "sha256:96539aff0517857bdd5220517180eec75f1cf2fa134f2c9f8f489ffc966f0933",
     "tokenizer_sha256": "sha256:ac34141bac924f27db46e36089073d4152617ccd18e7ef131ea87d7c88b6c1ad",
-    "weight_sha256": "sha256:29a51c29f42892032858aae54a3657371fa24b158aa2c42e38ef8a5e53661fb3"
+    "weight_sha256": "sha256:0dac11d247c8e119ea4966f24b99f658ad19a6a40267919f6581171e381df246"
   },
   "files": [
     {
-      "bytes": 27520,
+      "bytes": 20832,
       "path": "weights/tensors.bin",
-      "sha256": "sha256:9c83b9c5192e27c894a8371184f46b3dbe2bea06434490595fc86a835aaa6e9c"
+      "sha256": "sha256:bf310875b4d18a692a03eb42b111801b5949d63d52f0ada0316de83251059f1b"
     },
     {
-      "bytes": 13454,
+      "bytes": 13440,
       "path": "weights/index.json",
-      "sha256": "sha256:41e07cdd8326917fefc5d785db76390a81b3255dfab882f0c202763c46e4512e"
+      "sha256": "sha256:411b07e0570b4962d8e8f6fa5711a036f2fb89e62787dd6faf1d02d0804ccf55"
     },
     {
       "bytes": 3759,
@@ -48,7 +48,7 @@
     {
       "bytes": 831562,
       "path": "oracle/slices.json",
-      "sha256": "sha256:fdb3aedf7201109d21d20cd9818640ddfe7a7a49f36483e3f25e983496acf6bc"
+      "sha256": "sha256:56ee26d609e63d4b8259b0e1aca993d4e37b64fc656fda67000ef79be821a061"
     }
   ],
   "id": "tiny-gqa",
@@ -91,7 +91,7 @@
   "quantization": {
     "biases_dtype": "float32",
     "bits": 4,
-    "group_size": 16,
+    "group_size": 32,
     "mode": "affine",
     "pack_order": "low-nibble-first",
     "packing": "row-major, values_per_word = 32 / bits",

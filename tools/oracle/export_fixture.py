@@ -44,7 +44,7 @@ from pathlib import Path
 SCHEMA = "edgellm.model-manifest/1"
 GENERATOR_VERSION = "m0.03.1"
 DEFAULT_SEED = 20251202
-DEFAULT_GROUP_SIZE = 16
+DEFAULT_GROUP_SIZE = 32
 DEFAULT_BITS = 4
 DEFAULT_PACK_ORDER = "low-nibble-first"
 

@@ -6,9 +6,9 @@
     {
       "id": "tiny-gqa",
       "config_sha256": "sha256:853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb",
-      "inventory_sha256": "sha256:aff049d2c2e4222ce7c908ca90d19fa01a3c2bfa8580639f701c1fb187c5cb53",
-      "quantization_sha256": "sha256:24e324de44df76dff2ce27091b9510b83e52ba462db72a49d238ba8ff3641ee4",
-      "semantic_sha256": "sha256:027a8a56c930890102e597d1549bee3d9ea343d481942d7de6d42bbdc0301ff1"
+      "inventory_sha256": "sha256:43e1a0e5c4a7426a4f1204a55603b94347b29cd0be3c51b9ca2ad3e29c0384a1",
+      "quantization_sha256": "sha256:96539aff0517857bdd5220517180eec75f1cf2fa134f2c9f8f489ffc966f0933",
+      "semantic_sha256": "sha256:04fae90b4b1e24e903ec2c2a7e554172c841b219674112337fcf6ab83f382141"
     },
     {
       "id": "qwen2.5-1.5b-instruct",

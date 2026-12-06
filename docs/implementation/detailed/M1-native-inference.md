@@ -82,12 +82,12 @@
 
 **Files and interface** Create `backends/mlx/model/{qwen2,linear,attention,decoder}.cpp`, `backends/mlx/runtime/context.cpp` and `tests/golden/mlx_decoder.cpp`. Produce backend-local `Result<MlxStep> forward_dense(const MlxModel&, const MlxPast&, const StepInput&)`. `StepInput` owns the input IDs, prior KV length and selected row indices. `MlxStep` retains candidate K/V roots plus selected logits. A test-owned past can feed a second call before M1.05 supplies the growth policy.
 
-- [ ] Run a tiny full prompt, a split prompt and Q=1 with prior keys. Require the last unpadded logits row, embedding, rotated Q/K, residual and cache slices to match the frozen fixtures. An intermediate step with no selected rows must still produce valid K/V.
-- [ ] Run `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-04'`. Diagnose the first differing boundary, including logical weight orientation, head mapping and absolute position.
-- [ ] Bind validated weights to the Qwen2.5 recipe. Lower embedding → pre-norm → Q/K/V projections → recipe-selected Q/K norms → absolute-position RoPE → causal GQA → output projection/residual → pre-norm/SwiGLU/down projection/residual → final norm/head. Use native quantized matmul on packed weights wherever the manifest declares it.
-- [ ] At the attention boundary use Q `[B,Hq,Q,D]`, K/V `[B,Hkv,K,D]` and mask query j to keys at positions ≤ `prior_kv+j`. Keep padded capacity outside the mask. Form only requested vocabulary rows and retain all candidate cache roots. Materialize roots together on the M0 device owner, then use its validated completion mechanism.
-- [ ] Rerun T-M1-04 for the tiny model and locked real Qwen2.5. Split suitable prompts after 1, 17 and 128 tokens. Expect split/full logits and cache slices to match the locked tolerances and unsupported dtypes to reject. Inspect a trace for per-layer host reads or full-model dequantization.
-- [ ] Commit the native forward path and parity tests. Place real-model layers, selected device paths and trace reference in `artifacts/M1/M1.04/`.
+- [x] Run a tiny full prompt, a split prompt and Q=1 with prior keys. Require the last unpadded logits row, embedding, rotated Q/K, residual and cache slices to match the frozen fixtures. An intermediate step with no selected rows must still produce valid K/V.
+- [x] Run `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-04'`. Diagnose the first differing boundary, including logical weight orientation, head mapping and absolute position.
+- [x] Bind validated weights to the Qwen2.5 recipe. Lower embedding → pre-norm → Q/K/V projections → recipe-selected Q/K norms → absolute-position RoPE → causal GQA → output projection/residual → pre-norm/SwiGLU/down projection/residual → final norm/head. Use native quantized matmul on packed weights wherever the manifest declares it.
+- [x] At the attention boundary use Q `[B,Hq,Q,D]`, K/V `[B,Hkv,K,D]` and mask query j to keys at positions ≤ `prior_kv+j`. Keep padded capacity outside the mask. Form only requested vocabulary rows and retain all candidate cache roots. Materialize roots together on the M0 device owner, then use its validated completion mechanism.
+- [x] Rerun T-M1-04 for the tiny model and locked real Qwen2.5. Split suitable prompts after 1, 17 and 128 tokens. Expect split/full logits and cache slices to match the locked tolerances and unsupported dtypes to reject. Inspect a trace for per-layer host reads or full-model dequantization.
+- [x] Commit the native forward path and parity tests. Place real-model layers, selected device paths and trace reference in `artifacts/M1/M1.04/`.
 
 ### M1.05 — Append dense KV and commit the token cursor
 

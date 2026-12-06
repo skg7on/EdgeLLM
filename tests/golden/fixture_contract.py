@@ -274,7 +274,7 @@ class FixtureContractTest(unittest.TestCase):
     def test_quantization_mutations_change_digests(self):
         base = self.generate_manifest(self.tmp / "quant-base")
         mutations = (
-            ("--group-size", "32"),
+            ("--group-size", "16"),
             ("--bits", "8"),
             ("--pack-order", "high-nibble-first"),
         )
@@ -293,10 +293,10 @@ class FixtureContractTest(unittest.TestCase):
                 f"quantization digest did not change for {extra}",
             )
         mutated = self.generate_manifest(
-            self.tmp / "quant-group", "--no-oracle", "--group-size", "32"
+            self.tmp / "quant-group", "--no-oracle", "--group-size", "16"
         )
-        self.assertEqual(mutated["quantization"]["group_size"], 32)
-        self.assertEqual(base["quantization"]["group_size"], 16)
+        self.assertEqual(mutated["quantization"]["group_size"], 16)
+        self.assertEqual(base["quantization"]["group_size"], 32)
 
     def test_tokenizer_mutation_changes_digest(self):
         base = self.generate_manifest(self.tmp / "tok-base", "--no-oracle")
