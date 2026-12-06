@@ -160,6 +160,15 @@ if(EDGELLM_MLX)
     add_test(NAME T-M1-04.golden COMMAND edgellm_m1_mlx_decoder)
     set_tests_properties(T-M1-04.golden PROPERTIES LABELS "golden;mlx" TIMEOUT 300)
 
+    set(_edgellm_m108_trace "${CMAKE_BINARY_DIR}/m1.08-trace.gputrace")
+    add_test(NAME T-M1-08.trace
+      COMMAND edgellm_m1_mlx_decoder --trace "${_edgellm_m108_trace}")
+    set_tests_properties(T-M1-08.trace PROPERTIES
+      LABELS "integration;mlx"
+      ENVIRONMENT "MTL_CAPTURE_ENABLED=1"
+      SKIP_RETURN_CODE 77
+      TIMEOUT 300)
+
     edgellm_add_mlx_executable(edgellm_m1_mlx_linear edgellm-m1-mlx-linear
       tests/golden/mlx_linear.cpp
       backends/mlx/model/linear.cpp)

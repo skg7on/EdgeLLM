@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "work_package": "M1.08",
+  "status": "complete",
+  "decision": "PASS",
+  "target": "apple-m5",
+  "revision": "de9628f00b49dcd95da8901743d9d07afaf5b236",
+  "generated": "2026-12-06",
+  "rows": [
+    {"id": "trace", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.08/trace-reference.json", "reason": "T-M1-08.trace attributes affine_qmv_float_gs_32_b_4 to the packed projections with no full-model dequantization and no per-layer host readback"}
+  ]
+}
