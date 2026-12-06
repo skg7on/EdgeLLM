@@ -80,12 +80,15 @@ edgellm_apply_warnings(edgellm_mock)
 add_library(edgellm_cpu_ref STATIC
   backends/cpu_ref/tensor.cpp
   backends/cpu_ref/ops.cpp
-  backends/cpu_ref/decoder.cpp)
+  backends/cpu_ref/decoder.cpp
+  backends/cpu_ref/load_tiny.cpp)
 target_compile_features(edgellm_cpu_ref PUBLIC cxx_std_20)
 set_target_properties(edgellm_cpu_ref PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(edgellm_cpu_ref PUBLIC edgellm_core)
 target_include_directories(edgellm_cpu_ref PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/backends/cpu_ref>")
+target_include_directories(edgellm_cpu_ref SYSTEM PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
 edgellm_apply_warnings(edgellm_cpu_ref)
 
 add_executable(edgellm_cli apps/cli/main.cpp)
