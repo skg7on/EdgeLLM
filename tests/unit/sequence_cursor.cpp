@@ -173,8 +173,7 @@ void trace_cursor() {
   if (!term)
     return;
   CHECK(term.value().commit(CompletedStep{3, false, true}).has_value());
-  std::printf("cursor_terminal terminal=%d\n",
-              term.value().terminal() ? 1 : 0);
+  std::printf("cursor_terminal terminal=%d\n", term.value().terminal() ? 1 : 0);
   const bool further_allowed =
       term.value().commit(CompletedStep{1, false, false}).has_value();
   CHECK(!further_allowed);
