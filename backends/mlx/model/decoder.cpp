@@ -14,16 +14,74 @@
 
 #include "decoder.hpp"
 
+#include <cstdint>
+#include <utility>
+#include <vector>
+
 namespace edgellm::mlx_backend {
 
-Result<MlxStep> forward_dense(const MlxModel &, const MlxPast &,
+Result<MlxStep> forward_dense(const MlxModel &model, const MlxPast &past,
                               const StepInput &input) {
   if (input.token_ids.empty()) {
     return fail<MlxStep>(Error(StatusCode::invalid_argument,
                                "forward_dense: empty token sequence"));
   }
-  return fail<MlxStep>(Error(StatusCode::unsupported_capability,
-                             "forward_dense: not implemented"));
+  if (input.prior_kv != past.prior_kv) {
+    return fail<MlxStep>(Error(StatusCode::invalid_argument,
+                               "forward_dense: prior_kv mismatch"));
+  }
+  if (!past.k.empty() && past.k.size() != model.layers.size()) {
+    return fail<MlxStep>(
+        Error(StatusCode::invalid_argument, "forward_dense: past layer count"));
+  }
+  for (const std::uint32_t row : input.selected_rows) {
+    if (row >= input.token_ids.size()) {
+      return fail<MlxStep>(Error(StatusCode::invalid_argument,
+                                 "forward_dense: selected row out of range"));
+    }
+  }
+
+  const std::uint32_t q_len =
+      static_cast<std::uint32_t>(input.token_ids.size());
+  std::vector<std::int32_t> ids(input.token_ids.begin(), input.token_ids.end());
+  mlx::core::array ids_a(ids.data(), {static_cast<int>(q_len)},
+                         mlx::core::int32);
+  mlx::core::array x = mlx::core::take(model.embedding, ids_a, 0);
+
+  MlxStep step;
+  step.k_roots.reserve(model.layers.size());
+  step.v_roots.reserve(model.layers.size());
+  for (std::size_t i = 0; i < model.layers.size(); ++i) {
+    std::optional<mlx::core::array> pk;
+    std::optional<mlx::core::array> pv;
+    if (!past.k.empty()) {
+      pk = past.k[i];
+      pv = past.v[i];
+    }
+    LayerForwardResult out =
+        layer_forward(model, model.layers[i], x, pk, pv, input.prior_kv);
+    x = out.out;
+    step.k_roots.push_back(std::move(out.k_full));
+    step.v_roots.push_back(std::move(out.v_full));
+  }
+
+  if (!input.selected_rows.empty()) {
+    std::vector<std::int32_t> rows(input.selected_rows.begin(),
+                                   input.selected_rows.end());
+    mlx::core::array rows_a(rows.data(),
+                            {static_cast<int>(input.selected_rows.size())},
+                            mlx::core::int32);
+    mlx::core::array h_sel = mlx::core::take(x, rows_a, 0);
+    mlx::core::array final = mlx::core::fast::rms_norm(
+        h_sel, model.final_norm_w, static_cast<float>(model.spec.rms_norm_eps));
+    step.logits = selected_logits(final, model.embedding);
+  }
+  return ok(std::move(step));
+}
+
+mlx::core::array selected_logits(const mlx::core::array &final_hidden,
+                                 const mlx::core::array &embedding) {
+  return mlx::core::matmul(final_hidden, mlx::core::transpose(embedding));
 }
 
 } // namespace edgellm::mlx_backend

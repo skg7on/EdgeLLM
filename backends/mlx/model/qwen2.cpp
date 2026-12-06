@@ -117,4 +117,71 @@ Result<MlxModel> bind_model(const ModelSpec &spec, const MlxWeights &weights) {
   return ok(std::move(model));
 }
 
+LayerForwardResult layer_forward(const MlxModel &model,
+                                 const MlxModel::Layer &layer,
+                                 const mlx::core::array &x,
+                                 const std::optional<mlx::core::array> &pk,
+                                 const std::optional<mlx::core::array> &pv,
+                                 std::uint32_t prior_kv) {
+  const ModelSpec &spec = model.spec;
+  const std::uint32_t heads = spec.num_attention_heads;
+  const std::uint32_t kv_heads = spec.num_key_value_heads;
+  const std::uint32_t head_dim = spec.head_dim;
+  const std::uint32_t q_len = static_cast<std::uint32_t>(x.shape(0));
+  const float eps = static_cast<float>(spec.rms_norm_eps);
+
+  mlx::core::array h = mlx::core::fast::rms_norm(x, layer.attn_norm_w, eps);
+  mlx::core::array q = layer.q_proj.apply(h);
+  mlx::core::array k = layer.k_proj.apply(h);
+  mlx::core::array v = layer.v_proj.apply(h);
+
+  const int hq = static_cast<int>(heads);
+  const int hkv = static_cast<int>(kv_heads);
+  const int hd = static_cast<int>(head_dim);
+  const int ql = static_cast<int>(q_len);
+
+  q = mlx::core::reshape(q, {ql, hq, hd});
+  k = mlx::core::reshape(k, {ql, hkv, hd});
+  v = mlx::core::reshape(v, {ql, hkv, hd});
+
+  if (layer.q_norm_w.has_value()) {
+    q = mlx::core::fast::rms_norm(q, layer.q_norm_w, eps);
+    k = mlx::core::fast::rms_norm(k, layer.k_norm_w, eps);
+  }
+
+  q = mlx::core::transpose(q, {1, 0, 2});
+  k = mlx::core::transpose(k, {1, 0, 2});
+  v = mlx::core::transpose(v, {1, 0, 2});
+  q = mlx::core::reshape(q, {1, hq, ql, hd});
+  k = mlx::core::reshape(k, {1, hkv, ql, hd});
+  v = mlx::core::reshape(v, {1, hkv, ql, hd});
+
+  q = apply_rope(q, head_dim, model.rope_traditional, spec.rope_theta,
+                 prior_kv);
+  k = apply_rope(k, head_dim, model.rope_traditional, spec.rope_theta,
+                 prior_kv);
+
+  mlx::core::array k_full =
+      pk.has_value() ? mlx::core::concatenate({*pk, k}, 2) : k;
+  mlx::core::array v_full =
+      pv.has_value() ? mlx::core::concatenate({*pv, v}, 2) : v;
+
+  mlx::core::array mask = causal_mask(q_len, prior_kv);
+  mlx::core::array attn = gqa_attention(q, k_full, v_full, mask, head_dim);
+
+  attn = mlx::core::reshape(attn, {hq, ql, hd});
+  attn = mlx::core::transpose(attn, {1, 0, 2});
+  attn = mlx::core::reshape(attn, {ql, hq * hd});
+  mlx::core::array out = mlx::core::add(x, layer.o_proj.apply(attn));
+
+  mlx::core::array z = mlx::core::fast::rms_norm(out, layer.ffn_norm_w, eps);
+  mlx::core::array gate = layer.gate_proj.apply(z);
+  mlx::core::array up = layer.up_proj.apply(z);
+  mlx::core::array act = mlx::core::multiply(mlx_silu(gate), up);
+  out = mlx::core::add(out, layer.down_proj.apply(act));
+
+  return LayerForwardResult{std::move(out), std::move(k_full),
+                            std::move(v_full)};
+}
+
 } // namespace edgellm::mlx_backend

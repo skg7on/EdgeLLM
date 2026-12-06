@@ -107,10 +107,12 @@ struct LayerForwardResult {
 Result<MlxModel> bind_model(const ModelSpec &spec, const MlxWeights &weights);
 
 // Lowers one dense transformer layer (attention block + SwiGLU FFN + residuals).
-LayerForwardResult
-layer_forward(const MlxModel &model, const MlxModel::Layer &layer,
-              const mlx::core::array &x, const mlx::core::array &pk,
-              const mlx::core::array &pv, std::uint32_t prior_kv);
+LayerForwardResult layer_forward(const MlxModel &model,
+                                 const MlxModel::Layer &layer,
+                                 const mlx::core::array &x,
+                                 const std::optional<mlx::core::array> &pk,
+                                 const std::optional<mlx::core::array> &pv,
+                                 std::uint32_t prior_kv);
 
 // Lowers the dense forward pass to native MLX ops. The returned graph is lazy;
 // the caller materializes the roots through MlxContext before reading.
