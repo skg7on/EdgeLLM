@@ -93,4 +93,12 @@ bytes(4) = 768`; one byte under (767) makes the grow reservation fail with
 | macOS ARM64 (local, M5) | PASS | Commands above. |
 | Linux ARM64 (`ubuntu-24.04-arm`, GitHub Actions) | NOT_RUN | The MLX dense cache is Apple-only; the portable cursor half runs in the PR workflow. |
 
-Deferred findings are tracked in the implementation plan's execution ledger.
+## Deferred findings (for M1.06)
+
+Non-blocking items surfaced during review and deferred to the M1.06 driver, which is the first production caller:
+
+- **`commit_step` publishes before validating the step** (`backends/mlx/cache/dense_cache.cpp`). `append.publish()` advances `cache.committed_` before `Sequence::commit(step)` validates, and `step.query_count` is not checked against the append's write range — an invalid step could advance the cache but not the cursor with no rollback. Plan-mandated; no reachable trigger in M1.05 (every call site is a test passing valid steps). M1.06's driver must validate the step against the `Sequence` before `reserve_append`, or assert `step.query_count == write_end - write_begin`.
+- **KV dtype is not distinguished** — `DenseConfig::dtype_bytes` maps `2 -> float16` and any other value to `float16`; `DenseCache::create` does not validate `dtype_bytes ∈ {2,4}` or `initial_capacity <= max_context` / non-zero dimensions. A real KV dtype enum (FP16 vs BF16) is needed before the real-model path.
+- **`publish` validates only the candidate layer count**, not per-array shape/dtype.
+- **Coverage gaps** (all behavior correct by inspection, not yet pinned): contiguity rejection (`prior_kv != committed_`), `query_count == 0`, `max_context` clamp, `terminal && emitted_token` rejection, and the `commit_step` publish-failure → `abort` branch.
+- **`gate.json` omits two test rows** (`test_publish_advances_committed`, `test_commit_step_advances_cursor`); they pass via `ctest.log` but are not individually gated.
