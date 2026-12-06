@@ -173,6 +173,19 @@ if(EDGELLM_MLX)
       EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME T-M1-04.linear COMMAND edgellm_m1_mlx_linear)
     set_tests_properties(T-M1-04.linear PROPERTIES LABELS "unit;mlx" TIMEOUT 300)
+
+    edgellm_add_mlx_executable(edgellm_m1_mlx_attention edgellm-m1-mlx-attention
+      tests/golden/mlx_attention.cpp
+      backends/mlx/model/attention.cpp
+      backends/mlx/runtime/context.cpp)
+    target_include_directories(edgellm_m1_mlx_attention PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/backends/mlx"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+    target_link_libraries(edgellm_m1_mlx_attention PRIVATE edgellm_cpu_ref)
+    target_compile_definitions(edgellm_m1_mlx_attention PRIVATE
+      EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME T-M1-04.attention COMMAND edgellm_m1_mlx_attention)
+    set_tests_properties(T-M1-04.attention PROPERTIES LABELS "unit;mlx" TIMEOUT 300)
   endif()
 
   set(_edgellm_paged_kv_kernel_dir "${CMAKE_BINARY_DIR}/paged-kv-kernels")
