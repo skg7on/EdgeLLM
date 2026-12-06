@@ -26,40 +26,8 @@ Error missing(std::string name) {
                "bind_model: missing tensor " + std::move(name));
 }
 
-} // namespace
-
-Result<void> check_supported(const ModelSpec &spec) {
-  if (spec.quantization.mode != QuantMode::affine) {
-    return fail(Error(StatusCode::unsupported_capability,
-                      "check_supported: quantization mode is not affine"));
-  }
-  if (spec.quantization.bits != 4) {
-    return fail(Error(StatusCode::unsupported_capability,
-                      "check_supported: quantization bits must be 4"));
-  }
-  const std::uint32_t group = spec.quantization.group_size;
-  if (group != 32 && group != 64 && group != 128) {
-    return fail(Error(StatusCode::unsupported_capability,
-                      "check_supported: unsupported group_size " +
-                          std::to_string(group)));
-  }
-  const DType scales = spec.quantization.scales_dtype;
-  if (scales != DType::float16 && scales != DType::float32) {
-    return fail(Error(StatusCode::unsupported_capability,
-                      "check_supported: unsupported scales dtype"));
-  }
-  const DType biases = spec.quantization.biases_dtype;
-  if (biases != DType::float16 && biases != DType::float32) {
-    return fail(Error(StatusCode::unsupported_capability,
-                      "check_supported: unsupported biases dtype"));
-  }
-  return ok();
-}
-
-Result<MlxModel> bind_model(const ModelSpec &spec, const MlxWeights &weights) {
-  if (auto status = check_supported(spec); !status) {
-    return fail<MlxModel>(status.error());
-  }
+Result<MlxModel> build_model(const ModelSpec &spec, const MlxWeights &weights,
+                             AffineConfig quant) {
   auto tensor = [&](std::string_view name) -> Result<mlx::core::array> {
     const mlx::core::array *found = weights.find(name);
     if (found == nullptr) {
@@ -69,15 +37,15 @@ Result<MlxModel> bind_model(const ModelSpec &spec, const MlxWeights &weights) {
   };
 
   auto packed_linear = [&](std::string_view base) -> Result<QuantizedLinear> {
-    auto w = tensor(std::string(base) + ".weight");
-    auto s = tensor(std::string(base) + ".scales");
-    auto b = tensor(std::string(base) + ".biases");
-    if (!w || !s || !b) {
-      return fail<QuantizedLinear>(missing(std::string(base) + ".*"));
-    }
-    return ok(QuantizedLinear{
-        std::move(w.value()), std::move(s.value()), std::move(b.value()),
-        spec.quantization.group_size, spec.quantization.bits});
+    const std::string prefix = std::string(base);
+    return tensor(prefix + ".weight").and_then([&](mlx::core::array w) {
+      return tensor(prefix + ".scales").and_then([&](mlx::core::array s) {
+        return tensor(prefix + ".biases").map([&](mlx::core::array b) {
+          return QuantizedLinear{std::move(w), std::move(s), std::move(b),
+                                 quant};
+        });
+      });
+    });
   };
 
   auto emb_w = tensor("model.embed_tokens.weight");
@@ -87,8 +55,7 @@ Result<MlxModel> bind_model(const ModelSpec &spec, const MlxWeights &weights) {
     return fail<MlxModel>(missing("model.embed_tokens.*"));
   }
   mlx::core::array embedding =
-      dequantize_weight(emb_w.value(), emb_s.value(), emb_b.value(),
-                        spec.quantization.group_size, spec.quantization.bits);
+      dequantize_weight(emb_w.value(), emb_s.value(), emb_b.value(), quant);
 
   auto final_norm = tensor("model.norm.weight");
   if (!final_norm) {
@@ -148,6 +115,15 @@ Result<MlxModel> bind_model(const ModelSpec &spec, const MlxWeights &weights) {
   }
 
   return ok(std::move(model));
+}
+
+} // namespace
+
+Result<MlxModel> bind_model(const ModelSpec &spec, const MlxWeights &weights) {
+  return AffineConfig::from(spec.quantization)
+      .and_then([&](AffineConfig quant) {
+        return build_model(spec, weights, std::move(quant));
+      });
 }
 
 LayerForwardResult layer_forward(const MlxModel &model,

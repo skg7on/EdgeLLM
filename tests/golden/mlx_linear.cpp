@@ -171,23 +171,34 @@ int main() {
       packed.biases.data(),
       {static_cast<int>(rows), static_cast<int>(biases.shape[1])},
       mlx::core::float32);
-  edgellm::mlx_backend::QuantizedLinear linear{
-      std::move(w), std::move(s), std::move(b),
-      spec.value().quantization.group_size, spec.value().quantization.bits};
+  auto quant =
+      edgellm::mlx_backend::AffineConfig::from(spec.value().quantization);
+  if (!quant) {
+    std::fprintf(stderr, "FAIL: AffineConfig::from: %s\n",
+                 std::string(quant.error().context()).c_str());
+    return 1;
+  }
+  edgellm::mlx_backend::QuantizedLinear linear{std::move(w), std::move(s),
+                                               std::move(b), quant.value()};
 
   // Deterministic input row of length `cols`.
   std::vector<float> x(cols);
   for (std::size_t i = 0; i < x.size(); ++i) {
     x[i] = static_cast<float>(static_cast<int>(i % 5) - 2) * 0.5F;
   }
-  const std::vector<float> expected = edgellm::cpuref::linear(x, dense.value());
+  auto expected = edgellm::cpuref::linear(x, dense.value());
+  if (!expected) {
+    std::fprintf(stderr, "FAIL: linear reference: %s\n",
+                 std::string(expected.error().context()).c_str());
+    return 1;
+  }
 
   mlx::core::array xa(x.data(), {1, static_cast<int>(cols)},
                       mlx::core::float32);
   mlx::core::array ya = linear.apply(xa);
   const std::vector<float> actual = read_floats(ya);
 
-  require_close("q_proj", actual, expected);
+  require_close("q_proj", actual, expected.value());
 
   if (edgellm::test::failures == 0) {
     std::printf("mlx_linear: pass\n");

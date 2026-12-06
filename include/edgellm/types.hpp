@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -116,6 +117,13 @@ constexpr ellm_status to_abi_status(StatusCode code) noexcept {
 // Result<T> is a non-throwing discriminated union. Accessing value() on an
 // error or error() on a value is a precondition violation and terminates;
 // callers must check has_value() or operator bool first.
+template <typename T> class [[nodiscard]] Result;
+
+// True when T is a Result<...>; the Result<void> specialization is included.
+template <typename> struct is_result : std::false_type {};
+template <typename T> struct is_result<Result<T>> : std::true_type {};
+template <typename T> inline constexpr bool is_result_v = is_result<T>::value;
+
 template <typename T> class [[nodiscard]] Result {
 public:
   using value_type = T;
@@ -143,6 +151,27 @@ public:
   T &&value() && { return std::move(*require_value()); }
 
   [[nodiscard]] Error error() const { return require_error(); }
+
+  // Monadic bind over a temporary Result. On success the value is moved into
+  // `f`, which returns a new Result; on failure the error propagates unchanged.
+  template <typename F> [[nodiscard]] auto and_then(F &&f) && {
+    using R = std::invoke_result_t<F, T &&>;
+    static_assert(is_result_v<R>, "and_then callback must return a Result");
+    if (!has_value()) {
+      return R(std::move(*this).error());
+    }
+    return std::invoke(std::forward<F>(f), std::move(*this).value());
+  }
+
+  // Functor map: transform the value with `f`; propagate the error unchanged.
+  template <typename F> [[nodiscard]] auto map(F &&f) && {
+    using U = std::invoke_result_t<F, T &&>;
+    using R = Result<std::decay_t<U>>;
+    if (!has_value()) {
+      return R(std::move(*this).error());
+    }
+    return R(std::invoke(std::forward<F>(f), std::move(*this).value()));
+  }
 
 private:
   T *require_value() noexcept {

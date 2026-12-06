@@ -28,6 +28,35 @@ class MlxWeights;
 
 namespace edgellm::mlx_backend {
 
+// Validated affine-quantization configuration the MLX native kernels can
+// lower. It has no default constructor: an AffineConfig that exists always
+// satisfies bits == 4, group_size in {32, 64, 128}, and scales/biases in
+// {float16, float32}. The invariant used to live in a free `check_supported`
+// function; it now lives in the type, so bind_model cannot see an
+// unsupported recipe.
+class AffineConfig {
+public:
+  [[nodiscard]] static Result<AffineConfig> from(const QuantizationSpec &spec);
+
+  [[nodiscard]] std::uint32_t bits() const noexcept { return bits_; }
+  [[nodiscard]] std::uint32_t group_size() const noexcept {
+    return group_size_;
+  }
+  [[nodiscard]] DType scales_dtype() const noexcept { return scales_dtype_; }
+  [[nodiscard]] DType biases_dtype() const noexcept { return biases_dtype_; }
+
+private:
+  AffineConfig(std::uint32_t bits, std::uint32_t group_size, DType scales_dtype,
+               DType biases_dtype) noexcept
+      : bits_(bits), group_size_(group_size), scales_dtype_(scales_dtype),
+        biases_dtype_(biases_dtype) {}
+
+  std::uint32_t bits_;
+  std::uint32_t group_size_;
+  DType scales_dtype_;
+  DType biases_dtype_;
+};
+
 // One packed affine linear layer. `weight` is the stored packed uint32 tensor
 // [out, in/8]; `scales`/`biases` are [out, groups]. The logical weight is
 // [out, in]; `apply` computes x @ W^T through the native quantized matmul.
@@ -35,8 +64,7 @@ struct QuantizedLinear {
   mlx::core::array weight;
   mlx::core::array scales;
   mlx::core::array biases;
-  std::uint32_t group_size = 0;
-  std::uint32_t bits = 0;
+  AffineConfig quant; // validated 4-bit affine recipe
   mlx::core::array apply(const mlx::core::array &x) const;
 };
 
@@ -44,8 +72,7 @@ struct QuantizedLinear {
 mlx::core::array dequantize_weight(const mlx::core::array &weight,
                                    const mlx::core::array &scales,
                                    const mlx::core::array &biases,
-                                   std::uint32_t group_size,
-                                   std::uint32_t bits);
+                                   const AffineConfig &quant);
 
 // A resolved model: the spec plus a dequantized embedding and per-layer tensors.
 // The embedding is dequantized once; every projection stays packed.
@@ -105,10 +132,6 @@ struct LayerForwardResult {
 // Resolves the recipe into a MlxModel. `weights` must already be bound by
 // load_weights; a missing or mis-shaped tensor returns invalid_argument.
 Result<MlxModel> bind_model(const ModelSpec &spec, const MlxWeights &weights);
-
-// Rejects recipe configurations the MLX native kernels cannot lower, before any
-// weight is bound. Returns unsupported_capability, not invalid_argument.
-Result<void> check_supported(const ModelSpec &spec);
 
 // Lowers one dense transformer layer (attention block + SwiGLU FFN + residuals).
 LayerForwardResult layer_forward(const MlxModel &model,

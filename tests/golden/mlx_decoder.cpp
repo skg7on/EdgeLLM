@@ -251,10 +251,11 @@ int main() {
     unsupported.quantization.group_size = 16;
     unsupported.quantization.scales_dtype = edgellm::DType::float32;
     unsupported.quantization.biases_dtype = edgellm::DType::float32;
-    auto status = edgellm::mlx_backend::check_supported(unsupported);
-    CHECK(!status.has_value());
-    if (!status.has_value()) {
-      CHECK(status.error().code() ==
+    auto config =
+        edgellm::mlx_backend::AffineConfig::from(unsupported.quantization);
+    CHECK(!config.has_value());
+    if (!config.has_value()) {
+      CHECK(config.error().code() ==
             edgellm::StatusCode::unsupported_capability);
     }
   }
@@ -265,7 +266,8 @@ int main() {
     supported.quantization.group_size = 32;
     supported.quantization.scales_dtype = edgellm::DType::float32;
     supported.quantization.biases_dtype = edgellm::DType::float32;
-    CHECK(edgellm::mlx_backend::check_supported(supported).has_value());
+    CHECK(edgellm::mlx_backend::AffineConfig::from(supported.quantization)
+              .has_value());
   }
 
   auto loaded = load_model();
