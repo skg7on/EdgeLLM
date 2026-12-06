@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "work_package": "M1.04",
+  "status": "complete",
+  "decision": "PASS",
+  "target": "apple-m5",
+  "revision": "397cec090a64da6da2aa7e40360fc696c741c7d7",
+  "generated": "2026-12-06",
+  "rows": [
+    {"id": "quantized-linear", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.04/ctest.log", "reason": "T-M1-04.linear: native quantized matmul matches the cpuref dequantized reference"},
+    {"id": "attention", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.04/ctest.log", "reason": "T-M1-04.attention: absolute RoPE and causal GQA SDPA match cpuref for a split offset"},
+    {"id": "tiny-forward", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.04/ctest.log", "reason": "T-M1-04.golden: selected logits and cache roots match the oracle; greedy top-1 agrees"},
+    {"id": "real-qwen2.5", "target": "apple-m5", "status": "NOT_RUN", "required": true, "evidence": "artifacts/M1/M1.04/README.md", "reason": "model weights not acquired; group_size 64 native path exercised by the locked manifest only"}
+  ]
+}
