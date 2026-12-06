@@ -202,10 +202,63 @@ void DenseAppend::attach_candidates(std::vector<mlx::core::array> k_new,
 }
 
 Result<void> DenseAppend::publish() {
-  // Task 3 (M1.05) validates the candidates, writes them into the cache
-  // buffers after the fence, and advances the committed prefix.
-  return fail<void>(Error(StatusCode::unsupported_capability,
-                          "dense cache: publish is not implemented"));
+  if (consumed_) {
+    return fail<void>(
+        Error(StatusCode::invalid_argument, "dense append: already consumed"));
+  }
+  if (cand_k_.size() != old_k_.size() || cand_v_.size() != old_v_.size()) {
+    return fail<void>(Error(StatusCode::invalid_argument,
+                            "dense append: candidate layer count"));
+  }
+
+  const std::uint32_t heads = cache_->config_.heads_kv;
+  const std::uint32_t dim = cache_->config_.head_dim;
+  const int prefix_stop = static_cast<int>(write_begin_);
+  const int heads_i = static_cast<int>(heads);
+  const int dim_i = static_cast<int>(dim);
+
+  std::vector<mlx::core::array> new_k;
+  std::vector<mlx::core::array> new_v;
+  new_k.reserve(old_k_.size());
+  new_v.reserve(old_v_.size());
+
+  // Pad the headroom to the new capacity so the buffer stays fixed-size.
+  const std::uint32_t extra = new_capacity_ - write_end_;
+  const mlx::core::Shape start = {0, 0, 0, 0};
+  const mlx::core::Shape stop = {1, heads_i, prefix_stop, dim_i};
+
+  for (std::size_t layer = 0; layer < old_k_.size(); ++layer) {
+    const mlx::core::array prefix_k =
+        mlx::core::slice(old_k_[layer], start, stop);
+    const mlx::core::array prefix_v =
+        mlx::core::slice(old_v_[layer], start, stop);
+    const mlx::core::array combined_k =
+        mlx::core::concatenate({prefix_k, cand_k_[layer]}, /*axis=*/2);
+    const mlx::core::array combined_v =
+        mlx::core::concatenate({prefix_v, cand_v_[layer]}, /*axis=*/2);
+    if (extra > 0) {
+      const mlx::core::Shape high = {static_cast<int>(extra)};
+      new_k.push_back(mlx::core::pad(combined_k, {2}, {0}, high));
+      new_v.push_back(mlx::core::pad(combined_v, {2}, {0}, high));
+    } else {
+      new_k.push_back(combined_k);
+      new_v.push_back(combined_v);
+    }
+  }
+
+  cache_->k_buffers_ = std::move(new_k);
+  cache_->v_buffers_ = std::move(new_v);
+  cache_->capacity_ = new_capacity_;
+  cache_->committed_ = write_end_;
+  cache_->bytes_moved_ += static_cast<std::uint64_t>(write_begin_) * 2ull *
+                          cache_->config_.heads_kv * cache_->config_.head_dim *
+                          cache_->config_.dtype_bytes *
+                          cache_->config_.num_layers;
+  consumed_ = true;
+  if (budget_ != nullptr) {
+    budget_->commit(estimate_); // release the transient peak (old buffer)
+  }
+  return ok();
 }
 
 Result<DenseAppend> reserve_append(DenseCache &cache, std::uint32_t prior_kv,
@@ -250,12 +303,12 @@ Result<DenseAppend> reserve_append(DenseCache &cache, std::uint32_t prior_kv,
 
 Result<void> commit_step(Sequence &sequence, DenseAppend &&append,
                          const CompletedStep &step) {
-  // Task 3 (M1.05) publishes the append, then advances the cursor.
-  (void)sequence;
-  (void)append;
-  (void)step;
-  return fail<void>(Error(StatusCode::unsupported_capability,
-                          "dense cache: commit_step is not implemented"));
+  Result<void> published = append.publish();
+  if (!published) {
+    append.abort();
+    return published;
+  }
+  return sequence.commit(step);
 }
 
 } // namespace edgellm::mlx_backend

@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 #include <mlx/mlx.h>
@@ -30,10 +31,12 @@ namespace {
 
 using edgellm::LocalBudget;
 using edgellm::StatusCode;
+using edgellm::mlx_backend::commit_step;
 using edgellm::mlx_backend::dense_buffer_bytes;
 using edgellm::mlx_backend::DenseCache;
 using edgellm::mlx_backend::DenseConfig;
 using edgellm::mlx_backend::next_capacity;
+using edgellm::mlx_backend::reserve_append;
 
 DenseConfig test_config() {
   DenseConfig c;
@@ -132,11 +135,179 @@ void test_exact_and_one_byte_under_cap() {
   }
 }
 
+// One layer, float16, initial_capacity=4, so two 2-token appends fill it and a
+// third grows it. Incremental candidates are [1,2,Q,8] float16.
+std::vector<mlx::core::array> ones_kv(std::uint32_t q, float value) {
+  std::vector<float> data(2u * q * 8u, value);
+  const int queries = static_cast<int>(q);
+  return {
+      mlx::core::array(data.data(), {1, 2, queries, 8}, mlx::core::float16)};
+}
+
+// Read the committed K/V slice back as float32 scalars. The committed prefix is
+// contiguous over positions, so min/max over the slice prove the candidate
+// values and the retained old prefix landed where publish promises.
+std::pair<float, float> slice_min_max(const mlx::core::array &slice) {
+  const mlx::core::array f32 = mlx::core::astype(slice, mlx::core::float32);
+  return {mlx::core::min(f32).item<float>(), mlx::core::max(f32).item<float>()};
+}
+
+void test_publish_advances_committed() {
+  const DenseConfig cfg = test_config();
+  LocalBudget budget(1ull << 30);
+  auto cache = DenseCache::create(cfg, budget);
+  CHECK(cache.has_value());
+  if (!cache)
+    return;
+
+  auto a1 = reserve_append(cache.value(), 0, 2, budget);
+  CHECK(a1.has_value());
+  if (!a1)
+    return;
+  a1.value().attach_candidates(ones_kv(2, 1.0f), ones_kv(2, 2.0f));
+  CHECK(a1.value().publish().has_value());
+  CHECK(cache.value().committed_kv() == 2);
+  CHECK(cache.value().capacity() == 4);
+  {
+    const auto k = slice_min_max(cache.value().committed_k()[0]);
+    const auto v = slice_min_max(cache.value().committed_v()[0]);
+    CHECK(k.first == 1.0f && k.second == 1.0f);
+    CHECK(v.first == 2.0f && v.second == 2.0f);
+  }
+
+  auto a2 = reserve_append(cache.value(), 2, 2, budget);
+  CHECK(a2.has_value());
+  if (!a2)
+    return;
+  a2.value().attach_candidates(ones_kv(2, 3.0f), ones_kv(2, 4.0f));
+  CHECK(a2.value().publish().has_value());
+  CHECK(cache.value().committed_kv() == 4);
+  {
+    // The new candidates [3,3] concatenate onto the retained prefix [1,1].
+    const auto k = slice_min_max(cache.value().committed_k()[0]);
+    CHECK(k.first == 1.0f && k.second == 3.0f);
+  }
+
+  auto a3 = reserve_append(cache.value(), 4, 1, budget); // grows 4 -> 8
+  CHECK(a3.has_value());
+  if (!a3)
+    return;
+  a3.value().attach_candidates(ones_kv(1, 5.0f), ones_kv(1, 6.0f));
+  CHECK(a3.value().publish().has_value());
+  CHECK(cache.value().committed_kv() == 5);
+  CHECK(cache.value().capacity() == 8);
+  CHECK(cache.value().bytes_moved() > 0); // the prefix copy is recorded
+  {
+    // All three appends survive the growth copy; the padded headroom is not
+    // part of the committed prefix.
+    const auto k = slice_min_max(cache.value().committed_k()[0]);
+    const auto v = slice_min_max(cache.value().committed_v()[0]);
+    CHECK(k.first == 1.0f && k.second == 5.0f);
+    CHECK(v.first == 2.0f && v.second == 6.0f);
+  }
+}
+
+void test_delayed_completion_keeps_old_roots() {
+  const DenseConfig cfg = test_config();
+  LocalBudget budget(1ull << 30);
+  auto cache = DenseCache::create(cfg, budget);
+  CHECK(cache.has_value());
+  if (!cache)
+    return;
+
+  auto a1 = reserve_append(cache.value(), 0, 2, budget);
+  CHECK(a1.has_value());
+  if (!a1)
+    return;
+  a1.value().attach_candidates(ones_kv(2, 1.0f), ones_kv(2, 2.0f));
+  // No publish yet: the old (empty) roots are still retained, the write range
+  // is reserved, and committed_kv has not advanced.
+  CHECK(cache.value().committed_kv() == 0);
+  CHECK(a1.value().write_begin() == 0 && a1.value().write_end() == 2);
+  // A delayed fence does not change the committed prefix.
+  mlx::core::synchronize();
+  CHECK(cache.value().committed_kv() == 0);
+  CHECK(a1.value().publish().has_value());
+  CHECK(cache.value().committed_kv() == 2);
+}
+
+void test_forced_failure_aborts_and_preserves_state() {
+  const DenseConfig cfg = test_config();
+  LocalBudget budget(1ull << 30);
+  auto cache = DenseCache::create(cfg, budget);
+  CHECK(cache.has_value());
+  if (!cache)
+    return;
+
+  auto a1 = reserve_append(cache.value(), 0, 2, budget);
+  CHECK(a1.has_value());
+  if (!a1)
+    return;
+  a1.value().attach_candidates(ones_kv(2, 1.0f), ones_kv(2, 2.0f));
+  a1.value().abort();
+  // Old state preserved: nothing committed, capacity unchanged.
+  CHECK(cache.value().committed_kv() == 0);
+  CHECK(cache.value().capacity() == 4);
+}
+
+void test_commit_step_advances_cursor() {
+  using edgellm::CompletedStep;
+  using edgellm::Sequence;
+
+  auto seq = Sequence::from_prompt({1, 2, 3, 4, 5});
+  CHECK(seq.has_value());
+  if (!seq)
+    return;
+
+  const DenseConfig cfg = test_config();
+  LocalBudget budget(1ull << 30);
+  auto cache = DenseCache::create(cfg, budget);
+  CHECK(cache.has_value());
+  if (!cache)
+    return;
+
+  // 2/2/1 prefill, then decode, driving both the cache and the cursor together.
+  auto a1 = reserve_append(cache.value(), 0, 2, budget);
+  CHECK(a1.has_value());
+  if (a1) {
+    a1.value().attach_candidates(ones_kv(2, 1.0f), ones_kv(2, 1.0f));
+    CHECK(commit_step(seq.value(), std::move(a1.value()),
+                      CompletedStep{2, false, false})
+              .has_value());
+  }
+  CHECK(seq.value().cursor().committed_kv == 2);
+
+  auto a2 = reserve_append(cache.value(), 2, 2, budget);
+  CHECK(a2.has_value());
+  if (a2) {
+    a2.value().attach_candidates(ones_kv(2, 1.0f), ones_kv(2, 1.0f));
+    CHECK(commit_step(seq.value(), std::move(a2.value()),
+                      CompletedStep{2, false, false})
+              .has_value());
+  }
+  auto a3 = reserve_append(cache.value(), 4, 1, budget);
+  CHECK(a3.has_value());
+  if (a3) {
+    a3.value().attach_candidates(ones_kv(1, 1.0f), ones_kv(1, 1.0f));
+    CHECK(commit_step(seq.value(), std::move(a3.value()),
+                      CompletedStep{1, true, false})
+              .has_value());
+  }
+  // (committed, history, emitted) == (5, 6, 1).
+  CHECK(seq.value().cursor().committed_kv == 5);
+  CHECK(seq.value().cursor().history_len == 6);
+  CHECK(seq.value().cursor().emitted == 1);
+}
+
 } // namespace
 
 int main() {
   test_growth_boundaries();
   test_exact_and_one_byte_under_cap();
+  test_publish_advances_committed();
+  test_delayed_completion_keeps_old_roots();
+  test_forced_failure_aborts_and_preserves_state();
+  test_commit_step_advances_cursor();
   if (edgellm::test::failures == 0) {
     std::printf("dense_cache: pass\n");
     return 0;
