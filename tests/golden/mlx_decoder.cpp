@@ -163,7 +163,7 @@ std::optional<Loaded> load_model() {
 }
 
 bool run_record(const Loaded &loaded, const MlxPast &past, const json &record,
-                MlxStep &step) {
+                bool with_logits, MlxStep &step) {
   const auto token_ids =
       record.at("token_ids").get<std::vector<std::int32_t>>();
   StepInput input;
@@ -172,7 +172,9 @@ bool run_record(const Loaded &loaded, const MlxPast &past, const json &record,
     input.token_ids.push_back(static_cast<edgellm::TokenId>(id));
   }
   input.prior_kv = past.prior_kv;
-  input.selected_rows = {static_cast<std::uint32_t>(token_ids.size() - 1)};
+  if (with_logits) {
+    input.selected_rows = {static_cast<std::uint32_t>(token_ids.size() - 1)};
+  }
 
   auto result = edgellm::mlx_backend::forward_dense(loaded.model, past, input);
   if (!result) {
@@ -241,6 +243,31 @@ void check_logits_and_cache(const Loaded &loaded, const json &record,
 } // namespace
 
 int main() {
+  // Capability rejection: the native kernels only cover group sizes 32/64/128.
+  {
+    edgellm::ModelSpec unsupported;
+    unsupported.quantization.mode = edgellm::QuantMode::affine;
+    unsupported.quantization.bits = 4;
+    unsupported.quantization.group_size = 16;
+    unsupported.quantization.scales_dtype = edgellm::DType::float32;
+    unsupported.quantization.biases_dtype = edgellm::DType::float32;
+    auto status = edgellm::mlx_backend::check_supported(unsupported);
+    CHECK(!status.has_value());
+    if (!status.has_value()) {
+      CHECK(status.error().code() ==
+            edgellm::StatusCode::unsupported_capability);
+    }
+  }
+  {
+    edgellm::ModelSpec supported;
+    supported.quantization.mode = edgellm::QuantMode::affine;
+    supported.quantization.bits = 4;
+    supported.quantization.group_size = 32;
+    supported.quantization.scales_dtype = edgellm::DType::float32;
+    supported.quantization.biases_dtype = edgellm::DType::float32;
+    CHECK(edgellm::mlx_backend::check_supported(supported).has_value());
+  }
+
   auto loaded = load_model();
   if (!loaded.has_value()) {
     return 1;
@@ -251,6 +278,7 @@ int main() {
   const json &decodes = loaded->oracle.at("decode");
   std::vector<bool> decode_used(decodes.size(), false);
 
+  bool checked_no_logits = false;
   for (std::size_t p = 0; p < prefills.size(); ++p) {
     const json &record = prefills.at(p);
     // Skip the "nonzero position with empty past" record: it exercises an
@@ -263,10 +291,21 @@ int main() {
 
     MlxPast past;
     MlxStep step;
-    if (!run_record(*loaded, past, record, step)) {
+    if (!run_record(*loaded, past, record, true, step)) {
       return 1;
     }
     check_logits_and_cache(*loaded, record, past, step, ctx, name);
+
+    if (!checked_no_logits) {
+      MlxStep no_logits_step;
+      if (!run_record(*loaded, past, record, false, no_logits_step)) {
+        return 1;
+      }
+      CHECK(!no_logits_step.logits.has_value());
+      check_logits_and_cache(*loaded, record, past, no_logits_step, ctx,
+                             name + " no-logits");
+      checked_no_logits = true;
+    }
 
     MlxPast next = past;
     next.prior_kv = static_cast<std::uint32_t>(past.prior_kv +
@@ -291,7 +330,7 @@ int main() {
       const json &decode = decodes.at(matched);
 
       MlxStep decode_step;
-      if (!run_record(*loaded, next, decode, decode_step)) {
+      if (!run_record(*loaded, next, decode, true, decode_step)) {
         return 1;
       }
       check_logits_and_cache(*loaded, decode, next, decode_step, ctx,

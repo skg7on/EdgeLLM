@@ -106,6 +106,10 @@ struct LayerForwardResult {
 // load_weights; a missing or mis-shaped tensor returns invalid_argument.
 Result<MlxModel> bind_model(const ModelSpec &spec, const MlxWeights &weights);
 
+// Rejects recipe configurations the MLX native kernels cannot lower, before any
+// weight is bound. Returns unsupported_capability, not invalid_argument.
+Result<void> check_supported(const ModelSpec &spec);
+
 // Lowers one dense transformer layer (attention block + SwiGLU FFN + residuals).
 LayerForwardResult layer_forward(const MlxModel &model,
                                  const MlxModel::Layer &layer,

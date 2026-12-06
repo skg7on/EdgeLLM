@@ -14,6 +14,8 @@
 
 #include "decoder.hpp"
 
+#include <string>
+
 #include "weights.hpp"
 
 namespace edgellm::mlx_backend {
@@ -26,7 +28,38 @@ Error missing(std::string name) {
 
 } // namespace
 
+Result<void> check_supported(const ModelSpec &spec) {
+  if (spec.quantization.mode != QuantMode::affine) {
+    return fail(Error(StatusCode::unsupported_capability,
+                      "check_supported: quantization mode is not affine"));
+  }
+  if (spec.quantization.bits != 4) {
+    return fail(Error(StatusCode::unsupported_capability,
+                      "check_supported: quantization bits must be 4"));
+  }
+  const std::uint32_t group = spec.quantization.group_size;
+  if (group != 32 && group != 64 && group != 128) {
+    return fail(Error(StatusCode::unsupported_capability,
+                      "check_supported: unsupported group_size " +
+                          std::to_string(group)));
+  }
+  const DType scales = spec.quantization.scales_dtype;
+  if (scales != DType::float16 && scales != DType::float32) {
+    return fail(Error(StatusCode::unsupported_capability,
+                      "check_supported: unsupported scales dtype"));
+  }
+  const DType biases = spec.quantization.biases_dtype;
+  if (biases != DType::float16 && biases != DType::float32) {
+    return fail(Error(StatusCode::unsupported_capability,
+                      "check_supported: unsupported biases dtype"));
+  }
+  return ok();
+}
+
 Result<MlxModel> bind_model(const ModelSpec &spec, const MlxWeights &weights) {
+  if (auto status = check_supported(spec); !status) {
+    return fail<MlxModel>(status.error());
+  }
   auto tensor = [&](std::string_view name) -> Result<mlx::core::array> {
     const mlx::core::array *found = weights.find(name);
     if (found == nullptr) {
