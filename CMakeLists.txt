@@ -52,6 +52,7 @@ add_library(edgellm_core STATIC
   src/model/canonical_json.cpp
   src/model/spec.cpp
   src/model/registry.cpp
+  src/state/sequence_cursor.cpp
   src/weights/manifest.cpp
   src/weights/safetensors.cpp
   src/weights/weight_manifest.cpp
@@ -195,6 +196,17 @@ if(EDGELLM_MLX)
       EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME T-M1-04.attention COMMAND edgellm_m1_mlx_attention)
     set_tests_properties(T-M1-04.attention PROPERTIES LABELS "unit;mlx" TIMEOUT 300)
+
+    edgellm_add_mlx_executable(edgellm_m1_dense_cache edgellm-m1-dense-cache
+      tests/integration/dense_cache.cpp
+      backends/mlx/cache/dense_cache.cpp)
+    target_include_directories(edgellm_m1_dense_cache PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/backends/mlx"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+    target_compile_definitions(edgellm_m1_dense_cache PRIVATE
+      EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME T-M1-05.dense COMMAND edgellm_m1_dense_cache)
+    set_tests_properties(T-M1-05.dense PROPERTIES LABELS "integration;mlx" TIMEOUT 300)
   endif()
 
   set(_edgellm_paged_kv_kernel_dir "${CMAKE_BINARY_DIR}/paged-kv-kernels")
@@ -399,6 +411,18 @@ if(EDGELLM_TESTS)
   edgellm_apply_warnings(edgellm_m1_local_budget)
   add_test(NAME T-M1-02.budget COMMAND edgellm_m1_local_budget)
   set_tests_properties(T-M1-02.budget PROPERTIES LABELS unit TIMEOUT 60)
+
+  add_executable(edgellm_m1_sequence_cursor tests/unit/sequence_cursor.cpp)
+  target_compile_features(edgellm_m1_sequence_cursor PRIVATE cxx_std_20)
+  set_target_properties(edgellm_m1_sequence_cursor PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_m1_sequence_cursor PRIVATE edgellm_core)
+  target_include_directories(edgellm_m1_sequence_cursor PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_compile_definitions(edgellm_m1_sequence_cursor PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  edgellm_apply_warnings(edgellm_m1_sequence_cursor)
+  add_test(NAME T-M1-05.cursor COMMAND edgellm_m1_sequence_cursor)
+  set_tests_properties(T-M1-05.cursor PROPERTIES LABELS unit TIMEOUT 60)
 
   add_executable(edgellm_m1_attention_ref tests/unit/attention_reference.cpp)
   target_compile_features(edgellm_m1_attention_ref PRIVATE cxx_std_20)

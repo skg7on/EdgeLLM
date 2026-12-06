@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "work_package": "M1.05",
+  "target": "apple-m5",
+  "revision": "31f1dc6abfb914fdf0d2eddf8e7c8fc7e38e7771",
+  "generated": "2026-12-06",
+  "command": "build/macos-arm64-debug/edgellm-m1-dense-cache --report",
+  "config": {
+    "max_context": 64,
+    "initial_capacity": 4,
+    "num_layers": 1,
+    "heads_kv": 2,
+    "head_dim": 8,
+    "dtype_bytes": 2,
+    "growth_factor": 2.0,
+    "bytes_per_slot": 64
+  },
+  "scenario": "capacity-4 cache, appends 0->2->4, then a 1-slot append that grows 4->8 to committed=5",
+  "measured": {
+    "bytes_moved": 384,
+    "final_capacity": 8,
+    "charged_resident_bytes": 512,
+    "reserved_peak_bytes": 256
+  },
+  "measured_notes": {
+    "bytes_moved": "cumulative prefix bytes re-copied on publish across all three appends (0->2 copies 0, 2->4 copies 128, 4->5 copies 256)",
+    "charged_resident_bytes": "LocalBudget charged resident after the grow reservation: bytes(8) = 512",
+    "reserved_peak_bytes": "LocalBudget transient peak while the grow reservation is in flight: the retained old bytes(4) buffer = 256; sampled before publish, released by publish()",
+    "sampling_point": "both budget figures read immediately after reserve_append(4, 1) and before publish()"
+  },
+  "derived_boundary": {
+    "exact_cap_bytes": 768,
+    "one_byte_under_cap_bytes": 767,
+    "derivation": "bytes(4)=256 create charge + (bytes(8)-bytes(4)=256 resident + bytes(4)=256 peak temp) = 768; at 767 the grow reservation exceeds the application limit and returns resource_exhausted",
+    "verified_by": "T-M1-05.dense test_exact_and_one_byte_under_cap"
+  }
+}

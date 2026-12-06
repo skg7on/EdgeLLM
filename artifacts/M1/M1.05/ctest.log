@@ -1,0 +1,14 @@
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/issue-15-implementation-plan-ed491e/build/macos-arm64-debug
+    Start  5: T-M1-05.dense
+1/2 Test  #5: T-M1-05.dense ....................   Passed    0.03 sec
+    Start 25: T-M1-05.cursor
+2/2 Test #25: T-M1-05.cursor ...................   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Label Time Summary:
+integration    =   0.03 sec*proc (1 test)
+mlx            =   0.03 sec*proc (1 test)
+unit           =   0.00 sec*proc (1 test)
+
+Total Test time (real) =   0.04 sec

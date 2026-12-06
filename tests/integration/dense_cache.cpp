@@ -1,0 +1,378 @@
+// Copyright 2026 EdgeLLM contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// T-M1-05.dense: the DenseCache growth policy and reservation byte math stay
+// within the advertised budget, growing geometrically and clamped to the
+// configured context.
+
+#include <cstdint>
+#include <cstdio>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <mlx/mlx.h>
+
+#include "cache/dense_cache.hpp"
+#include "state/local_budget.hpp"
+#include "test_support.hpp"
+
+namespace {
+
+using edgellm::LocalBudget;
+using edgellm::StatusCode;
+using edgellm::mlx_backend::commit_step;
+using edgellm::mlx_backend::dense_buffer_bytes;
+using edgellm::mlx_backend::DenseCache;
+using edgellm::mlx_backend::DenseConfig;
+using edgellm::mlx_backend::next_capacity;
+using edgellm::mlx_backend::reserve_append;
+
+DenseConfig test_config() {
+  DenseConfig c;
+  c.max_context = 64;
+  c.initial_capacity = 4;
+  c.num_layers = 1;
+  c.heads_kv = 2;
+  c.head_dim = 8;
+  c.dtype_bytes = 2; // float16
+  c.growth_factor = 2.0;
+  return c;
+}
+
+// M1.05 is single-request with one command in flight, so each scenario uses a
+// fresh cache and a single reservation (publish and sequential appends belong
+// to Task 3).
+void test_growth_boundaries() {
+  const DenseConfig cfg = test_config();
+
+  // Filling exactly the initial capacity does not grow: no resident delta.
+  {
+    LocalBudget budget(1ull << 30);
+    auto cache = DenseCache::create(cfg, budget);
+    CHECK(cache.has_value());
+    if (!cache)
+      return;
+    CHECK(cache.value().capacity() == 4);
+    auto append = reserve_append(cache.value(), 0, 4, budget);
+    CHECK(append.has_value());
+    if (append)
+      CHECK(append.value().estimate().extra_resident_bytes == 0);
+    CHECK(cache.value().capacity() == 4); // not grown until publish
+  }
+
+  // One slot past capacity: grow 4 -> 8 (max(5, 4*2)).
+  {
+    LocalBudget budget(1ull << 30);
+    auto cache = DenseCache::create(cfg, budget);
+    CHECK(cache.has_value());
+    if (!cache)
+      return;
+    auto append = reserve_append(cache.value(), 0, 5, budget);
+    CHECK(append.has_value());
+    if (append)
+      CHECK(append.value().estimate().extra_resident_bytes ==
+            dense_buffer_bytes(cfg, 8) - dense_buffer_bytes(cfg, 4));
+    CHECK(next_capacity(cfg, 4, 5) == 8);
+    CHECK(cache.value().capacity() == 4);
+  }
+
+  // Needed length above the geometric step: grow 4 -> 9 (max(8, 9)).
+  {
+    LocalBudget budget(1ull << 30);
+    auto cache = DenseCache::create(cfg, budget);
+    CHECK(cache.has_value());
+    if (!cache)
+      return;
+    auto append = reserve_append(cache.value(), 0, 9, budget);
+    CHECK(append.has_value());
+    if (append)
+      CHECK(append.value().estimate().extra_resident_bytes ==
+            dense_buffer_bytes(cfg, 9) - dense_buffer_bytes(cfg, 4));
+    CHECK(next_capacity(cfg, 4, 9) == 9);
+    CHECK(cache.value().capacity() == 4);
+  }
+}
+
+void test_exact_and_one_byte_under_cap() {
+  const DenseConfig cfg = test_config();
+  // Budget must cover create (bytes(4)) plus the grow's reserve
+  // (extra_resident = bytes(8) - bytes(4), extra_peak_temp = bytes(4)):
+  //   bytes(4) + (bytes(8) - bytes(4)) + bytes(4) == bytes(8) + bytes(4).
+  const std::uint64_t exact =
+      dense_buffer_bytes(cfg, 8) + dense_buffer_bytes(cfg, 4);
+
+  {
+    LocalBudget exact_budget(exact);
+    auto cache = DenseCache::create(cfg, exact_budget); // charges bytes(4)
+    CHECK(cache.has_value());
+    if (!cache)
+      return;
+    // Reserve a 5-slot append (grows 4 -> 8) against the exact remaining cap.
+    auto append = reserve_append(cache.value(), 0, 5, exact_budget);
+    CHECK(append.has_value());
+  }
+  {
+    LocalBudget one_under(exact - 1);
+    auto cache = DenseCache::create(cfg, one_under);
+    CHECK(cache.has_value());
+    if (!cache)
+      return;
+    auto append = reserve_append(cache.value(), 0, 5, one_under);
+    CHECK(!append.has_value());
+    if (!append)
+      CHECK(append.error().code() == StatusCode::resource_exhausted);
+  }
+}
+
+// One layer, float16, initial_capacity=4, so two 2-token appends fill it and a
+// third grows it. Incremental candidates are [1,2,Q,8] float16.
+std::vector<mlx::core::array> ones_kv(std::uint32_t q, float value) {
+  std::vector<float> data(2u * q * 8u, value);
+  const int queries = static_cast<int>(q);
+  return {
+      mlx::core::array(data.data(), {1, 2, queries, 8}, mlx::core::float16)};
+}
+
+// Read the committed K/V slice back as float32 scalars. The committed prefix is
+// contiguous over positions, so min/max over the slice prove the candidate
+// values and the retained old prefix landed where publish promises.
+std::pair<float, float> slice_min_max(const mlx::core::array &slice) {
+  const mlx::core::array f32 = mlx::core::astype(slice, mlx::core::float32);
+  return {mlx::core::min(f32).item<float>(), mlx::core::max(f32).item<float>()};
+}
+
+void test_publish_advances_committed() {
+  const DenseConfig cfg = test_config();
+  LocalBudget budget(1ull << 30);
+  auto cache = DenseCache::create(cfg, budget);
+  CHECK(cache.has_value());
+  if (!cache)
+    return;
+
+  auto a1 = reserve_append(cache.value(), 0, 2, budget);
+  CHECK(a1.has_value());
+  if (!a1)
+    return;
+  a1.value().attach_candidates(ones_kv(2, 1.0f), ones_kv(2, 2.0f));
+  CHECK(a1.value().publish().has_value());
+  CHECK(cache.value().committed_kv() == 2);
+  CHECK(cache.value().capacity() == 4);
+  {
+    const auto k = slice_min_max(cache.value().committed_k()[0]);
+    const auto v = slice_min_max(cache.value().committed_v()[0]);
+    CHECK(k.first == 1.0f && k.second == 1.0f);
+    CHECK(v.first == 2.0f && v.second == 2.0f);
+  }
+
+  auto a2 = reserve_append(cache.value(), 2, 2, budget);
+  CHECK(a2.has_value());
+  if (!a2)
+    return;
+  a2.value().attach_candidates(ones_kv(2, 3.0f), ones_kv(2, 4.0f));
+  CHECK(a2.value().publish().has_value());
+  CHECK(cache.value().committed_kv() == 4);
+  {
+    // The new candidates [3,3] concatenate onto the retained prefix [1,1].
+    const auto k = slice_min_max(cache.value().committed_k()[0]);
+    CHECK(k.first == 1.0f && k.second == 3.0f);
+  }
+
+  auto a3 = reserve_append(cache.value(), 4, 1, budget); // grows 4 -> 8
+  CHECK(a3.has_value());
+  if (!a3)
+    return;
+  a3.value().attach_candidates(ones_kv(1, 5.0f), ones_kv(1, 6.0f));
+  CHECK(a3.value().publish().has_value());
+  CHECK(cache.value().committed_kv() == 5);
+  CHECK(cache.value().capacity() == 8);
+  CHECK(cache.value().bytes_moved() > 0); // the prefix copy is recorded
+  {
+    // All three appends survive the growth copy; the padded headroom is not
+    // part of the committed prefix.
+    const auto k = slice_min_max(cache.value().committed_k()[0]);
+    const auto v = slice_min_max(cache.value().committed_v()[0]);
+    CHECK(k.first == 1.0f && k.second == 5.0f);
+    CHECK(v.first == 2.0f && v.second == 6.0f);
+  }
+}
+
+void test_delayed_completion_keeps_old_roots() {
+  const DenseConfig cfg = test_config();
+  LocalBudget budget(1ull << 30);
+  auto cache = DenseCache::create(cfg, budget);
+  CHECK(cache.has_value());
+  if (!cache)
+    return;
+
+  auto a1 = reserve_append(cache.value(), 0, 2, budget);
+  CHECK(a1.has_value());
+  if (!a1)
+    return;
+  a1.value().attach_candidates(ones_kv(2, 1.0f), ones_kv(2, 2.0f));
+  // No publish yet: the old (empty) roots are still retained, the write range
+  // is reserved, and committed_kv has not advanced.
+  CHECK(cache.value().committed_kv() == 0);
+  CHECK(a1.value().write_begin() == 0 && a1.value().write_end() == 2);
+  // A delayed fence does not change the committed prefix.
+  mlx::core::synchronize();
+  CHECK(cache.value().committed_kv() == 0);
+  CHECK(a1.value().publish().has_value());
+  CHECK(cache.value().committed_kv() == 2);
+}
+
+void test_forced_failure_aborts_and_preserves_state() {
+  const DenseConfig cfg = test_config();
+  LocalBudget budget(1ull << 30);
+  auto cache = DenseCache::create(cfg, budget);
+  CHECK(cache.has_value());
+  if (!cache)
+    return;
+
+  auto a1 = reserve_append(cache.value(), 0, 2, budget);
+  CHECK(a1.has_value());
+  if (!a1)
+    return;
+  a1.value().attach_candidates(ones_kv(2, 1.0f), ones_kv(2, 2.0f));
+  a1.value().abort();
+  // Old state preserved: nothing committed, capacity unchanged.
+  CHECK(cache.value().committed_kv() == 0);
+  CHECK(cache.value().capacity() == 4);
+}
+
+void test_commit_step_advances_cursor() {
+  using edgellm::CompletedStep;
+  using edgellm::Sequence;
+
+  auto seq = Sequence::from_prompt({1, 2, 3, 4, 5});
+  CHECK(seq.has_value());
+  if (!seq)
+    return;
+
+  const DenseConfig cfg = test_config();
+  LocalBudget budget(1ull << 30);
+  auto cache = DenseCache::create(cfg, budget);
+  CHECK(cache.has_value());
+  if (!cache)
+    return;
+
+  // 2/2/1 prefill, then decode, driving both the cache and the cursor together.
+  auto a1 = reserve_append(cache.value(), 0, 2, budget);
+  CHECK(a1.has_value());
+  if (a1) {
+    a1.value().attach_candidates(ones_kv(2, 1.0f), ones_kv(2, 1.0f));
+    CHECK(commit_step(seq.value(), std::move(a1.value()),
+                      CompletedStep{2, false, false})
+              .has_value());
+  }
+  CHECK(seq.value().cursor().committed_kv == 2);
+
+  auto a2 = reserve_append(cache.value(), 2, 2, budget);
+  CHECK(a2.has_value());
+  if (a2) {
+    a2.value().attach_candidates(ones_kv(2, 1.0f), ones_kv(2, 1.0f));
+    CHECK(commit_step(seq.value(), std::move(a2.value()),
+                      CompletedStep{2, false, false})
+              .has_value());
+  }
+  auto a3 = reserve_append(cache.value(), 4, 1, budget);
+  CHECK(a3.has_value());
+  if (a3) {
+    a3.value().attach_candidates(ones_kv(1, 1.0f), ones_kv(1, 1.0f));
+    CHECK(commit_step(seq.value(), std::move(a3.value()),
+                      CompletedStep{1, true, false})
+              .has_value());
+  }
+  // (committed, history, emitted) == (5, 6, 1).
+  CHECK(seq.value().cursor().committed_kv == 5);
+  CHECK(seq.value().cursor().history_len == 6);
+  CHECK(seq.value().cursor().emitted == 1);
+}
+
+// Evidence instrumentation (M1.05 Task 4): drive a capacity-4 cache through
+// appends 0->2->4 and a grow 4->8 to committed=5, then print the measured copy
+// bytes and the LocalBudget demand sampled at the in-flight grow peak (the
+// moment both the new resident buffer and the retained old buffer coexist).
+// This runs only with --report; the default no-argument run above is unchanged.
+void report_growth() {
+  const DenseConfig cfg = test_config();
+  const std::uint64_t exact =
+      dense_buffer_bytes(cfg, 8) + dense_buffer_bytes(cfg, 4);
+  LocalBudget budget(exact);
+  auto cache = DenseCache::create(cfg, budget);
+  CHECK(cache.has_value());
+  if (!cache)
+    return;
+
+  auto a1 = reserve_append(cache.value(), 0, 2, budget);
+  CHECK(a1.has_value());
+  if (!a1)
+    return;
+  a1.value().attach_candidates(ones_kv(2, 1.0f), ones_kv(2, 2.0f));
+  CHECK(a1.value().publish().has_value());
+
+  auto a2 = reserve_append(cache.value(), 2, 2, budget);
+  CHECK(a2.has_value());
+  if (!a2)
+    return;
+  a2.value().attach_candidates(ones_kv(2, 3.0f), ones_kv(2, 4.0f));
+  CHECK(a2.value().publish().has_value());
+
+  // Grow 4 -> 8; sample the budget while the reservation is in flight.
+  auto a3 = reserve_append(cache.value(), 4, 1, budget);
+  CHECK(a3.has_value());
+  if (!a3)
+    return;
+  const std::uint64_t charged = budget.charged_resident_bytes();
+  const std::uint64_t peak = budget.reserved_peak_bytes();
+  a3.value().attach_candidates(ones_kv(1, 5.0f), ones_kv(1, 6.0f));
+  CHECK(a3.value().publish().has_value());
+  CHECK(cache.value().committed_kv() == 5);
+  CHECK(cache.value().capacity() == 8);
+
+  std::printf("bytes_moved=%llu\n",
+              static_cast<unsigned long long>(cache.value().bytes_moved()));
+  std::printf("final_capacity=%u\n", cache.value().capacity());
+  std::printf("charged_resident_bytes=%llu\n",
+              static_cast<unsigned long long>(charged));
+  std::printf("reserved_peak_bytes=%llu\n",
+              static_cast<unsigned long long>(peak));
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+  for (int i = 1; i < argc; ++i) {
+    if (std::string_view(argv[i]) == "--report") {
+      report_growth();
+      if (edgellm::test::failures == 0)
+        return 0;
+      std::fprintf(stderr, "dense_cache report: %d failures\n",
+                   edgellm::test::failures);
+      return 1;
+    }
+  }
+  test_growth_boundaries();
+  test_exact_and_one_byte_under_cap();
+  test_publish_advances_committed();
+  test_delayed_completion_keeps_old_roots();
+  test_forced_failure_aborts_and_preserves_state();
+  test_commit_step_advances_cursor();
+  if (edgellm::test::failures == 0) {
+    std::printf("dense_cache: pass\n");
+    return 0;
+  }
+  std::fprintf(stderr, "dense_cache: %d failures\n", edgellm::test::failures);
+  return 1;
+}

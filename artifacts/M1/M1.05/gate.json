@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "work_package": "M1.05",
+  "status": "complete",
+  "decision": "PASS",
+  "target": "apple-m5",
+  "revision": "31f1dc6abfb914fdf0d2eddf8e7c8fc7e38e7771",
+  "generated": "2026-12-06",
+  "rows": [
+    {"id": "cursor-2-2-1", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.05/ctest.log", "reason": "T-M1-05.cursor test_two_two_one_progression: (committed,history,emitted) advances (2,5,0)->(4,5,0)->(5,6,1)->(6,7,2); also captured in cursor_trace.txt"},
+    {"id": "cursor-replay", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.05/ctest.log", "reason": "T-M1-05.cursor test_replay_without_duplicate_emit: invalidate_kv rewinds committed_kv without decrementing emitted; replay reaches the frontier without re-emitting; next emit is the second token"},
+    {"id": "cursor-terminal", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.05/ctest.log", "reason": "T-M1-05.cursor test_terminal_suppresses_further_work: a terminal step sets terminal() and rejects every later commit"},
+    {"id": "dense-growth-boundary", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.05/ctest.log", "reason": "T-M1-05.dense test_growth_boundaries: no growth when filling exactly capacity, 4->8 one past, 4->9 above the geometric step; resident delta matches bytes(new)-bytes(old)"},
+    {"id": "dense-exact-cap", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.05/ctest.log", "reason": "T-M1-05.dense test_exact_and_one_byte_under_cap: create+grow reserves exactly the budget (768 bytes) and succeeds"},
+    {"id": "dense-one-byte-under-cap", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.05/ctest.log", "reason": "T-M1-05.dense test_exact_and_one_byte_under_cap: one byte under the cap fails the grow reservation with resource_exhausted"},
+    {"id": "dense-delayed-completion", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.05/ctest.log", "reason": "T-M1-05.dense test_delayed_completion_keeps_old_roots: committed_kv stays 0 through a synchronize before publish, then advances on publish"},
+    {"id": "dense-forced-failure", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.05/ctest.log", "reason": "T-M1-05.dense test_forced_failure_aborts_and_preserves_state: abort keeps committed_kv 0 and capacity 4"}
+  ]
+}
