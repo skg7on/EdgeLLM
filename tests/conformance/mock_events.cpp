@@ -98,8 +98,7 @@ void test_reset_and_empty_script() {
   CHECK(!stream.exhausted());
   CHECK(stream.poll().state == edgellm::CompletionState::pending);
 
-  edgellm::MockEventStream empty(
-      std::span<const edgellm::MockEventStep>{});
+  edgellm::MockEventStream empty(std::span<const edgellm::MockEventStep>{});
   auto poll = empty.poll();
   CHECK(poll.state == edgellm::CompletionState::error);
   CHECK(poll.operation_status == edgellm::StatusCode::internal_invariant);

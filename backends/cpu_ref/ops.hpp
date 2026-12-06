@@ -24,15 +24,14 @@
 
 namespace edgellm::cpuref {
 
-// y = W x with W row-major [rows][cols]. Requires x.size() == w.cols and
-// w.data.size() == w.rows * w.cols; returns an empty vector otherwise.
-[[nodiscard]] std::vector<float> linear(std::span<const float> x,
-                                        const DenseMatrix &w);
+// y = W x with W row-major [rows][cols]. Reports inconsistent input or
+// matrix dimensions as invalid_argument and element-count overflow separately.
+[[nodiscard]] Result<std::vector<float>> linear(std::span<const float> x,
+                                                const DenseMatrix &w);
 
 // RMSNorm over the whole span: y[c] = x[c] * inv * weight[c] with
-// inv = 1 / sqrt(mean(x^2) + eps). Requires x.size() == weight.size();
-// returns an empty vector otherwise.
-[[nodiscard]] std::vector<float>
+// inv = 1 / sqrt(mean(x^2) + eps). Requires matching, nonempty vectors.
+[[nodiscard]] Result<std::vector<float>>
 rms_norm(std::span<const float> x, std::span<const float> weight, float eps);
 
 // Rotary position embedding over adjacent (even, odd) pairs. `x.size()` is the

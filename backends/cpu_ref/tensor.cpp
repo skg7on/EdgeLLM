@@ -17,12 +17,13 @@
 #include <cstddef>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace edgellm::cpuref {
 namespace {
 
-[[nodiscard]] Result<DenseMatrix> invalid(const char *what) {
+[[nodiscard]] Result<DenseMatrix> invalid(std::string_view what) {
   return edgellm::fail<DenseMatrix>(
       Error(StatusCode::invalid_argument, std::string(what)));
 }

@@ -15,13 +15,21 @@
 #include "weights.hpp"
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
+#include <new>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
+
+#include <mlx/allocator.h>
 
 namespace edgellm {
 namespace {
@@ -34,15 +42,13 @@ Error io_error(std::string context) {
   return Error(StatusCode::io_error, std::move(context));
 }
 
-std::uint64_t read_u64_le(const std::uint8_t *pointer) {
-  return static_cast<std::uint64_t>(pointer[0]) |
-         (static_cast<std::uint64_t>(pointer[1]) << 8) |
-         (static_cast<std::uint64_t>(pointer[2]) << 16) |
-         (static_cast<std::uint64_t>(pointer[3]) << 24) |
-         (static_cast<std::uint64_t>(pointer[4]) << 32) |
-         (static_cast<std::uint64_t>(pointer[5]) << 40) |
-         (static_cast<std::uint64_t>(pointer[6]) << 48) |
-         (static_cast<std::uint64_t>(pointer[7]) << 56);
+std::uint64_t read_u64_le(std::string_view bytes) {
+  std::uint64_t value = 0;
+  for (std::size_t i = 0; i < sizeof(value); ++i) {
+    const auto byte = static_cast<unsigned char>(bytes[i]);
+    value |= static_cast<std::uint64_t>(byte) << (8 * i);
+  }
+  return value;
 }
 
 std::string read_whole_file(const fs::path &path) {
@@ -51,30 +57,43 @@ std::string read_whole_file(const fs::path &path) {
                      std::istreambuf_iterator<char>());
 }
 
-// MLX's array(It, Shape, Dtype) constructor is templated on the pointer type,
-// so a typed pointer must be passed (a `const void*` would do pointer
-// arithmetic on void). The packed fixture tensors are 4-byte aligned, so the
-// reinterpret cast is safe here.
-mlx::core::array make_typed_array(const char *data,
-                                  const mlx::core::Shape &shape, DType dtype) {
-  switch (dtype) {
+Result<mlx::core::array> copy_tensor(std::string_view bytes,
+                                     const ValidatedRange &range) {
+  auto dtype = mlx::core::uint32;
+  switch (range.dtype) {
   case DType::float32:
-    return mlx::core::array(reinterpret_cast<const float *>(data), shape,
-                            mlx::core::float32);
+    dtype = mlx::core::float32;
+    break;
   case DType::float16:
-    return mlx::core::array(
-        reinterpret_cast<const mlx::core::float16_t *>(data), shape,
-        mlx::core::float16);
+    dtype = mlx::core::float16;
+    break;
   case DType::bfloat16:
-    return mlx::core::array(
-        reinterpret_cast<const mlx::core::bfloat16_t *>(data), shape,
-        mlx::core::bfloat16);
+    dtype = mlx::core::bfloat16;
+    break;
   case DType::uint32:
-    return mlx::core::array(reinterpret_cast<const std::uint32_t *>(data),
-                            shape, mlx::core::uint32);
+    break;
+  default:
+    return fail<mlx::core::array>(Error(StatusCode::unsupported_capability,
+                                        "unsupported dtype for " + range.name));
   }
-  return mlx::core::array(reinterpret_cast<const std::uint32_t *>(data), shape,
-                          mlx::core::uint32);
+
+  mlx::core::Shape shape;
+  shape.reserve(range.shape.size());
+  for (const std::uint64_t dim : range.shape) {
+    shape.push_back(static_cast<mlx::core::ShapeElem>(dim));
+  }
+
+  namespace allocator = mlx::core::allocator;
+  auto buffer = allocator::malloc(bytes.size());
+  const auto free_buffer = [buffer](void *) { allocator::free(buffer); };
+  std::unique_ptr<void, decltype(free_buffer)> owner(buffer.ptr(), free_buffer);
+  if (!bytes.empty()) {
+    std::memcpy(buffer.raw_ptr(), bytes.data(), bytes.size());
+  }
+  // The buffer constructor adopts this allocation without a second copy.
+  mlx::core::array array(buffer, std::move(shape), dtype);
+  owner.release();
+  return ok(std::move(array));
 }
 
 } // namespace
@@ -136,10 +155,11 @@ Result<MlxWeights> load_weights(const ValidatedCheckpoint &checkpoint,
   std::vector<std::string> shards;
   std::unordered_map<std::string, std::vector<const ValidatedRange *>> by_shard;
   for (const ValidatedRange &range : checkpoint.ranges) {
-    if (by_shard.find(range.shard) == by_shard.end()) {
+    const auto [entry, inserted] = by_shard.try_emplace(range.shard);
+    if (inserted) {
       shards.push_back(range.shard);
     }
-    by_shard[range.shard].push_back(&range);
+    entry->second.push_back(&range);
   }
 
   std::unordered_map<std::string, mlx::core::array> arrays;
@@ -155,17 +175,32 @@ Result<MlxWeights> load_weights(const ValidatedCheckpoint &checkpoint,
   };
 
   for (const std::string &shard : shards) {
-    const std::vector<const ValidatedRange *> &ranges = by_shard.at(shard);
-    std::uint64_t shard_resident = 0;
-    for (const ValidatedRange *range : ranges) {
-      shard_resident += range->length;
-    }
-
     const fs::path shard_path = fs::path(checkpoint.root) / shard;
     const std::string bytes = read_whole_file(shard_path);
-    if (bytes.empty() && !fs::is_regular_file(shard_path)) {
+    constexpr std::size_t kHeaderLengthBytes = sizeof(std::uint64_t);
+    if (bytes.size() < kHeaderLengthBytes) {
       cleanup();
-      return fail<MlxWeights>(io_error("cannot read shard " + shard));
+      return fail<MlxWeights>(io_error("cannot read shard header: " + shard));
+    }
+    const std::uint64_t header_size = read_u64_le(bytes);
+    if (header_size > bytes.size() - kHeaderLengthBytes) {
+      cleanup();
+      return fail<MlxWeights>(
+          io_error("invalid shard header length: " + shard));
+    }
+    const auto payload =
+        std::string_view(bytes).substr(kHeaderLengthBytes + header_size);
+
+    const auto &ranges = by_shard.at(shard);
+    std::uint64_t shard_resident = 0;
+    for (const ValidatedRange *range : ranges) {
+      if (range->offset > payload.size() ||
+          range->length > payload.size() - range->offset) {
+        cleanup();
+        return fail<MlxWeights>(io_error(
+            "shard " + shard + " does not contain tensor " + range->name));
+      }
+      shard_resident += range->length;
     }
 
     const MemoryEstimate estimate{shard_resident, bytes.size(), 0, 0};
@@ -176,34 +211,37 @@ Result<MlxWeights> load_weights(const ValidatedCheckpoint &checkpoint,
                 "load_weights: budget reserve failed at shard " + shard));
     }
 
-    if (bytes.size() < 8) {
-      cleanup();
-      return fail<MlxWeights>(io_error("shard " + shard + " is truncated"));
-    }
-    const std::uint64_t data_start =
-        8 + read_u64_le(reinterpret_cast<const std::uint8_t *>(bytes.data()));
-
-    std::vector<mlx::core::array> shard_arrays;
-    shard_arrays.reserve(ranges.size());
-    for (const ValidatedRange *range : ranges) {
-      mlx::core::Shape shape;
-      shape.reserve(range->shape.size());
-      for (const std::uint64_t dim : range->shape) {
-        shape.push_back(static_cast<int>(dim));
+    charged += shard_resident;
+    const Status staged = [&]() -> Status {
+      try {
+        std::vector<mlx::core::array> shard_arrays;
+        shard_arrays.reserve(ranges.size());
+        for (const ValidatedRange *range : ranges) {
+          auto array =
+              copy_tensor(payload.substr(range->offset, range->length), *range);
+          if (!array) {
+            return fail<void>(array.error());
+          }
+          shard_arrays.push_back(array.value());
+          arrays.emplace(range->name, std::move(array).value());
+        }
+        mlx::core::eval(shard_arrays);
+        mlx::core::synchronize();
+        return ok();
+      } catch (const std::bad_alloc &) {
+        return fail<void>(Error(StatusCode::resource_exhausted,
+                                "cannot allocate MLX weights for " + shard));
+      } catch (const std::runtime_error &error) {
+        return fail<void>(io_error("cannot materialize shard " + shard + ": " +
+                                   error.what()));
       }
-      const std::size_t offset =
-          static_cast<std::size_t>(data_start + range->offset);
-      mlx::core::array array =
-          make_typed_array(bytes.data() + offset, shape, range->dtype);
-      shard_arrays.push_back(array);
-      arrays.emplace(range->name, std::move(array));
-    }
-
-    mlx::core::eval(shard_arrays);
-    mlx::core::synchronize();
+    }();
 
     budget.commit(estimate);
-    charged += shard_resident;
+    if (!staged) {
+      cleanup();
+      return fail<MlxWeights>(staged.error());
+    }
   }
 
   MlxWeights result(budget, std::move(arrays), checkpoint.tied_aliases,

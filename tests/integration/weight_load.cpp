@@ -12,11 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include <mlx/mlx.h>
@@ -99,6 +103,78 @@ void test_load_and_tied_alias() {
   const mlx::core::array *lm_head = weights.value().find("lm_head.weight");
   CHECK(lm_head == embed);
   CHECK(lm_head != nullptr);
+}
+
+void test_load_unaligned_shard() {
+  std::string temp_path =
+      (fs::temp_directory_path() / "edgellm-unaligned-XXXXXX").string();
+  const auto remove_directory = [](const char *path) {
+    std::error_code ec;
+    fs::remove_all(path, ec);
+  };
+  const std::unique_ptr<char, decltype(remove_directory)> temp(
+      ::mkdtemp(temp_path.data()), remove_directory);
+  CHECK(temp != nullptr);
+  if (!temp) {
+    return;
+  }
+
+  const auto shard_path = fs::path(temp_path) / "unaligned.safetensors";
+  std::string header =
+      R"({"packed":{"dtype":"U32","shape":[2],"data_offsets":[0,8]}})";
+  while (header.size() % alignof(std::uint32_t) != 1) {
+    header.push_back(' ');
+  }
+  const std::array<char, 8> header_len{static_cast<char>(header.size())};
+  const std::array<unsigned char, 8> payload{0x67, 0x45, 0x23, 0x01,
+                                             0xef, 0xcd, 0xab, 0x89};
+  {
+    std::ofstream shard(shard_path, std::ios::binary);
+    shard.write(header_len.data(), header_len.size());
+    shard.write(header.data(), header.size());
+    shard.write(reinterpret_cast<const char *>(payload.data()), payload.size());
+    shard.close();
+    CHECK(shard.good());
+    if (!shard) {
+      return;
+    }
+  }
+
+  const ValidatedCheckpoint checkpoint{
+      temp_path,
+      {{.name = "packed",
+        .shard = shard_path.filename().string(),
+        .offset = 0,
+        .length = payload.size(),
+        .dtype = edgellm::DType::uint32,
+        .shape = {2},
+        .logical_shape = {2}}},
+      {}};
+  LocalBudget budget(fs::file_size(shard_path) + payload.size());
+  {
+    const auto loaded = edgellm::load_weights(checkpoint, budget);
+    CHECK(loaded.has_value());
+    if (!loaded) {
+      return;
+    }
+    const auto *packed = loaded.value().find("packed");
+    CHECK(packed != nullptr && packed->dtype() == mlx::core::uint32 &&
+          packed->size() == 2);
+    if (packed && packed->dtype() == mlx::core::uint32 && packed->size() == 2) {
+      CHECK(packed->data<std::uint32_t>()[0] == 0x01234567u);
+      CHECK(packed->data<std::uint32_t>()[1] == 0x89abcdefu);
+    }
+    CHECK(budget.charged_resident_bytes() == payload.size());
+    CHECK(budget.reserved_peak_bytes() == 0);
+  }
+  CHECK(budget.charged_resident_bytes() == 0);
+
+  // The same checkpoint must fail closed if its shard shrinks after validation.
+  fs::resize_file(shard_path, header_len.size() + header.size());
+  const auto truncated = edgellm::load_weights(checkpoint, budget);
+  CHECK(!truncated && truncated.error().code() == StatusCode::io_error);
+  CHECK(budget.charged_resident_bytes() == 0);
+  CHECK(budget.reserved_peak_bytes() == 0);
 }
 
 void test_injected_second_shard_failure() {
@@ -190,6 +266,7 @@ int main(int argc, char **argv) {
 
   if (mode != "cycles") {
     test_load_and_tied_alias();
+    test_load_unaligned_shard();
     test_injected_second_shard_failure();
   }
   if (mode != "load") {

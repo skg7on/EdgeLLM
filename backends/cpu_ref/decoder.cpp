@@ -369,7 +369,11 @@ Result<RefStep> reference_forward(const ModelSpec &spec,
         weights.vectors.at(prefix + ".input_layernorm.weight");
     std::vector<std::vector<float>> normed(q_len);
     for (std::size_t token = 0; token < q_len; ++token) {
-      normed[token] = rms_norm(h[token], input_norm, spec.rms_norm_eps);
+      auto normalized = rms_norm(h[token], input_norm, spec.rms_norm_eps);
+      if (!normalized) {
+        return edgellm::fail<RefStep>(normalized.error());
+      }
+      normed[token] = std::move(normalized).value();
     }
     slices[key_prefix + ".attn_norm"] =
         slice_hidden(normed, position_indices, dims_hidden);
@@ -408,17 +412,33 @@ Result<RefStep> reference_forward(const ModelSpec &spec,
 
     for (std::size_t token = 0; token < q_len; ++token) {
       const std::uint32_t position = positions[token];
-      const std::vector<float> q_flat = linear(normed[token], q_proj);
-      const std::vector<float> k_flat = linear(normed[token], k_proj);
-      const std::vector<float> v_flat = linear(normed[token], v_proj);
+      const auto query = linear(normed[token], q_proj);
+      if (!query) {
+        return edgellm::fail<RefStep>(query.error());
+      }
+      const auto key = linear(normed[token], k_proj);
+      if (!key) {
+        return edgellm::fail<RefStep>(key.error());
+      }
+      const auto value = linear(normed[token], v_proj);
+      if (!value) {
+        return edgellm::fail<RefStep>(value.error());
+      }
+      const auto &q_flat = query.value();
+      const auto &k_flat = key.value();
+      const auto &v_flat = value.value();
 
       q_all[token].resize(heads);
       for (std::size_t head = 0; head < heads; ++head) {
         q_all[token][head].assign(q_flat.begin() + head * head_dim,
                                   q_flat.begin() + (head + 1) * head_dim);
         if (q_norm != nullptr) {
-          q_all[token][head] =
+          auto normalized =
               rms_norm(q_all[token][head], *q_norm, spec.rms_norm_eps);
+          if (!normalized) {
+            return edgellm::fail<RefStep>(normalized.error());
+          }
+          q_all[token][head] = std::move(normalized).value();
         }
         q_all[token][head] =
             rope(q_all[token][head], position, spec.rope_theta);
@@ -430,8 +450,12 @@ Result<RefStep> reference_forward(const ModelSpec &spec,
         k_all[token][head].assign(k_flat.begin() + head * head_dim,
                                   k_flat.begin() + (head + 1) * head_dim);
         if (k_norm != nullptr) {
-          k_all[token][head] =
+          auto normalized =
               rms_norm(k_all[token][head], *k_norm, spec.rms_norm_eps);
+          if (!normalized) {
+            return edgellm::fail<RefStep>(normalized.error());
+          }
+          k_all[token][head] = std::move(normalized).value();
         }
         k_all[token][head] =
             rope(k_all[token][head], position, spec.rope_theta);
@@ -494,7 +518,11 @@ Result<RefStep> reference_forward(const ModelSpec &spec,
               static_cast<std::ptrdiff_t>(token * heads * head_dim),
           attended.begin() +
               static_cast<std::ptrdiff_t>((token + 1) * heads * head_dim));
-      attn_out[token] = linear(flattened, o_proj);
+      auto projected = linear(flattened, o_proj);
+      if (!projected) {
+        return edgellm::fail<RefStep>(projected.error());
+      }
+      attn_out[token] = std::move(projected).value();
     }
     slices[key_prefix + ".attn_out"] =
         slice_hidden(attn_out, position_indices, dims_hidden);
@@ -512,7 +540,11 @@ Result<RefStep> reference_forward(const ModelSpec &spec,
         weights.vectors.at(prefix + ".post_attention_layernorm.weight");
     std::vector<std::vector<float>> ffn_norm(q_len);
     for (std::size_t token = 0; token < q_len; ++token) {
-      ffn_norm[token] = rms_norm(h[token], post_norm, spec.rms_norm_eps);
+      auto normalized = rms_norm(h[token], post_norm, spec.rms_norm_eps);
+      if (!normalized) {
+        return edgellm::fail<RefStep>(normalized.error());
+      }
+      ffn_norm[token] = std::move(normalized).value();
     }
     slices[key_prefix + ".ffn_norm"] =
         slice_hidden(ffn_norm, position_indices, dims_hidden);
@@ -524,8 +556,16 @@ Result<RefStep> reference_forward(const ModelSpec &spec,
     std::vector<std::vector<float>> gate(q_len);
     std::vector<std::vector<float>> up(q_len);
     for (std::size_t token = 0; token < q_len; ++token) {
-      gate[token] = linear(ffn_norm[token], gate_proj);
-      up[token] = linear(ffn_norm[token], up_proj);
+      auto projected_gate = linear(ffn_norm[token], gate_proj);
+      if (!projected_gate) {
+        return edgellm::fail<RefStep>(projected_gate.error());
+      }
+      auto projected_up = linear(ffn_norm[token], up_proj);
+      if (!projected_up) {
+        return edgellm::fail<RefStep>(projected_up.error());
+      }
+      gate[token] = std::move(projected_gate).value();
+      up[token] = std::move(projected_up).value();
     }
     slices[key_prefix + ".gate"] =
         slice_hidden(gate, position_indices, dims_eight);
@@ -544,7 +584,11 @@ Result<RefStep> reference_forward(const ModelSpec &spec,
         weights.matrices.at(prefix + ".mlp.down_proj.weight");
     std::vector<std::vector<float>> ffn_out(q_len);
     for (std::size_t token = 0; token < q_len; ++token) {
-      ffn_out[token] = linear(activated[token], down_proj);
+      auto projected = linear(activated[token], down_proj);
+      if (!projected) {
+        return edgellm::fail<RefStep>(projected.error());
+      }
+      ffn_out[token] = std::move(projected).value();
     }
     slices[key_prefix + ".ffn_out"] =
         slice_hidden(ffn_out, position_indices, dims_hidden);
@@ -565,22 +609,28 @@ Result<RefStep> reference_forward(const ModelSpec &spec,
   }
 
   const auto &final_norm_weight = weights.vectors.at("model.norm.weight");
-  std::vector<float> final =
+  const auto final =
       rms_norm(h[q_len - 1], final_norm_weight, spec.rms_norm_eps);
-  std::vector<float> logits = linear(final, embedding);
+  if (!final) {
+    return edgellm::fail<RefStep>(final.error());
+  }
+  auto logits = linear(final.value(), embedding);
+  if (!logits) {
+    return edgellm::fail<RefStep>(logits.error());
+  }
   std::vector<float> final_slice;
   final_slice.reserve(dims_hidden.size());
   for (const std::size_t dim : dims_hidden) {
-    final_slice.push_back(final[dim]);
+    final_slice.push_back(final.value()[dim]);
   }
   slices["final_norm"] = std::move(final_slice);
-  slices["logits"] = logits;
+  slices["logits"] = logits.value();
 
   for (const std::string_view stage : kPerLayerStages) {
     slices[std::string(stage)] = slices["layers.0." + std::string(stage)];
   }
 
-  step.logits = std::move(logits);
+  step.logits = std::move(logits).value();
   step.slices = std::move(slices);
   return edgellm::ok(std::move(step));
 }

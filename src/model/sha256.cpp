@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -25,7 +26,7 @@
 namespace edgellm {
 namespace {
 
-constexpr std::uint32_t kRoundConstants[64] = {
+constexpr std::array<std::uint32_t, 64> kRoundConstants = {
     0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu,
     0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u, 0xd807aa98u, 0x12835b01u,
     0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u,
@@ -39,10 +40,6 @@ constexpr std::uint32_t kRoundConstants[64] = {
     0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu,
     0x682e6ff3u, 0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u,
     0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u};
-
-std::uint32_t rotate_right(std::uint32_t value, unsigned bits) {
-  return (value >> bits) | (value << (32 - bits));
-}
 
 } // namespace
 
@@ -61,13 +58,13 @@ void Sha256::update(std::span<const std::uint8_t> data) {
     buffered_ += take;
     offset += take;
     if (buffered_ == buffer_.size()) {
-      transform(buffer_.data());
+      transform(buffer_);
       buffered_ = 0;
     }
   }
 }
 
-void Sha256::transform(const std::uint8_t *block) {
+void Sha256::transform(std::span<const std::uint8_t, 64> block) {
   std::array<std::uint32_t, 64> words{};
   for (std::size_t i = 0; i < 16; ++i) {
     words[i] = (static_cast<std::uint32_t>(block[i * 4]) << 24) |
@@ -76,12 +73,11 @@ void Sha256::transform(const std::uint8_t *block) {
                static_cast<std::uint32_t>(block[i * 4 + 3]);
   }
   for (std::size_t i = 16; i < words.size(); ++i) {
-    const std::uint32_t s0 = rotate_right(words[i - 15], 7) ^
-                             rotate_right(words[i - 15], 18) ^
+    const std::uint32_t s0 = std::rotr(words[i - 15], 7) ^
+                             std::rotr(words[i - 15], 18) ^
                              (words[i - 15] >> 3);
-    const std::uint32_t s1 = rotate_right(words[i - 2], 17) ^
-                             rotate_right(words[i - 2], 19) ^
-                             (words[i - 2] >> 10);
+    const std::uint32_t s1 = std::rotr(words[i - 2], 17) ^
+                             std::rotr(words[i - 2], 19) ^ (words[i - 2] >> 10);
     words[i] = words[i - 16] + s0 + words[i - 7] + s1;
   }
 
@@ -96,12 +92,12 @@ void Sha256::transform(const std::uint8_t *block) {
 
   for (std::size_t i = 0; i < words.size(); ++i) {
     const std::uint32_t sigma1 =
-        rotate_right(e, 6) ^ rotate_right(e, 11) ^ rotate_right(e, 25);
+        std::rotr(e, 6) ^ std::rotr(e, 11) ^ std::rotr(e, 25);
     const std::uint32_t choose = (e & f) ^ (~e & g);
     const std::uint32_t temp1 =
         h + sigma1 + choose + kRoundConstants[i] + words[i];
     const std::uint32_t sigma0 =
-        rotate_right(a, 2) ^ rotate_right(a, 13) ^ rotate_right(a, 22);
+        std::rotr(a, 2) ^ std::rotr(a, 13) ^ std::rotr(a, 22);
     const std::uint32_t majority = (a & b) ^ (a & c) ^ (b & c);
     const std::uint32_t temp2 = sigma0 + majority;
 
@@ -131,7 +127,7 @@ std::array<std::uint8_t, 32> Sha256::finish() {
   if (buffered_ > 56) {
     std::fill(buffer_.begin() + static_cast<std::ptrdiff_t>(buffered_),
               buffer_.end(), std::uint8_t{0});
-    transform(buffer_.data());
+    transform(buffer_);
     buffered_ = 0;
   }
   std::fill(buffer_.begin() + static_cast<std::ptrdiff_t>(buffered_),
@@ -140,7 +136,7 @@ std::array<std::uint8_t, 32> Sha256::finish() {
     buffer_[56 + i] =
         static_cast<std::uint8_t>((total_bits >> (56 - 8 * i)) & 0xFFu);
   }
-  transform(buffer_.data());
+  transform(buffer_);
 
   std::array<std::uint8_t, 32> digest{};
   for (std::size_t i = 0; i < state_.size(); ++i) {
@@ -153,7 +149,7 @@ std::array<std::uint8_t, 32> Sha256::finish() {
 }
 
 std::string hex_encode(std::span<const std::uint8_t> bytes) {
-  static constexpr char kHexDigits[] = "0123456789abcdef";
+  static constexpr std::string_view kHexDigits = "0123456789abcdef";
   std::string hex;
   hex.reserve(bytes.size() * 2);
   for (const std::uint8_t byte : bytes) {

@@ -29,7 +29,7 @@ public:
   std::array<std::uint8_t, 32> finish();
 
 private:
-  void transform(const std::uint8_t *block);
+  void transform(std::span<const std::uint8_t, 64> block);
 
   std::array<std::uint32_t, 8> state_{};
   std::array<std::uint8_t, 64> buffer_{};
