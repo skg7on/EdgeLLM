@@ -1,0 +1,119 @@
+{
+  "work_package": "M1.08",
+  "generated": "2026-12-06",
+  "trace_status": "PASS",
+  "revision": "de9628f00b49dcd95da8901743d9d07afaf5b236",
+  "path_absolute_at_capture": "/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/mlx-quantized-metal-trace-2b3cb3/build/macos-arm64-debug/m1.08-trace.gputrace",
+  "path_relative_to_build_dir": "m1.08-trace.gputrace",
+  "environment": {
+    "MTL_CAPTURE_ENABLED": "1"
+  },
+  "command": "MTL_CAPTURE_ENABLED=1 ./build/macos-arm64-debug/edgellm-m1-mlx-decoder --trace build/macos-arm64-debug/m1.08-trace.gputrace",
+  "api_call": "mlx::core::metal::start_capture(path) before the Q=1 forward; stop_capture() after synchronize()",
+  "capture_path_requirement": "absolute path ending in .gputrace",
+  "total_bytes": 130650274,
+  "file_count": 15,
+  "kernel_attribution": {
+    "kernel": "affine_qmv_float_gs_32_b_4",
+    "found": true,
+    "matched_command_stream_files": [
+      "capture",
+      "unsorted-capture"
+    ],
+    "dispatched_affine_names": [
+      "affine_dequantize_float_gs_32_b_4",
+      "affine_qmv_float_gs_32_b_4_batch_0",
+      "affine_qmv_quad_float_gs_32_b_4_d_64_batch_0"
+    ],
+    "metallib_excluded": "6D14B16D1F8A3ADE",
+    "note": "affine_qmv_float_gs_32_b_4_batch_0 (and the D=64 affine_qmv_quad variant) are encoded in the command stream; the packed projections lower to the fused quantized matvec, not a dequantize-then-matmul fallback. The single affine_dequantize_float_gs_32_b_4 is the one-time embedding dequantization at model construction, not a per-projection dequantization."
+  },
+  "sha256_manifest": {
+    "algorithm": "sha256",
+    "combined_sha256": "45fb44403fe73abddffe933c5e0e49df6ca8af76e00e9951cfd2a97eed1f8073",
+    "combined_over": "sorted 'path:bytes:sha256' lines",
+    "files": [
+      {
+        "path": "6D14B16D1F8A3ADE",
+        "bytes": 128028365,
+        "sha256": "0cc855473cb625fb1f300ac5aef196b6ffbd1d8e0b1b4fe1f777dd8a97470eee"
+      },
+      {
+        "path": "B8D1CB24D1022A74",
+        "bytes": 49483,
+        "sha256": "d985dd7fb50210da44e23fa820be572d6c750f81139dd3072f32a3a09459dd3b"
+      },
+      {
+        "path": "MTLBuffer-78-0",
+        "bytes": 49152,
+        "sha256": "2aae7dc846aaf25f1cadf55f1666862046c6db9d65d84bdc07fa039dac405606"
+      },
+      {
+        "path": "MTLHeap-4-0",
+        "bytes": 1048576,
+        "sha256": "b0a1be04b6ddb762eab2201e48372e530920a3b7f806267b70b2bd9bd4a19069"
+      },
+      {
+        "path": "MTLHeap-4-1",
+        "bytes": 1048576,
+        "sha256": "048b76ce407e488d28d5095ce9790cd07f7d58baa122469dfabc429c86c4d7b5"
+      },
+      {
+        "path": "capture",
+        "bytes": 143160,
+        "sha256": "f12f5a381eadcbdb075bb4fbf3b0e01dcf5bd0aa3ecb6a8f2acbedb815be4390"
+      },
+      {
+        "path": "delta-device-resources-0x1013dc3d0",
+        "bytes": 56,
+        "sha256": "edde52c63e2cccde1b36705fbe05dff30ff9afdfe2c8aec34d906029f790b3fe"
+      },
+      {
+        "path": "device-resources-0x1013dc3d0",
+        "bytes": 60416,
+        "sha256": "611929f7644a6229b478a9e07f8f374f27d665e9b0eb737268c4b28b16737df0"
+      },
+      {
+        "path": "index",
+        "bytes": 16688,
+        "sha256": "07e1a6177f9c3a432d11efd696a4f237f9f4d92b0983a8c696caa52a94fa5ff6"
+      },
+      {
+        "path": "metadata",
+        "bytes": 1143,
+        "sha256": "900226c84e15ba93b309e434b4155d29408209b0311a50537505a872ae89b45e"
+      },
+      {
+        "path": "startup-0-platform",
+        "bytes": 76,
+        "sha256": "223cbbf2e67c99e6e0b14cb66059e8861ee93f30468c53e9f2b4d911b5e0b307"
+      },
+      {
+        "path": "startup-1-platform",
+        "bytes": 8,
+        "sha256": "307bca216804762e9741cc4d56a78333351e51a2b9ba29b1b623c5c07df79550"
+      },
+      {
+        "path": "store0",
+        "bytes": 57739,
+        "sha256": "63349c0f72fbec52264d080b74117dd4b81004cf5aa6c093e4d2c3c4612b47bf"
+      },
+      {
+        "path": "unsorted-capture",
+        "bytes": 140336,
+        "sha256": "af02eecfea2e2886f2e43c9a36838dd5662ca4920af81e98c93e175a7b486567"
+      },
+      {
+        "path": "unused-device-resources-0x1013dc3d0",
+        "bytes": 6500,
+        "sha256": "2345ae4bdb3c8d827c6f3106370354b3ec60f0d694d605104059fbd41852189b"
+      }
+    ]
+  },
+  "committed": false,
+  "note": "The trace directory embeds a ~128 MB copy of the MLX metallib and is never committed; build/ and *.gputrace are gitignored. Only this reference is committed.",
+  "xctrace": {
+    "status": "NOT_RUN",
+    "reason": "/usr/bin/xctrace requires full Xcode.app; this host has Command Line Tools only"
+  }
+}
