@@ -23,35 +23,12 @@
 #include <vector>
 
 #include "model/json.hpp"
+#include "model/manifest_parse.hpp"
 
 namespace edgellm {
+using namespace detail;
+
 namespace {
-
-Error invalid(std::string context) {
-  return Error(StatusCode::invalid_argument, std::move(context));
-}
-
-Error unsupported(std::string context) {
-  return Error(StatusCode::unsupported_capability, std::move(context));
-}
-
-Error exhausted(std::string context) {
-  return Error(StatusCode::resource_exhausted, std::move(context));
-}
-
-std::uint64_t dtype_size(DType dtype) {
-  switch (dtype) {
-  case DType::float32:
-    return 4;
-  case DType::float16:
-    return 2;
-  case DType::bfloat16:
-    return 2;
-  case DType::uint32:
-    return 4;
-  }
-  return 0;
-}
 
 std::optional<DType> dtype_from_code(std::string_view code) {
   if (code == "F32") {
@@ -67,14 +44,6 @@ std::optional<DType> dtype_from_code(std::string_view code) {
     return DType::uint32;
   }
   return std::nullopt;
-}
-
-Result<std::uint64_t> checked_mul(std::uint64_t left, std::uint64_t right,
-                                  const std::string &context) {
-  if (left != 0 && right > std::numeric_limits<std::uint64_t>::max() / left) {
-    return fail<std::uint64_t>(exhausted(context + ": size overflow"));
-  }
-  return ok(left * right);
 }
 
 std::uint64_t read_u64_le(const std::uint8_t *pointer) {

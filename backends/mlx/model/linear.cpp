@@ -14,23 +14,54 @@
 
 #include "decoder.hpp"
 
+#include <string>
+
 namespace edgellm::mlx_backend {
+
+Result<AffineConfig> AffineConfig::from(const QuantizationSpec &spec) {
+  if (spec.mode != QuantMode::affine) {
+    return fail<AffineConfig>(
+        Error(StatusCode::unsupported_capability,
+              "affine config: quantization mode is not affine"));
+  }
+  if (spec.bits != 4) {
+    return fail<AffineConfig>(Error(StatusCode::unsupported_capability,
+                                    "affine config: bits must be 4"));
+  }
+  const std::uint32_t group = spec.group_size;
+  if (group != 32 && group != 64 && group != 128) {
+    return fail<AffineConfig>(Error(StatusCode::unsupported_capability,
+                                    "affine config: unsupported group_size " +
+                                        std::to_string(group)));
+  }
+  if (spec.scales_dtype != DType::float16 &&
+      spec.scales_dtype != DType::float32) {
+    return fail<AffineConfig>(Error(StatusCode::unsupported_capability,
+                                    "affine config: unsupported scales dtype"));
+  }
+  if (spec.biases_dtype != DType::float16 &&
+      spec.biases_dtype != DType::float32) {
+    return fail<AffineConfig>(Error(StatusCode::unsupported_capability,
+                                    "affine config: unsupported biases dtype"));
+  }
+  return ok(
+      AffineConfig(spec.bits, group, spec.scales_dtype, spec.biases_dtype));
+}
 
 mlx::core::array QuantizedLinear::apply(const mlx::core::array &x) const {
   return mlx::core::quantized_matmul(x, weight, scales, biases,
                                      /*transpose=*/true,
-                                     static_cast<int>(group_size),
-                                     static_cast<int>(bits), "affine");
+                                     static_cast<int>(quant.group_size()),
+                                     static_cast<int>(quant.bits()), "affine");
 }
 
 mlx::core::array dequantize_weight(const mlx::core::array &weight,
                                    const mlx::core::array &scales,
                                    const mlx::core::array &biases,
-                                   std::uint32_t group_size,
-                                   std::uint32_t bits) {
+                                   const AffineConfig &quant) {
   return mlx::core::dequantize(weight, scales, biases,
-                               static_cast<int>(group_size),
-                               static_cast<int>(bits), "affine");
+                               static_cast<int>(quant.group_size()),
+                               static_cast<int>(quant.bits()), "affine");
 }
 
 } // namespace edgellm::mlx_backend
