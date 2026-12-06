@@ -8,11 +8,11 @@
 
 **Tech stack** C++20 runtime, native ARM64 macOS MLX/Metal, ARM64 Linux CPU-ref/mock, CMake/CTest, offline validation scripts, JSON/JSONL and artifact digests.
 
-**Spec** Week 16. [Milestone outline](../high-level/M7-release-qualification.md) · [Architecture §14](../../design/draft/02-detailed-architecture.md#14-rfc-02-implementation-contracts-normative-design) · [Plan index](README.md)
+**Spec** Per-candidate and per-profile qualification. [Milestone outline](../high-level/M7-release-qualification.md) · [Architecture §14](../../design/draft/02-detailed-architecture.md#14-rfc-02-implementation-contracts-normative-design) · [Plan index](README.md)
 
 ## Global constraints
 
-- Start after required M0–M6 gates. Dense-stable includes CLI, reference backends, M3 scheduler, governor and SDK. Paging and speculation require their own evidence. Preserve precision, context, isolation, cache policy and output semantics.
+- Start profile qualification with the required upstream evidence in RFC §14.8. The embedded profile needs M1/M2 and batch-1 M5. Serving adds M3 and concurrent M5. Paged serving adds M4 and paged M5. External SDK and speculation each use their own capability gates. Preserve precision, context, isolation, cache policy and output semantics.
 - Use the same configure/build/test preset name within each target, producing `build/<preset>`. Configure with `cmake --preset "$P"`, build with `cmake --build --preset "$P"`. The command `check N` below means this shell function using a two-digit suffix.
 
 ```sh
@@ -47,15 +47,16 @@ check() {
 
 ### M7.01 — Freeze release candidate and capability matrix
 
-**Owners and dependencies** — A/B/C after the required gate evidence through M6 is available, including optional decisions for M4/M5/M6. Freeze before starting device time.
+**Owners and dependencies** — A/B/C. Define limits before optimization and freeze the final candidate after its profile-specific predecessor gates.
 
 **Files** — Candidate identity files in the map, `tools/release/freeze.py`, `tests/release/freeze_test.py`, `artifacts/M7/gate_manifest.json`.
 
 **Interface** — Manifest contains candidate source hash, tree/lock digest, compiler/SDK/OS, model+tokenizer hashes and license decisions, compatible model/KV/weight formats, context, batch, backend/layout, tokenizer, server/spec flags, expected trace path and support level per row. Every gate row carries `id,required_for,status,evidence[],reason`.
 
 - [ ] Register T-M7-01 with one dense-only model, a requested paged profile and an M4 manifest lacking a direct-addressing pass. Assert paged-stable is rejected, dense remains eligible, and a probe advertising paging as stable for this profile fails reconciliation.
+- [ ] Give T-M7-01 a required absolute limit missing from `configs/release/limits.json`, then a mismatched limits digest. Reject both before qualification. A dense-only profile with valid interactive limits can omit service-rate and overload fields.
 - [ ] Run `check 01`. Expect a missing validator or acceptance of the mismatched row.
-- [ ] Freeze source, gate catalog `configs/gates/v0.1.json`, `cmake/dependencies.lock.json`, model manifests under `fixtures/manifests/`, feature settings and M0/M3 workload/SLO identity. Record candidate blockers, package/weight redistribution rules and ownership of performance deviations. Support levels are stable, experimental opt-in and unsupported. Pin defaults and test both explicit requests and defaults.
+- [ ] Freeze source, the selected versioned release gate catalog, `cmake/dependencies.lock.json`, model manifests under `fixtures/manifests/`, feature settings, M0 workload/SLO identity and separate product limits from ADR 0006. Freeze required versus optional evidence rows per profile. Add the new profile definitions in a versioned gate catalog while preserving historical M0 catalog receipts. Record candidate blockers, package/weight redistribution rules and ownership of performance deviations. Support levels are stable, experimental opt-in and unsupported. Pin defaults and test both explicit requests and defaults.
 - [ ] Build in two clean checkouts per target using release presets. Compare frozen config, dependency digests, capabilities and golden outputs. Compare package hashes where claiming byte-reproducibility. Execute supported fixture combinations and capture actual selected path. Require typed rejection with reason for unsupported tuples.
 - [ ] Run `check 01` with `P=macos-arm64-release` and `P=linux-arm64-release`. Expect clean builds, matching runtime/probe matrix and diagnosable rejection. Save matrix, clean build logs and lock inventory in `artifacts/M7/M7.01/`.
 - [ ] Future commit checkpoint `test(release): freeze reproducible candidate and support matrix`. Record the digests of tested binaries, resources and defaults. Evidence-only changes may point to this candidate. A fix that changes its runtime payload creates a new candidate and must receive fresh affected qualification, including the full soak for a changed executable runtime.
@@ -70,8 +71,8 @@ check() {
 
 - [ ] Register T-M7-02 with a log capture using synthetic prompt text and known token sequence/private prefix key. Force slow-consumer cancel, late completion and model reload. Assert one terminal, new-model generation independent, no retained old plan/page leases after drain and no sensitive payload in default structured logs.
 - [ ] Run `check 02`. Expect missing regression aggregation or failure to reject a seeded log containing the private value. Keep synthetic redaction sentinels in the test harness.
-- [ ] Run existing unit/property/golden/integration/conformance suites via explicit labels. Require a nonempty result for every required label. Include dense/chunk/paged as advertised, greedy parity on tiny CPU and target MLX, cancellation, preemption/replay, safe shutdown timeout, sanitizer CPU/mock lifecycle and installed ABI conformance.
-- [ ] Exercise defensive rejection using fixture manifests for invalid model paths, oversized metadata/token counts, invalid sampling, queue overflow, invalid plugin path/table and slow streaming. Assert typed errors, budget/terminal invariants and no partial published state. If server ships, check loopback default, bounded streaming/disconnect and documented auth/TLS for external deployments.
+- [ ] Run existing unit/property/golden/integration/conformance suites via explicit labels. Require a nonempty result for every required label. Include dense/chunk/paged as advertised, greedy parity on tiny CPU and target MLX, cancellation, preemption/replay, safe shutdown timeout, sanitizer CPU/mock lifecycle and installed built-in conformance. Run external ABI conformance for the SDK profile.
+- [ ] Exercise defensive rejection using fixture manifests for invalid model paths, oversized metadata/token counts, invalid sampling, queue overflow, invalid plugin path/table and slow streaming. Assert typed errors, budget/terminal invariants and no partial published state. For serving profiles, rerun M3.06 client conformance against the installed daemon and its qualified text recipe. Verify loopback, bounded streaming and disconnect. Document auth/TLS for external deployments.
 - [ ] Generate dependency/SBOM and license inventory for pinned revisions, review known critical findings, record severity, affected config, owner and resolution. Verify experimental defaults off and debug logging explicit. Link failures to reproducing fixtures.
 - [ ] Rebuild and run `check 02` on native macOS and Linux debug plus `linux-arm64-asan` (ASan/UBSan) and `linux-arm64-tsan` separately. Expect all mandatory suites for each target to pass, no unresolved critical correctness/security defect and explicit sanitizer scope. Save reports under `artifacts/M7/M7.02/`.
 - [ ] Future commit checkpoint `test(release): enforce correctness privacy and fault regression gates`.
@@ -87,7 +88,7 @@ check() {
 - [ ] Register T-M7-03.validator using a synthetic 23h59m timeline, a crash followed by restart and an unfenced cancellation with live leases. Require each invalid timeline to fail. Include missing device ⇒ NOT_RUN. Never use validator fixture data to satisfy the hardware gate.
 - [ ] Run `check 03` with validator only enabled in the debug test profile. Expect incomplete run accepted or missing validator. The target suite must register a separate hardware case in its release profile.
 - [ ] Establish baseline after warmup and drain at the same loaded model and allocator/cache policy. Freeze post-warmup quiescent footprint envelope and growth tolerance in config before starting. Record comparison intervals, allowable documented pressure actions, hard ledger cap and live-count baseline.
-- [ ] Run supervised churn on real M5 with bounded short/long traffic, joins/leaves, cancels, deadlines, stalled consumers, controlled model reload, internal-cap pressure and scheduled orderly process restart. Keep supervisor clock and accounting across generations. Sample every configured interval and after drains. Verify each accepted request terminal exactly once and account for rejections separately.
+- [ ] Run supervised churn on real M5 with bounded short/long traffic, joins/leaves, cancels, deadlines, stalled consumers, controlled model reload, internal-cap pressure and scheduled orderly process restart. Keep supervisor clock and accounting across generations. Assert readiness drops on drain/reload and unavailable execution, recovers only after verified load and safe initialization, and that reload counts both old and new working sets during coexistence. Test unresolved fences on mock with supervisor recovery. Sample every configured interval and after drains. Verify each accepted request terminal exactly once and account for rejections separately.
 - [ ] Compare charge plus reserved peak against hard cap at every recorded ledger mutation. Track overdue leases across fences and quiescent live counts against baseline. Compare separate allocator/footprint samples across equivalent snapshots. Explain retained cache. Use mock fault evidence for device loss unless a supported controlled target method exists.
 - [ ] Run `P=macos-arm64-release; check 03` with registered target case and CTest timeout above 24h plus setup/drain. Require **at least 86,400 measured seconds of workload** excluding warmup and restart downtime on one frozen candidate under supervision, with bounded scheduled restarts, zero crash/corruption/deadlock, no unexplained growth, honored budgets/pressure policy and complete accounting. A short run supplies diagnostic evidence only.
 - [ ] Mark interrupted/failed soak with reason. For crash, corruption or deadlock fix the cause, freeze the new candidate and restart the full 24h. Rerun affected gates. Unavailable M5 gives NOT_RUN and HOLD. Save raw samples, supervisor events, quiescent comparison and run summary in `artifacts/M7/M7.03/`. Export an identical raw stream at `artifacts/M7/soak.jsonl` and verify its digest against the WP artifact.
@@ -95,7 +96,7 @@ check() {
 
 ### M7.04 — Final benchmark and resource qualification
 
-**Owners and dependencies** — C/B after M7.01, M0/M3 frozen profiles and M5 matched baselines. Run with exclusive device access.
+**Owners and dependencies** — C/B after M7.01 and M5 for the selected profile. For serving, consume the M3.06 frozen product limits and client-event scorer. Run with exclusive device access.
 
 **Files** — `tools/bench/qualify.py`, `tests/release/benchmark_test.py`, `configs/release/benchmark-matrix.json`, `artifacts/M7/M7.04/report.md`.
 
@@ -106,22 +107,23 @@ check() {
 - [ ] Run frozen model revisions/weights, KV dtype, token IDs, sampling, fixed output length and cache conditions against pinned MLX-LM on the same M5. Report available physical RAM tiers. Label cap simulations separately. Exercise B=1/2/4/8, 2K–16K as admitted, cold/warm conditions, stable dense and qualified paging. Record unavailable cells and causes. Any optional llama.cpp result gets its own format/quality disclosure.
 - [ ] Measure cold load/compile separately. After warmup collect ≥10 independent measured B=1 runs, ≥5 concurrent trace replays and aim for ≥1,000 requests for P99 TTFT. Record actual counts and uncertainty. Flag undersampled tails. Alternate randomized A/B order where feasible. Link hardware trace to plan epoch, tracing overhead and dropped records.
 - [ ] Compute TTFT from API arrival, ITLs from successive emitted tokens and TPOT for ≥2 outputs. Frozen goodput counts completed multi-token requests meeting TTFT and per-request nearest-rank P95 ITL thresholds divided by elapsed trace wall seconds. Account for rejects/cancels separately. Report prefill/decode throughput, tails, queue time, scheduler+metadata critical-path share, peak footprint, cache reuse and thermal state. Energy requires reliable measurement, otherwise N/A with reason.
-- [ ] Run `P=macos-arm64-release; check 04` for full qualification. An independent reviewer reruns a representative profile. Expect schema-valid raw runs tied to this candidate, matched conditions and explained regressions. Separately score B=1 decode ≥1.00× MLX-LM, shared-prefix SLO goodput ≥1.15× matched concurrent baseline and scheduler+metadata <10%. Missing equivalent server baseline is NOT_RUN for that comparison. Record actual statuses and limits.
+- [ ] Run `P=macos-arm64-release; check 04` for full qualification. An independent reviewer reruns a representative profile. Expect schema-valid raw runs tied to this candidate, matched conditions and explained regressions. Separately score B=1 decode ≥1.00× MLX-LM and scheduler+metadata <10% on nominated configurations. Score the ≥1.15× shared-prefix ratio where the paged profile and matching reference apply. For serving run the absolute limits at the locked offered load and after overload, with eligibility, attainment and all dispositions reported. Publish matched vLLM Metal client results on the same Mac using the same scorer. Record unmatched comparisons as NOT_RUN with a reason. Record actual statuses and limits.
 - [ ] Save raw CSV/JSONL, uncertainty calculation, reviewer rerun and deviations in `artifacts/M7/M7.04/`. Future commit checkpoint `test(perf): verify frozen release benchmark evidence`.
 
 ### M7.05 — Packaging, SDK integration and deployment docs
 
-**Owners and dependencies** — A/B after M7.02 and installed M6 SDK.
+**Owners and dependencies** — A/B after M7.02. Include the external plugin example when qualifying the public SDK profile.
 
 **Files** — `cmake/Install.cmake`, `packaging/verify_install.cmake`, `tests/integration/package_consumer.cmake`, `examples/embedded/CMakeLists.txt`, `README.md`, `docs/operations.md`.
 
-**Interface** — Per-platform archive and checksum manifest of install-relative paths, installed runtime, CLI, headers, CMake exports, example plugin project, required Apple resources, optional server, SBOM and notices. Consumers use installed package config. Runtime uses offline, separately acquired hashed models.
+**Interface** — Per-platform archive and checksum manifest of install-relative paths, installed runtime, CLI, headers, CMake exports, required Apple resources, SBOM and notices. Serving profiles include the daemon. The external SDK profile includes the plugin example. Consumers use installed package config. Runtime uses offline, separately acquired hashed models.
 
 - [ ] Register T-M7-05 with relocated archive and fresh consumer. Omit a required Apple library/metallib (or the installed Linux core archive) from a negative fixture. Require the smoke to fail even when the producer checkout exists on the machine.
 - [ ] Run `check 05`. Expect missing package/config or unresolved runtime resource. A negative fixture accepted by the verifier must fail the test.
 - [ ] Install from each release preset, stage allowed redistributable files, create package digests and verify every entry against the manifest. Scan binaries, RPATH/install names, CMake configs and metadata for producer absolute paths. Include notices. Keep checkpoint weights external.
-- [ ] On clean native ARM64 systems install archive at a different prefix, remove access to producer tree, build directory, package registries and old installation. In a new consumer project build the embedding example and M6 plugin against installed exports only. Run from an unrelated directory, offline after verified model acquisition, with Python absent from the runtime environment.
-- [ ] Run `edgellm probe` and `edgellm generate --model "$MODEL_DIR" --tokens '[1,2,3]' --max-new-tokens 2 --greedy` against the pinned tiny golden, then exercise `--prompt` only for a validated text recipe. Run CPU-ref Linux demo, MLX macOS smoke, embedding and trusted absolute-path plugin registration. Verify tokenizer, dylib/metallib discovery and checksum. Execute documented model acquisition/checksum, budget config, feature toggle, rollback and benchmark/profiler examples on applicable platforms.
+- [ ] On clean native ARM64 systems install archive at a different prefix, remove access to producer tree, build directory, package registries and old installation. In a new consumer project build the embedding example against installed exports only. Build the M6 plugin in the external SDK profile. Run from an unrelated directory, offline after verified model acquisition, with Python absent from the runtime environment.
+- [ ] Run `edgellm probe` and `edgellm generate --model "$MODEL_DIR" --tokens '[1,2,3]' --max-new-tokens 2 --greedy` against the pinned tiny golden, then exercise `--prompt` only for a validated text recipe. Run CPU-ref Linux demo, MLX macOS smoke and embedding. Exercise trusted absolute-path plugin registration when shipping the external SDK. Verify tokenizer, dylib/metallib discovery and checksum. Execute documented model acquisition/checksum, budget config, feature toggle, rollback and benchmark/profiler examples on applicable platforms.
+- [ ] Measure installed runtime package bytes without weights, cold and warm startup, idle/ready/peak footprint, and post-unload footprint and time to convergence using the frozen budgets. Include repeated load/unload cycles and measure on the lowest supported physical RAM tier. Gate the claimed capacity matrix on the same installed payload.
 - [ ] Run `check 05` on `macos-arm64-release` and `linux-arm64-release`. Expect clean consumer lifecycle, golden output and no accidental dependency. Save package digests, compiler/link logs, dependency inventory and docs command transcript in `artifacts/M7/M7.05/`.
 - [ ] Future commit checkpoint `build(release): verify relocatable offline runtime and SDK packages`.
 
@@ -140,7 +142,8 @@ check() {
 | Required correctness/ABI/memory/fence/soak/reproducibility or evidence integrity gate FAIL or NOT_RUN | HOLD even with performance approval |
 | A comparison designated mandatory in the frozen profile is NOT_RUN | HOLD for that profile until the required evidence exists |
 | Required gates pass and a measured target miss lacks owner approval | HOLD |
-| Required gates pass and the owner approves a measured performance deviation | Eligible with documented deviation and original measured miss |
+| Required gates pass and the owner approves a miss on a comparative target that permits exceptions | Eligible with documented deviation and original measured miss |
+| Required absolute latency, capacity, recovery or footprint limit is unset, FAIL or NOT_RUN | HOLD for that profile |
 | Optional paging lacks safety proof | Unsupported, dense eligible only if its required gates pass |
 
 - [ ] Run `check 06`. Expect missing adjudicator or mistaken PASS when a required gate is unavailable.

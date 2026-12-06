@@ -1,23 +1,23 @@
 # EdgeLLM implementation execution guide
 
-**Design revision 0.2 | 2026-11-29 | Companion to architecture RFC 0.2**
+**Design revision 0.3 | 2026-12-06 | Companion to architecture RFC 0.3**
 
 ## How to use this plan
 
-Each milestone has ordered work packages (WP). A WP is the unit of implementation and review; IDs also identify acceptance evidence. File paths are proposed repository targets, not existing source files. A package is done only when implementation, tests, failure behavior, documentation and evidence are merged. Tests named below are proposed test cases. No milestone is marked complete by this document. M0 locks dependency revisions and validates the proposed APIs; code examples are design pseudocode until compiled. The 16-week schedule is a planning envelope for 2–3 experienced engineers, not a delivery guarantee.
+Each milestone has ordered work packages (WP). A WP is the unit of implementation and review; IDs also identify acceptance evidence. File paths are proposed repository targets, not existing source files. A package is done only when implementation, tests, failure behavior, documentation and evidence are merged. Tests named below are proposed test cases. No milestone is marked complete by this document. M0 locks dependency revisions and validates the proposed APIs; code examples are design pseudocode until compiled. Profile exit evidence determines delivery order.
 
-| Milestone | Weeks | Runtime workstream A | Backend workstream B | Validation workstream C | Release status |
-|---|---|---|---|---|---|
-| M0 | 1 | repo/ABI draft | MLX spikes | oracle and benchmark lock | required |
-| M1 | 2–4 | loader/CLI/tokenizer | native decoder/dense KV | layer and generation parity | required |
-| M2 | 5–6 | lifecycle/budget/registry | completion adapter | CPU/mock, fault injection | required |
-| M3 | 7–8 | token scheduler | dense batched runner | trace replay/goodput | required |
-| M4 | 9–11 | page pool/radix | direct page kernels | randomized parity and traces | optional physical paging gate |
-| M5 | 12–13 | pipeline/policy | profile-directed tuning | matched A/B | required baseline qualification; advanced features optional |
-| M6 | 14–15 | ABI/SDK | external mock/CPU | conformance/optional speculation | required ABI; speculation optional |
-| M7 | 16 | packaging/service | target smoke/soak | release qualification | required |
+| Milestone | Output | Release use |
+|---|---|---|
+| M0 | Feasibility, locks and regression reference | All stable profiles |
+| M1 | Real Qwen2.5 inference, atomic dense KV and installed CLI | All stable profiles |
+| M2 | Embedding, lifecycle, budget and built-in conformance | All stable profiles |
+| M3 | Compatible batching, chunking, local daemon and service benchmarks | Serving profiles |
+| M4 | Direct pages and exact prefix sharing | Paged stable |
+| M5 | Matched benchmarks and profile-directed optimization | Run relevant cases per profile |
+| M6 | SDK preview/conformance and optional speculation | Independent capabilities. Public ABI freeze follows M8 |
+| M7 | Installed package and operating envelope | Run per candidate and profile |
 
-Critical dependency chain: M0 → M1 → M2 → M3 → M5 → M6 → M7. M4 branches from M2 state contracts + M3 scheduler + M0 feasibility, joins M5 only if direct paging passes. Do not let experimental M4 block dense qualification. Do not begin production vendor NPU work before acquiring actual SDK/device (M8). Target ARM64 Linux portability means native core/CPU-ref/mock, not production NPU performance on Linux.
+The embedded sequence is M0 → M1 → M2 → batch-1 M5 → M7. The dense service adds M3 and concurrent M5/M7. The paged service adds M4 and paged M5/M7. Linux ARM64 qualifies the portable embedding path and reference backends. Real NPU qualification uses an actual device and SDK in M8.
 
 ## Issue format and evidence
 
@@ -53,17 +53,16 @@ feature_gate: dense_batch
 
 ## Benchmark contract
 
-Use identical checkpoint revision/quant format and input token IDs, fixed generated length (test mode ignores EOS consistently), same KV precision, sampling policy and warm/cold cache conditions. Freeze benchmark workloads and goodput SLOs at M0; if M3 reveals baseline harness mismatch, change with ADR before tuning, rerun baseline. Use a warmup plus at least 10 independent measured runs for batch-1; for concurrency use at least five trace replays and sufficient requests/tokens for percentiles (report sample count and uncertainty; aim ≥1000 requests for P99 TTFT). Report median plus spread; increase repetitions for noisy results. Report cold load and compile separately. P99 not meaningful from a handful of samples. Record thermal state/power mode and randomized alternating A/B order when feasible.
+Use identical checkpoint revision/quant format and input token IDs, fixed generated length (test mode ignores EOS consistently), same KV precision, sampling policy and warm/cold cache conditions. Preserve the M0 workload and reference-derived SLO locks. Freeze separate absolute product limits and a load sweep before tuning. If a harness changes, record the decision and rerun affected baselines. Use a warmup plus at least 10 independent measured runs for batch-1; for concurrency use at least five trace replays and sufficient requests/tokens for percentiles (report sample count and uncertainty; aim ≥1000 requests for P99 TTFT). Report median plus spread; increase repetitions for noisy results. Report cold load and compile separately. P99 not meaningful from a handful of samples. Record thermal state/power mode and randomized alternating A/B order when feasible.
 
 TTFT = first emitted token timestamp minus admission API arrival (also report queue and prefill separately). ITL = interval between emitted tokens of a request; TPOT = (last−first)/(output_count−1) for ≥2 tokens. Goodput = count of requests meeting both frozen TTFT and per-request ITL/TPOT SLO per elapsed wall second; define which per-request latency statistic and SLO in profile. Include rejected/cancelled requests separately; no silent denominator changes. Record input/output lengths, seed, timestamp, max active sessions, token budget, cache hits, memory measurements and dropped trace records. For pure GPU timing distinguish submit, device execution when available, and completion observed; do not subtract asynchronous host intervals as if they were GPU timings.
 
 ## Release profiles
 
-- `dense-stable`: native MLX, dense cache, unified scheduling with supported compatible batching, budget governor, CLI, reference CPU/mock and ABI SDK. Mandatory correctness and resource gates.
-- `paged-stable`: additionally passes M4 direct physical addressing, safety, parity and performance gates. Otherwise `paged-experimental` opt-in if safe, or `unsupported` if unsafe/unproven; no default use.
-- `spec-experimental`: optional greedy speculation after M6 transaction correctness and benefit; no stochastic equivalence claim.
-- `vendor-ready`: ABI conformance only; not a claim of real vendor NPU compatibility. Actual vendor qualification is M8.
+- `dense-stable` qualifies the native library and CLI with dense single-sequence execution and an installed embedding consumer.
+- `serve-stable` adds compatible batching, chunked prefill, local streaming, readiness, metrics and service SLOs.
+- `paged-stable` additionally requires M4 direct decode and exact isolated prefix sharing. Safe paging pending performance qualification can be `paged-experimental`.
+- `spec-experimental` requires greedy rollback conformance and measured benefit.
+- `vendor-ready` is the separately qualified backend SDK. M8 real-device contract evidence precedes the public ABI freeze.
 
-## References to detailed plans
-
-M0–M7 are in this directory. The original summary roadmap is retained and refined at `../03-implementation-roadmap.md`; the normative execution/ownership amendments are in `../02-detailed-architecture.md`, section 14.
+See the [roadmap](./03-implementation-roadmap.md), [architecture](./02-detailed-architecture.md#148-product-profiles-and-operating-envelope), [benchmark ADR](../../adr/0006-benchmark.md) and [detailed plans](../../implementation/detailed/README.md).

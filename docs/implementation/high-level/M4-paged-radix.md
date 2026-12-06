@@ -1,6 +1,6 @@
 # M4 — Physical paged KV and radix prefix sharing
 
-**Weeks 9–11 | Conditional capability | Depends M0.05 and M2/M3 | A cache, B Metal, C verification**
+**Required for paged-stable | Depends M0.05 and M2/M3 | A cache, B Metal, C verification**
 
 Goal: provide vLLM-like allocation and SGLang-like exact-prefix reuse, without full-history reconstruction on decode. If M0 did not validate safe native storage, implement and test logical allocator/trie with mock only, and timebox GPU research; stable release stays dense. Do not equate logical pages or dense snapshots with PagedAttention. Week 9 allocator/trie + page-write; week 10 direct kernel and model integration; week 11 sharing, profiling, gate.
 
@@ -40,7 +40,7 @@ Implement reference paged attention on CPU first; GPU workgroup maps request/que
 
 **Targets:** `backends/mlx/model/paged_forward.cpp`, `src/execution/cache_binding.cpp`.
 
-For Q>1, implement tiled paged prefill or a bounded dense-prefill bridge that explicitly accounts historical reconstruction and only occurs in prefill; never claim direct paged prefill if using bridge. For a cold prompt, native dense SDPA may compute chunk K/V then write new slots; for later chunks with historical pages, choose direct kernel or budgeted gather only if capability advertises it. If bridge cannot fit, reduce chunk or reject; avoid unbounded scratch. Build model forward for layout ID with page writes per layer and attention direct decode. Update page table on reservation only; release after completion. No automatic dense↔paged migration; explicit replay transaction or verified conversion with peak estimate. Verify final logits and cache slices against M1/M3, cached and uncached. Integrate prefix-aware admission using saved estimated prefill time vs age and queue load; do not starve cold requests.
+For Q>1, implement tiled paged prefill or a bounded dense-prefill bridge that explicitly accounts historical reconstruction and only occurs in prefill; never claim direct paged prefill if using bridge. For a cold prompt, native dense SDPA may compute chunk K/V then write new slots; for later chunks with historical pages, choose direct kernel or budgeted gather only if capability advertises it. If bridge cannot fit, reduce chunk or reject; avoid unbounded scratch. Measure route B cross-stream waits, traffic and peak scratch at model depth against dense before choosing the bridge or an in-stream primitive. Build model forward for layout ID with page writes per layer and direct attention decode. Update page table on reservation only; release after completion. No automatic dense↔paged migration; explicit replay transaction or verified conversion with peak estimate. Verify final logits and cache slices against M1/M3, cached and uncached. Integrate prefix-aware admission using saved estimated prefill time vs age and queue load; do not starve cold requests.
 
 **T-M4-05:** real model full prefill/chunks + decode, shared prefix forks with divergent outputs; compare against uncached dense baseline; cancel during page-write/attention, failure before publish; no duplicate logits replay; budget/pressure and reclaim tests.
 

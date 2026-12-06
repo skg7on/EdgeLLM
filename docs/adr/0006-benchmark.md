@@ -81,13 +81,23 @@ semantic is not a qualification.
 
 ### 5. Release use
 
-- `dense-stable` compares batch-1 decode and concurrent goodput to the matched
-  MLX-LM reference.
-- `paged-stable` adds the M4 direct-paged comparison; `paged-experimental` may
-  report parity without a throughput claim.
+- `dense-stable` compares batch-1 against matched MLX-LM.
+- `serve-stable` adds absolute serving qualification and a same-host serving comparison.
+- `paged-stable` adds M4 direct-paged and shared-prefix comparisons. Safe
+  `paged-experimental` may report parity while stable performance qualification is pending.
 - `spec-experimental` reports greedy-only benefit; no stochastic equivalence
   claim.
 - `vendor-ready` makes no performance claim beyond ABI conformance.
+
+## 2026-12-06 amendment · Product qualification
+
+Preserve the M0.04 workload, receipt and SLO locks for regression comparisons. Their mixed TTFT ceilings are about 96–136 seconds and their prefix ceilings about 108–237 seconds. Retain those thresholds for the original replays. Define separate absolute interactive and serving limits in a versioned `configs/release/limits.json` before optimization. The release owner approves the limits and target tuples. A required unset limit or missing run holds qualification. Bind the limits digest to the eventual candidate manifest.
+
+For each tuple, record model/checkpoint, weight/KV precision, tokenizer/template, hardware and physical RAM, OS, and app memory cap. Freeze prompt and output length classes, request deadlines, TTFT ceilings by prompt class and per-request P95 ITL ceilings on multi-token cohorts. For serving also freeze the load sweep, observation windows, rejection and overload recovery ceilings, and minimum sustained offered requests/s and SLO attainment over eligible arrivals. Count rejected, expired and failed eligible arrivals as misses. Run forced cancellation and slow-client cases on separate reliability traces with explicit disposition accounting. Measure recovery from removal of the overload until the first configured window at normal offered load meets the service limits again. Use integer nanoseconds and bytes, rates in requests per second and attainment/rejection fractions in [0, 1].
+
+Record offered and actual arrivals, terminal dispositions, goodput through final drain, queue/prefill/stream times and tail sample counts. Report the highest **measured** sustainable rate on the frozen sweep that satisfies the attainment and rejection limits. Measure the installed runtime's package bytes without weights, cold and warm readiness, idle/ready/peak footprint, and post-unload footprint by a frozen deadline. M0 reports about 145 MB for the bundled MLX resources in a development prefix. Set the product package-size limit using actual release payloads and report dependency sizes separately. Store package, footprint, model, and harness receipts with raw results in the evidence store. [M0 packaging evidence](../../artifacts/M0/M0.01/README.md#deviations-and-limits)
+
+Use pinned MLX-LM on the same Mac and identical recipe for strict parity and batch-1 throughput. Use pinned vLLM Metal for same-device serving on supported overlap and score both from raw client events with the same EdgeLLM TTFT and P95 ITL rule. Retain the matched MLX-LM concurrent reference wherever the workload can be reproduced. Record unsupported or non-equivalent cells and withhold ratios there. A llama.cpp comparison with a different quantization format reports its own quality and footprint. Freeze a new comparison before tuning if the workload, serving boundary or scoring changes.
 
 ## Consequences
 

@@ -1,10 +1,10 @@
 # M6 — Backend SDK, independent registration and optional speculation
 
-**Weeks 14–15 | Required SDK; speculation optional | Depends M2/M5 | A ABI, B external adapter, C conformance**
+**Independent SDK and speculation track | Preview depends on M2, public freeze follows M8 | A ABI, B external adapter, C conformance**
 
 Goal: demonstrate that a new accelerator can register and execute without modifying the core scheduler. A real vendor NPU is not available yet; use independent mock and CPU reference plus graph-only SDK simulation to validate contract. Do not claim actual NPU portability beyond tested backends.
 
-## M6.01 — Freeze v1 C ABI and SDK (A; M2.02)
+## M6.01 — Exercise the SDK contract before v1 freeze (A; M2.02)
 
 **Targets:** `include/edgellm/backend/abi.h`, `sdk/`, `docs/backend-sdk.md`.
 
@@ -46,4 +46,4 @@ Only if stable baseline and state rollback contract pass. N-gram propose k from 
 
 ### Gate M6
 
-Required: versioned SDK, independent plugin registration/build, graph-only capability proof, conformance matrix, no core dependency leakage. Optional speculation separate capability gate. Deliver installed SDK headers/CMake config, external plugin example, integration guide, ABI snapshot, conformance evidence and future NPU intake checklist. Do not infer real NPU performance from mock.
+Qualify the independent plugin and graph-only adapter against the preview contract. Feed the preview to M8 and rerun ABI and consumer gates after real hardware validates memory, completion, state, and recovery semantics. The public ABI and vendor-ready profile depend on that proof. The built-in embedded and serving profiles qualify separately. Greedy speculation stays independently gated.

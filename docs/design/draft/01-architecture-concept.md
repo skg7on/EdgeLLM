@@ -1,12 +1,12 @@
 # EdgeLLM Runtime — Core architecture concept
 
-**Design RFC 0.1 | 2026-11-29 | Proposed, not implemented**
+**Architecture concept | Updated 2026-12-06**
 
 ## 1. Mission and design boundary
 
 Build an ARM64-first, memory-budgeted C++20 autoregressive text inference runtime, with independently developed scheduling, request state, prefix indexing, memory ownership and accelerator integration. Start on Apple M5/M5 Pro GPU with MLX C++, using MLX-LM as a compatibility oracle and benchmark. Subsequently integrate Linux ARM64 + vendor-specific NPUs without changing scheduler semantics. This is a new inference runtime, not a new tensor algebra library: reuse vendor primitives and optimized kernels when available.
 
-The initial target is single-device, single-model, batch 1–8, dense decoder-only GQA models, 4-bit weights with FP16/BF16 KV and 2K–16K contexts subject to actual capacity. Local interactive generation, concurrent sessions and agentic prefix reuse take precedence over massive datacenter throughput. All numerical goals are acceptance targets rather than measured performance.
+The first product is an embedded dense engine for the pinned Qwen2.5-1.5B-Instruct recipe. Local serving adds compatible batching, chunked prefill and a bounded streaming adapter. Paged serving adds direct physical KV and isolated exact prefix reuse. The target matrix covers one device and one loaded model, 4-bit affine weights, qualified FP16/BF16 KV, 1–8 sessions and 2K–16K contexts. Publish only measured supported combinations. [Production profiles](02-detailed-architecture.md#148-product-profiles-and-operating-envelope)
 
 Apple M5 GPU neural accelerators (matrix hardware exposed via Metal 4) are distinct from the standalone Apple Neural Engine (ANE). MLX targets the GPU/CPU here; ANE support is out of scope [R1–R3]. MLX-LM is primarily Python model/runtime code; model definitions must be ported to C++ or converted offline, not simply linked as a C++ library [R4].
 
@@ -80,6 +80,7 @@ The backend is responsible for physical storage. A logical page is not evidence 
 - Correct tokens/logits compared with MLX-LM on pinned model artifacts and sampling configuration; verified cache equivalence, cancellation and memory bounds.
 - No runtime Python or dependence on MLX in the portable core. Build the core + CPU reference on Linux ARM64.
 - On M5, initial single-request prefill and decode throughput >= 90% of matched MLX-LM baseline; final target >= 100% for batch 1 with improvements on shared-prefix or concurrent workloads (proposed gates).
+- On each supported device tier, measure installed size, startup, ready and peak footprint, and reclaim after unload. Qualify absolute TTFT and ITL at a declared offered load for serving and compare matched workloads against vLLM Metal on the same hardware. [Benchmark protocol](../../adr/0006-benchmark.md) · [vLLM Metal architecture](https://github.com/vllm-project/vllm-metal#architecture)
 - True physical paging with no O(context) KV gathering in decode, or explicit dense-only capability; no unmeasured claim of paging speedup.
 - Mock or CPU backend validates portable interfaces; a real second vendor backend is required before claiming NPU portability in production.
 
@@ -98,4 +99,4 @@ The backend is responsible for physical storage. A logical page is not evidence 
 See the detailed architecture and implementation roadmap for contracts and test gates. URLs are upstream references, not version locks; pin exact commits during milestone M0.
 
 
-**Revision note:** The concept remains applicable. Detailed implementation contracts and the 48-work-package M0–M7 plan are defined in architecture RFC 0.2 and `implementation/`. Direct physical paging and speculation are conditional capabilities, not mandatory for dense-stable v0.1.
+The [detailed architecture](02-detailed-architecture.md) defines the ownership and product contracts. The [implementation plans](../../implementation/detailed/README.md) specify evidence required for each candidate.
