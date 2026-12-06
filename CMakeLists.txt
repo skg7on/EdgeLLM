@@ -56,7 +56,10 @@ add_library(edgellm_core STATIC
   src/weights/manifest.cpp
   src/weights/safetensors.cpp
   src/weights/weight_manifest.cpp
-  src/weights/loader.cpp)
+  src/weights/loader.cpp
+  src/sampling/reference.cpp
+  src/tokenizer/adapter.cpp
+  src/tokenizer/stream_decoder.cpp)
 target_compile_features(edgellm_core PUBLIC cxx_std_20)
 set_target_properties(edgellm_core PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(edgellm_core PUBLIC
@@ -77,12 +80,15 @@ edgellm_apply_warnings(edgellm_mock)
 add_library(edgellm_cpu_ref STATIC
   backends/cpu_ref/tensor.cpp
   backends/cpu_ref/ops.cpp
-  backends/cpu_ref/decoder.cpp)
+  backends/cpu_ref/decoder.cpp
+  backends/cpu_ref/load_tiny.cpp)
 target_compile_features(edgellm_cpu_ref PUBLIC cxx_std_20)
 set_target_properties(edgellm_cpu_ref PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(edgellm_cpu_ref PUBLIC edgellm_core)
 target_include_directories(edgellm_cpu_ref PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/backends/cpu_ref>")
+target_include_directories(edgellm_cpu_ref SYSTEM PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
 edgellm_apply_warnings(edgellm_cpu_ref)
 
 add_executable(edgellm_cli apps/cli/main.cpp)
@@ -90,7 +96,9 @@ target_compile_features(edgellm_cli PRIVATE cxx_std_20)
 set_target_properties(edgellm_cli PROPERTIES
   OUTPUT_NAME edgellm
   CXX_EXTENSIONS OFF)
-target_link_libraries(edgellm_cli PRIVATE edgellm_mock)
+target_link_libraries(edgellm_cli PRIVATE edgellm_mock edgellm_cpu_ref)
+target_include_directories(edgellm_cli SYSTEM PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
 edgellm_apply_warnings(edgellm_cli)
 
 if(EDGELLM_MLX)
@@ -423,6 +431,43 @@ if(EDGELLM_TESTS)
   edgellm_apply_warnings(edgellm_m1_sequence_cursor)
   add_test(NAME T-M1-05.cursor COMMAND edgellm_m1_sequence_cursor)
   set_tests_properties(T-M1-05.cursor PROPERTIES LABELS unit TIMEOUT 60)
+
+  add_executable(edgellm_m1_sampler tests/unit/sampler.cpp)
+  target_compile_features(edgellm_m1_sampler PRIVATE cxx_std_20)
+  set_target_properties(edgellm_m1_sampler PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_m1_sampler PRIVATE edgellm_core)
+  target_include_directories(edgellm_m1_sampler PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_compile_definitions(edgellm_m1_sampler PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  edgellm_apply_warnings(edgellm_m1_sampler)
+  add_test(NAME T-M1-06.sampler COMMAND edgellm_m1_sampler)
+  set_tests_properties(T-M1-06.sampler PROPERTIES LABELS unit TIMEOUT 60)
+
+  add_executable(edgellm_m1_tokenizer tests/golden/tokenizer.cpp)
+  target_compile_features(edgellm_m1_tokenizer PRIVATE cxx_std_20)
+  set_target_properties(edgellm_m1_tokenizer PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_m1_tokenizer PRIVATE edgellm_core)
+  target_include_directories(edgellm_m1_tokenizer PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_include_directories(edgellm_m1_tokenizer SYSTEM PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
+  target_compile_definitions(edgellm_m1_tokenizer PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  edgellm_apply_warnings(edgellm_m1_tokenizer)
+  add_test(NAME T-M1-06.tokenizer COMMAND edgellm_m1_tokenizer)
+  set_tests_properties(T-M1-06.tokenizer PROPERTIES LABELS "golden;unit" TIMEOUT 60)
+
+  add_executable(edgellm_m1_cli tests/integration/cli.cpp)
+  target_compile_features(edgellm_m1_cli PRIVATE cxx_std_20)
+  set_target_properties(edgellm_m1_cli PROPERTIES CXX_EXTENSIONS OFF)
+  target_include_directories(edgellm_m1_cli PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_compile_definitions(edgellm_m1_cli PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  edgellm_apply_warnings(edgellm_m1_cli)
+  add_test(NAME T-M1-06.cli COMMAND edgellm_m1_cli $<TARGET_FILE:edgellm_cli>)
+  set_tests_properties(T-M1-06.cli PROPERTIES LABELS integration TIMEOUT 120)
 
   add_executable(edgellm_m1_attention_ref tests/unit/attention_reference.cpp)
   target_compile_features(edgellm_m1_attention_ref PRIVATE cxx_std_20)
