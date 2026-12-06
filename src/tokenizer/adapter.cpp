@@ -34,8 +34,7 @@ using detail::unsupported;
 // Byte length of the UTF-8 code point beginning at text[offset], or 0 when the
 // lead byte is not a valid code-point lead.
 std::size_t utf8_code_point_len(std::string_view text, std::size_t offset) {
-  const std::uint8_t lead =
-      static_cast<std::uint8_t>(text[offset]);
+  const std::uint8_t lead = static_cast<std::uint8_t>(text[offset]);
   if (lead < 0x80) {
     return 1;
   }
@@ -51,10 +50,10 @@ std::size_t utf8_code_point_len(std::string_view text, std::size_t offset) {
   return 0;
 }
 
-Result<std::optional<TokenId>> read_special_id(const Json& object,
+Result<std::optional<TokenId>> read_special_id(const Json &object,
                                                std::string_view name,
-                                               const std::string& path) {
-  const Json* entry = detail::member(object, name);
+                                               const std::string &path) {
+  const Json *entry = detail::member(object, name);
   if (entry == nullptr) {
     return ok(std::optional<TokenId>{});
   }
@@ -62,19 +61,19 @@ Result<std::optional<TokenId>> read_special_id(const Json& object,
     return fail<std::optional<TokenId>>(
         invalid(path + "." + std::string(name) + ": expected an object"));
   }
-  const Json* id = detail::member(*entry, "id");
+  const Json *id = detail::member(*entry, "id");
   if (id == nullptr || !id->is_number_integer()) {
-    return fail<std::optional<TokenId>>(invalid(
-        path + "." + std::string(name) + ".id: expected an integer"));
+    return fail<std::optional<TokenId>>(
+        invalid(path + "." + std::string(name) + ".id: expected an integer"));
   }
   return ok(std::optional<TokenId>{id->get<TokenId>()});
 }
 
-Result<std::vector<TokenId>> read_id_array(const Json& object,
+Result<std::vector<TokenId>> read_id_array(const Json &object,
                                            std::string_view name,
-                                           const std::string& path) {
+                                           const std::string &path) {
   std::vector<TokenId> ids;
-  const Json* array = detail::member(object, name);
+  const Json *array = detail::member(object, name);
   if (array == nullptr) {
     return ok(std::move(ids));
   }
@@ -82,10 +81,10 @@ Result<std::vector<TokenId>> read_id_array(const Json& object,
     return fail<std::vector<TokenId>>(
         invalid(path + "." + std::string(name) + ": expected an array"));
   }
-  for (const auto& value : *array) {
+  for (const auto &value : *array) {
     if (!value.is_number_integer()) {
-      return fail<std::vector<TokenId>>(invalid(
-          path + "." + std::string(name) + "[]: expected an integer"));
+      return fail<std::vector<TokenId>>(
+          invalid(path + "." + std::string(name) + "[]: expected an integer"));
     }
     ids.push_back(value.get<TokenId>());
   }
@@ -95,12 +94,12 @@ Result<std::vector<TokenId>> read_id_array(const Json& object,
 } // namespace
 
 Result<TokenizerConfig> parse_tokenizer(std::string_view json_text,
-                                        const Limits& limits) {
+                                        const Limits &limits) {
   auto parsed = parse_bounded_json(json_text, limits);
   if (!parsed) {
     return fail<TokenizerConfig>(parsed.error());
   }
-  const Json& root = parsed.value();
+  const Json &root = parsed.value();
 
   TokenizerConfig config;
   const std::string path = "tokenizer";
@@ -123,19 +122,19 @@ Result<TokenizerConfig> parse_tokenizer(std::string_view json_text,
   }
   config.special_token_matching = matching.value();
 
-  const Json* byte_fallback = detail::member(root, "byte_fallback");
+  const Json *byte_fallback = detail::member(root, "byte_fallback");
   if (byte_fallback == nullptr || !byte_fallback->is_boolean()) {
     return fail<TokenizerConfig>(
         invalid(path + ".byte_fallback: expected a boolean"));
   }
   config.byte_fallback = byte_fallback->get<bool>();
 
-  const Json* added = detail::member(root, "added_tokens");
+  const Json *added = detail::member(root, "added_tokens");
   if (added == nullptr || !added->is_array()) {
     return fail<TokenizerConfig>(
         invalid(path + ".added_tokens: expected an array"));
   }
-  for (const auto& entry : *added) {
+  for (const auto &entry : *added) {
     AddedToken token;
     auto text = detail::read_string(entry, "token", path + ".added_tokens[]");
     if (!text) {
@@ -146,50 +145,53 @@ Result<TokenizerConfig> parse_tokenizer(std::string_view json_text,
       return fail<TokenizerConfig>(
           invalid(path + ".added_tokens[]: empty token"));
     }
-    const Json* id = detail::member(entry, "id");
+    const Json *id = detail::member(entry, "id");
     if (id == nullptr || !id->is_number_integer()) {
       return fail<TokenizerConfig>(
           invalid(path + ".added_tokens[].id: expected an integer"));
     }
     token.id = id->get<TokenId>();
-    const Json* special = detail::member(entry, "special");
+    const Json *special = detail::member(entry, "special");
     token.special =
         special != nullptr && special->is_boolean() && special->get<bool>();
     config.added_tokens.push_back(std::move(token));
   }
 
-  const Json* special_tokens = detail::member(root, "special_tokens");
+  const Json *special_tokens = detail::member(root, "special_tokens");
   if (special_tokens != nullptr && special_tokens->is_object()) {
-    auto bos = read_special_id(*special_tokens, "bos", path + ".special_tokens");
+    auto bos =
+        read_special_id(*special_tokens, "bos", path + ".special_tokens");
     if (!bos) {
       return fail<TokenizerConfig>(bos.error());
     }
     config.bos = bos.value();
 
-    auto eos = read_special_id(*special_tokens, "eos", path + ".special_tokens");
+    auto eos =
+        read_special_id(*special_tokens, "eos", path + ".special_tokens");
     if (!eos) {
       return fail<TokenizerConfig>(eos.error());
     }
     config.eos = eos.value();
 
-    auto pad = read_special_id(*special_tokens, "pad", path + ".special_tokens");
+    auto pad =
+        read_special_id(*special_tokens, "pad", path + ".special_tokens");
     if (!pad) {
       return fail<TokenizerConfig>(pad.error());
     }
     config.pad = pad.value();
   }
 
-  const Json* template_object = detail::member(root, "template");
+  const Json *template_object = detail::member(root, "template");
   if (template_object != nullptr && template_object->is_object()) {
-    auto prefix = read_id_array(*template_object, "prefix_ids",
-                                path + ".template");
+    auto prefix =
+        read_id_array(*template_object, "prefix_ids", path + ".template");
     if (!prefix) {
       return fail<TokenizerConfig>(prefix.error());
     }
     config.template_prefix_ids = prefix.value();
 
-    auto suffix = read_id_array(*template_object, "suffix_ids",
-                                path + ".template");
+    auto suffix =
+        read_id_array(*template_object, "suffix_ids", path + ".template");
     if (!suffix) {
       return fail<TokenizerConfig>(suffix.error());
     }
@@ -203,24 +205,24 @@ Tokenizer::Tokenizer(TokenizerConfig config) noexcept
     : config_(std::move(config)) {
   // Longest-first so a scan takes the longest added-token match.
   std::stable_sort(config_.added_tokens.begin(), config_.added_tokens.end(),
-                   [](const AddedToken& left, const AddedToken& right) {
+                   [](const AddedToken &left, const AddedToken &right) {
                      return left.token.size() > right.token.size();
                    });
 }
 
 Result<Tokenizer> Tokenizer::from_config(TokenizerConfig config) {
   if (config.kind != "byte-level") {
-    return fail<Tokenizer>(unsupported("tokenizer: unsupported kind '" +
-                                       config.kind + "'"));
+    return fail<Tokenizer>(
+        unsupported("tokenizer: unsupported kind '" + config.kind + "'"));
   }
   if (config.normalization != "none") {
     return fail<Tokenizer>(unsupported(
         "tokenizer: unsupported normalization '" + config.normalization + "'"));
   }
   if (config.special_token_matching != "added-only") {
-    return fail<Tokenizer>(unsupported(
-        "tokenizer: unsupported special-token matching '" +
-        config.special_token_matching + "'"));
+    return fail<Tokenizer>(
+        unsupported("tokenizer: unsupported special-token matching '" +
+                    config.special_token_matching + "'"));
   }
   return ok(Tokenizer(std::move(config)));
 }
@@ -229,8 +231,8 @@ Result<std::vector<TokenId>> Tokenizer::encode(std::string_view text) const {
   std::vector<TokenId> ids;
   std::size_t offset = 0;
   while (offset < text.size()) {
-    const AddedToken* match = nullptr;
-    for (const AddedToken& added : config_.added_tokens) {
+    const AddedToken *match = nullptr;
+    for (const AddedToken &added : config_.added_tokens) {
       if (added.token.size() <= text.size() - offset &&
           text.substr(offset, added.token.size()) == added.token) {
         match = &added;

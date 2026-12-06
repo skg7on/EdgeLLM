@@ -68,8 +68,8 @@ SamplingOptions SamplingOptions::greedy() noexcept {
 }
 
 Result<SamplingOptions> SamplingOptions::stochastic(double temperature,
-                                                   std::uint32_t top_k,
-                                                   double top_p) {
+                                                    std::uint32_t top_k,
+                                                    double top_p) {
   if (!std::isfinite(temperature) || temperature <= 0.0) {
     return fail<SamplingOptions>(
         invalid("sampling: temperature must be finite and positive"));
@@ -82,10 +82,8 @@ Result<SamplingOptions> SamplingOptions::stochastic(double temperature,
 
 SamplingOptions::SamplingOptions(bool greedy, double temperature,
                                  std::uint32_t top_k, double top_p) noexcept
-    : greedy_(greedy),
-      temperature_(temperature),
-      top_k_(top_k),
-      top_p_(top_p) {}
+    : greedy_(greedy), temperature_(temperature), top_k_(top_k), top_p_(top_p) {
+}
 
 RequestRng::RequestRng(std::uint64_t seed) noexcept {
   for (std::uint64_t &word : state_) {
@@ -144,10 +142,10 @@ Result<TokenId> sample(std::span<const float> logits,
   const double inverse_temperature = 1.0 / options.temperature();
   std::vector<double> scaled(logits.size());
   for (std::size_t index = 0; index < logits.size(); ++index) {
-    scaled[index] = std::isfinite(logits[index])
-                        ? static_cast<double>(logits[index]) *
-                              inverse_temperature
-                        : -std::numeric_limits<double>::infinity();
+    scaled[index] =
+        std::isfinite(logits[index])
+            ? static_cast<double>(logits[index]) * inverse_temperature
+            : -std::numeric_limits<double>::infinity();
   }
 
   if (options.top_k() > 0 && options.top_k() < scaled.size()) {

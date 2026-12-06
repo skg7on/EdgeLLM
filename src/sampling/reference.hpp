@@ -66,6 +66,6 @@ private:
 // draw. NaN or +infinity anywhere, or an all-masked (all -inf) row, is
 // invalid_argument; -inf is allowed alongside finite logits.
 Result<TokenId> sample(std::span<const float> logits,
-                       const SamplingOptions& options, RequestRng& rng);
+                       const SamplingOptions &options, RequestRng &rng);
 
 } // namespace edgellm

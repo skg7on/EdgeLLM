@@ -53,7 +53,6 @@ using edgellm::cpuref::TinyWeights;
 // greedy agreement is required. The near-tie branch is informational only.
 constexpr double kStableMargin = 0.2611808776855469;
 
-
 struct Divergence {
   bool found = false;
   std::string stage;
@@ -85,9 +84,6 @@ struct RecordResult {
   double expected_margin = 0.0;
   const json *oracle = nullptr;
 };
-
-
-
 
 [[nodiscard]] std::string leaf_stage(std::string_view stage) {
   const std::size_t dot = stage.rfind('.');
@@ -442,7 +438,6 @@ build_dump(const std::vector<RecordResult> &records, const ModelSpec &spec) {
   report["logits"] = std::move(logits);
   return report;
 }
-
 
 [[nodiscard]] bool run_record(const ModelSpec &spec, const TinyWeights &weights,
                               const RefPast &past, const json &record,

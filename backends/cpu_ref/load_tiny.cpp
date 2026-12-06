@@ -51,7 +51,7 @@ float read_f32(std::string_view blob, std::uint64_t offset) {
 }
 
 std::vector<std::uint32_t> read_words(std::string_view blob,
-                                      const Entry& entry) {
+                                      const Entry &entry) {
   std::vector<std::uint32_t> values(static_cast<std::size_t>(entry.nbytes / 4));
   for (std::size_t index = 0; index < values.size(); ++index) {
     values[index] = read_u32(blob, entry.offset_bytes + index * 4);
@@ -59,7 +59,7 @@ std::vector<std::uint32_t> read_words(std::string_view blob,
   return values;
 }
 
-std::vector<float> read_floats(std::string_view blob, const Entry& entry) {
+std::vector<float> read_floats(std::string_view blob, const Entry &entry) {
   std::vector<float> values(static_cast<std::size_t>(entry.nbytes / 4));
   for (std::size_t index = 0; index < values.size(); ++index) {
     values[index] = read_f32(blob, entry.offset_bytes + index * 4);
@@ -67,7 +67,7 @@ std::vector<float> read_floats(std::string_view blob, const Entry& entry) {
   return values;
 }
 
-std::uint64_t product(const std::vector<std::uint64_t>& shape) {
+std::uint64_t product(const std::vector<std::uint64_t> &shape) {
   std::uint64_t total = 1;
   for (const std::uint64_t dimension : shape) {
     total *= dimension;
@@ -77,21 +77,21 @@ std::uint64_t product(const std::vector<std::uint64_t>& shape) {
 
 } // namespace
 
-Result<TinyWeights> load_tiny_weights(const ModelSpec& spec,
+Result<TinyWeights> load_tiny_weights(const ModelSpec &spec,
                                       std::string_view index_json,
                                       std::string_view weight_blob) {
   auto parsed = edgellm::parse_bounded_json(index_json, edgellm::Limits{});
   if (!parsed) {
     return fail<TinyWeights>(parsed.error());
   }
-  const Json& root = parsed.value();
-  const Json* tensors = detail::member(root, "tensors");
+  const Json &root = parsed.value();
+  const Json *tensors = detail::member(root, "tensors");
   if (tensors == nullptr || !tensors->is_array()) {
     return fail<TinyWeights>(invalid("index: missing tensors array"));
   }
 
   std::unordered_map<std::string, Entry> entries;
-  for (const auto& tensor : *tensors) {
+  for (const auto &tensor : *tensors) {
     const std::string name = tensor.at("name").get<std::string>();
     Entry entry;
     entry.dtype = tensor.at("dtype").get<std::string>();
@@ -117,16 +117,16 @@ Result<TinyWeights> load_tiny_weights(const ModelSpec& spec,
 
   TinyWeights weights;
   const std::uint32_t values_per_word = 32 / spec.quantization.bits;
-  for (const auto& requirement : spec.required_tensors) {
+  for (const auto &requirement : spec.required_tensors) {
     const auto found = entries.find(requirement.name);
     if (found == entries.end()) {
       return fail<TinyWeights>(
           invalid(requirement.name + ": missing from weights/index.json"));
     }
-    const Entry& entry = found->second;
+    const Entry &entry = found->second;
     if (entry.shape != requirement.shape) {
-      return fail<TinyWeights>(
-          invalid(requirement.name + ": packed shape does not match the recipe"));
+      return fail<TinyWeights>(invalid(
+          requirement.name + ": packed shape does not match the recipe"));
     }
     const bool wants_uint32 = requirement.quantized;
     if (entry.dtype != (wants_uint32 ? "uint32" : "float32")) {
@@ -135,13 +135,13 @@ Result<TinyWeights> load_tiny_weights(const ModelSpec& spec,
     }
 
     if (!requirement.quantized) {
-      weights.vectors.emplace(requirement.name, read_floats(weight_blob, entry));
+      weights.vectors.emplace(requirement.name,
+                              read_floats(weight_blob, entry));
       continue;
     }
 
-    const std::string parameter =
-        requirement.name.substr(0, requirement.name.size() -
-                                       std::string_view(".weight").size());
+    const std::string parameter = requirement.name.substr(
+        0, requirement.name.size() - std::string_view(".weight").size());
     const auto scales = entries.find(parameter + ".scales");
     const auto biases = entries.find(parameter + ".biases");
     if (scales == entries.end() || biases == entries.end()) {

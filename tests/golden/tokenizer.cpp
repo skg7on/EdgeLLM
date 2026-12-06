@@ -19,21 +19,21 @@
 #include <vector>
 
 #include "model/json.hpp"
+#include "test_support.hpp"
 #include "tokenizer/adapter.hpp"
 #include "tokenizer/stream_decoder.hpp"
-#include "test_support.hpp"
 
 using edgellm::Json;
 using edgellm::Limits;
-using edgellm::StreamDecoder;
-using edgellm::Tokenizer;
-using edgellm::TokenId;
 using edgellm::parse_tokenizer;
+using edgellm::StreamDecoder;
+using edgellm::TokenId;
+using edgellm::Tokenizer;
 
 namespace {
 
-bool check_ids(const std::vector<TokenId>& actual,
-               const std::vector<TokenId>& expected, const char* label) {
+bool check_ids(const std::vector<TokenId> &actual,
+               const std::vector<TokenId> &expected, const char *label) {
   edgellm::test::check(actual == expected, label, __LINE__);
   return actual == expected;
 }
@@ -59,15 +59,14 @@ int main() {
   if (!document) {
     return 1;
   }
-  const Json& fixtures = document.value().at("fixtures");
+  const Json &fixtures = document.value().at("fixtures");
 
   std::size_t checked = 0;
-  for (const auto& fixture : fixtures) {
+  for (const auto &fixture : fixtures) {
     const std::string name = fixture.at("name").get<std::string>();
     const std::string input = fixture.at("text").get<std::string>();
     const bool rendered = fixture.at("rendered").get<bool>();
-    const auto expected =
-        fixture.at("ids").get<std::vector<TokenId>>();
+    const auto expected = fixture.at("ids").get<std::vector<TokenId>>();
 
     if (name == "bos_only") {
       // Literal BOS-only empty-prompt policy: config.bos == [256].

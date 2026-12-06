@@ -660,7 +660,8 @@ RefPast extend_past(const RefPast &past, const RefStep &step,
             ((layer * kv_heads + head) * cache_len_after + position) * head_dim;
         if (position < past.cache_len) {
           const std::size_t in =
-              ((layer * kv_heads + head) * past.cache_len + position) * head_dim;
+              ((layer * kv_heads + head) * past.cache_len + position) *
+              head_dim;
           for (std::size_t dim = 0; dim < head_dim; ++dim) {
             next.k[out + dim] = past.k[in + dim];
             next.v[out + dim] = past.v[in + dim];

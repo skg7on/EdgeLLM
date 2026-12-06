@@ -35,10 +35,10 @@ struct AddedToken {
 // A tokenizer policy document, as parsed from a standalone tokenizer.json. The
 // `fixtures` member of that document is test-only and is not represented here.
 struct TokenizerConfig {
-  std::string kind;                    // "byte-level"
-  std::string normalization;           // "none"
+  std::string kind;          // "byte-level"
+  std::string normalization; // "none"
   bool byte_fallback = false;
-  std::string special_token_matching;  // "added-only"
+  std::string special_token_matching; // "added-only"
   std::vector<AddedToken> added_tokens;
   std::optional<TokenId> bos;
   std::optional<TokenId> eos;
@@ -52,7 +52,7 @@ struct TokenizerConfig {
 // the semantic kind/normalization/matching values are validated by
 // Tokenizer::from_config, which owns the supported-configuration gate.
 Result<TokenizerConfig> parse_tokenizer(std::string_view json_text,
-                                        const Limits& limits);
+                                        const Limits &limits);
 
 // A byte-level tokenizer. A Tokenizer that exists only supports the verified
 // configuration (kind "byte-level", normalization "none", special matching
@@ -61,7 +61,7 @@ class Tokenizer {
 public:
   static Result<Tokenizer> from_config(TokenizerConfig config);
 
-  const TokenizerConfig& config() const noexcept { return config_; }
+  const TokenizerConfig &config() const noexcept { return config_; }
   std::optional<TokenId> bos_id() const noexcept { return config_.bos; }
   std::optional<TokenId> eos_id() const noexcept { return config_.eos; }
 

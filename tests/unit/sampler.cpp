@@ -24,9 +24,9 @@
 #include "test_support.hpp"
 
 using edgellm::RequestRng;
+using edgellm::sample;
 using edgellm::SamplingOptions;
 using edgellm::TokenId;
-using edgellm::sample;
 
 namespace {
 
@@ -85,7 +85,8 @@ int main() {
     RequestRng rng(0);
     CHECK(!sample(std::span<const float>{}, SamplingOptions::greedy(), rng));
     CHECK(!sample(std::vector<float>{NAN}, SamplingOptions::greedy(), rng));
-    CHECK(!sample(std::vector<float>{INFINITY}, SamplingOptions::greedy(), rng));
+    CHECK(
+        !sample(std::vector<float>{INFINITY}, SamplingOptions::greedy(), rng));
     CHECK(!sample(std::vector<float>{-INFINITY, -INFINITY},
                   SamplingOptions::greedy(), rng));
     const auto masked = sample(std::vector<float>{-INFINITY, 0.0f},

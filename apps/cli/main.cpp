@@ -77,8 +77,7 @@ edgellm::Result<std::string> read_file(const std::string &path) {
   std::ifstream input(path, std::ios::binary);
   if (!input) {
     return edgellm::fail<std::string>(
-        edgellm::Error(edgellm::StatusCode::io_error,
-                       "cannot open " + path));
+        edgellm::Error(edgellm::StatusCode::io_error, "cannot open " + path));
   }
   std::ostringstream contents;
   contents << input.rdbuf();
@@ -150,8 +149,8 @@ int self_test() {
   std::cout << "edgellm " << edgellm::version_string() << '\n';
   std::cout << "backend=" << backend->id << " device=" << backend->device
             << '\n';
-  std::cout << "materialized: " << kAddendA << " + " << kAddendB << " == "
-            << sum << '\n';
+  std::cout << "materialized: " << kAddendA << " + " << kAddendB
+            << " == " << sum << '\n';
   std::cout << "result=" << sum << '\n';
   return sum == 5 ? 0 : 2;
 }
@@ -195,9 +194,8 @@ edgellm::Result<LoadedModel> load_model(const std::string &dir) {
   if (!blob) {
     return edgellm::fail<LoadedModel>(blob.error());
   }
-  auto weights =
-      edgellm::cpuref::load_tiny_weights(spec.value(), index.value(),
-                                         blob.value());
+  auto weights = edgellm::cpuref::load_tiny_weights(spec.value(), index.value(),
+                                                    blob.value());
   if (!weights) {
     return edgellm::fail<LoadedModel>(weights.error());
   }
@@ -227,9 +225,8 @@ parse_tokens(std::string_view text) {
     }
     return edgellm::ok(std::move(ids));
   } catch (const std::exception &) {
-    return edgellm::fail<std::vector<edgellm::TokenId>>(
-        edgellm::Error(edgellm::StatusCode::invalid_argument,
-                       "tokens: invalid JSON"));
+    return edgellm::fail<std::vector<edgellm::TokenId>>(edgellm::Error(
+        edgellm::StatusCode::invalid_argument, "tokens: invalid JSON"));
   }
 }
 
@@ -306,7 +303,8 @@ int generate_main(int argc, char **argv) {
     }
   }
 
-  if (model_dir.empty() || (tokens_text.has_value() == prompt_text.has_value())) {
+  if (model_dir.empty() ||
+      (tokens_text.has_value() == prompt_text.has_value())) {
     print_generate_usage(stderr);
     return kExitUsage;
   }
@@ -349,7 +347,8 @@ int generate_main(int argc, char **argv) {
     if (prompt.empty()) {
       const auto bos = model.tokenizer.bos_id();
       if (!bos) {
-        std::fprintf(stderr, "error: empty prompt without a model BOS policy\n");
+        std::fprintf(stderr,
+                     "error: empty prompt without a model BOS policy\n");
         return kExitInvalidArgument;
       }
       prompt.push_back(bos.value());
@@ -398,9 +397,8 @@ int generate_main(int argc, char **argv) {
   for (std::size_t index = 0; index < prompt.size(); ++index) {
     positions[index] = static_cast<std::uint32_t>(index);
   }
-  auto step_result =
-      edgellm::cpuref::reference_forward(model.spec, model.weights, past,
-                                         prompt, positions);
+  auto step_result = edgellm::cpuref::reference_forward(
+      model.spec, model.weights, past, prompt, positions);
   if (!step_result) {
     std::fprintf(stderr, "error: %s\n",
                  std::string(step_result.error().context()).c_str());

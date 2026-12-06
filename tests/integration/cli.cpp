@@ -114,9 +114,9 @@ int main(int argc, char **argv) {
       tokens += "0";
     }
     tokens += "]";
-    const Captured result = run(cli, "generate --model '" + model +
-                                         "' --tokens '" + tokens +
-                                         "' --max-new-tokens 2 --greedy");
+    const Captured result =
+        run(cli, "generate --model '" + model + "' --tokens '" + tokens +
+                     "' --max-new-tokens 2 --greedy");
     CHECK(result.exit_code == 3);
   }
 

@@ -24,7 +24,7 @@ namespace edgellm::cpuref {
 // raw little-endian `weights/tensors.bin` blob, validated against the
 // ModelSpec's required tensors and quantization recipe. Returns typed errors
 // naming the offending tensor.
-Result<TinyWeights> load_tiny_weights(const ModelSpec& spec,
+Result<TinyWeights> load_tiny_weights(const ModelSpec &spec,
                                       std::string_view index_json,
                                       std::string_view weight_blob);
 

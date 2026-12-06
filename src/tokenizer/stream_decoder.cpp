@@ -67,14 +67,14 @@ std::size_t incomplete_utf8_suffix_len(std::string_view text) {
 }
 
 // Longest suffix of `text` that is a prefix of some stop string.
-std::size_t longest_stop_prefix_suffix_len(
-    std::string_view text, const std::vector<std::string>& stop_strings) {
+std::size_t
+longest_stop_prefix_suffix_len(std::string_view text,
+                               const std::vector<std::string> &stop_strings) {
   std::size_t best = 0;
-  for (const std::string& stop : stop_strings) {
+  for (const std::string &stop : stop_strings) {
     const std::size_t max_len = std::min(text.size(), stop.size());
     for (std::size_t length = max_len; length > best; --length) {
-      if (text.substr(text.size() - length, length) ==
-          stop.substr(0, length)) {
+      if (text.substr(text.size() - length, length) == stop.substr(0, length)) {
         best = length;
         break;
       }
@@ -116,7 +116,7 @@ bool valid_utf8(std::string_view text) {
 
 Result<StreamDecoder>
 StreamDecoder::create(std::vector<std::string> stop_strings) {
-  for (const std::string& stop : stop_strings) {
+  for (const std::string &stop : stop_strings) {
     if (stop.empty()) {
       return fail<StreamDecoder>(invalid("stream: empty stop string"));
     }
@@ -137,7 +137,7 @@ std::string StreamDecoder::feed(std::string_view bytes) {
   buffer_.append(bytes);
 
   std::size_t match_start = std::string::npos;
-  for (const std::string& stop : stop_strings_) {
+  for (const std::string &stop : stop_strings_) {
     const std::size_t position = buffer_.find(stop);
     if (position != std::string::npos &&
         (match_start == std::string::npos || position < match_start)) {
@@ -155,9 +155,9 @@ std::string StreamDecoder::feed(std::string_view bytes) {
     return emitted;
   }
 
-  const std::size_t keep = std::max(
-      incomplete_utf8_suffix_len(buffer_),
-      longest_stop_prefix_suffix_len(buffer_, stop_strings_));
+  const std::size_t keep =
+      std::max(incomplete_utf8_suffix_len(buffer_),
+               longest_stop_prefix_suffix_len(buffer_, stop_strings_));
   const std::size_t emit_length = buffer_.size() - keep;
   std::string emitted = buffer_.substr(0, emit_length);
   buffer_.erase(0, emit_length);
