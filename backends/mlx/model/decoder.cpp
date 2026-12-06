@@ -16,8 +16,8 @@
 
 namespace edgellm::mlx_backend {
 
-Result<MlxStep> forward_dense(const MlxModel&, const MlxPast&,
-                              const StepInput& input) {
+Result<MlxStep> forward_dense(const MlxModel &, const MlxPast &,
+                              const StepInput &input) {
   if (input.token_ids.empty()) {
     return fail<MlxStep>(Error(StatusCode::invalid_argument,
                                "forward_dense: empty token sequence"));

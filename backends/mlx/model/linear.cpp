@@ -15,5 +15,22 @@
 #include "decoder.hpp"
 
 namespace edgellm::mlx_backend {
-// QuantizedLinear::apply and dequantize_weight are implemented in Task 2.
+
+mlx::core::array QuantizedLinear::apply(const mlx::core::array &x) const {
+  return mlx::core::quantized_matmul(x, weight, scales, biases,
+                                     /*transpose=*/true,
+                                     static_cast<int>(group_size),
+                                     static_cast<int>(bits), "affine");
+}
+
+mlx::core::array dequantize_weight(const mlx::core::array &weight,
+                                   const mlx::core::array &scales,
+                                   const mlx::core::array &biases,
+                                   std::uint32_t group_size,
+                                   std::uint32_t bits) {
+  return mlx::core::dequantize(weight, scales, biases,
+                               static_cast<int>(group_size),
+                               static_cast<int>(bits), "affine");
+}
+
 } // namespace edgellm::mlx_backend

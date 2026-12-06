@@ -21,7 +21,7 @@ MlxContext::MlxContext() {
   mlx::core::set_default_device(gpu);
 }
 
-void MlxContext::submit(const std::vector<mlx::core::array>& roots) {
+void MlxContext::submit(const std::vector<mlx::core::array> &roots) {
   if (!roots.empty()) {
     mlx::core::async_eval(roots);
   }
@@ -29,8 +29,8 @@ void MlxContext::submit(const std::vector<mlx::core::array>& roots) {
 
 void MlxContext::synchronize() { mlx::core::synchronize(); }
 
-bool MlxContext::available(const std::vector<mlx::core::array>& roots) {
-  for (const mlx::core::array& root : roots) {
+bool MlxContext::available(const std::vector<mlx::core::array> &roots) {
+  for (const mlx::core::array &root : roots) {
     if (!root.is_available()) {
       return false;
     }

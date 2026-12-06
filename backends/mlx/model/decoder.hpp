@@ -37,32 +37,37 @@ struct QuantizedLinear {
   mlx::core::array biases;
   std::uint32_t group_size = 0;
   std::uint32_t bits = 0;
-  mlx::core::array apply(const mlx::core::array& x) const;
+  mlx::core::array apply(const mlx::core::array &x) const;
 };
 
 // Dequantizes a packed affine tensor to float32 (used only for the embedding).
-mlx::core::array dequantize_weight(const mlx::core::array& weight,
-                                   const mlx::core::array& scales,
-                                   const mlx::core::array& biases,
-                                   std::uint32_t group_size, std::uint32_t bits);
+mlx::core::array dequantize_weight(const mlx::core::array &weight,
+                                   const mlx::core::array &scales,
+                                   const mlx::core::array &biases,
+                                   std::uint32_t group_size,
+                                   std::uint32_t bits);
 
 // A resolved model: the spec plus a dequantized embedding and per-layer tensors.
 // The embedding is dequantized once; every projection stays packed.
 struct MlxModel {
   ModelSpec spec;
-  mlx::core::array embedding;       // dequantized float [vocab, hidden]
-  bool rope_traditional = false;    // true for tiny_gqa (interleaved), false for qwen2/qwen3
+  mlx::core::array embedding; // dequantized float [vocab, hidden]
+  bool rope_traditional =
+      false; // true for tiny_gqa (interleaved), false for qwen2/qwen3
 
   struct Layer {
-    mlx::core::array attn_norm_w;   // [hidden]
-    mlx::core::array ffn_norm_w;    // [hidden]
-    QuantizedLinear q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj;
-    mlx::core::array q_norm_w;      // [head_dim]; empty when !qk_norm
-    mlx::core::array k_norm_w;      // [head_dim]; empty when !qk_norm
+    mlx::core::array attn_norm_w; // [hidden]
+    mlx::core::array ffn_norm_w;  // [hidden]
+    QuantizedLinear q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj,
+        down_proj;
+    std::optional<mlx::core::array>
+        q_norm_w; // [head_dim]; nullopt when !qk_norm
+    std::optional<mlx::core::array>
+        k_norm_w; // [head_dim]; nullopt when !qk_norm
   };
 
   std::vector<Layer> layers;
-  mlx::core::array final_norm_w;    // [hidden]
+  mlx::core::array final_norm_w; // [hidden]
 };
 
 // Dense per-sequence past: one K/V root per layer, [1, Hkv, prior_kv, head_dim].
@@ -75,17 +80,19 @@ struct MlxPast {
 // One forward step's inputs (B=1). `selected_rows` are indices into this step's
 // Q tokens whose logits are wanted; empty means no logits, K/V still produced.
 struct StepInput {
-  std::vector<TokenId> token_ids;       // Q tokens, non-empty
-  std::uint32_t prior_kv = 0;           // must equal MlxPast.prior_kv
+  std::vector<TokenId> token_ids;           // Q tokens, non-empty
+  std::uint32_t prior_kv = 0;               // must equal MlxPast.prior_kv
   std::vector<std::uint32_t> selected_rows; // e.g. {Q-1}; every index < Q
 };
 
 // One step's outputs: candidate cache roots (full past+new K/V per layer) and
 // optional selected logits. Roots are MLX arrays kept alive until completion.
 struct MlxStep {
-  std::vector<mlx::core::array> k_roots; // size == layers; [1, Hkv, prior_kv+Q, D]
+  std::vector<mlx::core::array>
+      k_roots; // size == layers; [1, Hkv, prior_kv+Q, D]
   std::vector<mlx::core::array> v_roots;
-  std::optional<mlx::core::array> logits; // [selected_rows.size(), vocab] when set
+  std::optional<mlx::core::array>
+      logits; // [selected_rows.size(), vocab] when set
 };
 
 // Result of lowering one transformer layer for a single step.
@@ -97,42 +104,40 @@ struct LayerForwardResult {
 
 // Resolves the recipe into a MlxModel. `weights` must already be bound by
 // load_weights; a missing or mis-shaped tensor returns invalid_argument.
-Result<MlxModel> bind_model(const ModelSpec& spec, const MlxWeights& weights);
+Result<MlxModel> bind_model(const ModelSpec &spec, const MlxWeights &weights);
 
 // Lowers one dense transformer layer (attention block + SwiGLU FFN + residuals).
-LayerForwardResult layer_forward(const MlxModel& model,
-                                 const MlxModel::Layer& layer,
-                                 const mlx::core::array& x,
-                                 const mlx::core::array& pk,
-                                 const mlx::core::array& pv,
-                                 std::uint32_t prior_kv);
+LayerForwardResult
+layer_forward(const MlxModel &model, const MlxModel::Layer &layer,
+              const mlx::core::array &x, const mlx::core::array &pk,
+              const mlx::core::array &pv, std::uint32_t prior_kv);
 
 // Lowers the dense forward pass to native MLX ops. The returned graph is lazy;
 // the caller materializes the roots through MlxContext before reading.
-Result<MlxStep> forward_dense(const MlxModel& model, const MlxPast& past,
-                              const StepInput& input);
+Result<MlxStep> forward_dense(const MlxModel &model, const MlxPast &past,
+                              const StepInput &input);
 
 // Logits for the selected rows via the tied lm_head: final_hidden @ embedding^T.
-mlx::core::array selected_logits(const mlx::core::array& final_hidden,
-                                 const mlx::core::array& embedding);
+mlx::core::array selected_logits(const mlx::core::array &final_hidden,
+                                 const mlx::core::array &embedding);
 
 // Additive causal-offset mask [1, 1, Q, prior_kv+Q]: 0 where key j <= prior_kv+i,
 // -inf elsewhere.
 mlx::core::array causal_mask(std::uint32_t q_len, std::uint32_t prior_kv);
 
 // Absolute-position RoPE over x [1, H, Q, head_dim], offset by prior_kv.
-mlx::core::array apply_rope(const mlx::core::array& x, std::uint32_t head_dim,
+mlx::core::array apply_rope(const mlx::core::array &x, std::uint32_t head_dim,
                             bool traditional, double rope_theta,
                             std::uint32_t prior_kv);
 
 // SiLU activation: x * sigmoid(x) (MLX has no direct silu op).
-mlx::core::array mlx_silu(const mlx::core::array& x);
+mlx::core::array mlx_silu(const mlx::core::array &x);
 
 // Causal GQA scaled dot-product attention with an explicit additive mask.
-mlx::core::array gqa_attention(const mlx::core::array& q,
-                               const mlx::core::array& k_full,
-                               const mlx::core::array& v_full,
-                               const mlx::core::array& mask,
+mlx::core::array gqa_attention(const mlx::core::array &q,
+                               const mlx::core::array &k_full,
+                               const mlx::core::array &v_full,
+                               const mlx::core::array &mask,
                                std::uint32_t head_dim);
 
 } // namespace edgellm::mlx_backend

@@ -159,6 +159,20 @@ if(EDGELLM_MLX)
       EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME T-M1-04.golden COMMAND edgellm_m1_mlx_decoder)
     set_tests_properties(T-M1-04.golden PROPERTIES LABELS "golden;mlx" TIMEOUT 300)
+
+    edgellm_add_mlx_executable(edgellm_m1_mlx_linear edgellm-m1-mlx-linear
+      tests/golden/mlx_linear.cpp
+      backends/mlx/model/linear.cpp)
+    target_include_directories(edgellm_m1_mlx_linear PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/backends/mlx"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+    target_include_directories(edgellm_m1_mlx_linear SYSTEM PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
+    target_link_libraries(edgellm_m1_mlx_linear PRIVATE edgellm_cpu_ref)
+    target_compile_definitions(edgellm_m1_mlx_linear PRIVATE
+      EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME T-M1-04.linear COMMAND edgellm_m1_mlx_linear)
+    set_tests_properties(T-M1-04.linear PROPERTIES LABELS "unit;mlx" TIMEOUT 300)
   endif()
 
   set(_edgellm_paged_kv_kernel_dir "${CMAKE_BINARY_DIR}/paged-kv-kernels")

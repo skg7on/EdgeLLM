@@ -28,9 +28,9 @@ class MlxContext {
 public:
   MlxContext();
 
-  void submit(const std::vector<mlx::core::array>& roots);
+  void submit(const std::vector<mlx::core::array> &roots);
   void synchronize();
-  static bool available(const std::vector<mlx::core::array>& roots);
+  static bool available(const std::vector<mlx::core::array> &roots);
 };
 
 } // namespace edgellm::mlx_backend
