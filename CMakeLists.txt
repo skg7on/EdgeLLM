@@ -56,7 +56,8 @@ add_library(edgellm_core STATIC
   src/weights/manifest.cpp
   src/weights/safetensors.cpp
   src/weights/weight_manifest.cpp
-  src/weights/loader.cpp)
+  src/weights/loader.cpp
+  src/sampling/reference.cpp)
 target_compile_features(edgellm_core PUBLIC cxx_std_20)
 set_target_properties(edgellm_core PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(edgellm_core PUBLIC
@@ -423,6 +424,18 @@ if(EDGELLM_TESTS)
   edgellm_apply_warnings(edgellm_m1_sequence_cursor)
   add_test(NAME T-M1-05.cursor COMMAND edgellm_m1_sequence_cursor)
   set_tests_properties(T-M1-05.cursor PROPERTIES LABELS unit TIMEOUT 60)
+
+  add_executable(edgellm_m1_sampler tests/unit/sampler.cpp)
+  target_compile_features(edgellm_m1_sampler PRIVATE cxx_std_20)
+  set_target_properties(edgellm_m1_sampler PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_m1_sampler PRIVATE edgellm_core)
+  target_include_directories(edgellm_m1_sampler PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_compile_definitions(edgellm_m1_sampler PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  edgellm_apply_warnings(edgellm_m1_sampler)
+  add_test(NAME T-M1-06.sampler COMMAND edgellm_m1_sampler)
+  set_tests_properties(T-M1-06.sampler PROPERTIES LABELS unit TIMEOUT 60)
 
   add_executable(edgellm_m1_attention_ref tests/unit/attention_reference.cpp)
   target_compile_features(edgellm_m1_attention_ref PRIVATE cxx_std_20)
