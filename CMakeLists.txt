@@ -196,6 +196,17 @@ if(EDGELLM_MLX)
       EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME T-M1-04.attention COMMAND edgellm_m1_mlx_attention)
     set_tests_properties(T-M1-04.attention PROPERTIES LABELS "unit;mlx" TIMEOUT 300)
+
+    edgellm_add_mlx_executable(edgellm_m1_dense_cache edgellm-m1-dense-cache
+      tests/integration/dense_cache.cpp
+      backends/mlx/cache/dense_cache.cpp)
+    target_include_directories(edgellm_m1_dense_cache PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/backends/mlx"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+    target_compile_definitions(edgellm_m1_dense_cache PRIVATE
+      EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME T-M1-05.dense COMMAND edgellm_m1_dense_cache)
+    set_tests_properties(T-M1-05.dense PROPERTIES LABELS "integration;mlx" TIMEOUT 300)
   endif()
 
   set(_edgellm_paged_kv_kernel_dir "${CMAKE_BINARY_DIR}/paged-kv-kernels")

@@ -1,0 +1,270 @@
+// Copyright 2026 EdgeLLM contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "cache/dense_cache.hpp"
+
+#include <utility>
+
+namespace edgellm::mlx_backend {
+
+namespace {
+
+// The MLX dtype whose element width matches the configured KV byte width.
+mlx::core::Dtype kv_dtype(const DenseConfig &config) {
+  return config.dtype_bytes == 4 ? mlx::core::float32 : mlx::core::float16;
+}
+
+// Slice the committed prefix [1,Hkv,committed,D] out of each layer buffer.
+std::vector<mlx::core::array>
+committed_slices(const std::vector<mlx::core::array> &buffers,
+                 const DenseConfig &config, std::uint32_t committed) {
+  const mlx::core::Shape start = {0, 0, 0, 0};
+  const mlx::core::Shape stop = {1, static_cast<int>(config.heads_kv),
+                                 static_cast<int>(committed),
+                                 static_cast<int>(config.head_dim)};
+  std::vector<mlx::core::array> slices;
+  slices.reserve(buffers.size());
+  for (const mlx::core::array &buffer : buffers) {
+    slices.push_back(mlx::core::slice(buffer, start, stop));
+  }
+  return slices;
+}
+
+} // namespace
+
+std::uint64_t dense_buffer_bytes(const DenseConfig &config,
+                                 std::uint32_t slots) {
+  // 2 * layers * heads_kv * head_dim * dtype_bytes, all in uint64 to avoid
+  // overflow before the multiplication.
+  return 2ull * config.num_layers * config.heads_kv * config.head_dim *
+         config.dtype_bytes * slots;
+}
+
+std::uint32_t next_capacity(const DenseConfig &config, std::uint32_t capacity,
+                            std::uint32_t needed) {
+  const std::uint64_t grown = static_cast<std::uint64_t>(
+      static_cast<double>(capacity) * config.growth_factor);
+  const std::uint64_t target = grown > needed ? grown : needed;
+  const std::uint64_t clamped =
+      target > config.max_context ? config.max_context : target;
+  return static_cast<std::uint32_t>(clamped);
+}
+
+DenseCache::DenseCache(DenseConfig config, std::uint32_t capacity,
+                       std::vector<mlx::core::array> k,
+                       std::vector<mlx::core::array> v, LocalBudget *budget)
+    : config_(config), capacity_(capacity), k_buffers_(std::move(k)),
+      v_buffers_(std::move(v)), budget_(budget) {}
+
+DenseCache::DenseCache(DenseCache &&other) noexcept
+    : config_(other.config_), capacity_(other.capacity_),
+      committed_(other.committed_), reserved_(other.reserved_),
+      bytes_moved_(other.bytes_moved_), k_buffers_(std::move(other.k_buffers_)),
+      v_buffers_(std::move(other.v_buffers_)), budget_(other.budget_) {
+  other.budget_ = nullptr;
+  other.capacity_ = 0;
+  other.committed_ = 0;
+  other.reserved_ = 0;
+}
+
+DenseCache &DenseCache::operator=(DenseCache &&other) noexcept {
+  if (this == &other) {
+    return *this;
+  }
+  if (budget_ != nullptr) {
+    MemoryEstimate estimate;
+    estimate.extra_resident_bytes = dense_buffer_bytes(config_, capacity_);
+    budget_->release(estimate);
+  }
+  config_ = other.config_;
+  capacity_ = other.capacity_;
+  committed_ = other.committed_;
+  reserved_ = other.reserved_;
+  bytes_moved_ = other.bytes_moved_;
+  k_buffers_ = std::move(other.k_buffers_);
+  v_buffers_ = std::move(other.v_buffers_);
+  budget_ = other.budget_;
+  other.budget_ = nullptr;
+  other.capacity_ = 0;
+  other.committed_ = 0;
+  other.reserved_ = 0;
+  return *this;
+}
+
+DenseCache::~DenseCache() {
+  if (budget_ != nullptr) {
+    MemoryEstimate estimate;
+    estimate.extra_resident_bytes = dense_buffer_bytes(config_, capacity_);
+    budget_->release(estimate);
+  }
+  k_buffers_.clear();
+  v_buffers_.clear();
+}
+
+Result<DenseCache> DenseCache::create(const DenseConfig &config,
+                                      LocalBudget &budget) {
+  MemoryEstimate estimate;
+  estimate.extra_resident_bytes =
+      dense_buffer_bytes(config, config.initial_capacity);
+  const Status reserved = budget.reserve(estimate);
+  if (!reserved) {
+    return fail<DenseCache>(reserved.error());
+  }
+
+  const mlx::core::Shape shape = {1, static_cast<int>(config.heads_kv),
+                                  static_cast<int>(config.initial_capacity),
+                                  static_cast<int>(config.head_dim)};
+  std::vector<mlx::core::array> k;
+  std::vector<mlx::core::array> v;
+  k.reserve(config.num_layers);
+  v.reserve(config.num_layers);
+  for (std::uint32_t layer = 0; layer < config.num_layers; ++layer) {
+    k.push_back(mlx::core::zeros(shape, kv_dtype(config)));
+    v.push_back(mlx::core::zeros(shape, kv_dtype(config)));
+  }
+  return ok(DenseCache(config, config.initial_capacity, std::move(k),
+                       std::move(v), &budget));
+}
+
+std::vector<mlx::core::array> DenseCache::committed_k() const {
+  return committed_slices(k_buffers_, config_, committed_);
+}
+
+std::vector<mlx::core::array> DenseCache::committed_v() const {
+  return committed_slices(v_buffers_, config_, committed_);
+}
+
+DenseAppend::DenseAppend(DenseCache *cache, std::uint32_t write_begin,
+                         std::uint32_t write_end, std::uint32_t new_capacity,
+                         MemoryEstimate estimate, LocalBudget *budget)
+    : cache_(cache), write_begin_(write_begin), write_end_(write_end),
+      new_capacity_(new_capacity), estimate_(estimate), budget_(budget),
+      old_k_(cache->k_buffers_), old_v_(cache->v_buffers_) {}
+
+DenseAppend::DenseAppend(DenseAppend &&other) noexcept
+    : cache_(other.cache_), write_begin_(other.write_begin_),
+      write_end_(other.write_end_), new_capacity_(other.new_capacity_),
+      estimate_(other.estimate_), budget_(other.budget_),
+      old_k_(std::move(other.old_k_)), old_v_(std::move(other.old_v_)),
+      cand_k_(std::move(other.cand_k_)), cand_v_(std::move(other.cand_v_)),
+      consumed_(other.consumed_) {
+  other.cache_ = nullptr;
+  other.budget_ = nullptr;
+  other.consumed_ = true;
+}
+
+DenseAppend &DenseAppend::operator=(DenseAppend &&other) noexcept {
+  if (this != &other) {
+    abort(); // release any reservation this object still holds
+    cache_ = other.cache_;
+    write_begin_ = other.write_begin_;
+    write_end_ = other.write_end_;
+    new_capacity_ = other.new_capacity_;
+    estimate_ = other.estimate_;
+    budget_ = other.budget_;
+    old_k_ = std::move(other.old_k_);
+    old_v_ = std::move(other.old_v_);
+    cand_k_ = std::move(other.cand_k_);
+    cand_v_ = std::move(other.cand_v_);
+    consumed_ = other.consumed_;
+    other.cache_ = nullptr;
+    other.budget_ = nullptr;
+    other.consumed_ = true;
+  }
+  return *this;
+}
+
+DenseAppend::~DenseAppend() { abort(); }
+
+void DenseAppend::abort() {
+  if (consumed_) {
+    return;
+  }
+  consumed_ = true;
+  // Withdraw this reservation from the contiguous frontier if it was the last
+  // one; older reservations stay contiguous.
+  if (cache_ != nullptr && cache_->reserved_ == write_end_) {
+    cache_->reserved_ = write_begin_;
+  }
+  if (budget_ != nullptr) {
+    budget_->commit(estimate_);
+    budget_->release(estimate_);
+  }
+}
+
+void DenseAppend::attach_candidates(std::vector<mlx::core::array> k_new,
+                                    std::vector<mlx::core::array> v_new) {
+  cand_k_ = std::move(k_new);
+  cand_v_ = std::move(v_new);
+}
+
+Result<void> DenseAppend::publish() {
+  // Task 3 (M1.05) validates the candidates, writes them into the cache
+  // buffers after the fence, and advances the committed prefix.
+  return fail<void>(Error(StatusCode::unsupported_capability,
+                          "dense cache: publish is not implemented"));
+}
+
+Result<DenseAppend> reserve_append(DenseCache &cache, std::uint32_t prior_kv,
+                                   std::uint32_t query_count,
+                                   LocalBudget &budget) {
+  if (prior_kv != cache.reserved_) {
+    return fail<DenseAppend>(Error(StatusCode::invalid_argument,
+                                   "dense cache: append not contiguous"));
+  }
+  if (query_count == 0) {
+    return fail<DenseAppend>(
+        Error(StatusCode::invalid_argument, "dense cache: empty append"));
+  }
+  const std::uint64_t needed64 =
+      static_cast<std::uint64_t>(prior_kv) + query_count;
+  if (needed64 > cache.config_.max_context) {
+    return fail<DenseAppend>(
+        Error(StatusCode::resource_exhausted, "dense cache: context limit"));
+  }
+  const std::uint32_t needed = static_cast<std::uint32_t>(needed64);
+
+  const std::uint32_t new_capacity =
+      needed > cache.capacity_
+          ? next_capacity(cache.config_, cache.capacity_, needed)
+          : cache.capacity_;
+
+  MemoryEstimate estimate;
+  estimate.extra_resident_bytes =
+      dense_buffer_bytes(cache.config_, new_capacity) -
+      dense_buffer_bytes(cache.config_, cache.capacity_);
+  estimate.extra_peak_temp_bytes = dense_buffer_bytes(
+      cache.config_, cache.capacity_); // old live during copy
+
+  const Status reserved = budget.reserve(estimate);
+  if (!reserved) {
+    return fail<DenseAppend>(reserved.error());
+  }
+
+  DenseAppend append(&cache, prior_kv, needed, new_capacity, estimate, &budget);
+  cache.reserved_ = needed;
+  return ok(std::move(append));
+}
+
+Result<void> commit_step(Sequence &sequence, DenseAppend &&append,
+                         const CompletedStep &step) {
+  // Task 3 (M1.05) publishes the append, then advances the cursor.
+  (void)sequence;
+  (void)append;
+  (void)step;
+  return fail<void>(Error(StatusCode::unsupported_capability,
+                          "dense cache: commit_step is not implemented"));
+}
+
+} // namespace edgellm::mlx_backend
