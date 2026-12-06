@@ -19,6 +19,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -240,9 +243,142 @@ void check_logits_and_cache(const Loaded &loaded, const json &record,
   }
 }
 
+std::string normalize_trace_path(const std::string &path) {
+  std::filesystem::path trace = std::filesystem::absolute(path);
+  if (trace.extension() != ".gputrace") {
+    trace += ".gputrace";
+  }
+  return trace.string();
+}
+
+// A Metal capture embeds the whole MLX metallib (by far the largest file),
+// which lists every kernel MLX could dispatch; a match there does not prove the
+// kernel ran. The command-stream files record the kernels actually encoded, so
+// attribution scans every file except the embedded metallib.
+struct TraceScan {
+  std::size_t files = 0;
+  std::size_t bytes = 0;
+  bool found = false;
+  std::string where;
+};
+
+TraceScan scan_command_stream(const std::string &path,
+                              const std::string &needle) {
+  TraceScan scan;
+  std::error_code error;
+
+  std::uintmax_t largest = 0;
+  std::string metallib_name;
+  for (const auto &entry :
+       std::filesystem::recursive_directory_iterator(path, error)) {
+    if (!entry.is_regular_file()) {
+      continue;
+    }
+    if (entry.file_size() > largest) {
+      largest = entry.file_size();
+      metallib_name = entry.path().filename().string();
+    }
+  }
+
+  for (const auto &entry :
+       std::filesystem::recursive_directory_iterator(path, error)) {
+    if (!entry.is_regular_file()) {
+      continue;
+    }
+    ++scan.files;
+    scan.bytes += static_cast<std::size_t>(entry.file_size());
+    if (entry.path().filename().string() == metallib_name) {
+      continue;
+    }
+    std::ifstream input(entry.path(), std::ios::binary);
+    if (!input) {
+      continue;
+    }
+    std::string content((std::istreambuf_iterator<char>(input)),
+                        std::istreambuf_iterator<char>());
+    if (content.find(needle) != std::string::npos) {
+      scan.found = true;
+      if (!scan.where.empty()) {
+        scan.where += ",";
+      }
+      scan.where += entry.path().filename().string();
+    }
+  }
+  return scan;
+}
+
+int run_trace(const std::string &raw_path, const Loaded &loaded) {
+  const std::string path = normalize_trace_path(raw_path);
+  const json &prefills = loaded.oracle.at("prefill");
+  if (prefills.empty()) {
+    std::fprintf(stderr, "trace: no prefill records\n");
+    return 1;
+  }
+
+  MlxContext ctx;
+
+  // A single Q=1 forward (one token, empty past) lowers every packed
+  // projection to an affine quantized matvec. The graph is built before
+  // start_capture; the capture window holds only the GPU dispatch and one
+  // synchronize. The sole host read happens after stop_capture.
+  const std::int32_t token =
+      prefills.at(0).at("token_ids").at(0).get<std::int32_t>();
+  const json record = json{{"token_ids", std::vector<std::int32_t>{token}}};
+  MlxPast past;
+  MlxStep step;
+  if (!run_record(loaded, past, record, /*with_logits=*/true, step)) {
+    return 1;
+  }
+
+  std::error_code error;
+  std::filesystem::remove_all(path, error);
+  try {
+    mlx::core::metal::start_capture(path);
+  } catch (const std::exception &failure) {
+    std::printf("trace_status=NOT_RUN\n");
+    std::printf("trace_reason=%s\n", failure.what());
+    return 77;
+  }
+
+  std::vector<mlx::core::array> roots = step.k_roots;
+  roots.insert(roots.end(), step.v_roots.begin(), step.v_roots.end());
+  if (step.logits.has_value()) {
+    roots.push_back(*step.logits);
+  }
+  ctx.submit(roots);
+  ctx.synchronize();
+  mlx::core::metal::stop_capture();
+
+  // Post-synchronize completion observation — the only host read, outside the
+  // capture window.
+  const std::vector<float> logits = read_floats(*step.logits);
+  if (logits.empty()) {
+    std::fprintf(stderr, "trace: empty logits readback\n");
+    return 1;
+  }
+
+  constexpr const char *kAffineQmv = "affine_qmv_float_gs_32_b_4";
+  const TraceScan scan = scan_command_stream(path, kAffineQmv);
+  std::printf("trace_status=%s\n", scan.found ? "PASS" : "FAIL");
+  std::printf("trace_path=%s\n", path.c_str());
+  std::printf("trace_files=%zu\n", scan.files);
+  std::printf("trace_bytes=%zu\n", scan.bytes);
+  std::printf("kernel=%s found=%s\n", kAffineQmv,
+              scan.found ? "true" : "false");
+  std::printf("attribution=%s\n", scan.found ? scan.where.c_str() : "(none)");
+  return scan.found ? 0 : 1;
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+  std::string trace_path;
+  for (int i = 1; i + 1 < argc; ++i) {
+    if (std::string(argv[i]) == "--trace") {
+      trace_path = argv[i + 1];
+    }
+  }
+
   // Capability rejection: the native kernels only cover group sizes 32/64/128.
   {
     edgellm::ModelSpec unsupported;
@@ -274,6 +410,11 @@ int main() {
   if (!loaded.has_value()) {
     return 1;
   }
+
+  if (!trace_path.empty()) {
+    return run_trace(trace_path, *loaded);
+  }
+
   MlxContext ctx;
 
   const json &prefills = loaded->oracle.at("prefill");
