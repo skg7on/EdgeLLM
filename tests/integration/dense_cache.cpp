@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -299,9 +300,69 @@ void test_commit_step_advances_cursor() {
   CHECK(seq.value().cursor().emitted == 1);
 }
 
+// Evidence instrumentation (M1.05 Task 4): drive a capacity-4 cache through
+// appends 0->2->4 and a grow 4->8 to committed=5, then print the measured copy
+// bytes and the LocalBudget demand sampled at the in-flight grow peak (the
+// moment both the new resident buffer and the retained old buffer coexist).
+// This runs only with --report; the default no-argument run above is unchanged.
+void report_growth() {
+  const DenseConfig cfg = test_config();
+  const std::uint64_t exact =
+      dense_buffer_bytes(cfg, 8) + dense_buffer_bytes(cfg, 4);
+  LocalBudget budget(exact);
+  auto cache = DenseCache::create(cfg, budget);
+  CHECK(cache.has_value());
+  if (!cache)
+    return;
+
+  auto a1 = reserve_append(cache.value(), 0, 2, budget);
+  CHECK(a1.has_value());
+  if (!a1)
+    return;
+  a1.value().attach_candidates(ones_kv(2, 1.0f), ones_kv(2, 2.0f));
+  CHECK(a1.value().publish().has_value());
+
+  auto a2 = reserve_append(cache.value(), 2, 2, budget);
+  CHECK(a2.has_value());
+  if (!a2)
+    return;
+  a2.value().attach_candidates(ones_kv(2, 3.0f), ones_kv(2, 4.0f));
+  CHECK(a2.value().publish().has_value());
+
+  // Grow 4 -> 8; sample the budget while the reservation is in flight.
+  auto a3 = reserve_append(cache.value(), 4, 1, budget);
+  CHECK(a3.has_value());
+  if (!a3)
+    return;
+  const std::uint64_t charged = budget.charged_resident_bytes();
+  const std::uint64_t peak = budget.reserved_peak_bytes();
+  a3.value().attach_candidates(ones_kv(1, 5.0f), ones_kv(1, 6.0f));
+  CHECK(a3.value().publish().has_value());
+  CHECK(cache.value().committed_kv() == 5);
+  CHECK(cache.value().capacity() == 8);
+
+  std::printf("bytes_moved=%llu\n",
+              static_cast<unsigned long long>(cache.value().bytes_moved()));
+  std::printf("final_capacity=%u\n", cache.value().capacity());
+  std::printf("charged_resident_bytes=%llu\n",
+              static_cast<unsigned long long>(charged));
+  std::printf("reserved_peak_bytes=%llu\n",
+              static_cast<unsigned long long>(peak));
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+  for (int i = 1; i < argc; ++i) {
+    if (std::string_view(argv[i]) == "--report") {
+      report_growth();
+      if (edgellm::test::failures == 0)
+        return 0;
+      std::fprintf(stderr, "dense_cache report: %d failures\n",
+                   edgellm::test::failures);
+      return 1;
+    }
+  }
   test_growth_boundaries();
   test_exact_and_one_byte_under_cap();
   test_publish_advances_committed();

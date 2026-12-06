@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <string_view>
 #include <vector>
 
 #include "state/sequence_cursor.hpp"
@@ -124,9 +125,76 @@ void test_terminal_suppresses_further_work() {
   CHECK(!seq.value().commit(CompletedStep{1, false, false}).has_value());
 }
 
+// Evidence instrumentation (M1.05 Task 4): the machine-readable cursor trace
+// captured for artifacts/M1/M1.05/cursor_trace.txt. It runs only with --trace;
+// the default no-argument run above is unchanged.
+void print_cursor(const char *tag, const Cursor &cursor) {
+  std::printf("%s committed=%u history=%u emitted=%u\n", tag,
+              cursor.committed_kv, cursor.history_len, cursor.emitted);
+}
+
+void trace_cursor() {
+  // Five-token prompt, chunks 2/2/1, then one decode step.
+  auto seq = Sequence::from_prompt({1, 2, 3, 4, 5});
+  CHECK(seq.has_value());
+  if (!seq)
+    return;
+  CHECK(seq.value().commit(CompletedStep{2, false, false}).has_value());
+  print_cursor("cursor_2_2_1_chunk1", seq.value().cursor());
+  CHECK(seq.value().commit(CompletedStep{2, false, false}).has_value());
+  print_cursor("cursor_2_2_1_chunk2", seq.value().cursor());
+  CHECK(seq.value().commit(CompletedStep{1, true, false}).has_value());
+  print_cursor("cursor_2_2_1_chunk3", seq.value().cursor());
+  CHECK(seq.value().commit(CompletedStep{1, true, false}).has_value());
+  print_cursor("cursor_2_2_1_decode", seq.value().cursor());
+
+  // Replay: a failed append invalidates the KV but keeps emitted/history, so
+  // re-processing the prompt reaches the frontier without re-emitting the first
+  // token; the next emit is the second generated token.
+  auto replay = Sequence::from_prompt({1, 2, 3, 4, 5});
+  CHECK(replay.has_value());
+  if (!replay)
+    return;
+  CHECK(replay.value().commit(CompletedStep{2, false, false}).has_value());
+  CHECK(replay.value().commit(CompletedStep{2, false, false}).has_value());
+  CHECK(replay.value().commit(CompletedStep{1, true, false}).has_value());
+  CHECK(replay.value().invalidate_kv(0).has_value());
+  print_cursor("cursor_replay_invalidated", replay.value().cursor());
+  CHECK(replay.value().commit(CompletedStep{2, false, false}).has_value());
+  CHECK(replay.value().commit(CompletedStep{2, false, false}).has_value());
+  CHECK(replay.value().commit(CompletedStep{1, false, false}).has_value());
+  print_cursor("cursor_replay_frontier", replay.value().cursor());
+  CHECK(replay.value().commit(CompletedStep{1, true, false}).has_value());
+  print_cursor("cursor_replay_next", replay.value().cursor());
+
+  // Terminal: an EOS/max-output step suppresses all further work.
+  auto term = Sequence::from_prompt({1, 2, 3});
+  CHECK(term.has_value());
+  if (!term)
+    return;
+  CHECK(term.value().commit(CompletedStep{3, false, true}).has_value());
+  std::printf("cursor_terminal terminal=%d\n",
+              term.value().terminal() ? 1 : 0);
+  const bool further_allowed =
+      term.value().commit(CompletedStep{1, false, false}).has_value();
+  CHECK(!further_allowed);
+  std::printf("cursor_terminal further_commit_allowed=%d\n",
+              further_allowed ? 1 : 0);
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+  for (int i = 1; i < argc; ++i) {
+    if (std::string_view(argv[i]) == "--trace") {
+      trace_cursor();
+      if (edgellm::test::failures == 0)
+        return 0;
+      std::fprintf(stderr, "sequence_cursor trace: %d failures\n",
+                   edgellm::test::failures);
+      return 1;
+    }
+  }
   test_two_two_one_progression();
   test_emit_before_frontier_rejected();
   test_over_commit_rejected();

@@ -1,0 +1,9 @@
+cursor_2_2_1_chunk1 committed=2 history=5 emitted=0
+cursor_2_2_1_chunk2 committed=4 history=5 emitted=0
+cursor_2_2_1_chunk3 committed=5 history=6 emitted=1
+cursor_2_2_1_decode committed=6 history=7 emitted=2
+cursor_replay_invalidated committed=0 history=6 emitted=1
+cursor_replay_frontier committed=5 history=6 emitted=1
+cursor_replay_next committed=6 history=7 emitted=2
+cursor_terminal terminal=1
+cursor_terminal further_commit_allowed=0
