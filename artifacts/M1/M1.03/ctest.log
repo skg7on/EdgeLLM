@@ -1,0 +1,13 @@
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/issue-13-plan-e361d8/build/macos-arm64-debug
+    Start 20: T-M1-03.attention
+1/2 Test #20: T-M1-03.attention ................   Passed    0.00 sec
+    Start 21: T-M1-03.golden
+2/2 Test #21: T-M1-03.golden ...................   Passed    0.11 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Label Time Summary:
+golden    =   0.11 sec*proc (1 test)
+unit      =   0.11 sec*proc (2 tests)
+
+Total Test time (real) =   0.11 sec
