@@ -20,10 +20,12 @@
 
 #include "model/json.hpp"
 #include "tokenizer/adapter.hpp"
+#include "tokenizer/stream_decoder.hpp"
 #include "test_support.hpp"
 
 using edgellm::Json;
 using edgellm::Limits;
+using edgellm::StreamDecoder;
 using edgellm::Tokenizer;
 using edgellm::TokenId;
 using edgellm::parse_tokenizer;
@@ -87,6 +89,43 @@ int main() {
   }
 
   CHECK(checked == 12);
+
+  // Streaming detokenizer: split UTF-8, split stop strings, overlapping stops,
+  // held-back stop prefixes, and end-of-stream incomplete-byte handling.
+  {
+    auto decoder = StreamDecoder::create({}).value();
+    CHECK(decoder.feed("\xC3") == "");
+    CHECK(decoder.feed("\xA9") == "\xC3\xA9");
+    CHECK(decoder.finish() == "");
+  }
+  {
+    auto decoder = StreamDecoder::create({"<|stop|>"}).value();
+    CHECK(decoder.feed("hello <|st") == "hello ");
+    CHECK(decoder.feed("op|> world") == "");
+    CHECK(decoder.matched_stop());
+  }
+  {
+    auto decoder = StreamDecoder::create({"ab", "bc"}).value();
+    CHECK(decoder.feed("a") == "");
+    CHECK(decoder.feed("b") == "");
+    CHECK(decoder.matched_stop());
+  }
+  {
+    auto decoder = StreamDecoder::create({"###"}).value();
+    CHECK(decoder.feed("ok#") == "ok");
+    CHECK(decoder.buffered() == "#");
+    CHECK(decoder.feed("##") == "");
+    CHECK(decoder.matched_stop());
+  }
+  {
+    auto decoder = StreamDecoder::create({}).value();
+    CHECK(decoder.feed("a\xC3") == "a");
+    CHECK(decoder.finish() == "");
+  }
+  {
+    CHECK(!StreamDecoder::create({""}));
+    CHECK(!StreamDecoder::create({"\xC3"})); // invalid UTF-8 stop string
+  }
 
   if (edgellm::test::failures == 0) {
     std::printf("tokenizer: pass\n");

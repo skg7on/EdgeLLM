@@ -58,7 +58,8 @@ add_library(edgellm_core STATIC
   src/weights/weight_manifest.cpp
   src/weights/loader.cpp
   src/sampling/reference.cpp
-  src/tokenizer/adapter.cpp)
+  src/tokenizer/adapter.cpp
+  src/tokenizer/stream_decoder.cpp)
 target_compile_features(edgellm_core PUBLIC cxx_std_20)
 set_target_properties(edgellm_core PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(edgellm_core PUBLIC
