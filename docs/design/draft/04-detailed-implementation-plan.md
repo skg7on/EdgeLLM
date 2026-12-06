@@ -1,8 +1,8 @@
 # EdgeLLM Runtime — Detailed implementation plan M0–M7
 
-**RFC 0.2 | 2026-11-29 | Engineering design and acceptance plan**
+**RFC 0.3 | 2026-12-06 | Engineering design and acceptance plan**
 
-This consolidated edition contains the execution guide and all eight milestone specifications. The architecture amendments are in the companion `02-detailed-architecture.md`.
+This edition mirrors the execution guide and eight milestone outlines. The [detailed plans](../../implementation/detailed/README.md) govern implementation. [Architecture §14](02-detailed-architecture.md#14-rfc-02-implementation-contracts-normative-design) governs the product and execution contracts.
 
 ## Contents
 
@@ -16,29 +16,28 @@ This consolidated edition contains the execution guide and all eight milestone s
 - M6-backend-sdk
 - M7-release-qualification
 
-
 ---
 
 # EdgeLLM implementation execution guide
 
-**Design revision 0.2 | 2026-11-29 | Companion to architecture RFC 0.2**
+**Design revision 0.3 | 2026-12-06 | Companion to architecture RFC 0.3**
 
 ## How to use this plan
 
-Each milestone has ordered work packages (WP). A WP is the unit of implementation and review; IDs also identify acceptance evidence. File paths are proposed repository targets, not existing source files. A package is done only when implementation, tests, failure behavior, documentation and evidence are merged. Tests named below are proposed test cases. No milestone is marked complete by this document. M0 locks dependency revisions and validates the proposed APIs; code examples are design pseudocode until compiled. The 16-week schedule is a planning envelope for 2–3 experienced engineers, not a delivery guarantee.
+Each milestone has ordered work packages (WP). A WP is the unit of implementation and review; IDs also identify acceptance evidence. File paths are proposed repository targets, not existing source files. A package is done only when implementation, tests, failure behavior, documentation and evidence are merged. Tests named below are proposed test cases. No milestone is marked complete by this document. M0 locks dependency revisions and validates the proposed APIs; code examples are design pseudocode until compiled. Profile exit evidence determines delivery order.
 
-| Milestone | Weeks | Runtime workstream A | Backend workstream B | Validation workstream C | Release status |
-|---|---|---|---|---|---|
-| M0 | 1 | repo/ABI draft | MLX spikes | oracle and benchmark lock | required |
-| M1 | 2–4 | loader/CLI/tokenizer | native decoder/dense KV | layer and generation parity | required |
-| M2 | 5–6 | lifecycle/budget/registry | completion adapter | CPU/mock, fault injection | required |
-| M3 | 7–8 | token scheduler | dense batched runner | trace replay/goodput | required |
-| M4 | 9–11 | page pool/radix | direct page kernels | randomized parity and traces | optional physical paging gate |
-| M5 | 12–13 | pipeline/policy | profile-directed tuning | matched A/B | required baseline qualification; advanced features optional |
-| M6 | 14–15 | ABI/SDK | external mock/CPU | conformance/optional speculation | required ABI; speculation optional |
-| M7 | 16 | packaging/service | target smoke/soak | release qualification | required |
+| Milestone | Output | Release use |
+|---|---|---|
+| M0 | Feasibility, locks and regression reference | All stable profiles |
+| M1 | Real Qwen2.5 inference, atomic dense KV and installed CLI | All stable profiles |
+| M2 | Embedding, lifecycle, budget and built-in conformance | All stable profiles |
+| M3 | Compatible batching, chunking, local daemon and service benchmarks | Serving profiles |
+| M4 | Direct pages and exact prefix sharing | Paged stable |
+| M5 | Matched benchmarks and profile-directed optimization | Run relevant cases per profile |
+| M6 | SDK preview/conformance and optional speculation | Independent capabilities. Public ABI freeze follows M8 |
+| M7 | Installed package and operating envelope | Run per candidate and profile |
 
-Critical dependency chain: M0 → M1 → M2 → M3 → M5 → M6 → M7. M4 branches from M2 state contracts + M3 scheduler + M0 feasibility, joins M5 only if direct paging passes. Do not let experimental M4 block dense qualification. Do not begin production vendor NPU work before acquiring actual SDK/device (M8). Target ARM64 Linux portability means native core/CPU-ref/mock, not production NPU performance on Linux.
+The embedded sequence is M0 → M1 → M2 → batch-1 M5 → M7. The dense service adds M3 and concurrent M5/M7. The paged service adds M4 and paged M5/M7. Linux ARM64 qualifies the portable embedding path and reference backends. Real NPU qualification uses an actual device and SDK in M8.
 
 ## Issue format and evidence
 
@@ -74,21 +73,19 @@ feature_gate: dense_batch
 
 ## Benchmark contract
 
-Use identical checkpoint revision/quant format and input token IDs, fixed generated length (test mode ignores EOS consistently), same KV precision, sampling policy and warm/cold cache conditions. Freeze benchmark workloads and goodput SLOs at M0; if M3 reveals baseline harness mismatch, change with ADR before tuning, rerun baseline. Use a warmup plus at least 10 independent measured runs for batch-1; for concurrency use at least five trace replays and sufficient requests/tokens for percentiles (report sample count and uncertainty; aim ≥1000 requests for P99 TTFT). Report median plus spread; increase repetitions for noisy results. Report cold load and compile separately. P99 not meaningful from a handful of samples. Record thermal state/power mode and randomized alternating A/B order when feasible.
+Use identical checkpoint revision/quant format and input token IDs, fixed generated length (test mode ignores EOS consistently), same KV precision, sampling policy and warm/cold cache conditions. Preserve the M0 workload and reference-derived SLO locks. Freeze separate absolute product limits and a load sweep before tuning. If a harness changes, record the decision and rerun affected baselines. Use a warmup plus at least 10 independent measured runs for batch-1; for concurrency use at least five trace replays and sufficient requests/tokens for percentiles (report sample count and uncertainty; aim ≥1000 requests for P99 TTFT). Report median plus spread; increase repetitions for noisy results. Report cold load and compile separately. P99 not meaningful from a handful of samples. Record thermal state/power mode and randomized alternating A/B order when feasible.
 
 TTFT = first emitted token timestamp minus admission API arrival (also report queue and prefill separately). ITL = interval between emitted tokens of a request; TPOT = (last−first)/(output_count−1) for ≥2 tokens. Goodput = count of requests meeting both frozen TTFT and per-request ITL/TPOT SLO per elapsed wall second; define which per-request latency statistic and SLO in profile. Include rejected/cancelled requests separately; no silent denominator changes. Record input/output lengths, seed, timestamp, max active sessions, token budget, cache hits, memory measurements and dropped trace records. For pure GPU timing distinguish submit, device execution when available, and completion observed; do not subtract asynchronous host intervals as if they were GPU timings.
 
 ## Release profiles
 
-- `dense-stable`: native MLX, dense cache, unified scheduling with supported compatible batching, budget governor, CLI, reference CPU/mock and ABI SDK. Mandatory correctness and resource gates.
-- `paged-stable`: additionally passes M4 direct physical addressing, safety, parity and performance gates. Otherwise `paged-experimental` opt-in if safe, or `unsupported` if unsafe/unproven; no default use.
-- `spec-experimental`: optional greedy speculation after M6 transaction correctness and benefit; no stochastic equivalence claim.
-- `vendor-ready`: ABI conformance only; not a claim of real vendor NPU compatibility. Actual vendor qualification is M8.
+- `dense-stable` qualifies the native library and CLI with dense single-sequence execution and an installed embedding consumer.
+- `serve-stable` adds compatible batching, chunked prefill, local streaming, readiness, metrics and service SLOs.
+- `paged-stable` additionally requires M4 direct decode and exact isolated prefix sharing. Safe paging pending performance qualification can be `paged-experimental`.
+- `spec-experimental` requires greedy rollback conformance and measured benefit.
+- `vendor-ready` is the separately qualified backend SDK. M8 real-device contract evidence precedes the public ABI freeze.
 
-## References to detailed plans
-
-M0–M7 are in this directory. The original summary roadmap is retained and refined at `../03-implementation-roadmap.md`; the normative execution/ownership amendments are in `../02-detailed-architecture.md`, section 14.
-
+See the [roadmap](./03-implementation-roadmap.md), [architecture](./02-detailed-architecture.md#148-product-profiles-and-operating-envelope), [benchmark ADR](../../adr/0006-benchmark.md) and [detailed plans](../../implementation/detailed/README.md).
 
 ---
 
@@ -155,14 +152,13 @@ Mandatory: reproducible build and native MLX smoke on actual Mac, model/oracle l
 
 Primary references: [MLX C++ install](https://ml-explore.github.io/mlx/build/html/install.html), [extensions](https://ml-explore.github.io/mlx/build/html/dev/extensions.html), [async API header](https://github.com/ml-explore/mlx/blob/main/mlx/transforms.h), [MLX-LM Qwen3](https://github.com/ml-explore/mlx-lm/blob/main/mlx_lm/models/qwen3.py), [cache](https://github.com/ml-explore/mlx-lm/blob/main/mlx_lm/models/cache.py), [Apple M5 MLX](https://machinelearning.apple.com/research/exploring-llms-mlx-m5).
 
-
 ---
 
 # M1 — Native C++ single-request inference
 
 **Weeks 2–4 | Required | Depends M0.01–04 | A loader/API, B model execution, C oracle**
 
-Goal: demonstrate end-to-end native inference with the same model and quantized weights as MLX-LM. No scheduler batching or physical paging needed. First produce tiny CPU numerical reference, then real MLX model. Week 2 loader/reference, week 3 full forward/cache, week 4 generation/Qwen3 and benchmark.
+Demonstrate installed real-checkpoint Qwen2.5-1.5B generation with the same model and quantized weights as MLX-LM. Start from the existing tiny oracle, native forward and dense KV gates.
 
 ## M1.01 — Types, status and model schema (A)
 
@@ -210,18 +206,17 @@ Implement per-session contiguous K/V storage with explicit committed length and 
 
 Provide token-ID JSON input first, then exact supported tokenizer adapter validated against offline fixtures; unsupported tokenizer/template explicit error. Bounded input bytes and token counts. Stream UTF-8 incremental decode with pending bytes and token-spanning stop strings; document whether stop tokens included. Implement greedy tie-break by token ID, temperature/top-k/top-p stable reference with per-request seeded RNG; validate parameters and NaN/all-masked handling. Initially transfer only selected logits row for CPU sampling, no full prompt logits. For reproducible fixture use greedy and deterministic count mode. CLI loads one model, prints tokens/text, stats to separate stderr/JSON; cancellation and error exit statuses.
 
-**T-M1-06:** exact tokenizer parity on fixtures; incremental UTF-8 and stop tests; EOS/max-new=0, seed reproducibility independent of request order, top-p distribution sanity, invalid sampling rejection. `--tokens` path needs no tokenizer dependency. Python absent in runtime linkage.
+**T-M1-06** Require atomic cache/cursor publication, explicit KV dtype and candidate validation before the first real-model caller. Verify invalid steps preserve committed state, then exercise seeded sampling, EOS/stop and UTF-8 streaming on the installed CLI.
 
-## M1.07 — Qwen3 integration and benchmark (B/C; M1.04–06)
+## M1.07 — Real Qwen2.5 integration and benchmark (B/C; M1.04–06)
 
-Add Qwen3-4B architecture recipe with explicit Q/K norms, head dimensions and checkpoint differences; 8B only if budget allows; Llama second family after parity or defer explicitly. Profile prefill and decode separately, same checkpoint/precision and prompt/output lengths as M0. Warm and cold reports; inspect SDPA/quantized matvec dispatch, allocator growth and host readback. Fix correctness before performance; do not claim 90% if workload differs. If throughput falls below target, attribute to graph dispatch, copies, sampling or kernels and create M5 backlog.
+Qualify real Qwen2.5 logits, cursor progression and streamed token IDs against the pinned oracle. Profile warm prefill/decode, cold startup and peak memory on the installed runtime. Qualify Qwen3-4B separately with Q/K norms, explicit head dimension, tokenizer/template parity and capacity evidence.
 
-**T-M1-07:** real Qwen2.5 and nominated Qwen3 fixture parity (if Qwen3 not available, narrow release matrix explicitly); batch-1 decode/prefill target ≥90% matched MLX-LM on nominated profiles, memory within configured cap/reserve, no OOM crash. Raw benchmark and variance included.
+**T-M1-07** Require real Qwen2.5 parity and report each batch-1 prefill/decode ratio against the ≥90% matched MLX-LM target. Include raw runs, sample counts and peak memory.
 
 ### Gate M1
 
 Required: native Qwen2.5 inference, verified logits/cache semantics, safe weight loading, token-ID CLI, memory telemetry and no Python runtime. Text tokenizer and Qwen3 support only advertised where tested. Performance target reported separately from correctness; if missed, corrective M5 work and release exception decision required. Deliver model mapping docs, golden report, benchmark CSV and runnable native binary.
-
 
 ---
 
@@ -281,12 +276,11 @@ Build/test on native Linux ARM64 with MLX disabled; verify dependency closure an
 
 All mandatory lifecycle/ledger/conformance tests pass; 100k events no invariant violation; native ARM64 Linux core build and tiny CPU run; real MLX engine path works; no unbounded queue or premature release. Deliver API contract, trace schema, sanitizer reports, fault evidence, footprint sample and ADRs. If actual Mac completion primitive not validated, use conservative synchronous worker; no overlap claim.
 
-
 ---
 
 # M3 — Unified scheduling, dense batching and chunked prefill
 
-**Weeks 7–8 | Required | Depends M2 | A scheduler, B batch lowering, C trace replay**
+**Required for serving profiles | Depends M2 | A scheduler, B batch lowering, C trace replay**
 
 Goal: multiplex sessions with bounded latency and memory, using the same cursor model for prompt, decode and replay. Do not claim mixed/ragged execution unless backend implements it. Implement deterministic simple policy first; calibrate time model after correctness.
 
@@ -330,22 +324,21 @@ Measure device/host iteration costs by mode, batch size, query tokens, context l
 
 **T-M3-05:** held-out combinations, report median absolute percentage error and p90 underprediction; initial target ≤25% median relative error on nominated profile, otherwise conservative cap and document. Cost feedback deterministic for same trace. No claim of hard deadline guarantee.
 
-## M3.06 — Trace-driven benchmark and optional loopback server (C/A; M3.01–05)
+## M3.06 — Trace-driven benchmark and local serving adapter (C/A; M3.01–05)
 
-Implement reproducible arrival replay, client consumption rates, fixed output count, record scheduled vs real arrivals and queueing. Compare static/whole prefill, decode-first chunked policy and batch sizes 1/2/4/8; record padding work, batch utilization, rejected/recomputed tokens and peak footprint. Optional lightweight OpenAI-compatible subset server loopback with bounded SSE, explicit unsupported endpoints, auth/TLS external deployment not default; embedded API remains required. Test slow reader and disconnected client. No dependency on server for CLI or core.
+Replay open-loop arrivals, preserve the M0 comparisons, and lock absolute TTFT, ITL, load, attainment, rejection and recovery limits before tuning. Compare matched vLLM Metal on the same target Mac with the same scorer. For serving profiles, implement the loopback SSE, readiness and metrics contract in RFC §14.8. Verify bounded buffers, disconnect, slow reader, typed overload and client-visible drain.
 
 **T-M3-06:** target P95 ITL improvement ≥20% on mixed trace vs own whole-prefill baseline, report TTFT tradeoff; batch-1 regression ≤5% vs M1 matched; all accepted requests terminal; fairness and no hidden OOM. Performance target is not fabricated if trace unsuitable—report miss and revise policy or gate.
 
 ### Gate M3
 
-Required: unified cursor policy, compatible dynamic batching, chunked prefill with parity, deterministic replay, bounded memory and fairness in feasible controlled workload. Optional ragged/mixed and server advertise only when validated. Deliver cost profile, scheduler trace, performance A/B, policy configuration and M4 integration contract. Maintain dense fallback as independently tested stable path.
-
+Required: unified cursor policy, compatible dynamic batching, chunked prefill with parity, deterministic replay, bounded memory and fairness in feasible controlled workload. Serving profiles require the qualified local adapter, absolute benchmark limits and overload behavior. Mixed/ragged support requires separate parity and performance evidence. Deliver cost profile, scheduler trace, performance A/B, policy configuration and M4 integration contract. Maintain dense fallback as independently tested stable path.
 
 ---
 
 # M4 — Physical paged KV and radix prefix sharing
 
-**Weeks 9–11 | Conditional capability | Depends M0.05 and M2/M3 | A cache, B Metal, C verification**
+**Required for paged-stable | Depends M0.05 and M2/M3 | A cache, B Metal, C verification**
 
 Goal: provide vLLM-like allocation and SGLang-like exact-prefix reuse, without full-history reconstruction on decode. If M0 did not validate safe native storage, implement and test logical allocator/trie with mock only, and timebox GPU research; stable release stays dense. Do not equate logical pages or dense snapshots with PagedAttention. Week 9 allocator/trie + page-write; week 10 direct kernel and model integration; week 11 sharing, profiling, gate.
 
@@ -385,7 +378,7 @@ Implement reference paged attention on CPU first; GPU workgroup maps request/que
 
 **Targets:** `backends/mlx/model/paged_forward.cpp`, `src/execution/cache_binding.cpp`.
 
-For Q>1, implement tiled paged prefill or a bounded dense-prefill bridge that explicitly accounts historical reconstruction and only occurs in prefill; never claim direct paged prefill if using bridge. For a cold prompt, native dense SDPA may compute chunk K/V then write new slots; for later chunks with historical pages, choose direct kernel or budgeted gather only if capability advertises it. If bridge cannot fit, reduce chunk or reject; avoid unbounded scratch. Build model forward for layout ID with page writes per layer and attention direct decode. Update page table on reservation only; release after completion. No automatic dense↔paged migration; explicit replay transaction or verified conversion with peak estimate. Verify final logits and cache slices against M1/M3, cached and uncached. Integrate prefix-aware admission using saved estimated prefill time vs age and queue load; do not starve cold requests.
+For Q>1, implement tiled paged prefill or a bounded dense-prefill bridge that explicitly accounts historical reconstruction and only occurs in prefill; never claim direct paged prefill if using bridge. For a cold prompt, native dense SDPA may compute chunk K/V then write new slots; for later chunks with historical pages, choose direct kernel or budgeted gather only if capability advertises it. If bridge cannot fit, reduce chunk or reject; avoid unbounded scratch. Measure route B cross-stream waits, traffic and peak scratch at model depth against dense before choosing the bridge or an in-stream primitive. Build model forward for layout ID with page writes per layer and direct attention decode. Update page table on reservation only; release after completion. No automatic dense↔paged migration; explicit replay transaction or verified conversion with peak estimate. Verify final logits and cache slices against M1/M3, cached and uncached. Integrate prefix-aware admission using saved estimated prefill time vs age and queue load; do not starve cold requests.
 
 **T-M4-05:** real model full prefill/chunks + decode, shared prefix forks with divergent outputs; compare against uncached dense baseline; cancel during page-write/attention, failure before publish; no duplicate logits replay; budget/pressure and reclaim tests.
 
@@ -397,16 +390,15 @@ Run cold/warm prefix traces and isolated attention microbench, measure direct de
 
 Feature stable only if direct physical addressing, no per-step O(context) reconstruction, correctness, isolation, lifetime and memory gates pass and target profiling qualifies. Evidence includes GPU traces, kernel source/test results, randomized allocator/trie seed logs, page-count report, A/B benchmark and decision ADR. Logical-only mock progress never counts as real GPU feature completion.
 
-
 ---
 
 # M5 — Profile-directed runtime and kernel optimization
 
-**Weeks 12–13 | Required qualification; optimizations individually gated | Depends M3, optional M4 | A runtime, B kernels, C perf**
+**Required qualification per profile | Depends M1/M2 for batch 1, M3 for serving, M4 for paged | A runtime, B kernels, C perf**
 
 Goal: achieve useful single-user and multi-session performance on M5 within the configured memory envelope. Keep native MLX paths; optimize only measured bottlenecks. First produce a baseline waterfall; then apply one optimization at a time. M4 experiments do not change dense baseline acceptance.
 
-## M5.01 — Critical-path measurement and optimization backlog (C/B; M3)
+## M5.01 — Critical-path measurement and optimization backlog (C/B; profile prerequisites)
 
 **Targets:** `tools/bench/{profile,compare}.py`, `src/telemetry/step_metrics.cpp`, `artifacts/M5/bottlenecks.md`.
 
@@ -448,22 +440,21 @@ Benchmark native quantized matvec vs GEMM for M=1,2,4,8,16,32,128,256 and real K
 
 ## M5.06 — Policy calibration and matched qualification (A/C; M5.02–05)
 
-Retune cost tables on selected stable implementation, update profile digests, freeze configuration. Run paired A/B on M0 profiles, including cold/warm, low and high concurrency, mixed arrivals, memory-limited scenarios. Report both dense and paged separately; compare same cache availability and model precision. Batch-1 target ≥100% matched MLX-LM decode and report prefill separately; concurrent target ≥1.15× SLO goodput against equivalent MLX-LM batch/server setup on predefined shared-prefix trace. Scheduler + metadata CPU target <10% of iteration critical path on nominated profile; disclose measurement formula and exceptions. Report p50/p95/p99, rejection rates, accepted outputs, memory, thermal and confidence/spread. If concurrent baseline unavailable, label comparison NOT_RUN and do not claim 1.15×. If targets missed, identify root bottleneck and prioritize corrective work; do not adjust thresholds post hoc.
+Use the locked batch-1 and serving workloads for each candidate. Retain ≥1.00× matched MLX-LM batch-1 decode, <10% scheduler/metadata share on nominated workloads, and ≥1.15× matched shared-prefix goodput for the paged profile as comparative targets. Use the same client-event scorer for vLLM Metal on overlapping tuples. Require absolute latency, sustained load, rejection, recovery and memory limits independently. Record unavailable comparisons as NOT_RUN and keep raw paired runs with thermal and precision controls.
 
 ### Gate M5
 
 Required: correctness and resource regressions absent, matched baseline evidence, each enabled optimization independently justified, full feature flags and rollback path. Performance targets are proposed; release owner must explicitly approve documented deviations rather than mark them passed. Experimental features default off. Deliver traces, benchmark results, capability/profile tables and bottleneck-to-optimization mapping.
 
-
 ---
 
 # M6 — Backend SDK, independent registration and optional speculation
 
-**Weeks 14–15 | Required SDK; speculation optional | Depends M2/M5 | A ABI, B external adapter, C conformance**
+**Independent SDK and speculation track | Preview depends on M2, public freeze follows M8 | A ABI, B external adapter, C conformance**
 
 Goal: demonstrate that a new accelerator can register and execute without modifying the core scheduler. A real vendor NPU is not available yet; use independent mock and CPU reference plus graph-only SDK simulation to validate contract. Do not claim actual NPU portability beyond tested backends.
 
-## M6.01 — Freeze v1 C ABI and SDK (A; M2.02)
+## M6.01 — Exercise the SDK contract before v1 freeze (A; M2.02)
 
 **Targets:** `include/edgellm/backend/abi.h`, `sdk/`, `docs/backend-sdk.md`.
 
@@ -505,14 +496,13 @@ Only if stable baseline and state rollback contract pass. N-gram propose k from 
 
 ### Gate M6
 
-Required: versioned SDK, independent plugin registration/build, graph-only capability proof, conformance matrix, no core dependency leakage. Optional speculation separate capability gate. Deliver installed SDK headers/CMake config, external plugin example, integration guide, ABI snapshot, conformance evidence and future NPU intake checklist. Do not infer real NPU performance from mock.
-
+Qualify the independent plugin and graph-only adapter against the preview contract. Feed the preview to M8 and rerun ABI and consumer gates after real hardware validates memory, completion, state, and recovery semantics. The public ABI and vendor-ready profile depend on that proof. The built-in embedded and serving profiles qualify separately. Greedy speculation stays independently gated.
 
 ---
 
 # M7 — Release qualification and delivery
 
-**Week 16 | Required | Depends required M0–M6 gates | A release, B target device, C validation**
+**Required per release profile | Depends on RFC §14.8 gates | A release, B target device, C validation**
 
 Goal: ship a reproducible native runtime with an explicit support matrix, evidence and known limitations. Do not ship experimental paging as stable to satisfy schedule. Start soak as soon as candidate freezes; fix blockers and rerun affected gates.
 
@@ -520,13 +510,13 @@ Goal: ship a reproducible native runtime with an explicit support matrix, eviden
 
 **Targets:** `VERSION`, `CHANGELOG.md`, `docs/support-matrix.md`, `configs/release/`, `artifacts/M7/gate_manifest.json`.
 
-Freeze commits, dependency locks, model hashes, compiler/SDK and release profiles; make all optional flags explicit. Enumerate tested combinations of model family/revision, weight/KV format, context, batch, hardware/OS, dense/paged, tokenizer, speculation and server; unsupported combinations return typed error. Label `stable`, `experimental opt-in`, `unsupported` separately. Review previous gates and blockers; no mandatory NOT_RUN accepted. If M4 not passed, dense stable only; if M5 performance targets missed, record exception owner, evidence, impact and corrective backlog, do not change measured status. Require M1/M2/M3/M6 correctness. Confirm model licenses and redistribution boundaries.
+Freeze commits, dependency locks, model hashes, compiler/SDK and release profiles; make all optional flags explicit. Enumerate tested combinations of model family/revision, weight/KV format, context, batch, hardware/OS, dense/paged, tokenizer, speculation and server; unsupported combinations return typed error. Label `stable`, `experimental opt-in`, `unsupported` separately. Review previous gates and blockers; no mandatory NOT_RUN accepted. Validate the required gates for the selected profile. Freeze absolute service and footprint limits and record allowed comparative deviations without changing measured status. Confirm model licenses and redistribution boundaries.
 
 **T-M7-01:** clean checkout with frozen lock reproduces build; feature matrix matches runtime probe; invalid feature configurations fail with explanation; trace shows actual selected path.
 
 ## M7.02 — Correctness, security and fault regression (C/A; M7.01)
 
-Run unit/property/golden/integration/conformance and sanitizer suites from prior milestones; validate tiny CPU and real MLX parity across supported profiles, full/chunk/paged as applicable, cancellation and preemption. Test malformed checkpoints, path traversal, oversized tokens/config/metadata, invalid sampling, malicious local input, queue overflow, slow clients, plugin trust path and ABI rejection. Check default logs do not contain prompt/output text, token IDs or raw private prefix keys; debug opt-in only. If optional HTTP server shipped, loopback default, external deployment auth/TLS requirements documented; test disconnect and bounded stream. Verify shutdown timeout returns safely, reload model does not retain stale pages or plans. Build SBOM/dependency and license inventory, review known critical issues at pinned revisions before release. No claim of security sandbox for native plugin.
+Run unit/property/golden/integration/conformance and sanitizer suites from prior milestones; validate tiny CPU and real MLX parity across supported profiles, full/chunk/paged as applicable, cancellation and preemption. Test malformed checkpoints, path traversal, oversized tokens/config/metadata, invalid sampling, malicious local input, queue overflow, slow clients, plugin trust path and ABI rejection. Check default logs do not contain prompt/output text, token IDs or raw private prefix keys; debug opt-in only. For serving profiles verify loopback default, external auth/TLS deployment, disconnect and bounded streaming. Verify shutdown timeout returns safely, reload model does not retain stale pages or plans. Build SBOM/dependency and license inventory, review known critical issues at pinned revisions before release. No claim of security sandbox for native plugin.
 
 **T-M7-02:** all mandatory tests pass, no unresolved critical correctness/security bug, sanitizer evidence on CPU/mock (not GPU sanitizer coverage), no unreviewed experimental defaults. Report unsupported cases explicitly.
 
@@ -540,7 +530,7 @@ Run unit/property/golden/integration/conformance and sanitizer suites from prior
 
 ## M7.04 — Final benchmark and resource qualification (C/B; M7.01)
 
-Run frozen M0/M3 benchmark matrix across supported models and memory tiers physically available (simulate lower app cap only as cap experiment, not real lower-RAM hardware). Compare pinned MLX-LM on same device and same quantization/token/cache conditions; optional llama.cpp comparison explicitly different formats/quality. Report load time, warmup/compile, prefill/output throughput, TTFT/ITL/TPOT, SLO goodput, queue, scheduler CPU, peak footprint, cache reuse, rejection, thermal, correctness. Include B=1,2,4,8 where admitted, contexts 2K–16K as budget permits. Report both dense and paged if qualified; no warm-vs-cold mismatch. Use reproducible raw runs with sample counts and uncertainty. M5 targets are stated not silently relaxed; any release exception documented. Energy metric only when reliable measurement exists; otherwise N/A.
+Run matched MLX-LM and same-host vLLM Metal comparisons where the profiles overlap. Keep M0 regression traces and apply the separate absolute SLO and offered-load sweep on the installed candidate. Report startup, p50/p95/p99 TTFT/ITL, goodput through drain, rejection, recovery, peak footprint, and versioned evidence. Cap simulations supplement physical RAM tier data.
 
 **T-M7-04:** raw data reproducible and schema valid, matched baseline and results with limitations, no unexplained regression vs candidate stable path. Report SLO definition and denominator. Independent reviewer reruns representative profile.
 
@@ -548,7 +538,7 @@ Run frozen M0/M3 benchmark matrix across supported models and memory tiers physi
 
 **Targets:** `cmake/Install.cmake`, `packaging/`, `examples/`, `README.md`, `docs/operations.md`.
 
-Install library, headers, CMake config, CLI and optional server, MLX/Metal resources as required, license notices, dependency manifest, checksums; do not bundle unlicensed model weights. Test clean macOS ARM64 environment with no Python runtime and non-build working directory; verify dylib/metallib lookup and offline execution after model download. Linux ARM64 package/core-only build and CPU-ref demo, external plugin example builds against installed SDK. Provide model acquisition/checksum instructions, sample budget config, capability probe command, CLI token input/text example, embedding example, profiler/benchmark commands, troubleshooting unsupported dtype/shape/pressure. Document config and compatibility, how to disable experimental features and rollback previous release.
+Install library, headers, CMake config, CLI and optional server, MLX/Metal resources as required, license notices, dependency manifest, checksums; do not bundle unlicensed model weights. Test clean macOS ARM64 environment with no Python runtime and non-build working directory; verify dylib/metallib lookup and offline execution after model download. Linux ARM64 package/core-only build and CPU-ref demo. Require the plugin example only for the external SDK profile. Verify package bytes, startup, idle/ready/peak and post-unload footprint on the lowest supported physical RAM tier. Provide model acquisition/checksum instructions, sample budget config, capability probe command, CLI token input/text example, embedding example, profiler/benchmark commands, troubleshooting unsupported dtype/shape/pressure. Document config and compatibility, how to disable experimental features and rollback previous release.
 
 **T-M7-05:** clean install/downstream consumer tests, package checksums, no accidental absolute build paths or Python dependency, CLI reproducible golden, external plugin loaded from trusted path; docs commands executed or marked platform-specific.
 
@@ -558,4 +548,4 @@ Review gate JSON by required/optional status, test evidence, performance deviati
 
 ### Gate M7
 
-Required: all mandatory gates passed on nominated hardware and native ARM64 Linux core, 24h soak, secure/reproducible package, independent SDK consumer, verified model matrix, benchmark evidence and explicit deviations. Physical paging and speculation only if their separate gates pass; experimental opt-in as allowed, unsafe paths unsupported. Deliver release candidate, evidence manifest, test reports, packaging, docs and prioritized follow-on backlog. No actual framework code or benchmark results are supplied by this implementation planning document.
+Require passing profile-specific gates, installed consumer, soak, approved support matrix, absolute latency and footprint limits, and reproducible evidence. Hold any profile with missing mandatory evidence. Report independent SDK and experimental capabilities only where qualified.

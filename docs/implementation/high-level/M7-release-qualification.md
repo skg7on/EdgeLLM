@@ -1,6 +1,6 @@
 # M7 — Release qualification and delivery
 
-**Week 16 | Required | Depends required M0–M6 gates | A release, B target device, C validation**
+**Required per release profile | Depends on RFC §14.8 gates | A release, B target device, C validation**
 
 Goal: ship a reproducible native runtime with an explicit support matrix, evidence and known limitations. Do not ship experimental paging as stable to satisfy schedule. Start soak as soon as candidate freezes; fix blockers and rerun affected gates.
 
@@ -8,13 +8,13 @@ Goal: ship a reproducible native runtime with an explicit support matrix, eviden
 
 **Targets:** `VERSION`, `CHANGELOG.md`, `docs/support-matrix.md`, `configs/release/`, `artifacts/M7/gate_manifest.json`.
 
-Freeze commits, dependency locks, model hashes, compiler/SDK and release profiles; make all optional flags explicit. Enumerate tested combinations of model family/revision, weight/KV format, context, batch, hardware/OS, dense/paged, tokenizer, speculation and server; unsupported combinations return typed error. Label `stable`, `experimental opt-in`, `unsupported` separately. Review previous gates and blockers; no mandatory NOT_RUN accepted. If M4 not passed, dense stable only; if M5 performance targets missed, record exception owner, evidence, impact and corrective backlog, do not change measured status. Require M1/M2/M3/M6 correctness. Confirm model licenses and redistribution boundaries.
+Freeze commits, dependency locks, model hashes, compiler/SDK and release profiles; make all optional flags explicit. Enumerate tested combinations of model family/revision, weight/KV format, context, batch, hardware/OS, dense/paged, tokenizer, speculation and server; unsupported combinations return typed error. Label `stable`, `experimental opt-in`, `unsupported` separately. Review previous gates and blockers; no mandatory NOT_RUN accepted. Validate the required gates for the selected profile. Freeze absolute service and footprint limits and record allowed comparative deviations without changing measured status. Confirm model licenses and redistribution boundaries.
 
 **T-M7-01:** clean checkout with frozen lock reproduces build; feature matrix matches runtime probe; invalid feature configurations fail with explanation; trace shows actual selected path.
 
 ## M7.02 — Correctness, security and fault regression (C/A; M7.01)
 
-Run unit/property/golden/integration/conformance and sanitizer suites from prior milestones; validate tiny CPU and real MLX parity across supported profiles, full/chunk/paged as applicable, cancellation and preemption. Test malformed checkpoints, path traversal, oversized tokens/config/metadata, invalid sampling, malicious local input, queue overflow, slow clients, plugin trust path and ABI rejection. Check default logs do not contain prompt/output text, token IDs or raw private prefix keys; debug opt-in only. If optional HTTP server shipped, loopback default, external deployment auth/TLS requirements documented; test disconnect and bounded stream. Verify shutdown timeout returns safely, reload model does not retain stale pages or plans. Build SBOM/dependency and license inventory, review known critical issues at pinned revisions before release. No claim of security sandbox for native plugin.
+Run unit/property/golden/integration/conformance and sanitizer suites from prior milestones; validate tiny CPU and real MLX parity across supported profiles, full/chunk/paged as applicable, cancellation and preemption. Test malformed checkpoints, path traversal, oversized tokens/config/metadata, invalid sampling, malicious local input, queue overflow, slow clients, plugin trust path and ABI rejection. Check default logs do not contain prompt/output text, token IDs or raw private prefix keys; debug opt-in only. For serving profiles verify loopback default, external auth/TLS deployment, disconnect and bounded streaming. Verify shutdown timeout returns safely, reload model does not retain stale pages or plans. Build SBOM/dependency and license inventory, review known critical issues at pinned revisions before release. No claim of security sandbox for native plugin.
 
 **T-M7-02:** all mandatory tests pass, no unresolved critical correctness/security bug, sanitizer evidence on CPU/mock (not GPU sanitizer coverage), no unreviewed experimental defaults. Report unsupported cases explicitly.
 
@@ -28,7 +28,7 @@ Run unit/property/golden/integration/conformance and sanitizer suites from prior
 
 ## M7.04 — Final benchmark and resource qualification (C/B; M7.01)
 
-Run frozen M0/M3 benchmark matrix across supported models and memory tiers physically available (simulate lower app cap only as cap experiment, not real lower-RAM hardware). Compare pinned MLX-LM on same device and same quantization/token/cache conditions; optional llama.cpp comparison explicitly different formats/quality. Report load time, warmup/compile, prefill/output throughput, TTFT/ITL/TPOT, SLO goodput, queue, scheduler CPU, peak footprint, cache reuse, rejection, thermal, correctness. Include B=1,2,4,8 where admitted, contexts 2K–16K as budget permits. Report both dense and paged if qualified; no warm-vs-cold mismatch. Use reproducible raw runs with sample counts and uncertainty. M5 targets are stated not silently relaxed; any release exception documented. Energy metric only when reliable measurement exists; otherwise N/A.
+Run matched MLX-LM and same-host vLLM Metal comparisons where the profiles overlap. Keep M0 regression traces and apply the separate absolute SLO and offered-load sweep on the installed candidate. Report startup, p50/p95/p99 TTFT/ITL, goodput through drain, rejection, recovery, peak footprint, and versioned evidence. Cap simulations supplement physical RAM tier data.
 
 **T-M7-04:** raw data reproducible and schema valid, matched baseline and results with limitations, no unexplained regression vs candidate stable path. Report SLO definition and denominator. Independent reviewer reruns representative profile.
 
@@ -36,7 +36,7 @@ Run frozen M0/M3 benchmark matrix across supported models and memory tiers physi
 
 **Targets:** `cmake/Install.cmake`, `packaging/`, `examples/`, `README.md`, `docs/operations.md`.
 
-Install library, headers, CMake config, CLI and optional server, MLX/Metal resources as required, license notices, dependency manifest, checksums; do not bundle unlicensed model weights. Test clean macOS ARM64 environment with no Python runtime and non-build working directory; verify dylib/metallib lookup and offline execution after model download. Linux ARM64 package/core-only build and CPU-ref demo, external plugin example builds against installed SDK. Provide model acquisition/checksum instructions, sample budget config, capability probe command, CLI token input/text example, embedding example, profiler/benchmark commands, troubleshooting unsupported dtype/shape/pressure. Document config and compatibility, how to disable experimental features and rollback previous release.
+Install library, headers, CMake config, CLI and optional server, MLX/Metal resources as required, license notices, dependency manifest, checksums; do not bundle unlicensed model weights. Test clean macOS ARM64 environment with no Python runtime and non-build working directory; verify dylib/metallib lookup and offline execution after model download. Linux ARM64 package/core-only build and CPU-ref demo. Require the plugin example only for the external SDK profile. Verify package bytes, startup, idle/ready/peak and post-unload footprint on the lowest supported physical RAM tier. Provide model acquisition/checksum instructions, sample budget config, capability probe command, CLI token input/text example, embedding example, profiler/benchmark commands, troubleshooting unsupported dtype/shape/pressure. Document config and compatibility, how to disable experimental features and rollback previous release.
 
 **T-M7-05:** clean install/downstream consumer tests, package checksums, no accidental absolute build paths or Python dependency, CLI reproducible golden, external plugin loaded from trusted path; docs commands executed or marked platform-specific.
 
@@ -46,4 +46,4 @@ Review gate JSON by required/optional status, test evidence, performance deviati
 
 ### Gate M7
 
-Required: all mandatory gates passed on nominated hardware and native ARM64 Linux core, 24h soak, secure/reproducible package, independent SDK consumer, verified model matrix, benchmark evidence and explicit deviations. Physical paging and speculation only if their separate gates pass; experimental opt-in as allowed, unsafe paths unsupported. Deliver release candidate, evidence manifest, test reports, packaging, docs and prioritized follow-on backlog. No actual framework code or benchmark results are supplied by this implementation planning document.
+Require passing profile-specific gates, installed consumer, soak, approved support matrix, absolute latency and footprint limits, and reproducible evidence. Hold any profile with missing mandatory evidence. Report independent SDK and experimental capabilities only where qualified.

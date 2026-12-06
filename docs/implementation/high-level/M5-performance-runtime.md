@@ -1,10 +1,10 @@
 # M5 — Profile-directed runtime and kernel optimization
 
-**Weeks 12–13 | Required qualification; optimizations individually gated | Depends M3, optional M4 | A runtime, B kernels, C perf**
+**Required qualification per profile | Depends M1/M2 for batch 1, M3 for serving, M4 for paged | A runtime, B kernels, C perf**
 
 Goal: achieve useful single-user and multi-session performance on M5 within the configured memory envelope. Keep native MLX paths; optimize only measured bottlenecks. First produce a baseline waterfall; then apply one optimization at a time. M4 experiments do not change dense baseline acceptance.
 
-## M5.01 — Critical-path measurement and optimization backlog (C/B; M3)
+## M5.01 — Critical-path measurement and optimization backlog (C/B; profile prerequisites)
 
 **Targets:** `tools/bench/{profile,compare}.py`, `src/telemetry/step_metrics.cpp`, `artifacts/M5/bottlenecks.md`.
 
@@ -46,7 +46,7 @@ Benchmark native quantized matvec vs GEMM for M=1,2,4,8,16,32,128,256 and real K
 
 ## M5.06 — Policy calibration and matched qualification (A/C; M5.02–05)
 
-Retune cost tables on selected stable implementation, update profile digests, freeze configuration. Run paired A/B on M0 profiles, including cold/warm, low and high concurrency, mixed arrivals, memory-limited scenarios. Report both dense and paged separately; compare same cache availability and model precision. Batch-1 target ≥100% matched MLX-LM decode and report prefill separately; concurrent target ≥1.15× SLO goodput against equivalent MLX-LM batch/server setup on predefined shared-prefix trace. Scheduler + metadata CPU target <10% of iteration critical path on nominated profile; disclose measurement formula and exceptions. Report p50/p95/p99, rejection rates, accepted outputs, memory, thermal and confidence/spread. If concurrent baseline unavailable, label comparison NOT_RUN and do not claim 1.15×. If targets missed, identify root bottleneck and prioritize corrective work; do not adjust thresholds post hoc.
+Use the locked batch-1 and serving workloads for each candidate. Retain ≥1.00× matched MLX-LM batch-1 decode, <10% scheduler/metadata share on nominated workloads, and ≥1.15× matched shared-prefix goodput for the paged profile as comparative targets. Use the same client-event scorer for vLLM Metal on overlapping tuples. Require absolute latency, sustained load, rejection, recovery and memory limits independently. Record unavailable comparisons as NOT_RUN and keep raw paired runs with thermal and precision controls.
 
 ### Gate M5
 

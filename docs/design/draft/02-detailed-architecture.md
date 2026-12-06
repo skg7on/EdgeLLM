@@ -1,8 +1,8 @@
 # EdgeLLM Runtime — Detailed software architecture specification
 
-**RFC 0.2 | 2026-11-29 | Proposed design, not executable implementation**
+**RFC 0.3 | 2026-12-06 | Proposed design**
 
-Revision 0.2 adds normative implementation contracts in §14 and milestone traceability in §15. Where earlier illustrative pseudocode differs, §14 governs. See `implementation/00-execution-guide.md` and the M0–M7 plans.
+Section 14 governs ownership, execution, and release contracts. Section 15 maps requirements to the [M0–M7 plans](../../implementation/detailed/README.md). Revision 0.3 adds production profiles, strengthens the commit boundary, and defines serving, capacity, and qualification requirements.
 
 ## 1. Requirements and architectural constraints
 
@@ -12,15 +12,15 @@ Revision 0.2 adds normative implementation contracts in §14 and milestone trace
 | FR-02 | Stream tokens, cancel, enforce limits, serve multiple independent requests | API and stress tests |
 | FR-03 | Unified token progress, chunked prefill, continuous batching | Deterministic simulator and real backend tests |
 | FR-04 | Bounded memory; no unsafe page reuse; exact prefix reuse when paging/snapshot capability is enabled | Property tests, peak memory traces |
-| FR-05 | Backend registry with native MLX, independent CPU/mock implementations and an externally built SDK plugin | Linux ARM64 build and plugin conformance |
+| FR-05 | Built-in registry with native MLX and independent CPU/mock implementations. External plugin SDK gated separately | Native ARM64 build, built-in conformance, optional plugin conformance |
 | FR-06 | Native 4-bit affine weights, FP16/BF16 activation and KV where supported | MLX-LM parity tests |
 | NFR-01 | C++20, no Python/GC or MLX headers in portable core | Dependency and build checks |
 | NFR-02 | Bounded queues, configurable cache and workspace budget, graceful memory pressure | Fault injection and pressure tests |
-| NFR-03 | Same-model MLX-LM performance parity target | Benchmark suite, measured on exact M5 SKU |
+| NFR-03 | Same-model MLX-LM performance parity and profile-specific latency, capacity and footprint limits | Frozen benchmarks and release budgets on each supported device tier |
 | NFR-04 | No silent precision/context/semantic changes | Capability validation and error tests |
 | NFR-05 | Deterministic scheduler replay, per-request observability | Trace replay and regression tests |
 
-Scope: text-only; single device/model initially; 1–8 active sequences; 2K–16K contexts as capacity permits; no training, TP/EP, distributed KV, multimodal or standalone ANE in v0.1. Target models: Qwen2.5-1.5B-Instruct (bring-up), Qwen3-4B and Qwen3-8B dense (optimization); Llama 3.2-1B/3B as a second architecture after parity. Exact revisions are pinned in M0. Unsupported RoPE variants, sliding-window attention, MoE, adapters, tokenizer formats and quantization layouts must fail closed until implemented. A backend can be a GPU, CPU, or NPU; Apple GPU is not the ANE.
+The initial scope is text generation on one device with one resident model. Exercise 1–8 active sequences and 2K–16K contexts where capacity permits. The first required model is the pinned Qwen2.5-1.5B-Instruct recipe. Qwen3-4B is a separately qualified follow-on. Add larger models or other families with their own checkpoint, tokenizer, template, parity, and capacity evidence. Unsupported model, attention, precision, and tokenizer combinations fail closed. Training, distributed inference, multimodal input, and standalone ANE support are outside the first product scope.
 
 ## 2. Package architecture and dependency rules
 
@@ -375,7 +375,7 @@ All interface snippets are design pseudocode, not tested source. Pin exact upstr
 
 ## 14. RFC 0.2 implementation contracts (normative design)
 
-These contracts refine §§3–10 after decomposing M0–M7. They describe required semantics; exact C++ spelling and MLX API overloads are finalized in M0/M2, and C ABI frozen in M6. No snippets are compiled code in this RFC.
+These contracts govern the earlier architectural sketches. M2 evolves the typed internal ABI. M6 validates an SDK preview and freezes the public ABI after M8 provides real-device evidence. The snippets illustrate interfaces.
 
 ### 14.1 State ownership and cursor semantics
 
@@ -427,6 +427,8 @@ stateDiagram-v2
 | Abort | Release reservation, suppress emission, invalidate if state corrupted | Restore old state if guaranteed, else invalidate; drain/quarantine if fence unavailable |
 
 Cancellation changes logical lifecycle immediately but physical release is deferred until actual fence. A slow consumer must not block scheduler, and must receive a terminal state even if token queue is full (separate terminal slot or out-of-band state). Device timeout is not completion. If no valid completion exists, quarantine allocations and stop admission until context destruction is proven safe; otherwise fail process/service per documented policy. Shutdown returns timeout rather than freeing live resources; caller retains engine until safe drain or controlled termination. No automatic replay of partially streamed requests after fatal error unless API explicitly implements resumability.
+
+Commit is atomic at the logical owner. Before changing either live KV roots or the sequence cursor, validate completion identity, expected cursor, processed count against the reserved write range, and candidate layer count, shape and explicit KV dtype. Publish both together using a commit path that cannot fail after its first live mutation. Rejected results keep both unchanged when prior roots are known intact. For a backend-reported invalid state, explicitly invalidate touched state and follow the replay or terminal policy.
 
 MLX lazy evaluation: evaluate cache state roots and selected output roots; worker completion signal only after supported synchronization confirms execution. `async_eval` enqueue return is not proof of completion. See [MLX transforms header](https://github.com/ml-explore/mlx/blob/main/mlx/transforms.h) and [custom extension API](https://ml-explore.github.io/mlx/build/html/dev/extensions.html). M0 determines supported fine-grained mechanism; baseline worker can synchronize conservatively.
 
@@ -501,11 +503,11 @@ ellm_status ellm_submit(ellm_handle plan, ellm_handle* event);
 ellm_status ellm_poll(ellm_handle event, ellm_completion*);
 ```
 
-Header/function names illustrative; M2 supplies actual complete table and enum constants, M6 validates and freezes ABI. Descriptors include struct size/version; fixed-width lengths, range bounds and checked casts, no STL, C++ exceptions, compiler-specific packing or cross-process serialization. All outputs caller-allocated or explicitly released by backend. A result descriptor must contain per-item key/epoch/processed count, selected logits or token result tagged by mode, state disposition (preserved/replaced/invalid) and optional telemetry. Poll call status is distinct from completion status and operation error. Backend copies descriptor on prepare or retains a lease until completion; cannot use pointers after release. Explicit release by kind or validated generic release; module cannot unload while any device/model/state/plan/event/result/callback lives. Default API single submission owner; thread-safe exceptions explicitly documented. Host registration callback accepts immutable descriptor and validates version/ID, explicit trusted path only. See M6 for SDK acceptance. This fragment complements, and supersedes incompatible void-pointer examples in §8.2.
+Header/function names illustrative; M2 supplies actual complete table and enum constants, M6 validates the SDK preview and freezes the public ABI after M8 device feedback. Descriptors include struct size/version; fixed-width lengths, range bounds and checked casts, no STL, C++ exceptions, compiler-specific packing or cross-process serialization. All outputs caller-allocated or explicitly released by backend. A result descriptor must contain per-item key/epoch/processed count, selected logits or token result tagged by mode, state disposition (preserved/replaced/invalid) and optional telemetry. Poll call status is distinct from completion status and operation error. Backend copies descriptor on prepare or retains a lease until completion; cannot use pointers after release. Explicit release by kind or validated generic release; module cannot unload while any device/model/state/plan/event/result/callback lives. Default API single submission owner; thread-safe exceptions explicitly documented. Host registration callback accepts immutable descriptor and validates version/ID, explicit trusted path only. See M6 for SDK acceptance. This fragment complements, and supersedes incompatible void-pointer examples in §8.2.
 
 ### 14.5 Dense and paged execution gates
 
-Dense path mandatory: bounded contiguous per-session arrays, compatible batches, explicit padding masks and copy accounting. Do not advertise true ragged/mixed support if only grouped execution; fallback is explicit. Prefix-sharing capability defaults false for opaque/dense unless verified snapshot semantics. Paged path optional: backend owns physical page storage and maps logical pages; direct decode kernel reads noncontiguous page table, writes only reserved private slots. M0 prototype must prove safe native storage; M4 feature gate requires no full-context reconstruction or arena-sized copy on each decode. Budgeted dense bridge for paged prefill may be allowed and disclosed, but not mislabeled direct paged prefill. MLX custom extensions are real APIs, not proof of safe external buffer aliasing; output allocation, synchronization and lifetimes require testing. Apple M5 GPU acceleration path verified on pinned kernels/SDK, not assumed from hardware. [Apple MLX/M5](https://machinelearning.apple.com/research/exploring-llms-mlx-m5).
+The dense reference uses bounded contiguous per-session arrays. Compatible batches require explicit padding masks and copy accounting. Advertised mixed execution, ragged execution, and snapshots each require their own evidence. For `paged-stable`, the backend owns physical pages, passes direct decode from noncontiguous page tables, and writes only reserved private slots. The M4 gate excludes full-context reconstruction and arena-sized copies during decode. A prefill-only bridge may reconstruct history inside an explicit peak reservation and is reported as bridged prefill. Full-model evidence must attribute both data movement and waits across MLX/Metal. Verify Apple M5 acceleration on the pinned kernel and SDK. [Apple MLX/M5](https://machinelearning.apple.com/research/exploring-llms-mlx-m5)
 
 Trie match at most `floor((p-1)/P)*P` processed tokens for p≥1 if no separately validated logits cache. Shared pages immutable; private partial tail; exact token comparison and namespace. Namespace includes model/weight identity, layout and arena, dtype/quant format, positional/mask semantics, tokenizer/template semantics, authorized isolation domain. Retain tree ownership and sequence ownership independently; evict leaf reference only, actual page reclaimed when all refs and in-flight leases zero. Match/reused/replayed token metrics distinct. No tentative prefix publication. Dense snapshot reuse, if separately implemented, reports duplicated memory and is not paged sharing.
 
@@ -517,6 +519,22 @@ Baseline one command in flight, owner may handle independent ingress and cancell
 
 Required statuses: invalid argument/model, unsupported capability, resource exhausted/backpressure, cancelled, deadline exceeded, device lost, internal invariant, I/O error, pending/timeout as appropriate. Do not use generic success for an asynchronous operation merely queued. Trace per-step plan epoch, request generation, cursor before/after, resource reservation deltas, completion disposition, selected path and timings; default omit prompt/token IDs and raw private cache keys. Deterministic virtual-clock replay on mock; real-device performance not inferred from mock. Benchmark frozen workload and SLO; TTFT from API arrival, ITL measured per emitted token, goodput counts SLO-compliant requests per elapsed time. Attach actual source/SDK lock, raw evidence, sample counts and deviations. No hardware test marked PASS when not run.
 
+### 14.8 Product profiles and operating envelope
+
+| Profile | Supported surface | Qualification dependencies |
+|---|---|---|
+| `dense-stable` | Native library and CLI, dense single-sequence execution, bounded admission/cancel/drain, installed CMake consumer | M0, required Qwen2.5 M1, M2, batch-1 M5, profile-specific M7 |
+| `serve-stable` | Dense embedded contract plus compatible continuous batching, chunked prefill, local HTTP streaming, readiness and metrics | Dense gates plus M3, concurrent M5 and serving M7 |
+| `paged-stable` | Serving contract with direct paged decode and exact, isolated shared-prefix reuse | Serving gates plus M4 and paged M5/M7 |
+
+M2 owns the supported embedding API and internal backend contract. M6's public plugin SDK, `vendor-ready` conformance and `spec-experimental` are independent capabilities. Freeze the public backend ABI after learning from a real second backend. Stable embedded and serving builds may use built-in backends. An independently safe paged path can be offered as `paged-experimental` while its stable performance evidence is pending.
+
+**Serving contract.** Keep HTTP and serialization outside the portable library. The local daemon supports `GET /v1/models`, `POST /v1/chat/completions` with documented SSE streaming, `GET /health/ready` and `GET /metrics`. Pin supported request fields, templates, finish reasons, usage, and error behavior. Bound request body, parsing/tokenization work, queue bytes, deadlines and stream buffers. Report transient admission limits as HTTP 429 and unavailable/draining state as 503 before streaming. After streaming starts, report a terminal outcome when the connection permits it and record disconnects in engine accounting. A stalled or disconnected client never owns device leases. Bind loopback by default. Shared deployments require auth/TLS at the deployment boundary and isolation derived from authenticated identity. Client-provided session IDs cannot grant cross-domain reuse. JSON schema constraints and model-specific tool-call streaming require separate conformance if offered.
+
+**Device lifecycle and metrics.** Readiness requires a verified loaded model and available execution context. It drops on drain, fatal device failure, or reload. A replacement may coexist with the old model only with a combined peak reservation. Otherwise drain and unload first. An unresolved fence quarantines leases and closes admission. A supervised daemon may terminate and restart with a clean context after its drain timeout. Metrics expose queue and stream outcomes, TTFT/ITL, preemption/recompute, reused tokens, internal resident and reserved bytes, process footprint and backend faults using bounded labels. Keep prompt data and request-unique labels out of aggregate telemetry.
+
+**Qualification.** Freeze finite numerical limits per target/profile before tuning. Record package size excluding model weights, startup to readiness, idle/ready/peak process footprint, post-unload footprint and convergence time, and app-owned memory cap. For interactive and serving tiers also freeze TTFT ceilings by prompt class and a per-request P95 ITL ceiling for multi-token output. For serving, add sustained offered load, minimum SLO attainment across all eligible arrivals, a rejection budget, and overload recovery time. The M0 reference-derived thresholds remain regression fixtures. Keep absolute qualification separate from same-format MLX-LM A/B and the pinned same-host vLLM Metal comparison. Fixtures, requirements and scoring are defined in [ADR 0006](../../adr/0006-benchmark.md). Publish capacity as tested tuples with weights, live KV, reserved peaks and reclaim behavior. For dense full attention, raw unshared KV bytes per token are `2 × layers × KV heads × head dimension × element bytes`. At 16,384 tokens per session in FP16/BF16, the pinned Qwen2.5-1.5B shape needs 448 MiB of KV per session and the Qwen3-4B shape needs 2.25 GiB. Eight independent sessions need 3.5 GiB and 18 GiB respectively, before weights, scratch, fragmentation and old/new growth peaks. Verify the installed operating envelope on each physical RAM tier.
+
 ## 15. Requirements-to-milestone traceability
 
 | Requirement | Implementation work packages | Acceptance |
@@ -524,13 +542,12 @@ Required statuses: invalid argument/model, unsupported capability, resource exha
 | FR-01 model load | M0.03, M1.01–04, M1.07 | verified config/weights, layer and logits parity |
 | FR-02 request lifecycle | M1.06, M2.01/03/06, M3.06 | bounded ingress/output, cancellation, streaming, drain |
 | FR-03 scheduler | M3.01–05, M5.06 | chunk/batch parity, token and memory budget, cost profile |
-| FR-04 memory/cache | M2.04, M4.01–06 | ledger and generation invariants mandatory; direct paging optional |
-| FR-05 backend SDK | M2.02, M6.01–04 | independent external plugin, C ABI conformance, native ARM64 Linux |
+| FR-04 memory/cache | M1.06, M2.04, M4.01–06 | atomic commit, ledger and fence invariants; direct paging and exact prefix reuse for `paged-stable` |
+| FR-05 backend SDK | M2.02/06, M6.01–04, M8 | installed built-in engine; public plugin conformance and real second-backend validation for ABI freeze |
 | FR-06 quantization | M0.02, M1.02/04, M5.05 | same-format parity, no silent dequant/precision fallback |
 | NFR-01 dependencies | M0.01, M2.06, M7.05 | no Python or accelerator headers in core; clean install |
 | NFR-02 bounded resources | M2.01/04/05, M7.03 | queue caps, reserve/rollback, pressure and soak |
-| NFR-03 performance | M0.04, M1.07, M3.06, M5.06, M7.04 | frozen matched baseline, results/deviations |
-| NFR-04 explicit semantics | M1.01/05/06, M6.04, M7.02 | capability and error tests, no hidden changes |
+| NFR-03 performance | M0.04, M1.07, M3.06, M5.06, M7.04/05 | matched baselines, frozen absolute latency and footprint limits, operating envelope |
+| NFR-04 explicit semantics | M1.01/05/06, M2.02, M6.04 if SDK ships, M7.02 | capability and error tests, no hidden changes |
 | NFR-05 replay | M2.05, M3.05/06, M7.04 | deterministic mock trace, raw performance evidence |
-
-RFC 0.2 change decisions: tightened cursor and lease semantics, separated byte reservations from logical occupancy, clarified MLX evaluation fence, defined typed ABI direction and per-model capability, explicit dense/paged release profiles, benchmark and evidence discipline. No validated MLX GPU hardware work, compiled interface or real second-vendor SDK is claimed by this document.
+| §14.8 serving and operations | M3.06, M7.01–06 | client conformance, bounded telemetry, supervised recovery and profile-specific release decision |

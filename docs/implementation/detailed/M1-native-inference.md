@@ -21,10 +21,11 @@
 
 | Failure to catch | Owning test |
 |---|---|
-| An explicit head dimension or tied output projection is inferred incorrectly | T-M1-01 projection shapes, T-M1-07 real Qwen3 |
+| An explicit head dimension or tied output projection is inferred incorrectly | T-M1-01 projection shapes, T-M1-07 real Qwen2.5 and separate Qwen3 fixtures |
 | A late shard error leaves model storage charged or exposes partially loaded weights | T-M1-02 failure and 20 load/unload cycles |
 | One shared bug in GQA head mapping or the causal offset survives end-to-end token checks | T-M1-03 analytic rows, T-M1-04 layer comparison |
 | Failed cache growth or replay commits an unprocessed token or emits twice | T-M1-05 boundary cursor and rollback |
+| Invalid completion mutates the dense cache before cursor validation fails | T-M1-05 dense regression before wiring in M1.06 |
 | A stop string or multibyte character crosses token boundaries, or seeded outputs depend on scheduling order | T-M1-06 streaming and sampler fixtures |
 
 ## File map
@@ -106,8 +107,10 @@
 
 **Owners and entry** A/C after M1.01/05. Start with the mandatory token-ID path. Enable a tokenizer/template only after it passes the M0 fixtures.
 
-**Files and interface** Create the tokenizer/sampling files in the map, `tests/unit/sampler.cpp`, `tests/golden/tokenizer.cpp` and `tests/integration/cli.cpp`. Extend `apps/cli/main.cpp`. Produce `Result<TokenId> sample(std::span<const float>, const SamplingOptions&, RequestRng&)` and `edgellm generate --model <local-dir> --tokens '[1,2,3]' --max-new-tokens 2 --greedy`. The CLI writes token events or rendered text to stdout and stats/errors to stderr.
+**Files and interface** Extend `backends/mlx/cache/dense_cache.{hpp,cpp}`, `src/state/sequence_cursor.{hpp,cpp}` and `tests/integration/dense_cache.cpp` for atomic commit. Create the tokenizer/sampling files in the map, `tests/unit/sampler.cpp`, `tests/golden/tokenizer.cpp` and `tests/integration/cli.cpp`. Extend `apps/cli/main.cpp`. Produce `Result<TokenId> sample(std::span<const float>, const SamplingOptions&, RequestRng&)` and `edgellm generate --model <local-dir> --tokens '[1,2,3]' --max-new-tokens 2 --greedy`. The CLI writes token events or rendered text to stdout and stats/errors to stderr.
 
+- [ ] Extend `T-M1-05.dense` before adding its first real caller. Reject mismatched prior cursor, query count versus reserved range, and invalid candidate shapes or KV dtypes. After each rejection compare live roots, committed count, sequence cursor and budget to the initial state. Run `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-05[.]dense$'` and capture the failure.
+- [ ] Give `DenseConfig` explicit FP16/BF16 identity and validate dimensions and initial/context capacity before allocation. At `commit_step`, prevalidate both sides of the transaction and publish cache and cursor only after the fence and validation. Rerun the dense gate and cover both failure rollback and successful publication. Preserve the M1.05 evidence as historical. [Deferred findings](../../../artifacts/M1/M1.05/README.md#deferred-findings-for-m106)
 - [ ] For logits `[2,2,1]` assert greedy token 0. Interleave two seeded requests and assert each matches its solo sequence. Split both a UTF-8 character and a stop string across tokens. With max-new=0 assert zero forward calls, zero emitted tokens and a successful terminal status.
 - [ ] Run `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-06'`. The test should expose the missing token-ID entry point, unstable tie or premature text flush.
 - [ ] Validate input bytes, array length, token IDs, prompt context and output caps before loading request state. Apply explicit model BOS policy to an empty prompt, otherwise reject. For n>0 outputs, a prompt of p tokens needs at most p+n−1 processed positions. Test p=16 at a 16-position model cap with n=1 (legal) and n=2 (reject under the proposed upfront context policy). Keep this semantic check separate from physical memory admission.
@@ -117,18 +120,19 @@
 - [ ] Rerun T-M1-06. Require exact token/text fixture parity for each advertised tokenizer, bounded output, expected EOS/length, deterministic sampling per seed and top-p frequency sanity on synthetic logits. Smoke-test the token-ID CLI from the install prefix with Python absent.
 - [ ] Commit the entry point, policy and golden cases. Save CLI transcripts, sampler vectors and tokenizer support rows under `artifacts/M1/M1.06/`.
 
-### M1.07 — Qualify Qwen3 and measure the batch-1 gap
+### M1.07 — Qualify real-model Qwen2.5 and measure the batch-1 gap
 
-**Owners and entry** B/C after M1.04–06. Use the locked workload, weights, sampling policy and thermal protocol from M0.04.
+**Owners and entry** B/C after M1.04–06. Use the locked workload, weights, sampling policy and thermal protocol from M0.04. Before tuning, capture the nominated SKU/RAM and freeze the embedded product limits with the release owner under ADR 0006.
 
-**Files and interface** Add `backends/mlx/model/qwen3.cpp`, `tests/golden/qwen3.cpp`, `tests/perf/native_baseline.py` and `tools/bench/run_native.py`. Extend the registry and `docs/model-support.md`. The native runner consumes the same profiles as `run_reference.py` and emits the same per-run schema plus actual kernel path and measured peak.
+**Files and interface** Add `tests/perf/native_baseline.py` and `tools/bench/run_native.py`. Extend `docs/model-support.md`. The native runner consumes the same profiles as `run_reference.py` and emits the same per-run schema plus actual kernel path and measured peak.
 
-- [ ] Use a Qwen3 fixture with nonidentity Q/K head norms and explicit head dimension. Omitting a norm or applying it after RoPE must fail at a recorded boundary. Give the comparison helper synthetic ratios 0.89 and 0.91 and assert that only 0.91 meets the 0.90 threshold. A different KV dtype or cache regime must reject the pair.
-- [ ] Run `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-07'`. Expect a recipe/parity failure before the Qwen3 mapping exists, or a comparison mismatch before the benchmark pairing is enforced.
-- [ ] Register the validated Qwen3 recipe, projection shapes, biases/ties, explicit head dimension, Q/K normalization before rotary and exact position/mask behavior. Check Qwen3-4B against its real fixture. Include 8B only if both its lock and budget permit qualification. Record any deferred Qwen3 or Llama variant in the support matrix.
+- [ ] Run the installed Qwen2.5-1.5B CLI against the pinned real checkpoint and compare full and chunked prefill, selected logits, first decode steps and output streams to the locked oracle. Exercise token-ID and supported rendered text paths. Give the comparison helper synthetic ratios 0.89 and 0.91 and assert that only 0.91 meets the 0.90 threshold. Require a different KV dtype or cache regime to reject the pair.
+- [ ] Run `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-07'`. Expect a failed real-checkpoint parity assertion or rejected/missing benchmark pair before the corresponding integration is in place.
 - [ ] Configure/build `macos-arm64-release`. Run `python3 tools/bench/run_native.py --profile configs/bench/interactive.json --out artifacts/M1/M1.07/interactive` on the same device and matched M0 conditions. Separate cold load, first compile, warm prefill and steady decode. Record medians, spread, memory, native kernel selection and host waits.
 - [ ] Rerun T-M1-07. Divide native prefill throughput by reference prefill throughput and repeat for decode. Each ratio has a proposed target of ≥0.90 on each nominated configuration. Preserve shortfalls, name the limiting stage and pass corrective work to M5. Model correctness and memory rows have their own evidence.
 - [ ] Commit the verified recipe, support rows and runner. Store raw runs, first-divergence reports, sample counts, ratios and exceptions under `artifacts/M1/M1.07/`.
+
+Qwen3-4B is a separate model qualification after the Qwen2.5 gate. Use a fixture with nonidentity Q/K head norms before rotary, explicit head dimensions and supported attention semantics. Require real-checkpoint parity, tokenizer/template coverage and its own capacity row. Record 8B and other families as unsupported until they pass separate evidence.
 
 ## Gate and handoff
 

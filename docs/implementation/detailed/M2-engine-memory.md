@@ -60,7 +60,7 @@
 
 **Files** — `include/edgellm/backend/{abi.h,cpp_adapter.hpp}`, `src/execution/{registry,capabilities}.cpp`, `backends/{mock,mlx,cpu_ref}/registration.cpp`, `cmake/Platform.cmake`, `tests/conformance/{registry.cpp,abi_c11.c}`, `tests/CMakeLists.txt`.
 
-**Interfaces** — Use §14.4's typed `ellm_model_caps`, `ellm_batch_desc`, `ellm_memory_estimate`, `ellm_completion` and table signatures for `ellm_estimate/prepare/submit/poll`. Registry input is an explicit backend ID and requested profile. Output is a device/model-scoped negotiated profile and typed handles or a capability error. M6 freezes the external table.
+**Interfaces** — Use §14.4's typed `ellm_model_caps`, `ellm_batch_desc`, `ellm_memory_estimate`, `ellm_completion` and table signatures for `ellm_estimate/prepare/submit/poll`. Registry input is an explicit backend ID and requested profile. Output is a device/model-scoped negotiated profile and typed handles or a capability error. M6 exercises the preview table and freezes it after M8 device feedback.
 
 - [ ] Register T-M2-02. Fixture registers mock twice, opens two devices and passes a state from device A as a plan to device B. Assert duplicate ID, wrong kind and wrong owner each fail with typed error before dispatch. Feed undersized/version-mismatched headers, overflowing ranges and missing required functions.
 - [ ] Red — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-02'` must expose acceptance of an invalid descriptor/handle in the initial adapter seam.
@@ -103,6 +103,7 @@
 - [ ] Sample MLX active/cache/peak, separately owned Metal resources, OS footprint, pressure and swap as distinct series. On pressure stop admission, trim optional scratch, evict inactive cache when available, then preempt only fenced low-priority sessions with history. Resume past a configured low watermark. Record the pressure action when no victim exists.
 - [ ] Green — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-04'` and `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-04'`. Expect bounded mock peaks, plateau after repeated cycles and a real-device footprint series with deviations from tracked bytes explained.
 - [ ] Commit the ledger and pressure policy. Archive mock accounting timeline, configured limits, Mac counters and pressure decisions.
+- [ ] Use these measurements to draft the M7 capacity matrix by model, KV format, context, active requests and physical RAM. Report persistent weights, KV, scratch peak, retired-but-charged bytes, and OS footprint separately.
 
 ### M2.05 — Mock backend, deterministic trace and property tests
 
@@ -117,6 +118,7 @@
 - [ ] Implement virtual clock, finite memory, deterministic token/latency function of query/context/batch and programmable faults. Drive clock to the next arrival, deadline or device event with stable tie-breaking.
 - [ ] Generate at least 100,000 seeded lifecycle operations per qualification run. Check unique terminal, cursor monotonic emission, budget ≤ cap, lease-before-release and eventual drain after each applicable step. Add a nightly random seed. Retain seed, failing event prefix and minimized action sequence.
 - [ ] Run ASan/UBSan and TSan separately on the CPU/mock paths. Include a concurrent producer/cancel/poll/shutdown fixture under TSan in addition to deterministic single-owner replay.
+- [ ] Extend `.github/workflows/linux-arm64-ci.yml` as portable M1/M2 cases land. Run the applicable CTest labels in the debug and sanitizer presets so new cursor, loader, oracle, lifecycle and fault regressions reach CI. Run MLX cases separately on the target Mac and attach that evidence.
 - [ ] Green — `ctest --preset linux-arm64-asan --no-tests=error --output-on-failure -R '^T-M2-05'` and `ctest --preset linux-arm64-tsan --no-tests=error --output-on-failure -R '^T-M2-05'`. Expect zero invariant violations, leaks or sanitizer findings on valid traces and explicit detection in the negative control.
 - [ ] Commit replay tooling and fault fixtures. Archive seed manifests, action counts, sanitizer logs and transition digests.
 
