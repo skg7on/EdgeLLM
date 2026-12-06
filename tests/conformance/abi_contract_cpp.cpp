@@ -48,8 +48,7 @@ void test_value_result() {
                      "paged state is not negotiated"));
   CHECK(!failure.has_value());
   CHECK(!static_cast<bool>(failure));
-  CHECK(failure.error().code() ==
-        edgellm::StatusCode::unsupported_capability);
+  CHECK(failure.error().code() == edgellm::StatusCode::unsupported_capability);
   CHECK(failure.error().context() == "paged state is not negotiated");
 }
 
@@ -58,8 +57,8 @@ void test_void_result() {
   CHECK(success.has_value());
   success.value();
 
-  edgellm::Result<void> failure(edgellm::Error(
-      edgellm::StatusCode::device_lost, "fence never observed"));
+  edgellm::Result<void> failure(
+      edgellm::Error(edgellm::StatusCode::device_lost, "fence never observed"));
   CHECK(!failure.has_value());
   CHECK(!static_cast<bool>(failure));
   CHECK(failure.error().code() == edgellm::StatusCode::device_lost);
@@ -77,8 +76,7 @@ void test_move_only_value() {
 }
 
 void test_status_mapping() {
-  CHECK(edgellm::to_status_code(ELLM_STATUS_OK) ==
-        edgellm::StatusCode::ok);
+  CHECK(edgellm::to_status_code(ELLM_STATUS_OK) == edgellm::StatusCode::ok);
   CHECK(edgellm::to_status_code(ELLM_STATUS_PENDING) ==
         edgellm::StatusCode::pending);
   CHECK(edgellm::to_status_code(ELLM_STATUS_TIMEOUT) ==

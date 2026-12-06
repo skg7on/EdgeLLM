@@ -18,23 +18,30 @@
 #include <cmath>
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace edgellm::cpuref {
 namespace {
 
-[[nodiscard]] Result<std::vector<float>> invalid(const char *what) {
+[[nodiscard]] Result<std::vector<float>> invalid(std::string_view what) {
   return edgellm::fail<std::vector<float>>(
       Error(StatusCode::invalid_argument, std::string(what)));
 }
 
 } // namespace
 
-std::vector<float> linear(std::span<const float> x, const DenseMatrix &w) {
+Result<std::vector<float>> linear(std::span<const float> x,
+                                  const DenseMatrix &w) {
   const auto expected = checked_element_count(w.rows, w.cols);
-  if (!expected || x.size() != static_cast<std::size_t>(w.cols) ||
-      w.data.size() != expected.value()) {
-    return {};
+  if (!expected) {
+    return edgellm::fail<std::vector<float>>(expected.error());
+  }
+  if (x.size() != w.cols) {
+    return invalid("linear: input length must match matrix columns");
+  }
+  if (w.data.size() != expected.value()) {
+    return invalid("linear: weight storage does not match matrix shape");
   }
   std::vector<float> out(w.rows);
   for (std::uint32_t row = 0; row < w.rows; ++row) {
@@ -46,13 +53,14 @@ std::vector<float> linear(std::span<const float> x, const DenseMatrix &w) {
     }
     out[row] = f32(sum);
   }
-  return out;
+  return edgellm::ok(std::move(out));
 }
 
-std::vector<float> rms_norm(std::span<const float> x,
-                            std::span<const float> weight, float eps) {
+Result<std::vector<float>> rms_norm(std::span<const float> x,
+                                    std::span<const float> weight, float eps) {
   if (x.empty() || x.size() != weight.size()) {
-    return {};
+    return invalid(
+        "rms_norm: input and weight must have matching, nonzero lengths");
   }
   double sum_of_squares = 0.0;
   for (const float value : x) {
@@ -67,7 +75,7 @@ std::vector<float> rms_norm(std::span<const float> x,
     out[col] = f32(static_cast<double>(x[col]) * inverse *
                    static_cast<double>(weight[col]));
   }
-  return out;
+  return edgellm::ok(std::move(out));
 }
 
 std::vector<float> rope(std::span<const float> x, std::uint32_t position,
@@ -94,7 +102,7 @@ std::vector<float> softmax(std::span<const float> scores) {
   if (scores.empty()) {
     return {};
   }
-  const float highest = *std::max_element(scores.begin(), scores.end());
+  const float highest = *std::ranges::max_element(scores);
   std::vector<double> exponentials(scores.size());
   double total = 0.0;
   for (std::size_t index = 0; index < scores.size(); ++index) {

@@ -1,1 +1,3 @@
 third_party/
+# M0.05 hardware evidence validates the exact bytes of this shader.
+spikes/paged_kv/direct_read.metal

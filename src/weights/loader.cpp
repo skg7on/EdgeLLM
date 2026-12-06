@@ -71,7 +71,7 @@ Result<ValidatedCheckpoint> open_checkpoint(const ModelRoot &root,
     }
     shards.push_back(it->path().filename().string());
   }
-  std::sort(shards.begin(), shards.end());
+  std::ranges::sort(shards);
   if (shards.empty()) {
     return fail<ValidatedCheckpoint>(
         invalid("no safetensors shards under model root"));

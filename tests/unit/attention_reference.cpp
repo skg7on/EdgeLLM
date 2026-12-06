@@ -24,7 +24,32 @@
 namespace {
 using edgellm::cpuref::affine_unpack;
 using edgellm::cpuref::gqa_attention;
+using edgellm::cpuref::linear;
+using edgellm::cpuref::rms_norm;
 using edgellm::cpuref::rope;
+
+void test_linear_rejects_inconsistent_shapes() {
+  const std::vector<float> x = {1.0f, 2.0f};
+  const edgellm::cpuref::DenseMatrix missing_column{{3.0f}, 1, 1};
+  const edgellm::cpuref::DenseMatrix short_storage{{3.0f}, 1, 2};
+  const auto wrong_input = linear(x, missing_column);
+  const auto wrong_weights = linear(x, short_storage);
+  CHECK(!wrong_input &&
+        wrong_input.error().code() == edgellm::StatusCode::invalid_argument);
+  CHECK(!wrong_weights &&
+        wrong_weights.error().code() == edgellm::StatusCode::invalid_argument);
+}
+
+void test_rms_norm_rejects_empty_or_mismatched_vectors() {
+  const std::vector<float> x = {1.0f, 2.0f};
+  const std::vector<float> weight = {1.0f};
+  const auto mismatched = rms_norm(x, weight, 1e-5f);
+  const auto empty = rms_norm({}, {}, 1e-5f);
+  CHECK(!mismatched &&
+        mismatched.error().code() == edgellm::StatusCode::invalid_argument);
+  CHECK(!empty &&
+        empty.error().code() == edgellm::StatusCode::invalid_argument);
+}
 
 void test_gqa_analytic() {
   // Hq=4, Hkv=2, head_dim=1, two causal keys, zero attention scores.
@@ -87,6 +112,8 @@ void test_affine_unpack_nonzero_bias() {
 } // namespace
 
 int main() {
+  test_linear_rejects_inconsistent_shapes();
+  test_rms_norm_rejects_empty_or_mismatched_vectors();
   test_gqa_analytic();
   test_rope_nonzero_position();
   test_padded_query_rows();

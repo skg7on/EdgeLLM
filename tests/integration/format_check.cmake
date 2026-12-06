@@ -25,21 +25,15 @@ if(NOT EXISTS "${CLANG_FORMAT}")
   message(FATAL_ERROR "format_check: ${CLANG_FORMAT} does not exist")
 endif()
 
-file(GLOB_RECURSE _sources
-  "${SOURCE_DIR}/include/*.h"
-  "${SOURCE_DIR}/include/*.hpp"
-  "${SOURCE_DIR}/src/*.cpp"
-  "${SOURCE_DIR}/src/*.h"
-  "${SOURCE_DIR}/src/*.hpp"
-  "${SOURCE_DIR}/apps/*.cpp"
-  "${SOURCE_DIR}/backends/*.cpp"
-  "${SOURCE_DIR}/spikes/*.cpp"
-  "${SOURCE_DIR}/spikes/*.hpp"
-  "${SOURCE_DIR}/tests/conformance/*.c"
-  "${SOURCE_DIR}/tests/golden/*.cpp"
-  "${SOURCE_DIR}/tests/integration/*.cpp"
-  "${SOURCE_DIR}/tests/unit/*.cpp"
-  "${SOURCE_DIR}/tests/unit/*.hpp")
+foreach(_directory IN ITEMS apps backends include spikes src tests)
+  file(GLOB_RECURSE _directory_sources
+    "${SOURCE_DIR}/${_directory}/*.c"
+    "${SOURCE_DIR}/${_directory}/*.cpp"
+    "${SOURCE_DIR}/${_directory}/*.h"
+    "${SOURCE_DIR}/${_directory}/*.hpp"
+    "${SOURCE_DIR}/${_directory}/*.metal")
+  list(APPEND _sources ${_directory_sources})
+endforeach()
 list(FILTER _sources EXCLUDE REGEX "/third_party/")
 
 if(NOT _sources)
