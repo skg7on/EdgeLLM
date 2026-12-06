@@ -57,7 +57,8 @@ add_library(edgellm_core STATIC
   src/weights/safetensors.cpp
   src/weights/weight_manifest.cpp
   src/weights/loader.cpp
-  src/sampling/reference.cpp)
+  src/sampling/reference.cpp
+  src/tokenizer/adapter.cpp)
 target_compile_features(edgellm_core PUBLIC cxx_std_20)
 set_target_properties(edgellm_core PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(edgellm_core PUBLIC
@@ -436,6 +437,20 @@ if(EDGELLM_TESTS)
   edgellm_apply_warnings(edgellm_m1_sampler)
   add_test(NAME T-M1-06.sampler COMMAND edgellm_m1_sampler)
   set_tests_properties(T-M1-06.sampler PROPERTIES LABELS unit TIMEOUT 60)
+
+  add_executable(edgellm_m1_tokenizer tests/golden/tokenizer.cpp)
+  target_compile_features(edgellm_m1_tokenizer PRIVATE cxx_std_20)
+  set_target_properties(edgellm_m1_tokenizer PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_m1_tokenizer PRIVATE edgellm_core)
+  target_include_directories(edgellm_m1_tokenizer PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_include_directories(edgellm_m1_tokenizer SYSTEM PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
+  target_compile_definitions(edgellm_m1_tokenizer PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  edgellm_apply_warnings(edgellm_m1_tokenizer)
+  add_test(NAME T-M1-06.tokenizer COMMAND edgellm_m1_tokenizer)
+  set_tests_properties(T-M1-06.tokenizer PROPERTIES LABELS "golden;unit" TIMEOUT 60)
 
   add_executable(edgellm_m1_attention_ref tests/unit/attention_reference.cpp)
   target_compile_features(edgellm_m1_attention_ref PRIVATE cxx_std_20)
