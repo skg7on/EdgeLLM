@@ -26,16 +26,15 @@
 
 #include "model/canonical_json.hpp"
 #include "model/json.hpp"
+#include "model/manifest_parse.hpp"
 #include "model/sha256.hpp"
 
 namespace edgellm {
+using namespace detail;
+
 namespace {
 
 namespace fs = std::filesystem;
-
-Error invalid(std::string context) {
-  return Error(StatusCode::invalid_argument, std::move(context));
-}
 
 Error io_error(std::string context) {
   return Error(StatusCode::io_error, std::move(context));

@@ -20,15 +20,10 @@
 #include <utility>
 
 #include "model/json.hpp"
+#include "model/manifest_parse.hpp"
 
 namespace edgellm {
-namespace {
-
-Error invalid(std::string context) {
-  return Error(StatusCode::invalid_argument, std::move(context));
-}
-
-} // namespace
+using namespace detail;
 
 Result<ValidatedCheckpoint>
 reconcile_checkpoint(const WeightManifest &manifest,

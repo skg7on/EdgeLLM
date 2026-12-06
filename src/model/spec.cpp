@@ -26,61 +26,14 @@
 
 #include "model/canonical_json.hpp"
 #include "model/json.hpp"
+#include "model/manifest_parse.hpp"
 #include "model/registry.hpp"
 #include "model/sha256.hpp"
 
 namespace edgellm {
+using namespace detail;
+
 namespace {
-
-Error invalid(std::string context) {
-  return Error(StatusCode::invalid_argument, std::move(context));
-}
-
-Error unsupported(std::string context) {
-  return Error(StatusCode::unsupported_capability, std::move(context));
-}
-
-Error exhausted(std::string context) {
-  return Error(StatusCode::resource_exhausted, std::move(context));
-}
-
-Result<std::uint64_t> checked_mul(std::uint64_t left, std::uint64_t right,
-                                  std::string_view what) {
-  if (left != 0 && right > std::numeric_limits<std::uint64_t>::max() / left) {
-    return fail<std::uint64_t>(
-        exhausted(std::string(what) + ": size overflow"));
-  }
-  return ok(left * right);
-}
-
-Result<std::uint64_t> checked_add(std::uint64_t left, std::uint64_t right,
-                                  std::string_view what) {
-  if (right > std::numeric_limits<std::uint64_t>::max() - left) {
-    return fail<std::uint64_t>(
-        exhausted(std::string(what) + ": size overflow"));
-  }
-  return ok(left + right);
-}
-
-const Json *member(const Json &object, std::string_view name) {
-  if (!object.is_object()) {
-    return nullptr;
-  }
-  const auto it = object.find(std::string(name));
-  return it == object.end() ? nullptr : &*it;
-}
-
-Result<std::string> read_string(const Json &object, std::string_view name,
-                                const std::string &path) {
-  const Json *value = member(object, name);
-  if (value == nullptr) {
-    return fail<std::string>(invalid(path + ": missing required field"));
-  }
-  if (!value->is_string()) {
-    return fail<std::string>(invalid(path + ": expected a string"));
-  }
-  return ok(value->get<std::string>());
-}
 
 Result<std::string> read_optional_string(const Json &object,
                                          std::string_view name,
@@ -157,18 +110,17 @@ Result<std::uint32_t> read_bounded_u32(const Json &object,
                                        std::string_view name,
                                        const std::string &path,
                                        std::uint32_t limit) {
-  auto raw = read_u32(object, name, path);
-  if (!raw) {
-    return fail<std::uint32_t>(raw.error());
-  }
-  if (raw.value() == 0) {
-    return fail<std::uint32_t>(invalid(path + ": must be positive"));
-  }
-  if (raw.value() > limit) {
-    return fail<std::uint32_t>(
-        exhausted(path + ": exceeds the configured limit"));
-  }
-  return raw;
+  return read_u32(object, name, path)
+      .and_then([&](std::uint32_t raw) -> Result<std::uint32_t> {
+        if (raw == 0) {
+          return fail<std::uint32_t>(invalid(path + ": must be positive"));
+        }
+        if (raw > limit) {
+          return fail<std::uint32_t>(
+              exhausted(path + ": exceeds the configured limit"));
+        }
+        return ok(raw);
+      });
 }
 
 Status assign_u32(const Json &object, std::string_view name,
@@ -210,34 +162,6 @@ Status require_value(const std::string &value, std::string_view expected,
                                   "'"));
   }
   return ok();
-}
-
-std::optional<DType> dtype_from_text(std::string_view text) {
-  if (text == "float32")
-    return DType::float32;
-  if (text == "float16")
-    return DType::float16;
-  if (text == "bfloat16")
-    return DType::bfloat16;
-  if (text == "uint32")
-    return DType::uint32;
-  return std::nullopt;
-}
-
-bool is_float_dtype(DType dtype) { return dtype != DType::uint32; }
-
-std::uint64_t dtype_size(DType dtype) {
-  switch (dtype) {
-  case DType::float32:
-    return 4;
-  case DType::float16:
-    return 2;
-  case DType::bfloat16:
-    return 2;
-  case DType::uint32:
-    return 4;
-  }
-  return 0;
 }
 
 Status assign_quantization_dtype(const Json &object, std::string_view name,
