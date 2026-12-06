@@ -78,7 +78,7 @@ All nominated checkpoints use MLX affine quantization:
 dequantized = q * scale + bias
 q ∈ [0, 2^bits - 1] (unsigned)
 scale, bias: one per (output row, group)
-group_size: 16 for tiny-gqa, 64 for the Qwen profiles
+group_size: 32 for tiny-gqa, 64 for the Qwen profiles
 ```
 
 - Packed words are `uint32`, row-major, `32 / bits` values per word.

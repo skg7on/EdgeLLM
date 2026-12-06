@@ -8,7 +8,7 @@ not a fixture defect. It is recorded, not hidden.
 
 - Apple M5, macOS 27.2.1 (Darwin 27.2.0), arm64.
 - MLX 0.30.5 (Homebrew), Python 3.14.8, NumPy 2.4.6.
-- Fixture: `fixtures/tiny-gqa`, seed `20251202`, affine 4-bit group 16.
+- Fixture: `fixtures/tiny-gqa`, seed `20251202`, affine 4-bit group 32.
 - Tolerances: `artifacts/M0/M0.03/tolerance_table.json`.
 
 ## Direct matmul probe

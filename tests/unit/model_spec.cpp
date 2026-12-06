@@ -308,9 +308,9 @@ void test_locked_manifest_digests() {
   const Expected expected[] = {
       {"fixtures/manifests/tiny-gqa.json",
        "sha256:"
-       "24e324de44df76dff2ce27091b9510b83e52ba462db72a49d238ba8ff3641ee4",
+       "96539aff0517857bdd5220517180eec75f1cf2fa134f2c9f8f489ffc966f0933",
        "sha256:"
-       "027a8a56c930890102e597d1549bee3d9ea343d481942d7de6d42bbdc0301ff1"},
+       "04fae90b4b1e24e903ec2c2a7e554172c841b219674112337fcf6ab83f382141"},
       {"fixtures/manifests/qwen2.5-1.5b-instruct.json",
        "sha256:"
        "cca50755bc93eb073234abf41d2f77cc06a0213b5a8c75c4a288a49b22915f5e",

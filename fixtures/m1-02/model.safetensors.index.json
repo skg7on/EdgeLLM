@@ -1,6 +1,6 @@
 {
   "metadata": {
-    "total_size": 27520
+    "total_size": 20832
   },
   "weight_map": {
     "model.embed_tokens.biases": "model-00001-of-00002.safetensors",

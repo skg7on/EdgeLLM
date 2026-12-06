@@ -27,7 +27,7 @@
   "quantization": {
     "biases_dtype": "float32",
     "bits": 4,
-    "group_size": 16,
+    "group_size": 32,
     "mode": "affine",
     "pack_order": "low-nibble-first",
     "packing": "row-major, values_per_word = 32 / bits",
@@ -294,12 +294,12 @@
       "role": "affine_bias",
       "shape": [
         260,
-        2
+        1
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
         0,
-        2080
+        1040
       ]
     },
     {
@@ -309,12 +309,12 @@
       "role": "affine_scale",
       "shape": [
         260,
-        2
+        1
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        2080,
-        4160
+        1040,
+        2080
       ]
     },
     {
@@ -328,8 +328,8 @@
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        4160,
-        8320
+        2080,
+        6240
       ]
     },
     {
@@ -342,8 +342,8 @@
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        8320,
-        8448
+        6240,
+        6368
       ]
     },
     {
@@ -353,12 +353,12 @@
       "role": "affine_bias",
       "shape": [
         32,
-        4
+        2
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        8448,
-        8960
+        6368,
+        6624
       ]
     },
     {
@@ -368,12 +368,12 @@
       "role": "affine_scale",
       "shape": [
         32,
-        4
+        2
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        8960,
-        9472
+        6624,
+        6880
       ]
     },
     {
@@ -387,8 +387,8 @@
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        9472,
-        10496
+        6880,
+        7904
       ]
     },
     {
@@ -398,12 +398,12 @@
       "role": "affine_bias",
       "shape": [
         64,
-        2
+        1
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        10496,
-        11008
+        7904,
+        8160
       ]
     },
     {
@@ -413,12 +413,12 @@
       "role": "affine_scale",
       "shape": [
         64,
-        2
+        1
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        11008,
-        11520
+        8160,
+        8416
       ]
     },
     {
@@ -432,8 +432,8 @@
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        11520,
-        12544
+        8416,
+        9440
       ]
     },
     {
@@ -443,12 +443,12 @@
       "role": "affine_bias",
       "shape": [
         64,
-        2
+        1
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        12544,
-        13056
+        9440,
+        9696
       ]
     },
     {
@@ -458,12 +458,12 @@
       "role": "affine_scale",
       "shape": [
         64,
-        2
+        1
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        13056,
-        13568
+        9696,
+        9952
       ]
     },
     {
@@ -477,8 +477,8 @@
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        13568,
-        14592
+        9952,
+        10976
       ]
     },
     {
@@ -491,8 +491,8 @@
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        14592,
-        14720
+        10976,
+        11104
       ]
     },
     {
@@ -505,8 +505,8 @@
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        14720,
-        14752
+        11104,
+        11136
       ]
     },
     {
@@ -516,12 +516,12 @@
       "role": "affine_bias",
       "shape": [
         16,
-        2
+        1
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        14752,
-        14880
+        11136,
+        11200
       ]
     },
     {
@@ -531,12 +531,12 @@
       "role": "affine_scale",
       "shape": [
         16,
-        2
+        1
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        14880,
-        15008
+        11200,
+        11264
       ]
     },
     {
@@ -550,8 +550,8 @@
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        15008,
-        15264
+        11264,
+        11520
       ]
     },
     {
@@ -561,12 +561,12 @@
       "role": "affine_bias",
       "shape": [
         32,
-        2
+        1
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        15264,
-        15520
+        11520,
+        11648
       ]
     },
     {
@@ -576,12 +576,12 @@
       "role": "affine_scale",
       "shape": [
         32,
-        2
+        1
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        15520,
-        15776
+        11648,
+        11776
       ]
     },
     {
@@ -595,8 +595,8 @@
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        15776,
-        16288
+        11776,
+        12288
       ]
     },
     {
@@ -609,8 +609,8 @@
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        16288,
-        16320
+        12288,
+        12320
       ]
     },
     {
@@ -620,12 +620,12 @@
       "role": "affine_bias",
       "shape": [
         32,
-        2
+        1
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        16320,
-        16576
+        12320,
+        12448
       ]
     },
     {
@@ -635,12 +635,12 @@
       "role": "affine_scale",
       "shape": [
         32,
-        2
+        1
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        16576,
-        16832
+        12448,
+        12576
       ]
     },
     {
@@ -654,8 +654,8 @@
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        16832,
-        17344
+        12576,
+        13088
       ]
     },
     {
@@ -665,12 +665,12 @@
       "role": "affine_bias",
       "shape": [
         16,
-        2
+        1
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        17344,
-        17472
+        13088,
+        13152
       ]
     },
     {
@@ -680,12 +680,12 @@
       "role": "affine_scale",
       "shape": [
         16,
-        2
+        1
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        17472,
-        17600
+        13152,
+        13216
       ]
     },
     {
@@ -699,8 +699,8 @@
       ],
       "shard": "model-00001-of-00002.safetensors",
       "data_offsets": [
-        17600,
-        17856
+        13216,
+        13472
       ]
     },
     {
@@ -724,12 +724,12 @@
       "role": "affine_bias",
       "shape": [
         32,
-        4
+        2
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
         128,
-        640
+        384
       ]
     },
     {
@@ -739,12 +739,12 @@
       "role": "affine_scale",
       "shape": [
         32,
-        4
+        2
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        640,
-        1152
+        384,
+        640
       ]
     },
     {
@@ -758,8 +758,8 @@
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        1152,
-        2176
+        640,
+        1664
       ]
     },
     {
@@ -769,12 +769,12 @@
       "role": "affine_bias",
       "shape": [
         64,
-        2
+        1
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        2176,
-        2688
+        1664,
+        1920
       ]
     },
     {
@@ -784,12 +784,12 @@
       "role": "affine_scale",
       "shape": [
         64,
-        2
+        1
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        2688,
-        3200
+        1920,
+        2176
       ]
     },
     {
@@ -803,8 +803,8 @@
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        3200,
-        4224
+        2176,
+        3200
       ]
     },
     {
@@ -814,12 +814,12 @@
       "role": "affine_bias",
       "shape": [
         64,
-        2
+        1
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        4224,
-        4736
+        3200,
+        3456
       ]
     },
     {
@@ -829,12 +829,12 @@
       "role": "affine_scale",
       "shape": [
         64,
-        2
+        1
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        4736,
-        5248
+        3456,
+        3712
       ]
     },
     {
@@ -848,8 +848,8 @@
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        5248,
-        6272
+        3712,
+        4736
       ]
     },
     {
@@ -862,8 +862,8 @@
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        6272,
-        6400
+        4736,
+        4864
       ]
     },
     {
@@ -876,8 +876,8 @@
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        6400,
-        6432
+        4864,
+        4896
       ]
     },
     {
@@ -887,12 +887,12 @@
       "role": "affine_bias",
       "shape": [
         16,
-        2
+        1
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        6432,
-        6560
+        4896,
+        4960
       ]
     },
     {
@@ -902,12 +902,12 @@
       "role": "affine_scale",
       "shape": [
         16,
-        2
+        1
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        6560,
-        6688
+        4960,
+        5024
       ]
     },
     {
@@ -921,8 +921,8 @@
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        6688,
-        6944
+        5024,
+        5280
       ]
     },
     {
@@ -932,12 +932,12 @@
       "role": "affine_bias",
       "shape": [
         32,
-        2
+        1
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        6944,
-        7200
+        5280,
+        5408
       ]
     },
     {
@@ -947,12 +947,12 @@
       "role": "affine_scale",
       "shape": [
         32,
-        2
+        1
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        7200,
-        7456
+        5408,
+        5536
       ]
     },
     {
@@ -966,8 +966,8 @@
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        7456,
-        7968
+        5536,
+        6048
       ]
     },
     {
@@ -980,8 +980,8 @@
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        7968,
-        8000
+        6048,
+        6080
       ]
     },
     {
@@ -991,12 +991,12 @@
       "role": "affine_bias",
       "shape": [
         32,
-        2
+        1
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        8000,
-        8256
+        6080,
+        6208
       ]
     },
     {
@@ -1006,12 +1006,12 @@
       "role": "affine_scale",
       "shape": [
         32,
-        2
+        1
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        8256,
-        8512
+        6208,
+        6336
       ]
     },
     {
@@ -1025,8 +1025,8 @@
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        8512,
-        9024
+        6336,
+        6848
       ]
     },
     {
@@ -1036,12 +1036,12 @@
       "role": "affine_bias",
       "shape": [
         16,
-        2
+        1
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        9024,
-        9152
+        6848,
+        6912
       ]
     },
     {
@@ -1051,12 +1051,12 @@
       "role": "affine_scale",
       "shape": [
         16,
-        2
+        1
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        9152,
-        9280
+        6912,
+        6976
       ]
     },
     {
@@ -1070,8 +1070,8 @@
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        9280,
-        9536
+        6976,
+        7232
       ]
     },
     {
@@ -1084,8 +1084,8 @@
       ],
       "shard": "model-00002-of-00002.safetensors",
       "data_offsets": [
-        9536,
-        9664
+        7232,
+        7360
       ]
     }
   ],
@@ -1098,32 +1098,32 @@
   "files": [
     {
       "path": "model-00001-of-00002.safetensors",
-      "bytes": 20605,
-      "sha256": "sha256:b56d02fe1a8e5bf911ce2b8baa3452c74805276667bb0871250d03afb43a5b96",
+      "bytes": 16209,
+      "sha256": "sha256:59749bc05b40d05f26e748b3aa56f643d310be8d90a127b9f8b008e9d00ec8fa",
       "role": "shard"
     },
     {
       "path": "model-00002-of-00002.safetensors",
-      "bytes": 12181,
-      "sha256": "sha256:982d9fbbca6551dd10fb00658706c98d9f9a02ad423d813802581065a6542bb3",
+      "bytes": 9875,
+      "sha256": "sha256:27eb5032046980d972d1a2962cf2cfd87b9f5b633cbbf86f12e5a60ed3882fe6",
       "role": "shard"
     },
     {
       "path": "model.safetensors.index.json",
       "bytes": 4386,
-      "sha256": "sha256:91a406ebe917796df7b3c9c52847fbeb14cf8a2e9c5adf5ef0fb3030fb3c03b7",
+      "sha256": "sha256:23384eb5f8b616f6a3911d7a18114cf5df1468ed02011c18b8dfa104d980b4a2",
       "role": "shard_index"
     }
   ],
   "digests": {
     "config_sha256": "sha256:853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb",
-    "quantization_sha256": "sha256:24e324de44df76dff2ce27091b9510b83e52ba462db72a49d238ba8ff3641ee4",
+    "quantization_sha256": "sha256:96539aff0517857bdd5220517180eec75f1cf2fa134f2c9f8f489ffc966f0933",
     "tokenizer_sha256": "sha256:ac34141bac924f27db46e36089073d4152617ccd18e7ef131ea87d7c88b6c1ad",
-    "weight_sha256": "sha256:e8be63ad120d91fe49da6d3ee593ba9db79b92ed1a0dcc45e68f07efeddd8e97"
+    "weight_sha256": "sha256:23e74bc3488603b7af5cfa88e52767b7688ada1e9fd72a24c54315271bbbcbac"
   },
   "source": {
     "manifest": "fixtures/manifests/tiny-gqa.json",
     "weights": "fixtures/tiny-gqa/weights/",
-    "weight_sha256": "sha256:29a51c29f42892032858aae54a3657371fa24b158aa2c42e38ef8a5e53661fb3"
+    "weight_sha256": "sha256:0dac11d247c8e119ea4966f24b99f658ad19a6a40267919f6581171e381df246"
   }
 }
