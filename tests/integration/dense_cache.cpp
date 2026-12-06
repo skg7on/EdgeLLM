@@ -47,28 +47,58 @@ DenseConfig test_config() {
   return c;
 }
 
-// The slot pair is heads_kv*head_dim*dtype_bytes*2 (K+V) per layer.
+// M1.05 is single-request with one command in flight, so each scenario uses a
+// fresh cache and a single reservation (publish and sequential appends belong
+// to Task 3).
 void test_growth_boundaries() {
   const DenseConfig cfg = test_config();
-  LocalBudget budget(1ull << 30);
-  auto cache = DenseCache::create(cfg, budget);
-  CHECK(cache.has_value());
-  if (!cache)
-    return;
 
-  CHECK(cache.value().capacity() == 4);
+  // Filling exactly the initial capacity does not grow: no resident delta.
+  {
+    LocalBudget budget(1ull << 30);
+    auto cache = DenseCache::create(cfg, budget);
+    CHECK(cache.has_value());
+    if (!cache)
+      return;
+    CHECK(cache.value().capacity() == 4);
+    auto append = reserve_append(cache.value(), 0, 4, budget);
+    CHECK(append.has_value());
+    if (append)
+      CHECK(append.value().estimate().extra_resident_bytes == 0);
+    CHECK(cache.value().capacity() == 4); // not grown until publish
+  }
 
-  // Append to exactly the initial capacity (4): no grow.
-  auto a1 = reserve_append(cache.value(), 0, 2, budget);
-  CHECK(a1.has_value());
-  auto a2 = reserve_append(cache.value(), 2, 2, budget);
-  CHECK(a2.has_value());
-
-  // Append past capacity: grow 4 -> 8 (max(5, 4*2)).
-  auto a3 = reserve_append(cache.value(), 4, 1, budget);
-  CHECK(a3.has_value());
-  if (a3)
+  // One slot past capacity: grow 4 -> 8 (max(5, 4*2)).
+  {
+    LocalBudget budget(1ull << 30);
+    auto cache = DenseCache::create(cfg, budget);
+    CHECK(cache.has_value());
+    if (!cache)
+      return;
+    auto append = reserve_append(cache.value(), 0, 5, budget);
+    CHECK(append.has_value());
+    if (append)
+      CHECK(append.value().estimate().extra_resident_bytes ==
+            dense_buffer_bytes(cfg, 8) - dense_buffer_bytes(cfg, 4));
     CHECK(next_capacity(cfg, 4, 5) == 8);
+    CHECK(cache.value().capacity() == 4);
+  }
+
+  // Needed length above the geometric step: grow 4 -> 9 (max(8, 9)).
+  {
+    LocalBudget budget(1ull << 30);
+    auto cache = DenseCache::create(cfg, budget);
+    CHECK(cache.has_value());
+    if (!cache)
+      return;
+    auto append = reserve_append(cache.value(), 0, 9, budget);
+    CHECK(append.has_value());
+    if (append)
+      CHECK(append.value().estimate().extra_resident_bytes ==
+            dense_buffer_bytes(cfg, 9) - dense_buffer_bytes(cfg, 4));
+    CHECK(next_capacity(cfg, 4, 9) == 9);
+    CHECK(cache.value().capacity() == 4);
+  }
 }
 
 void test_exact_and_one_byte_under_cap() {

@@ -69,13 +69,12 @@ DenseCache::DenseCache(DenseConfig config, std::uint32_t capacity,
 
 DenseCache::DenseCache(DenseCache &&other) noexcept
     : config_(other.config_), capacity_(other.capacity_),
-      committed_(other.committed_), reserved_(other.reserved_),
-      bytes_moved_(other.bytes_moved_), k_buffers_(std::move(other.k_buffers_)),
+      committed_(other.committed_), bytes_moved_(other.bytes_moved_),
+      k_buffers_(std::move(other.k_buffers_)),
       v_buffers_(std::move(other.v_buffers_)), budget_(other.budget_) {
   other.budget_ = nullptr;
   other.capacity_ = 0;
   other.committed_ = 0;
-  other.reserved_ = 0;
 }
 
 DenseCache &DenseCache::operator=(DenseCache &&other) noexcept {
@@ -90,7 +89,6 @@ DenseCache &DenseCache::operator=(DenseCache &&other) noexcept {
   config_ = other.config_;
   capacity_ = other.capacity_;
   committed_ = other.committed_;
-  reserved_ = other.reserved_;
   bytes_moved_ = other.bytes_moved_;
   k_buffers_ = std::move(other.k_buffers_);
   v_buffers_ = std::move(other.v_buffers_);
@@ -98,7 +96,6 @@ DenseCache &DenseCache::operator=(DenseCache &&other) noexcept {
   other.budget_ = nullptr;
   other.capacity_ = 0;
   other.committed_ = 0;
-  other.reserved_ = 0;
   return *this;
 }
 
@@ -192,11 +189,6 @@ void DenseAppend::abort() {
     return;
   }
   consumed_ = true;
-  // Withdraw this reservation from the contiguous frontier if it was the last
-  // one; older reservations stay contiguous.
-  if (cache_ != nullptr && cache_->reserved_ == write_end_) {
-    cache_->reserved_ = write_begin_;
-  }
   if (budget_ != nullptr) {
     budget_->commit(estimate_);
     budget_->release(estimate_);
@@ -219,7 +211,7 @@ Result<void> DenseAppend::publish() {
 Result<DenseAppend> reserve_append(DenseCache &cache, std::uint32_t prior_kv,
                                    std::uint32_t query_count,
                                    LocalBudget &budget) {
-  if (prior_kv != cache.reserved_) {
+  if (prior_kv != cache.committed_) {
     return fail<DenseAppend>(Error(StatusCode::invalid_argument,
                                    "dense cache: append not contiguous"));
   }
@@ -252,9 +244,8 @@ Result<DenseAppend> reserve_append(DenseCache &cache, std::uint32_t prior_kv,
     return fail<DenseAppend>(reserved.error());
   }
 
-  DenseAppend append(&cache, prior_kv, needed, new_capacity, estimate, &budget);
-  cache.reserved_ = needed;
-  return ok(std::move(append));
+  return ok(
+      DenseAppend(&cache, prior_kv, needed, new_capacity, estimate, &budget));
 }
 
 Result<void> commit_step(Sequence &sequence, DenseAppend &&append,

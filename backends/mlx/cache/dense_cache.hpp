@@ -76,10 +76,6 @@ private:
   DenseConfig config_;
   std::uint32_t capacity_ = 0;
   std::uint32_t committed_ = 0;
-  // Contiguous frontier including in-flight reservations: `committed_` until a
-  // reservation publishes or aborts. Appends are validated against this, not
-  // the published prefix, so several writes may be reserved before the fence.
-  std::uint32_t reserved_ = 0;
   std::uint64_t bytes_moved_ = 0;
   std::vector<mlx::core::array> k_buffers_;
   std::vector<mlx::core::array> v_buffers_;
