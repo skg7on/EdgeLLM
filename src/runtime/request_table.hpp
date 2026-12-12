@@ -123,6 +123,11 @@ public:
     return static_cast<std::uint32_t>(slots_.size());
   }
 
+  // Number of live (non-Free) slots, each with a bound cancellation cell, and
+  // the number of slots still holding a client reference.
+  std::uint32_t live_slots() const noexcept;
+  std::uint32_t outstanding_clients() const noexcept;
+
   // Test-only seams for wrap and exhaustion injection.
   void set_generation_for_test(std::uint32_t slot, std::uint32_t generation);
   void set_epoch_for_test(RequestKey key, std::uint64_t epoch);

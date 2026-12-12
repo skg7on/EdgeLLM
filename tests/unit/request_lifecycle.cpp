@@ -12,16 +12,20 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <limits>
+#include <memory>
 #include <string_view>
 #include <type_traits>
 #include <variant>
 #include <vector>
 
 #include <edgellm/engine.hpp>
+#include <nlohmann/json.hpp>
 
+#include "runtime/engine_internal.hpp"
 #include "runtime/queue.hpp"
 #include "runtime/request_table.hpp"
 #include "test_support.hpp"
@@ -32,12 +36,17 @@ using edgellm::Action;
 using edgellm::ActionKind;
 using edgellm::Deadline;
 using edgellm::Event;
+using edgellm::IdSource;
+using edgellm::Ingress;
+using edgellm::Limits;
 using edgellm::Mailbox;
 using edgellm::Phase;
+using edgellm::RawLimits;
 using edgellm::RequestHandle;
 using edgellm::RequestKey;
 using edgellm::RequestSpec;
 using edgellm::RequestTable;
+using edgellm::Result;
 using edgellm::SamplingOptions;
 using edgellm::StatusCode;
 using edgellm::TerminalEvent;
@@ -459,6 +468,223 @@ void test_generation_wrap_and_epoch_exhaustion() {
   CHECK(phase.has_value() && phase.value() == Phase::Runnable);
 }
 
+RawLimits load_limits() {
+  const std::string text =
+      edgellm::test::read_file("configs/test_profiles/m2-01.json");
+  const nlohmann::json json = nlohmann::json::parse(text);
+  RawLimits raw;
+  raw.slots = json.at("slots").get<std::uint32_t>();
+  raw.ingress_count = json.at("ingress_count").get<std::uint32_t>();
+  raw.ingress_bytes = json.at("ingress_bytes").get<std::uint64_t>();
+  raw.mailbox_tokens = json.at("mailbox_tokens").get<std::uint32_t>();
+  raw.max_prompt_tokens = json.at("max_prompt_tokens").get<std::uint32_t>();
+  raw.max_prompt_bytes = json.at("max_prompt_bytes").get<std::uint64_t>();
+  raw.max_new_tokens = json.at("max_new_tokens").get<std::uint32_t>();
+  raw.context = json.at("context").get<std::uint32_t>();
+  raw.vocab_size = json.at("vocab_size").get<std::uint32_t>();
+  raw.seed = json.at("seed").get<std::uint64_t>();
+  return raw;
+}
+
+Result<RequestSpec> make_spec(std::vector<TokenId> prompt,
+                              std::uint32_t max_new = 1) {
+  return RequestSpec::from(std::move(prompt), max_new,
+                           SamplingOptions::greedy(), 0, Deadline::max());
+}
+
+void test_limits_validation() {
+  const RawLimits base = load_limits();
+  CHECK(edgellm::Limits::from(base).has_value());
+
+  RawLimits z = base;
+  z.slots = 0;
+  CHECK(!edgellm::Limits::from(z).has_value());
+  z = base;
+  z.mailbox_tokens = 0;
+  CHECK(!edgellm::Limits::from(z).has_value());
+
+  RawLimits small = base;
+  small.max_prompt_bytes = 8; // below 5 tokens * 4 bytes
+  CHECK(!edgellm::Limits::from(small).has_value());
+
+  RawLimits ctx = base;
+  ctx.max_prompt_tokens = 9; // exceeds context 8
+  CHECK(!edgellm::Limits::from(ctx).has_value());
+  ctx = base;
+  ctx.max_new_tokens = 9; // exceeds context 8
+  CHECK(!edgellm::Limits::from(ctx).has_value());
+}
+
+void test_admission_is_all_or_nothing() {
+  using edgellm::Ingress;
+  using edgellm::Limits;
+
+  // Base fixture: two 2-ID prompts fill the 16-byte budget.
+  {
+    auto limits = Limits::from(load_limits());
+    CHECK(limits.has_value());
+    if (!limits)
+      return;
+    auto ingress = Ingress::create(std::move(limits.value()));
+    CHECK(ingress.has_value());
+    if (!ingress)
+      return;
+    Ingress &in = *ingress.value();
+
+    CHECK(in.accept(std::move(make_spec({1, 2}).value())).has_value());
+    CHECK(in.accept(std::move(make_spec({3, 4}).value())).has_value());
+    CHECK(in.queued_count() == 2);
+    CHECK(in.queued_bytes() == 16);
+    CHECK(in.cancel_cells() <= 3);
+    CHECK(in.outstanding_handles() <= 3);
+
+    const std::size_t count_before = in.queued_count();
+    const std::uint64_t bytes_before = in.queued_bytes();
+    auto third = in.accept(std::move(make_spec({5}).value()));
+    CHECK(!third.has_value());
+    if (!third)
+      CHECK(third.error().code() == StatusCode::backpressure);
+    CHECK(in.queued_count() == count_before);
+    CHECK(in.queued_bytes() == bytes_before);
+
+    auto taken = in.take();
+    CHECK(taken.has_value());
+    if (taken) {
+      CHECK(taken->prompt.size() == 2);
+      CHECK(in.queued_count() == 1);
+      CHECK(in.queued_bytes() == 8);
+    }
+  }
+
+  // Count cap raised to three: the third one-ID prompt still fails on bytes.
+  {
+    RawLimits raw = load_limits();
+    raw.ingress_count = 3;
+    auto limits = Limits::from(raw);
+    if (!limits)
+      return;
+    auto ingress = Ingress::create(std::move(limits.value()));
+    if (!ingress)
+      return;
+    Ingress &in = *ingress.value();
+    CHECK(in.accept(std::move(make_spec({1, 2}).value())).has_value());
+    CHECK(in.accept(std::move(make_spec({3, 4}).value())).has_value());
+    auto third = in.accept(std::move(make_spec({5}).value()));
+    CHECK(!third.has_value());
+    if (!third)
+      CHECK(third.error().code() == StatusCode::backpressure);
+  }
+
+  // Byte cap raised to 32: the third prompt fails on count.
+  {
+    RawLimits raw = load_limits();
+    raw.ingress_bytes = 32;
+    auto limits = Limits::from(raw);
+    if (!limits)
+      return;
+    auto ingress = Ingress::create(std::move(limits.value()));
+    if (!ingress)
+      return;
+    Ingress &in = *ingress.value();
+    CHECK(in.accept(std::move(make_spec({1, 2}).value())).has_value());
+    CHECK(in.accept(std::move(make_spec({3, 4}).value())).has_value());
+    auto third = in.accept(std::move(make_spec({5}).value()));
+    CHECK(!third.has_value());
+    if (!third)
+      CHECK(third.error().code() == StatusCode::backpressure);
+  }
+
+  // 12-byte cap: two IDs plus one ID fit exactly.
+  {
+    RawLimits raw = load_limits();
+    raw.ingress_bytes = 12;
+    auto limits = Limits::from(raw);
+    if (!limits)
+      return;
+    auto ingress = Ingress::create(std::move(limits.value()));
+    if (!ingress)
+      return;
+    Ingress &in = *ingress.value();
+    CHECK(in.accept(std::move(make_spec({1, 2}).value())).has_value());
+    CHECK(in.accept(std::move(make_spec({3}).value())).has_value());
+    CHECK(in.queued_bytes() == 12);
+    CHECK(!in.accept(std::move(make_spec({4}).value())).has_value());
+  }
+
+  // Oversized caller capacity is normalized to retained storage.
+  {
+    auto limits = Limits::from(load_limits());
+    if (!limits)
+      return;
+    auto ingress = Ingress::create(std::move(limits.value()));
+    if (!ingress)
+      return;
+    Ingress &in = *ingress.value();
+    std::vector<TokenId> big;
+    big.reserve(4096);
+    big.push_back(1);
+    big.push_back(2);
+    auto spec = RequestSpec::from(std::move(big), 1, SamplingOptions::greedy(),
+                                  0, Deadline::max());
+    CHECK(spec.has_value());
+    if (!spec)
+      return;
+    CHECK(in.accept(std::move(spec.value())).has_value());
+    CHECK(in.queued_bytes() == 8);
+  }
+
+  // Injected storage failure rolls back with no state change.
+  {
+    auto limits = Limits::from(load_limits());
+    if (!limits)
+      return;
+    auto ingress = Ingress::create(std::move(limits.value()));
+    if (!ingress)
+      return;
+    Ingress &in = *ingress.value();
+    CHECK(in.accept(std::move(make_spec({1, 2}).value())).has_value());
+    const std::size_t count_before = in.queued_count();
+    const std::uint64_t bytes_before = in.queued_bytes();
+    const std::size_t cells_before = in.cancel_cells();
+    in.set_fail_storage_for_test(true);
+    auto failed = in.accept(std::move(make_spec({3, 4}).value()));
+    CHECK(!failed.has_value());
+    if (!failed)
+      CHECK(failed.error().code() == StatusCode::resource_exhausted);
+    CHECK(in.queued_count() == count_before);
+    CHECK(in.queued_bytes() == bytes_before);
+    CHECK(in.cancel_cells() == cells_before);
+    CHECK(in.accept(std::move(make_spec({3, 4}).value())).has_value());
+  }
+}
+
+void test_id_source_exhaustion() {
+  using edgellm::IdSource;
+  auto counter = std::make_shared<std::atomic<std::uint64_t>>(
+      std::numeric_limits<std::uint64_t>::max() - 1);
+  IdSource ids(counter);
+  auto last = ids.next();
+  CHECK(last.has_value());
+  if (last)
+    CHECK(last.value() == std::numeric_limits<std::uint64_t>::max() - 1);
+  auto exhausted = ids.next();
+  CHECK(!exhausted.has_value());
+  if (!exhausted)
+    CHECK(exhausted.error().code() == StatusCode::resource_exhausted);
+}
+
+void test_id_source_no_alias() {
+  using edgellm::IdSource;
+  auto counter = std::make_shared<std::atomic<std::uint64_t>>(1);
+  IdSource first(counter);
+  IdSource second(counter);
+  auto id1 = first.next();
+  auto id2 = second.next();
+  CHECK(id1.has_value() && id2.has_value());
+  if (id1 && id2)
+    CHECK(id1.value() != id2.value());
+}
+
 } // namespace
 
 int main() {
@@ -471,6 +697,10 @@ int main() {
   test_stale_keys_rejected_before_indexing();
   test_reuse_requires_both_releases();
   test_generation_wrap_and_epoch_exhaustion();
+  test_limits_validation();
+  test_admission_is_all_or_nothing();
+  test_id_source_exhaustion();
+  test_id_source_no_alias();
 
   if (edgellm::test::failures == 0) {
     std::printf("request_lifecycle: pass\n");

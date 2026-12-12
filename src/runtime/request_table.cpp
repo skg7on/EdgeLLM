@@ -319,6 +319,26 @@ void RequestTable::set_epoch_for_test(RequestKey key, std::uint64_t epoch) {
   }
 }
 
+std::uint32_t RequestTable::live_slots() const noexcept {
+  std::uint32_t count = 0;
+  for (const Slot &slot : slots_) {
+    if (slot.phase != Phase::Free) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+std::uint32_t RequestTable::outstanding_clients() const noexcept {
+  std::uint32_t count = 0;
+  for (const Slot &slot : slots_) {
+    if (slot.client_refs > 0) {
+      ++count;
+    }
+  }
+  return count;
+}
+
 Result<std::size_t> RequestTable::index_of(RequestKey key) const {
   if (key.slot >= slots_.size()) {
     return fail<std::size_t>(
