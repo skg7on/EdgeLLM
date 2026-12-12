@@ -18,6 +18,7 @@
 #include <nlohmann/json.hpp>
 
 #include "decoder.hpp"
+#include "generation.hpp"
 #include "load_tiny.hpp"
 #include "model/canonical_json.hpp"
 #include "model/json.hpp"
@@ -459,118 +460,42 @@ int generate_main(int argc, char **argv) {
   }
   edgellm::cpuref::TinyWeights weights = std::move(weights_result.value());
 
-  edgellm::RequestRng rng(seed);
-  std::uint32_t forward_calls = 0;
-  std::uint32_t emitted = 0;
-  std::string status = "ok";
+  edgellm::cli::GenerationOptions options{std::move(sampling), seed,
+                                          max_new_tokens, text_output,
+                                          std::move(stop_strings)};
 
-  auto decoder_result = edgellm::StreamDecoder::create(stop_strings);
-  if (!decoder_result) {
+  const edgellm::Tokenizer *tokenizer_ptr =
+      tokenizer.has_value() ? &tokenizer.value() : nullptr;
+  const auto no_cancel = []() { return false; };
+  auto run = edgellm::cli::run_generation(spec, weights, tokenizer_ptr, prompt,
+                                          options, std::cout, no_cancel);
+  if (!run) {
     std::fprintf(stderr, "error: %s\n",
-                 std::string(decoder_result.error().context()).c_str());
-    return exit_code(decoder_result.error().code());
-  }
-  edgellm::StreamDecoder decoder = std::move(decoder_result.value());
-
-  if (max_new_tokens == 0) {
-    std::fprintf(stderr,
-                 "stats: prompt_tokens=%zu emitted=%u forward_calls=%u "
-                 "status=%s\n",
-                 prompt.size(), emitted, forward_calls, status.c_str());
-    return 0;
+                 std::string(run.error().context()).c_str());
+    return exit_code(run.error().code());
   }
 
-  edgellm::cpuref::RefPast past = edgellm::cpuref::fresh_past(spec);
-  std::vector<std::uint32_t> positions(prompt.size());
-  for (std::size_t index = 0; index < prompt.size(); ++index) {
-    positions[index] = static_cast<std::uint32_t>(index);
-  }
-  auto step_result = edgellm::cpuref::reference_forward(spec, weights, past,
-                                                        prompt, positions);
-  if (!step_result) {
-    std::fprintf(stderr, "error: %s\n",
-                 std::string(step_result.error().context()).c_str());
-    return exit_code(step_result.error().code());
-  }
-  ++forward_calls;
-  edgellm::cpuref::RefStep step = std::move(step_result.value());
-  past = edgellm::cpuref::extend_past(
-      past, step, static_cast<std::uint32_t>(prompt.size()));
-
-  auto sampled = edgellm::sample(step.logits, sampling, rng);
-  if (!sampled) {
-    std::fprintf(stderr, "error: %s\n",
-                 std::string(sampled.error().context()).c_str());
-    return exit_code(sampled.error().code());
-  }
-  edgellm::TokenId current = sampled.value();
-
-  while (emitted < max_new_tokens) {
-    const auto eos = spec.special_tokens.eos;
-    if (eos && current == eos.value()) {
-      status = "eos";
-      break;
-    }
-
-    if (!text_output) {
-      std::cout << current << '\n';
-    } else if (tokenizer.has_value()) {
-      if (const auto byte = tokenizer->byte_token(current)) {
-        const char value = static_cast<char>(byte.value());
-        const std::string chunk = decoder.feed(std::string_view(&value, 1));
-        if (!chunk.empty()) {
-          std::cout << chunk;
-        }
-      }
-    }
-    ++emitted;
-
-    if (emitted >= max_new_tokens) {
-      status = "max_tokens";
-      break;
-    }
-    if (text_output && decoder.matched_stop()) {
-      status = "stop";
-      break;
-    }
-
-    const std::uint32_t position =
-        static_cast<std::uint32_t>(prompt.size() + emitted - 1);
-    auto next_result = edgellm::cpuref::reference_forward(
-        spec, weights, past, std::span<const edgellm::TokenId>(&current, 1),
-        std::span<const std::uint32_t>(&position, 1));
-    if (!next_result) {
-      std::fprintf(stderr, "error: %s\n",
-                   std::string(next_result.error().context()).c_str());
-      return exit_code(next_result.error().code());
-    }
-    ++forward_calls;
-    edgellm::cpuref::RefStep next_step = std::move(next_result.value());
-    past = edgellm::cpuref::extend_past(past, next_step, 1);
-
-    sampled = edgellm::sample(next_step.logits, sampling, rng);
-    if (!sampled) {
-      std::fprintf(stderr, "error: %s\n",
-                   std::string(sampled.error().context()).c_str());
-      return exit_code(sampled.error().code());
-    }
-    current = sampled.value();
-  }
-
-  if (text_output && !decoder.matched_stop()) {
-    const std::string tail = decoder.finish();
-    if (!tail.empty()) {
-      std::cout << tail;
-    }
-  }
-  if (text_output) {
-    std::cout << '\n';
+  const char *status = "max_tokens";
+  switch (run.value().reason) {
+  case edgellm::cli::FinishReason::eos:
+    status = "eos";
+    break;
+  case edgellm::cli::FinishReason::max_tokens:
+    status = "max_tokens";
+    break;
+  case edgellm::cli::FinishReason::stop:
+    status = "stop";
+    break;
+  case edgellm::cli::FinishReason::cancelled:
+    status = "cancelled";
+    break;
   }
 
   std::fprintf(stderr,
-               "stats: prompt_tokens=%zu emitted=%u forward_calls=%u "
+               "stats: prompt_tokens=%zu emitted=%zu forward_calls=%u "
                "status=%s\n",
-               prompt.size(), emitted, forward_calls, status.c_str());
+               prompt.size(), run.value().generated_ids.size(),
+               run.value().forward_calls, status);
   return 0;
 }
 

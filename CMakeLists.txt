@@ -91,7 +91,7 @@ target_include_directories(edgellm_cpu_ref SYSTEM PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
 edgellm_apply_warnings(edgellm_cpu_ref)
 
-add_executable(edgellm_cli apps/cli/main.cpp)
+add_executable(edgellm_cli apps/cli/main.cpp apps/cli/generation.cpp)
 target_compile_features(edgellm_cli PRIVATE cxx_std_20)
 set_target_properties(edgellm_cli PROPERTIES
   OUTPUT_NAME edgellm
@@ -457,6 +457,21 @@ if(EDGELLM_TESTS)
   edgellm_apply_warnings(edgellm_m1_tokenizer)
   add_test(NAME T-M1-06.tokenizer COMMAND edgellm_m1_tokenizer)
   set_tests_properties(T-M1-06.tokenizer PROPERTIES LABELS "golden;unit" TIMEOUT 60)
+
+  add_executable(edgellm_m1_generation tests/integration/cli_generation.cpp
+    apps/cli/generation.cpp)
+  target_compile_features(edgellm_m1_generation PRIVATE cxx_std_20)
+  set_target_properties(edgellm_m1_generation PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_m1_generation PRIVATE edgellm_core edgellm_cpu_ref)
+  target_include_directories(edgellm_m1_generation PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/apps/cli"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+    "${CMAKE_CURRENT_SOURCE_DIR}/backends/cpu_ref")
+  target_compile_definitions(edgellm_m1_generation PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  edgellm_apply_warnings(edgellm_m1_generation)
+  add_test(NAME T-M1-06.generation COMMAND edgellm_m1_generation)
+  set_tests_properties(T-M1-06.generation PROPERTIES LABELS integration TIMEOUT 120)
 
   add_executable(edgellm_m1_cli tests/integration/cli.cpp)
   target_compile_features(edgellm_m1_cli PRIVATE cxx_std_20)
