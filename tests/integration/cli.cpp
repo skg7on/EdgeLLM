@@ -14,9 +14,14 @@
 
 // T-M1-06.cli: the token-ID CLI's exit codes, output, and zero-forward path.
 
+#include <sys/stat.h>
 #include <sys/wait.h>
 
 #include <nlohmann/json.hpp>
+
+#include <fcntl.h>
+#include <signal.h>
+#include <unistd.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -78,6 +83,90 @@ Captured run(const std::string &cli, const std::string &args) {
   captured.err = slurp(err_path);
   std::remove(out_path.c_str());
   std::remove(err_path.c_str());
+  return captured;
+}
+
+// Runs the CLI against a fixture whose manifest is a FIFO, so the child blocks
+// opening/reading it; the parent then delivers `signum` and the manifest bytes.
+Captured run_blocked_and_signal(const std::string &cli, int signum) {
+  namespace fs = std::filesystem;
+  const fs::path source =
+      fs::path(EDGELLM_SOURCE_DIR) / "fixtures" / "tiny-gqa";
+  const fs::path dir =
+      fs::temp_directory_path() / ("edgellm-sig-" + std::to_string(::getpid()));
+  fs::remove_all(dir);
+  fs::create_directories(dir / "weights");
+  fs::copy_file(source / "weights/index.json", dir / "weights/index.json");
+  fs::copy_file(source / "weights/tensors.bin", dir / "weights/tensors.bin");
+  fs::copy_file(source / "manifest.json", dir / "manifest.json");
+  const std::string manifest_bytes = slurp((dir / "manifest.json").string());
+  fs::remove(dir / "manifest.json");
+  ::mkfifo((dir / "manifest.json").c_str(), 0600);
+
+  int out_pipe[2];
+  int err_pipe[2];
+  ::pipe(out_pipe);
+  ::pipe(err_pipe);
+
+  const pid_t child = ::fork();
+  if (child == 0) {
+    ::dup2(out_pipe[1], STDOUT_FILENO);
+    ::dup2(err_pipe[1], STDERR_FILENO);
+    ::close(out_pipe[0]);
+    ::close(out_pipe[1]);
+    ::close(err_pipe[0]);
+    ::close(err_pipe[1]);
+    const std::string model = dir.string();
+    const std::string tokens = "[1,2,3]";
+    ::execl(cli.c_str(), "edgellm", "generate", "--model", model.c_str(),
+            "--tokens", tokens.c_str(), "--max-new-tokens", "2", "--greedy",
+            static_cast<char *>(nullptr));
+    ::_exit(127);
+  }
+
+  ::close(out_pipe[1]);
+  ::close(err_pipe[1]);
+
+  // Rendezvous with the child's blocking read, then signal and unblock it.
+  // A blocking O_WRONLY open waits for the child's O_RDONLY open.
+  const std::string fifo_path = (dir / "manifest.json").string();
+  const int fifo_fd = ::open(fifo_path.c_str(), O_WRONLY);
+  if (fifo_fd >= 0) {
+    ::kill(child, signum);
+    const ssize_t written =
+        ::write(fifo_fd, manifest_bytes.data(), manifest_bytes.size());
+    (void)written;
+    ::close(fifo_fd);
+  }
+
+  int status = 0;
+  int exit_code = -1;
+  for (int attempt = 0; attempt < 200; ++attempt) {
+    const pid_t reaped = ::waitpid(child, &status, WNOHANG);
+    if (reaped == child) {
+      exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+      break;
+    }
+    ::usleep(10000);
+  }
+  if (exit_code < 0) {
+    ::kill(child, SIGKILL);
+    ::waitpid(child, &status, 0);
+  }
+
+  Captured captured;
+  captured.exit_code = exit_code;
+  char buffer[4096];
+  ssize_t count;
+  while ((count = ::read(out_pipe[0], buffer, sizeof(buffer))) > 0) {
+    captured.out.append(buffer, static_cast<std::size_t>(count));
+  }
+  while ((count = ::read(err_pipe[0], buffer, sizeof(buffer))) > 0) {
+    captured.err.append(buffer, static_cast<std::size_t>(count));
+  }
+  ::close(out_pipe[0]);
+  ::close(err_pipe[0]);
+  fs::remove_all(dir);
   return captured;
 }
 
@@ -326,6 +415,15 @@ int main(int argc, char **argv) {
     }
 
     fs::remove_all(dir);
+  }
+
+  // SIGINT and SIGTERM produce a clean typed exit with zero forwards.
+  for (const int signum : {SIGINT, SIGTERM}) {
+    const Captured result = run_blocked_and_signal(cli, signum);
+    CHECK(result.exit_code == 6);
+    CHECK(result.out.empty());
+    CHECK(result.err.find("status=cancelled") != std::string::npos);
+    CHECK(result.err.find("forward_calls=0") != std::string::npos);
   }
 
   if (edgellm::test::failures == 0) {

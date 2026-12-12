@@ -29,6 +29,7 @@
 #include "tokenizer/stream_decoder.hpp"
 
 #include <cerrno>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -283,6 +284,36 @@ parse_tokens(std::string_view text, const edgellm::ModelSpec &spec) {
   return edgellm::ok(std::move(ids));
 }
 
+volatile std::sig_atomic_t g_cancelled = 0;
+
+void handle_signal(int) { g_cancelled = 1; }
+
+// Installs SIGINT/SIGTERM handlers for the duration of one `generate` command
+// and restores the previous handlers on exit. The handler only sets the flag;
+// SA_RESTART lets blocking reads resume and return.
+class SignalGuard {
+public:
+  SignalGuard() {
+    struct sigaction action{};
+    action.sa_handler = handle_signal;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = SA_RESTART;
+    sigaction(SIGINT, &action, &old_int_);
+    sigaction(SIGTERM, &action, &old_term_);
+  }
+  SignalGuard(const SignalGuard &) = delete;
+  SignalGuard &operator=(const SignalGuard &) = delete;
+  ~SignalGuard() {
+    sigaction(SIGINT, &old_int_, nullptr);
+    sigaction(SIGTERM, &old_term_, nullptr);
+  }
+  bool cancelled() const noexcept { return g_cancelled != 0; }
+
+private:
+  struct sigaction old_int_{};
+  struct sigaction old_term_{};
+};
+
 int generate_main(int argc, char **argv) {
   std::string model_dir;
   std::optional<std::string> tokens_text;
@@ -373,6 +404,8 @@ int generate_main(int argc, char **argv) {
     }
     sampling = std::move(stochastic.value());
   }
+
+  SignalGuard signals;
 
   // Read the manifest and derive the spec before any request validation.
   auto spec_result = load_spec(model_dir);
@@ -466,9 +499,9 @@ int generate_main(int argc, char **argv) {
 
   const edgellm::Tokenizer *tokenizer_ptr =
       tokenizer.has_value() ? &tokenizer.value() : nullptr;
-  const auto no_cancel = []() { return false; };
+  const auto cancelled = [&signals]() { return signals.cancelled(); };
   auto run = edgellm::cli::run_generation(spec, weights, tokenizer_ptr, prompt,
-                                          options, std::cout, no_cancel);
+                                          options, std::cout, cancelled);
   if (!run) {
     std::fprintf(stderr, "error: %s\n",
                  std::string(run.error().context()).c_str());
@@ -496,7 +529,9 @@ int generate_main(int argc, char **argv) {
                "status=%s\n",
                prompt.size(), run.value().generated_ids.size(),
                run.value().forward_calls, status);
-  return 0;
+  return run.value().reason == edgellm::cli::FinishReason::cancelled
+             ? kExitCancelled
+             : 0;
 }
 
 } // namespace

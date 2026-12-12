@@ -66,6 +66,11 @@ run_generation(const ModelSpec &spec, const cpuref::TinyWeights &weights,
   past = cpuref::extend_past(past, step,
                              static_cast<std::uint32_t>(prompt.size()));
 
+  if (is_cancelled()) {
+    run.reason = FinishReason::cancelled;
+    return ok(std::move(run));
+  }
+
   auto sampled = sample(step.logits, options.sampling, rng);
   if (!sampled) {
     return fail<GenerationRun>(sampled.error());
@@ -73,6 +78,11 @@ run_generation(const ModelSpec &spec, const cpuref::TinyWeights &weights,
   TokenId current = sampled.value();
 
   while (run.generated_ids.size() < options.max_new_tokens) {
+    if (is_cancelled()) {
+      run.reason = FinishReason::cancelled;
+      break;
+    }
+
     if (spec.special_tokens.eos && current == spec.special_tokens.eos.value()) {
       run.reason = FinishReason::eos;
       break;
@@ -130,6 +140,11 @@ run_generation(const ModelSpec &spec, const cpuref::TinyWeights &weights,
     ++run.forward_calls;
     cpuref::RefStep next_step = std::move(next_result.value());
     past = cpuref::extend_past(past, next_step, 1);
+
+    if (is_cancelled()) {
+      run.reason = FinishReason::cancelled;
+      break;
+    }
 
     sampled = sample(next_step.logits, options.sampling, rng);
     if (!sampled) {

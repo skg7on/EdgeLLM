@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <optional>
 #include <sstream>
+#include <streambuf>
 #include <string>
 #include <vector>
 
@@ -74,6 +75,30 @@ std::optional<Fixture> load_fixture() {
                  std::move(tokenizer.value())};
 }
 
+// A stream buffer that records every written byte and every flush, so tests can
+// flip a cancellation predicate on the first observed output flush.
+class RecordingBuffer : public std::streambuf {
+public:
+  std::string content;
+  int flushes = 0;
+
+protected:
+  std::streamsize xsputn(const char *s, std::streamsize n) override {
+    content.append(s, static_cast<std::size_t>(n));
+    return n;
+  }
+  int_type overflow(int_type ch) override {
+    if (ch != traits_type::eof()) {
+      content.push_back(static_cast<char>(ch));
+    }
+    return ch;
+  }
+  int sync() override {
+    ++flushes;
+    return 0;
+  }
+};
+
 } // namespace
 
 int main() {
@@ -127,6 +152,57 @@ int main() {
       CHECK(run.value().reason == FinishReason::max_tokens);
       CHECK(out.str() == std::string("\xD5\x9D", 2));
       CHECK(out.str().find('\n') == std::string::npos);
+    }
+  }
+
+  // Cancellation before prefill makes zero forwards.
+  {
+    GenerationOptions options{high_temp.value(), 289, 4, false, {}};
+    RecordingBuffer buffer;
+    std::ostream out(&buffer);
+    auto run = run_generation(fixture->spec, fixture->weights, nullptr, prompt,
+                              options, out, []() { return true; });
+    CHECK(run.has_value());
+    if (run) {
+      CHECK(run.value().reason == FinishReason::cancelled);
+      CHECK(run.value().forward_calls == 0);
+      CHECK(run.value().generated_ids.empty());
+    }
+  }
+
+  // Cancellation after the first flushed ID line keeps prior output and makes
+  // no second forward.
+  {
+    GenerationOptions options{high_temp.value(), 289, 4, false, {}};
+    RecordingBuffer buffer;
+    std::ostream out(&buffer);
+    auto run = run_generation(fixture->spec, fixture->weights, nullptr, prompt,
+                              options, out,
+                              [&buffer]() { return buffer.flushes > 0; });
+    CHECK(run.has_value());
+    if (run) {
+      CHECK(run.value().reason == FinishReason::cancelled);
+      CHECK(run.value().forward_calls == 1);
+      CHECK(run.value().generated_ids == std::vector<TokenId>({89}));
+      CHECK(buffer.content == "89\n");
+    }
+  }
+
+  // In text mode, cancelling after the first flush retains an incomplete UTF-8
+  // token and emits no rendered bytes.
+  {
+    GenerationOptions options{high_temp.value(), 8, 2, true, {}};
+    RecordingBuffer buffer;
+    std::ostream out(&buffer);
+    auto run = run_generation(fixture->spec, fixture->weights,
+                              &fixture->tokenizer, prompt, options, out,
+                              [&buffer]() { return buffer.flushes > 0; });
+    CHECK(run.has_value());
+    if (run) {
+      CHECK(run.value().reason == FinishReason::cancelled);
+      CHECK(run.value().forward_calls == 1);
+      CHECK(run.value().generated_ids == std::vector<TokenId>({213}));
+      CHECK(buffer.content.empty());
     }
   }
 
