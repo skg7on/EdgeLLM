@@ -67,9 +67,25 @@ mlx::core::array dequantize_weight(const mlx::core::array &weight,
                                    const mlx::core::array &scales,
                                    const mlx::core::array &biases,
                                    const AffineConfig &quant) {
-  return mlx::core::dequantize(weight, scales, biases,
-                               static_cast<int>(quant.group_size()),
-                               static_cast<int>(quant.bits()), "affine");
+  mlx::core::array out = mlx::core::dequantize(
+      weight, scales, biases, static_cast<int>(quant.group_size()),
+      static_cast<int>(quant.bits()), "affine");
+  // The embedding is the sole dequantized tensor, so its dtype sets the whole
+  // forward's activation precision. Cast it to the scale dtype (float16 for
+  // Qwen2.5, bfloat16 for Qwen3) so the native path matches MLX-LM instead of
+  // running a wider float32 path that resolves near-ties differently.
+  switch (quant.scales_dtype()) {
+  case DType::float16:
+    out = mlx::core::astype(out, mlx::core::float16);
+    break;
+  case DType::bfloat16:
+    out = mlx::core::astype(out, mlx::core::bfloat16);
+    break;
+  case DType::float32:
+  case DType::uint32:
+    break; // dequantize already returns float32
+  }
+  return out;
 }
 
 } // namespace edgellm::mlx_backend

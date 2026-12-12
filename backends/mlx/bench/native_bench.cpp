@@ -18,11 +18,14 @@
 // reference. Greedy tokens and the KV dtype are reported for parity and for the
 // matched-pair gate.
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <mlx/mlx.h>
@@ -54,6 +57,7 @@ struct Args {
   std::uint32_t prompt_tokens = 512;
   std::uint32_t max_new_tokens = 128;
   bool warmup = true;
+  bool dump_logits = false;
   std::string model = "qwen2.5-1.5b-instruct";
 };
 
@@ -89,6 +93,33 @@ std::string dtype_name(const mlx::core::Dtype &dtype) {
     return "float32";
   }
   return "other";
+}
+
+void dump_top(const mlx::core::array &logits, const std::string &label) {
+  mlx::core::array flat = mlx::core::reshape(logits, {-1});
+  mlx::core::array as_f32 = mlx::core::astype(flat, mlx::core::float32);
+  mlx::core::eval(as_f32);
+  const float *vals = as_f32.data<float>();
+  const std::size_t n = as_f32.size();
+  float t1 = -std::numeric_limits<float>::infinity();
+  float t2 = t1;
+  float t3 = t1;
+  for (std::size_t i = 0; i < n; ++i) {
+    const float v = vals[i];
+    if (v > t1) {
+      t3 = t2;
+      t2 = t1;
+      t1 = v;
+    } else if (v > t2) {
+      t3 = t2;
+      t2 = v;
+    } else if (v > t3) {
+      t3 = v;
+    }
+  }
+  std::fprintf(
+      stderr, "%s: logits_dtype=%s top1=%.6f top2=%.6f top3=%.6f margin=%.6f\n",
+      label.c_str(), dtype_name(logits.dtype()).c_str(), t1, t2, t3, t1 - t2);
 }
 
 struct Loaded {
@@ -176,6 +207,8 @@ int main(int argc, char **argv) {
       args.max_new_tokens = static_cast<std::uint32_t>(std::stoul(next()));
     } else if (arg == "--no-warmup") {
       args.warmup = false;
+    } else if (arg == "--dump-logits") {
+      args.dump_logits = true;
     } else if (arg == "--model") {
       args.model = next();
     }
@@ -210,6 +243,9 @@ int main(int argc, char **argv) {
 
   std::vector<TokenId> tokens;
   TokenId current = argmax_token(*prefill.logits);
+  if (args.dump_logits) {
+    dump_top(*prefill.logits, "prefill");
+  }
   tokens.push_back(current);
 
   past.k = prefill.k_roots;
@@ -220,6 +256,9 @@ int main(int argc, char **argv) {
   for (std::uint32_t i = 0; i < args.max_new_tokens; ++i) {
     MlxStep decode = run_step(model, past, {current}, true);
     materialize(ctx, decode);
+    if (args.dump_logits) {
+      dump_top(*decode.logits, "decode " + std::to_string(i));
+    }
     current = argmax_token(*decode.logits);
     tokens.push_back(current);
     past.k = std::move(decode.k_roots);
