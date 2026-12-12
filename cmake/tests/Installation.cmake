@@ -1,0 +1,51 @@
+# Copyright 2026 EdgeLLM contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Keep each relocated install separate across build directories and test cases.
+function(edgellm_add_install_test package script labels)
+  if(DEFINED ENV{TMPDIR})
+    set(tmp "$ENV{TMPDIR}")
+  else()
+    set(tmp "/tmp")
+  endif()
+  string(SHA256 build_hash "${CMAKE_BINARY_DIR}")
+  string(SUBSTRING "${build_hash}" 0 8 build_tag)
+  set(root "${tmp}/edgellm-${package}-${CMAKE_BUILD_TYPE}-${build_tag}")
+
+  add_test(NAME ${package}.installed
+    COMMAND "${CMAKE_COMMAND}"
+      "-DEDGELLM_BUILD_DIR=${CMAKE_BINARY_DIR}"
+      "-DEDGELLM_CMAKE=${CMAKE_COMMAND}"
+      "-DEDGELLM_PREFIX_DIR=${root}/prefix"
+      "-DEDGELLM_WORK_DIR=${root}/work"
+      "-DEDGELLM_CONFIG=$<CONFIG>"
+      ${ARGN}
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/${script}")
+  set_tests_properties(${package}.installed PROPERTIES
+    LABELS "${labels}" TIMEOUT 300)
+endfunction()
+
+set(_edgellm_bundle_args
+  "-DEDGELLM_BUNDLE_MLX=${EDGELLM_BUNDLE_MLX}"
+  "-DEDGELLM_MLX_LIBRARY_SHA256=${EDGELLM_MLX_LIBRARY_SHA256}"
+  "-DEDGELLM_MLX_METALLIB_SHA256=${EDGELLM_MLX_METALLIB_SHA256}")
+
+edgellm_add_install_test(T-M0-01 installed_smoke.cmake integration
+  "-DEDGELLM_MLX_ENABLED=${EDGELLM_MLX}" ${_edgellm_bundle_args})
+edgellm_add_install_test(T-M1-06 installed_generate.cmake integration
+  "-DEDGELLM_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}")
+if(EDGELLM_MLX)
+  edgellm_add_install_test(T-M0-02 mlx_installed.cmake "integration;mlx"
+    ${_edgellm_bundle_args})
+endif()

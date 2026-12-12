@@ -1,0 +1,168 @@
+# Copyright 2026 EdgeLLM contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+add_executable(edgellm_paged_kv_fixture tests/integration/paged_spike.cpp)
+edgellm_configure_cxx(edgellm_paged_kv_fixture PRIVATE)
+target_include_directories(edgellm_paged_kv_fixture PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/spikes/paged_kv")
+add_test(NAME T-M0-05.fixture COMMAND edgellm_paged_kv_fixture)
+set_tests_properties(T-M0-05.fixture PROPERTIES
+  LABELS "integration;unit"
+  TIMEOUT 60)
+
+function(edgellm_add_c11_test target name source)
+  add_executable(${target} ${source})
+  target_include_directories(${target} PRIVATE include)
+  set_target_properties(${target} PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF)
+  target_compile_features(${target} PRIVATE c_std_11)
+  edgellm_apply_warnings(${target})
+  add_test(NAME ${name} COMMAND ${target})
+  set_tests_properties(${name} PROPERTIES LABELS conformance)
+endfunction()
+
+edgellm_add_c11_test(edgellm_abi_c11 T-M0-01.abi_c11
+  tests/conformance/abi_c11.c)
+edgellm_add_c11_test(edgellm_abi_contract_c11 T-M0-06.abi_c11
+  tests/conformance/abi_contract_c11.c)
+
+add_executable(edgellm_abi_contract_cpp
+  tests/conformance/abi_contract_cpp.cpp)
+edgellm_configure_cxx(edgellm_abi_contract_cpp PRIVATE)
+target_link_libraries(edgellm_abi_contract_cpp PRIVATE edgellm_core)
+add_test(NAME T-M0-06.abi_cpp COMMAND edgellm_abi_contract_cpp)
+set_tests_properties(T-M0-06.abi_cpp PROPERTIES
+  LABELS "conformance;unit")
+
+add_executable(edgellm_mock_events tests/conformance/mock_events.cpp)
+edgellm_configure_cxx(edgellm_mock_events PRIVATE)
+target_link_libraries(edgellm_mock_events PRIVATE edgellm_core)
+add_test(NAME T-M0-06.mock_events COMMAND edgellm_mock_events)
+set_tests_properties(T-M0-06.mock_events PROPERTIES
+  LABELS "unit;conformance")
+
+function(edgellm_add_fixture_test target name source library labels timeout)
+  add_executable(${target} ${source})
+  edgellm_configure_cxx(${target} PRIVATE)
+  target_link_libraries(${target} PRIVATE ${library})
+  target_include_directories(${target} PRIVATE tests/unit)
+  target_compile_definitions(${target} PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  add_test(NAME ${name} COMMAND ${target})
+  set_tests_properties(${name} PROPERTIES LABELS "${labels}" TIMEOUT ${timeout})
+endfunction()
+
+edgellm_add_fixture_test(edgellm_m1_types T-M1-01.types
+  tests/unit/error_context.cpp edgellm_core unit 60)
+
+edgellm_add_fixture_test(edgellm_m1_json T-M1-01.json
+  tests/unit/bounded_json.cpp edgellm_core unit 60)
+edgellm_use_json(edgellm_m1_json)
+
+edgellm_add_fixture_test(edgellm_m1_digest T-M1-01.digest
+  tests/unit/canonical_digest.cpp edgellm_core unit 60)
+edgellm_use_json(edgellm_m1_digest)
+
+edgellm_add_fixture_test(edgellm_m1_model_spec T-M1-01.model_spec
+  tests/unit/model_spec.cpp edgellm_core unit 60)
+edgellm_use_json(edgellm_m1_model_spec)
+
+edgellm_add_fixture_test(edgellm_m1_safetensors T-M1-02.safetensors
+  tests/unit/safetensors.cpp edgellm_core unit 60)
+
+edgellm_add_fixture_test(edgellm_m1_local_budget T-M1-02.budget
+  tests/unit/local_budget.cpp edgellm_core unit 60)
+
+edgellm_add_fixture_test(edgellm_m1_sequence_cursor T-M1-05.cursor
+  tests/unit/sequence_cursor.cpp edgellm_core unit 60)
+
+edgellm_add_fixture_test(edgellm_m1_sampler T-M1-06.sampler
+  tests/unit/sampler.cpp edgellm_core unit 60)
+
+edgellm_add_fixture_test(edgellm_m1_tokenizer T-M1-06.tokenizer
+  tests/golden/tokenizer.cpp edgellm_core "golden;unit" 60)
+edgellm_use_json(edgellm_m1_tokenizer)
+
+edgellm_add_fixture_test(edgellm_m1_attention_ref T-M1-03.attention
+  tests/unit/attention_reference.cpp edgellm_cpu_ref unit 60)
+
+edgellm_add_fixture_test(edgellm_m1_cpu_decoder T-M1-03.golden
+  tests/golden/cpu_decoder.cpp edgellm_cpu_ref "golden;unit" 300)
+edgellm_use_json(edgellm_m1_cpu_decoder)
+
+add_executable(edgellm_m1_generation tests/integration/cli_generation.cpp
+  apps/cli/generation.cpp)
+edgellm_configure_cxx(edgellm_m1_generation PRIVATE)
+target_link_libraries(edgellm_m1_generation PRIVATE edgellm_core edgellm_cpu_ref)
+target_include_directories(edgellm_m1_generation PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/apps/cli"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends/cpu_ref")
+target_compile_definitions(edgellm_m1_generation PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME T-M1-06.generation COMMAND edgellm_m1_generation)
+set_tests_properties(T-M1-06.generation PROPERTIES LABELS integration TIMEOUT 120)
+
+add_executable(edgellm_m1_cli tests/integration/cli.cpp)
+edgellm_configure_cxx(edgellm_m1_cli PRIVATE)
+target_include_directories(edgellm_m1_cli PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+edgellm_use_json(edgellm_m1_cli)
+target_compile_definitions(edgellm_m1_cli PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME T-M1-06.cli COMMAND edgellm_m1_cli $<TARGET_FILE:edgellm_cli>)
+set_tests_properties(T-M1-06.cli PROPERTIES LABELS integration TIMEOUT 120)
+
+# GCC 13's -Warray-bounds reports false positives inside libstdc++/nlohmann
+# templates instantiated in these test translation units. Keep the warning
+# on project code and suppress it only for the nlohmann-consuming tests.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  foreach(_edgellm_nlohmann_test IN ITEMS
+      edgellm_m1_json
+      edgellm_m1_digest
+      edgellm_m1_model_spec
+      edgellm_m1_cpu_decoder)
+    target_compile_options(${_edgellm_nlohmann_test} PRIVATE
+      -Wno-array-bounds)
+  endforeach()
+endif()
+
+set(_edgellm_audit_args
+  "-DCOMPILE_COMMANDS=${CMAKE_BINARY_DIR}/compile_commands.json"
+  "-DEDGELLM_CLI=$<TARGET_FILE:edgellm_cli>"
+  "-DEDGELLM_MLX=${EDGELLM_MLX}")
+if(EDGELLM_MLX)
+  list(APPEND _edgellm_audit_args
+    "-DEDGELLM_MLX_INCLUDE_DIR=${EDGELLM_MLX_INCLUDE_DIR}"
+    "-DEDGELLM_MLX_SMOKE=$<TARGET_FILE:edgellm_mlx>")
+endif()
+add_test(NAME T-M0-01.core_audit
+  COMMAND "${CMAKE_COMMAND}" ${_edgellm_audit_args}
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/core_include_audit.cmake")
+set_tests_properties(T-M0-01.core_audit PROPERTIES LABELS unit)
+
+find_program(EDGELLM_CLANG_FORMAT NAMES clang-format)
+if(EDGELLM_CLANG_FORMAT)
+  add_test(NAME T-M0-01.format
+    COMMAND "${CMAKE_COMMAND}"
+      "-DCLANG_FORMAT=${EDGELLM_CLANG_FORMAT}"
+      "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/format_check.cmake")
+  set_tests_properties(T-M0-01.format PROPERTIES LABELS unit)
+else()
+  message(STATUS
+    "clang-format not found; T-M0-01.format is not registered")
+endif()

@@ -169,3 +169,8 @@ function(edgellm_verify_vendored_json)
   endif()
   message(STATUS "Verified vendored nlohmann/json ${_version}")
 endfunction()
+
+function(edgellm_use_json target)
+  target_include_directories(${target} SYSTEM PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
+endfunction()
