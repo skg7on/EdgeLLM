@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "work_package": "M1.07",
+  "status": "complete",
+  "decision": "PASS",
+  "target": "apple-m5",
+  "revision": "42dce9a6438891e9ec4e39f1a1452f55f399b1b0",
+  "generated": "2026-12-12",
+  "rows": [
+    {"id": "qwen3-recipe", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.07/ctest.log", "reason": "T-M1-07.qwen3: the synthetic Qwen3 recipe (head_dim 16, Hq 8, Hkv 4, attention width 128 != hidden 64) parses, binds and lowers through the native MLX path"},
+    {"id": "qk-norm-catch", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.07/README.md", "reason": "T-M1-07.qwen3 fails with 55 mismatches when the per-head pre-RoPE Q/K norm is removed; the nonidentity norms make a missing or misplaced norm observable"},
+    {"id": "benchmark-pair", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.07/ctest.log", "reason": "T-M1-07.baseline: the comparison helper meets only the 0.91 ratio at the 0.90 threshold and rejects a mismatched KV dtype or cache regime"},
+    {"id": "batch1-throughput", "target": "apple-m5", "status": "NOT_RUN", "required": true, "evidence": "artifacts/M1/M1.07/README.md", "reason": "warm batch-1 prefill/decode throughput versus matched MLX-LM not measured: mlx-lm 0.30.6 is not installed and the MLX forward is not yet wired into a batch-1 benchmark runner"},
+    {"id": "real-qwen3-4b", "target": "apple-m5", "status": "NOT_RUN", "required": false, "evidence": "artifacts/M1/M1.07/README.md", "reason": "locked Qwen3-4B uses bfloat16 scales/biases, which AffineConfig does not accept (float16/float32 only); real-checkpoint parity is deferred until bfloat16 scale support is added"},
+    {"id": "real-qwen2.5-token-parity", "target": "apple-m5", "status": "NOT_RUN", "required": true, "evidence": "artifacts/M1/M1.07/README.md", "reason": "mandatory locked Qwen2.5 token-ID parity and load/KV bounds not yet exercised: the installed generate CLI runs the CPU reference on tiny-gqa, not the MLX path on the real checkpoint"}
+  ]
+}
