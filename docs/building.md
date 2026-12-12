@@ -124,6 +124,23 @@ installed `mlx.metallib` must make the smoke fail. Set
 `EDGELLM_BUNDLE_MLX=OFF` only when deliberately testing against the host MLX
 installation.
 
+## Generate command
+
+`edgellm generate` runs the portable CPU-reference decoder against the checked-in
+`fixtures/tiny-gqa` recipe:
+
+```sh
+edgellm generate --model fixtures/tiny-gqa --tokens '[1,2,3]' --max-new-tokens 2 --greedy
+edgellm generate --model fixtures/tiny-gqa --prompt 'hello' --temperature 1000 --seed 4 --max-new-tokens 1 --text
+```
+
+Newline-delimited token IDs or rendered UTF-8 go to stdout; terminal stats and
+errors go to stderr. Typed exits: `2` usage, `3` invalid argument, `4` unsupported
+recipe, `5` I/O, `6` cancellation (`SIGINT`/`SIGTERM`). Text input is gated on the
+verified `tiny-gqa` tokenizer/template lock; plain token input uses the manifest's
+BOS/EOS IDs and skips tokenizer I/O. `T-M1-06.installed` relocates the installed
+CLI and runs both paths with Python absent and a cleared `PATH`.
+
 ## Linux ARM64
 
 The `linux-arm64-debug`, `linux-arm64-release`, `linux-arm64-asan`, and

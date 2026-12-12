@@ -554,6 +554,24 @@ if(EDGELLM_TESTS)
     LABELS integration
     TIMEOUT 300)
 
+  set(_edgellm_m106_prefix
+    "${_edgellm_test_tmp}/edgellm-T-M1-06-${CMAKE_BUILD_TYPE}-${_edgellm_build_tag}/prefix")
+  set(_edgellm_m106_work
+    "${_edgellm_test_tmp}/edgellm-T-M1-06-${CMAKE_BUILD_TYPE}-${_edgellm_build_tag}/work")
+
+  add_test(NAME T-M1-06.installed
+    COMMAND "${CMAKE_COMMAND}"
+      "-DEDGELLM_BUILD_DIR=${CMAKE_BINARY_DIR}"
+      "-DEDGELLM_CMAKE=${CMAKE_COMMAND}"
+      "-DEDGELLM_PREFIX_DIR=${_edgellm_m106_prefix}"
+      "-DEDGELLM_WORK_DIR=${_edgellm_m106_work}"
+      "-DEDGELLM_CONFIG=$<CONFIG>"
+      "-DEDGELLM_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/installed_generate.cmake")
+  set_tests_properties(T-M1-06.installed PROPERTIES
+    LABELS integration
+    TIMEOUT 300)
+
   if(EDGELLM_MLX)
     add_test(NAME T-M0-02.golden COMMAND edgellm_mlx_golden)
     set_tests_properties(T-M0-02.golden PROPERTIES
