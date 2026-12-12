@@ -15,6 +15,8 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <vector>
 
@@ -146,11 +148,16 @@ private:
     std::uint32_t terminal_count = 0;
   };
 
-  explicit RequestTable(std::vector<Slot> slots) : slots_(std::move(slots)) {}
+  explicit RequestTable(std::vector<Slot> slots)
+      : mutex_(std::make_unique<std::mutex>()), slots_(std::move(slots)) {}
 
   Result<std::size_t> index_of(RequestKey key) const;
   Result<std::size_t> index_by_generation(RequestKey key) const;
 
+  // Guards every public accessor and mutation. The owner holds it only for
+  // the duration of one operation, never across a backend call. Heap-allocated
+  // so the table stays movable.
+  std::unique_ptr<std::mutex> mutex_;
   std::vector<Slot> slots_;
 };
 

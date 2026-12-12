@@ -646,6 +646,27 @@ void process_controls(EngineImpl &impl, Deadline now) {
   }
 }
 
+// Recycle terminal slots whose client and device references have drained, and
+// clear their owner-side state so the slot can be reused by a later admission.
+void recycle_terminals(EngineImpl &impl) {
+  for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
+    auto &control = impl.controls[slot];
+    if (!control) {
+      continue;
+    }
+    auto phase = impl.table->phase_of(control->key);
+    if (!phase || !is_terminal(phase.value())) {
+      continue;
+    }
+    auto recycled = impl.table->try_recycle(control->key);
+    if (recycled && recycled.value()) {
+      std::lock_guard<std::mutex> lock(impl.controls_mutex);
+      impl.controls[slot].reset();
+      impl.states[slot] = EngineImpl::RequestState{};
+    }
+  }
+}
+
 void run_turn(EngineImpl &impl) {
   const Deadline now = impl.clock->now();
   drain_ingress(impl);
@@ -661,6 +682,7 @@ void run_turn(EngineImpl &impl) {
       progressed = true;
     }
   }
+  recycle_terminals(impl);
 }
 
 std::optional<Deadline> next_deadline(EngineImpl &impl) {

@@ -128,6 +128,7 @@ Result<RequestTable> RequestTable::from(std::uint32_t slots) {
 }
 
 Result<RequestKey> RequestTable::allocate(RequestId id) {
+  std::lock_guard<std::mutex> lock(*mutex_);
   for (std::size_t index = 0; index < slots_.size(); ++index) {
     Slot &slot = slots_[index];
     if (slot.retired || slot.phase != Phase::Free) {
@@ -151,6 +152,7 @@ Result<RequestKey> RequestTable::allocate(RequestId id) {
 }
 
 Result<Effects> RequestTable::apply(RequestKey key, Action action) {
+  std::lock_guard<std::mutex> lock(*mutex_);
   auto index = index_of(key);
   if (!index) {
     return fail<Effects>(index.error());
@@ -239,6 +241,7 @@ Result<Effects> RequestTable::apply(RequestKey key, Action action) {
 }
 
 void RequestTable::release_client(RequestKey key) noexcept {
+  std::lock_guard<std::mutex> lock(*mutex_);
   auto index = index_by_generation(key);
   if (!index) {
     return;
@@ -253,6 +256,7 @@ void RequestTable::release_client(RequestKey key) noexcept {
 }
 
 Result<bool> RequestTable::try_recycle(RequestKey key) {
+  std::lock_guard<std::mutex> lock(*mutex_);
   auto index = index_by_generation(key);
   if (!index) {
     return fail<bool>(index.error());
@@ -274,6 +278,7 @@ Result<bool> RequestTable::try_recycle(RequestKey key) {
 }
 
 Result<Phase> RequestTable::phase_of(RequestKey key) const {
+  std::lock_guard<std::mutex> lock(*mutex_);
   auto index = index_of(key);
   if (!index) {
     return fail<Phase>(index.error());
@@ -282,6 +287,7 @@ Result<Phase> RequestTable::phase_of(RequestKey key) const {
 }
 
 Result<RequestId> RequestTable::id_of(RequestKey key) const {
+  std::lock_guard<std::mutex> lock(*mutex_);
   auto index = index_of(key);
   if (!index) {
     return fail<RequestId>(index.error());
@@ -290,6 +296,7 @@ Result<RequestId> RequestTable::id_of(RequestKey key) const {
 }
 
 Result<std::uint64_t> RequestTable::epoch_of(RequestKey key) const {
+  std::lock_guard<std::mutex> lock(*mutex_);
   auto index = index_of(key);
   if (!index) {
     return fail<std::uint64_t>(index.error());
@@ -298,6 +305,7 @@ Result<std::uint64_t> RequestTable::epoch_of(RequestKey key) const {
 }
 
 Result<std::uint32_t> RequestTable::terminal_count(RequestKey key) const {
+  std::lock_guard<std::mutex> lock(*mutex_);
   auto index = index_of(key);
   if (!index) {
     return fail<std::uint32_t>(index.error());
@@ -307,12 +315,14 @@ Result<std::uint32_t> RequestTable::terminal_count(RequestKey key) const {
 
 void RequestTable::set_generation_for_test(std::uint32_t slot,
                                            std::uint32_t generation) {
+  std::lock_guard<std::mutex> lock(*mutex_);
   if (slot < slots_.size()) {
     slots_[slot].generation = generation;
   }
 }
 
 void RequestTable::set_epoch_for_test(RequestKey key, std::uint64_t epoch) {
+  std::lock_guard<std::mutex> lock(*mutex_);
   auto index = index_by_generation(key);
   if (index) {
     slots_[index.value()].epoch = epoch;
@@ -320,6 +330,7 @@ void RequestTable::set_epoch_for_test(RequestKey key, std::uint64_t epoch) {
 }
 
 std::uint32_t RequestTable::live_slots() const noexcept {
+  std::lock_guard<std::mutex> lock(*mutex_);
   std::uint32_t count = 0;
   for (const Slot &slot : slots_) {
     if (slot.phase != Phase::Free) {
@@ -330,6 +341,7 @@ std::uint32_t RequestTable::live_slots() const noexcept {
 }
 
 std::uint32_t RequestTable::outstanding_clients() const noexcept {
+  std::lock_guard<std::mutex> lock(*mutex_);
   std::uint32_t count = 0;
   for (const Slot &slot : slots_) {
     if (slot.client_refs > 0) {

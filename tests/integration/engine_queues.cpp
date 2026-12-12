@@ -12,10 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <optional>
+#include <string>
 #include <thread>
 #include <variant>
 #include <vector>
@@ -48,9 +50,9 @@ using edgellm::test::build_engine;
 
 RawLimits test_limits() {
   RawLimits raw;
-  raw.slots = 4;
-  raw.ingress_count = 8;
-  raw.ingress_bytes = 256;
+  raw.slots = 64;
+  raw.ingress_count = 64;
+  raw.ingress_bytes = 4096;
   raw.mailbox_tokens = 4;
   raw.max_prompt_tokens = 8;
   raw.max_prompt_bytes = 64;
@@ -208,6 +210,10 @@ void test_slow_reader_overflow() {
   if (!handle)
     return;
 
+  // Let the owner emit the prefill token and overflow the second before the
+  // reader drains the mailbox, so the slow-reader path is deterministic.
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
   auto first = engine.value()->poll(handle.value(),
                                     std::chrono::milliseconds(100));
   CHECK(first.has_value());
@@ -229,6 +235,106 @@ void test_slow_reader_overflow() {
   }
 
   CHECK(engine.value()->shutdown(std::chrono::milliseconds(100)).has_value());
+}
+
+std::string describe(const Event &event) {
+  if (const TokenEvent *token = std::get_if<TokenEvent>(&event)) {
+    return "tok " + std::to_string(token->id) + " " +
+           std::to_string(token->token) + " " + std::to_string(token->position);
+  }
+  const TerminalEvent &end = std::get<TerminalEvent>(event);
+  return "term " + std::to_string(end.id()) + " " +
+         std::to_string(static_cast<int>(end.reason()));
+}
+
+// Runs a fixed script against a fresh engine and returns the ordered event
+// trace. The deterministic source and fixed operations make the trace stable.
+std::vector<std::string> run_replay_script() {
+  std::vector<std::string> trace;
+  auto engine = build_engine(test_limits(), std::make_shared<SteadyClock>(),
+                             std::make_unique<DeterministicStepSource>(3));
+  if (!engine)
+    return trace;
+
+  auto drain = [&](RequestHandle &handle) {
+    while (true) {
+      auto event = engine.value()->poll(handle, std::chrono::milliseconds(200));
+      if (!event)
+        return;
+      trace.push_back(describe(event.value()));
+    }
+  };
+
+  auto ha = engine.value()->submit(make_spec({1, 2}, 2));
+  if (!ha)
+    return trace;
+  drain(ha.value());
+
+  auto hb = engine.value()->submit(make_spec({3}, 1));
+  if (!hb)
+    return trace;
+  engine.value()->cancel(hb.value().id());
+  drain(hb.value());
+
+  auto hc = engine.value()->submit(make_spec({4, 5}, 3));
+  if (!hc)
+    return trace;
+  drain(hc.value());
+
+  (void)engine.value()->shutdown(std::chrono::milliseconds(1000));
+  return trace;
+}
+
+void test_deterministic_replay() {
+  const std::vector<std::string> first = run_replay_script();
+  const std::vector<std::string> second = run_replay_script();
+  CHECK(first.size() > 0);
+  CHECK(first == second);
+}
+
+void test_submit_cancel_race() {
+  auto engine = build_engine(test_limits(), std::make_shared<SteadyClock>(),
+                             std::make_unique<DeterministicStepSource>(2));
+  CHECK(engine.has_value());
+  if (!engine)
+    return;
+
+  constexpr int kThreads = 4;
+  constexpr int kPerThread = 8;
+  std::atomic<int> accepted{0};
+  std::atomic<int> terminals{0};
+  std::vector<std::thread> threads;
+
+  for (int t = 0; t < kThreads; ++t) {
+    threads.emplace_back([&, t] {
+      for (int i = 0; i < kPerThread; ++i) {
+        auto handle = engine.value()->submit(make_spec({1, 2}, 2));
+        if (!handle)
+          continue;
+        ++accepted;
+        const edgellm::RequestId id = handle.value().id();
+        if ((t + i) % 3 == 0) {
+          engine.value()->cancel(id);
+        }
+        while (true) {
+          auto event = engine.value()->poll(handle.value(),
+                                            std::chrono::milliseconds(200));
+          if (!event)
+            break;
+          if (std::holds_alternative<TerminalEvent>(event.value())) {
+            ++terminals;
+            break;
+          }
+        }
+      }
+    });
+  }
+  for (auto &thread : threads) {
+    thread.join();
+  }
+  CHECK(engine.value()->shutdown(std::chrono::milliseconds(1000)).has_value());
+  CHECK(accepted.load() == kThreads * kPerThread);
+  CHECK(terminals.load() == accepted.load());
 }
 
 void test_blocked_poll_shutdown() {
@@ -274,6 +380,8 @@ int main() {
   test_cancel_delivers_single_terminal();
   test_past_deadline_expires_before_dispatch();
   test_slow_reader_overflow();
+  test_deterministic_replay();
+  test_submit_cancel_race();
   test_blocked_poll_shutdown();
 
   if (edgellm::test::failures == 0) {
