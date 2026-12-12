@@ -51,6 +51,9 @@ SAMPLE_FIELDS = {
     "model": str,
     "kv_dtype": str,
     "cache": str,
+    "prompt_tokens": int,
+    "decode_tokens": int,
+    "token_ids": list,
     "prefill_tokens_per_second": float,
     "decode_tokens_per_second": float,
 }
@@ -67,6 +70,14 @@ def validate_sample(sample: dict, label: str) -> dict:
         if kind is float:
             if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
                 raise ValueError(f"{label}.{field}: must be a positive number")
+        elif kind is int:
+            if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+                raise ValueError(f"{label}.{field}: must be a positive integer")
+        elif kind is list:
+            if (not isinstance(value, list) or not value
+                    or not all(isinstance(item, int) and not isinstance(item, bool)
+                               and item >= 0 for item in value)):
+                raise ValueError(f"{label}.{field}: must be a nonempty list of token IDs")
         elif not isinstance(value, str) or not value:
             raise ValueError(f"{label}.{field}: must be a nonempty string")
     if sample["kv_dtype"] not in _VALID_KV_DTYPES:
@@ -79,12 +90,14 @@ def validate_sample(sample: dict, label: str) -> dict:
 def require_matched_pair(native: dict, reference: dict) -> None:
     validate_sample(native, "native")
     validate_sample(reference, "reference")
-    for field in ("model", "kv_dtype", "cache"):
+    for field in ("model", "kv_dtype", "cache", "prompt_tokens", "decode_tokens"):
         if native[field] != reference[field]:
             raise ValueError(
                 f"benchmark pair mismatch: {field} "
                 f"({native[field]!r} != {reference[field]!r})"
             )
+    if native["token_ids"] != reference["token_ids"]:
+        raise ValueError("benchmark pair divergence: token_ids differ")
 
 
 def stage_ratio(native: dict, reference: dict, stage: str) -> float:

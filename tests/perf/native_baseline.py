@@ -35,6 +35,9 @@ def reference():
         "model": "qwen2.5-1.5b-instruct",
         "kv_dtype": "float16",
         "cache": "empty",
+        "prompt_tokens": 512,
+        "decode_tokens": 128,
+        "token_ids": [235, 198, 32],
         "prefill_tokens_per_second": 1000.0,
         "decode_tokens_per_second": 50.0,
     }
@@ -80,17 +83,33 @@ class NativeBaselineContract(unittest.TestCase):
             ("kv_dtype", "bfloat16"),
             ("cache", "seeded_prefix"),
             ("model", "qwen3-4b"),
+            ("prompt_tokens", 256),
+            ("decode_tokens", 64),
         ):
             with self.subTest(field=field):
                 other = dict(ref, **{field: value})
                 with self.assertRaisesRegex(ValueError, field):
                     self.helper.compare_batch1(ref, other)
 
+    def test_divergent_ids_rejected(self):
+        ref = reference()
+        other = dict(ref, token_ids=[235, 198, 999])
+        with self.assertRaisesRegex(ValueError, "token_ids"):
+            self.helper.compare_batch1(ref, other)
+        # A different length is also a divergence, not a silent comparison.
+        shorter = dict(ref, token_ids=[235])
+        with self.assertRaisesRegex(ValueError, "token_ids"):
+            self.helper.compare_batch1(ref, shorter)
+
     def test_invalid_sample_rejected(self):
         ref = reference()
         for field, value in (
             ("kv_dtype", "int8"),
             ("cache", "warm"),
+            ("prompt_tokens", 0),
+            ("decode_tokens", -1),
+            ("token_ids", []),
+            ("token_ids", [235, -1]),
             ("prefill_tokens_per_second", 0),
             ("decode_tokens_per_second", -1),
         ):
@@ -98,7 +117,8 @@ class NativeBaselineContract(unittest.TestCase):
                 bad = dict(ref, **{field: value})
                 with self.assertRaises(ValueError):
                     self.helper.compare_batch1(bad, ref)
-        for missing in ("model", "kv_dtype", "cache"):
+        for missing in ("model", "kv_dtype", "cache", "prompt_tokens",
+                        "decode_tokens", "token_ids"):
             with self.subTest(missing=missing):
                 bad = dict(ref)
                 del bad[missing]
