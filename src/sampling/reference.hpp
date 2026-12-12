@@ -17,33 +17,10 @@
 #include <cstdint>
 #include <span>
 
+#include <edgellm/sampling.hpp>
 #include <edgellm/types.hpp>
 
 namespace edgellm {
-
-// Sampling policy. A SamplingOptions that exists is already valid: greedy mode
-// ignores the stochastic fields; stochastic mode requires a finite positive
-// temperature, top_k == 0 (unlimited) or >= 1, and 0 < top_p <= 1.
-class SamplingOptions {
-public:
-  static SamplingOptions greedy() noexcept;
-  static Result<SamplingOptions> stochastic(double temperature,
-                                            std::uint32_t top_k, double top_p);
-
-  bool is_greedy() const noexcept { return greedy_; }
-  double temperature() const noexcept { return temperature_; }
-  std::uint32_t top_k() const noexcept { return top_k_; }
-  double top_p() const noexcept { return top_p_; }
-
-private:
-  SamplingOptions(bool greedy, double temperature, std::uint32_t top_k,
-                  double top_p) noexcept;
-
-  bool greedy_;
-  double temperature_;
-  std::uint32_t top_k_;
-  double top_p_;
-};
 
 // Request-local deterministic RNG: xoshiro256** seeded from one 64-bit seed via
 // splitmix64. Two instances with the same seed produce the same sequence;

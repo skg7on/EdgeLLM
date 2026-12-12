@@ -12,8 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+find_package(Threads REQUIRED)
+
 add_library(edgellm_core STATIC
   src/runtime/version.cpp
+  src/runtime/queue.cpp
+  src/runtime/engine.cpp
   src/model/json.cpp
   src/model/sha256.cpp
   src/model/canonical_json.cpp
@@ -33,6 +37,7 @@ target_include_directories(edgellm_core PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>"
   "$<INSTALL_INTERFACE:include>")
 edgellm_use_json(edgellm_core)
+target_link_libraries(edgellm_core PUBLIC Threads::Threads)
 
 add_library(edgellm_mock STATIC backends/mock/registration.cpp)
 edgellm_configure_cxx(edgellm_mock PUBLIC)
