@@ -1,0 +1,100 @@
+# Copyright 2026 EdgeLLM contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+edgellm_add_mlx_executable(edgellm_mlx_golden edgellm-mlx-golden
+  tests/golden/mlx_ops.cpp)
+edgellm_add_mlx_executable(edgellm_mlx_completion edgellm-mlx-completion
+  tests/integration/mlx_completion.cpp)
+add_test(NAME T-M0-02.golden COMMAND edgellm_mlx_golden)
+set_tests_properties(T-M0-02.golden PROPERTIES
+  LABELS "golden;mlx"
+  TIMEOUT 300)
+
+add_test(NAME T-M0-02.completion COMMAND edgellm_mlx_completion)
+set_tests_properties(T-M0-02.completion PROPERTIES
+  LABELS "integration;mlx"
+  TIMEOUT 300)
+
+edgellm_add_mlx_executable(edgellm_m1_weight_load edgellm-m1-weight-load
+  tests/integration/weight_load.cpp
+  backends/mlx/model/weights.cpp)
+target_include_directories(edgellm_m1_weight_load PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends/mlx/model"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+target_compile_definitions(edgellm_m1_weight_load PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
+add_test(NAME T-M1-02.load COMMAND edgellm_m1_weight_load load)
+set_tests_properties(T-M1-02.load PROPERTIES
+  LABELS "integration;mlx"
+  TIMEOUT 300)
+
+add_test(NAME T-M1-02.cycles COMMAND edgellm_m1_weight_load cycles)
+set_tests_properties(T-M1-02.cycles PROPERTIES
+  LABELS "integration;mlx;perf"
+  TIMEOUT 300)
+
+edgellm_add_mlx_decoder(edgellm_m1_mlx_decoder edgellm-m1-mlx-decoder
+  tests/golden/mlx_decoder.cpp)
+target_include_directories(edgellm_m1_mlx_decoder PRIVATE tests/unit)
+add_test(NAME T-M1-04.golden COMMAND edgellm_m1_mlx_decoder)
+set_tests_properties(T-M1-04.golden PROPERTIES LABELS "golden;mlx" TIMEOUT 300)
+
+edgellm_add_mlx_decoder(edgellm_m1_qwen3_decoder edgellm-m1-qwen3-decoder
+  tests/golden/qwen3_decoder.cpp)
+target_include_directories(edgellm_m1_qwen3_decoder PRIVATE tests/unit)
+add_test(NAME T-M1-07.qwen3 COMMAND edgellm_m1_qwen3_decoder)
+set_tests_properties(T-M1-07.qwen3 PROPERTIES LABELS "golden;mlx" TIMEOUT 300)
+
+function(edgellm_add_mlx_test target output_name)
+  edgellm_add_mlx_executable(${target} ${output_name} ${ARGN})
+  target_include_directories(${target} PRIVATE backends/mlx tests/unit)
+  target_compile_definitions(${target} PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+endfunction()
+
+edgellm_add_mlx_test(edgellm_m1_mlx_linear edgellm-m1-mlx-linear
+  tests/golden/mlx_linear.cpp
+  backends/mlx/model/linear.cpp)
+edgellm_use_json(edgellm_m1_mlx_linear)
+target_link_libraries(edgellm_m1_mlx_linear PRIVATE edgellm_cpu_ref)
+add_test(NAME T-M1-04.linear COMMAND edgellm_m1_mlx_linear)
+set_tests_properties(T-M1-04.linear PROPERTIES LABELS "unit;mlx" TIMEOUT 300)
+
+edgellm_add_mlx_test(edgellm_m1_mlx_attention edgellm-m1-mlx-attention
+  tests/golden/mlx_attention.cpp
+  backends/mlx/model/attention.cpp
+  backends/mlx/runtime/context.cpp)
+target_link_libraries(edgellm_m1_mlx_attention PRIVATE edgellm_cpu_ref)
+add_test(NAME T-M1-04.attention COMMAND edgellm_m1_mlx_attention)
+set_tests_properties(T-M1-04.attention PROPERTIES LABELS "unit;mlx" TIMEOUT 300)
+
+edgellm_add_mlx_test(edgellm_m1_dense_cache edgellm-m1-dense-cache
+  tests/integration/dense_cache.cpp
+  backends/mlx/cache/dense_cache.cpp)
+add_test(NAME T-M1-05.dense COMMAND edgellm_m1_dense_cache)
+set_tests_properties(T-M1-05.dense PROPERTIES LABELS "integration;mlx" TIMEOUT 300)
+
+function(edgellm_add_trace_test name target filename)
+  add_test(NAME ${name}
+    COMMAND ${target} --trace "${CMAKE_BINARY_DIR}/${filename}")
+  set_tests_properties(${name} PROPERTIES
+    LABELS "integration;mlx"
+    ENVIRONMENT "MTL_CAPTURE_ENABLED=1"
+    SKIP_RETURN_CODE 77
+    TIMEOUT 300)
+endfunction()
+
+edgellm_add_trace_test(T-M0-02.trace edgellm_mlx_async_probe m0.02-trace.gputrace)
+edgellm_add_trace_test(T-M1-08.trace edgellm_m1_mlx_decoder m1.08-trace.gputrace)

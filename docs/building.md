@@ -128,6 +128,25 @@ steps. For performance claims, follow [ADR 0006](adr/0006-benchmark.md) and
 collect at least ten independent warmed runs per side with matched workloads
 and timing boundaries.
 
+## CMake layout
+
+The root `CMakeLists.txt` selects components and enables CTest. It includes
+modules from `cmake/` in the root directory scope so source paths stay
+relative to the repository and executables stay in the preset build directory.
+
+| To change | Edit under `cmake/` |
+| --- | --- |
+| Compiler requirements and warnings | `Platform.cmake` |
+| Dependency checks and private JSON includes | `Dependencies.cmake` |
+| Core, mock, CPU reference decoder and CLI | `PortableTargets.cmake` |
+| MLX probes, shared decoder sources and native tools | `MlxTargets.cmake` |
+| Installation and MLX bundling | `InstallRules.cmake` and `BundleMlx.cmake` |
+| Test executables and CTest registrations | `tests/Portable.cmake`, `tests/Mlx.cmake`, `tests/PagedKV.cmake`, `tests/Installation.cmake` and `tests/Python.cmake` |
+
+The CLI always links the CPU reference decoder. The native benchmark and
+generation tools require both `EDGELLM_MLX` and `EDGELLM_TESTS`. Keep Python
+discovery inside the test modules.
+
 ## Tests and audits
 
 ```sh
