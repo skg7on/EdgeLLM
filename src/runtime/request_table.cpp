@@ -228,8 +228,8 @@ Result<Effects> RequestTable::apply(RequestKey key, Action action) {
   case ActionKind::Shutdown:
   case ActionKind::Deadline:
     ++slot.terminal_count;
-    effects = Effects{EffectKind::PublishTerminal, 0,
-                      control_reason(action.kind)};
+    effects =
+        Effects{EffectKind::PublishTerminal, 0, control_reason(action.kind)};
     break;
   default:
     effects = Effects{};

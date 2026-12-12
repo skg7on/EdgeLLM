@@ -112,10 +112,8 @@ void test_ring_wrap_and_independent_terminal_capacity() {
   CHECK(mailbox.try_push(TokenEvent{1, 11, 1}));
   auto first = mailbox.try_pop();
   auto second = mailbox.try_pop();
-  CHECK(first.has_value() &&
-        std::get<TokenEvent>(first.value()).token == 10);
-  CHECK(second.has_value() &&
-        std::get<TokenEvent>(second.value()).token == 11);
+  CHECK(first.has_value() && std::get<TokenEvent>(first.value()).token == 10);
+  CHECK(second.has_value() && std::get<TokenEvent>(second.value()).token == 11);
 
   // Wrap: reuse the vacated cells without disturbing the terminal cell.
   CHECK(mailbox.try_push(TokenEvent{1, 12, 2}));
@@ -145,9 +143,7 @@ void test_live_empty_mailbox_reports_timeout() {
     CHECK(empty.error().code() == StatusCode::timeout);
 }
 
-void test_zero_capacity_rejected() {
-  CHECK(!Mailbox::from(0).has_value());
-}
+void test_zero_capacity_rejected() { CHECK(!Mailbox::from(0).has_value()); }
 
 void test_request_spec_rejects_malformed_input() {
   const Deadline deadline = Deadline::max();
@@ -307,22 +303,20 @@ bool is_fenced_action(ActionKind action) {
 }
 
 void test_all_state_action_pairs() {
-  constexpr Phase kPhases[] = {Phase::Queued,      Phase::Runnable,
-                               Phase::InFlight,    Phase::Draining,
-                               Phase::Preempted,   Phase::Finished,
-                               Phase::Cancelled,   Phase::Failed};
+  constexpr Phase kPhases[] = {
+      Phase::Queued,    Phase::Runnable, Phase::InFlight,  Phase::Draining,
+      Phase::Preempted, Phase::Finished, Phase::Cancelled, Phase::Failed};
   constexpr ActionKind kActions[] = {
-      ActionKind::Admit,      ActionKind::ZeroOutput, ActionKind::Dispatch,
-      ActionKind::Preempt,    ActionKind::Replay,     ActionKind::Progress,
-      ActionKind::LastStep,   ActionKind::Error,      ActionKind::Overflow,
-      ActionKind::Fence,      ActionKind::Cancel,     ActionKind::Detach,
-      ActionKind::Shutdown,   ActionKind::Deadline};
+      ActionKind::Admit,    ActionKind::ZeroOutput, ActionKind::Dispatch,
+      ActionKind::Preempt,  ActionKind::Replay,     ActionKind::Progress,
+      ActionKind::LastStep, ActionKind::Error,      ActionKind::Overflow,
+      ActionKind::Fence,    ActionKind::Cancel,     ActionKind::Detach,
+      ActionKind::Shutdown, ActionKind::Deadline};
 
   for (Phase phase : kPhases) {
     for (ActionKind action : kActions) {
       DrivenRequest driven = drive_to(phase);
-      const std::uint64_t epoch =
-          is_fenced_action(action) ? driven.epoch : 0;
+      const std::uint64_t epoch = is_fenced_action(action) ? driven.epoch : 0;
       auto result = driven.table.apply(driven.key, Action{action, epoch});
       auto expected = expected_next(phase, action);
 
@@ -366,7 +360,8 @@ void test_stale_keys_rejected_before_indexing() {
   if (!first)
     return;
   RequestKey old_key = first.value();
-  CHECK(table.value().apply(old_key, Action{ActionKind::Cancel, 0}).has_value());
+  CHECK(
+      table.value().apply(old_key, Action{ActionKind::Cancel, 0}).has_value());
   table.value().release_client(old_key);
   CHECK(table.value().try_recycle(old_key).has_value());
   auto second = table.value().allocate(2);

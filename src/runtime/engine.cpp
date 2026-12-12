@@ -83,8 +83,8 @@ Result<RequestSpec> RequestSpec::from(std::vector<TokenId> prompt,
   const std::uint64_t history = static_cast<std::uint64_t>(prompt.size()) +
                                 static_cast<std::uint64_t>(max_new_tokens);
   if (history > std::numeric_limits<std::uint32_t>::max()) {
-    return fail<RequestSpec>(
-        Error(StatusCode::invalid_argument, "request: history length overflow"));
+    return fail<RequestSpec>(Error(StatusCode::invalid_argument,
+                                   "request: history length overflow"));
   }
 
   RequestSpec spec;
@@ -132,7 +132,8 @@ IdSource::IdSource(std::shared_ptr<std::atomic<std::uint64_t>> counter)
 Result<RequestId> IdSource::next() {
   std::uint64_t expected = counter_->load(std::memory_order_relaxed);
   while (true) {
-    if (expected == 0 || expected >= std::numeric_limits<std::uint64_t>::max()) {
+    if (expected == 0 ||
+        expected >= std::numeric_limits<std::uint64_t>::max()) {
       return fail<RequestId>(
           Error(StatusCode::resource_exhausted, "request: id exhausted"));
     }
@@ -149,7 +150,8 @@ void IdSource::set_for_test(std::uint64_t value) noexcept {
 
 Result<Limits> Limits::from(RawLimits raw) {
   if (raw.slots == 0) {
-    return fail<Limits>(Error(StatusCode::invalid_argument, "limits: zero slots"));
+    return fail<Limits>(
+        Error(StatusCode::invalid_argument, "limits: zero slots"));
   }
   if (raw.ingress_count == 0) {
     return fail<Limits>(
@@ -172,7 +174,8 @@ Result<Limits> Limits::from(RawLimits raw) {
         Error(StatusCode::invalid_argument, "limits: zero max prompt bytes"));
   }
   if (raw.context == 0) {
-    return fail<Limits>(Error(StatusCode::invalid_argument, "limits: zero context"));
+    return fail<Limits>(
+        Error(StatusCode::invalid_argument, "limits: zero context"));
   }
   if (raw.vocab_size == 0) {
     return fail<Limits>(
@@ -186,22 +189,22 @@ Result<Limits> Limits::from(RawLimits raw) {
   if (!prompt_pool) {
     return fail<Limits>(prompt_pool.error());
   }
-  const auto generated_pool = detail::checked_mul(
-      slots, static_cast<std::uint64_t>(raw.max_new_tokens),
-      "limits: generated pool");
+  const auto generated_pool =
+      detail::checked_mul(slots, static_cast<std::uint64_t>(raw.max_new_tokens),
+                          "limits: generated pool");
   if (!generated_pool) {
     return fail<Limits>(generated_pool.error());
   }
-  const auto token_cells = detail::checked_mul(
-      slots, static_cast<std::uint64_t>(raw.mailbox_tokens),
-      "limits: token cells");
+  const auto token_cells =
+      detail::checked_mul(slots, static_cast<std::uint64_t>(raw.mailbox_tokens),
+                          "limits: token cells");
   if (!token_cells) {
     return fail<Limits>(token_cells.error());
   }
 
-  const auto min_prompt_bytes = detail::checked_mul(
-      static_cast<std::uint64_t>(raw.max_prompt_tokens), sizeof(TokenId),
-      "limits: min prompt bytes");
+  const auto min_prompt_bytes =
+      detail::checked_mul(static_cast<std::uint64_t>(raw.max_prompt_tokens),
+                          sizeof(TokenId), "limits: min prompt bytes");
   if (!min_prompt_bytes) {
     return fail<Limits>(min_prompt_bytes.error());
   }
@@ -247,26 +250,27 @@ Ingress::create(Limits limits, std::shared_ptr<IdSource> id_source) {
   if (!table) {
     return fail<std::unique_ptr<Ingress>>(table.error());
   }
-  return ok(std::unique_ptr<Ingress>(new Ingress(
-      std::move(limits),
-      std::make_shared<RequestTable>(std::move(table.value())),
-      std::move(id_source))));
+  return ok(std::unique_ptr<Ingress>(
+      new Ingress(std::move(limits),
+                  std::make_shared<RequestTable>(std::move(table.value())),
+                  std::move(id_source))));
 }
 
 Result<RequestHandle> Ingress::accept(RequestSpec spec) {
   const std::vector<TokenId> &prompt = spec.prompt();
   if (prompt.size() > limits_.max_prompt_tokens()) {
-    return fail<RequestHandle>(
-        Error(StatusCode::invalid_argument, "ingress: prompt exceeds token cap"));
+    return fail<RequestHandle>(Error(StatusCode::invalid_argument,
+                                     "ingress: prompt exceeds token cap"));
   }
   if (prompt.size() > limits_.context()) {
     return fail<RequestHandle>(
         Error(StatusCode::invalid_argument, "ingress: prompt exceeds context"));
   }
   for (TokenId token : prompt) {
-    if (token < 0 || static_cast<std::uint64_t>(token) >= limits_.vocab_size()) {
-      return fail<RequestHandle>(
-          Error(StatusCode::invalid_argument, "ingress: token out of vocabulary"));
+    if (token < 0 ||
+        static_cast<std::uint64_t>(token) >= limits_.vocab_size()) {
+      return fail<RequestHandle>(Error(StatusCode::invalid_argument,
+                                       "ingress: token out of vocabulary"));
     }
   }
   if (spec.max_new_tokens() > limits_.max_new_tokens()) {
@@ -283,9 +287,9 @@ Result<RequestHandle> Ingress::accept(RequestSpec spec) {
   // Simulated storage allocation failure (injected before any shared mutation).
   if (fail_next_storage_) {
     fail_next_storage_ = false;
-    return fail<RequestHandle>(
-        Error(StatusCode::resource_exhausted, "ingress: storage allocation "
-                                              "failed"));
+    return fail<RequestHandle>(Error(StatusCode::resource_exhausted,
+                                     "ingress: storage allocation "
+                                     "failed"));
   }
 
   // Normalize the caller's prompt into owned bounded storage and charge the
@@ -296,9 +300,9 @@ Result<RequestHandle> Ingress::accept(RequestSpec spec) {
   const std::uint64_t cost =
       static_cast<std::uint64_t>(owned.capacity()) * sizeof(TokenId);
   if (cost > limits_.max_prompt_bytes()) {
-    return fail<RequestHandle>(
-        Error(StatusCode::resource_exhausted, "ingress: prompt storage exceeds "
-                                              "byte cap"));
+    return fail<RequestHandle>(Error(StatusCode::resource_exhausted,
+                                     "ingress: prompt storage exceeds "
+                                     "byte cap"));
   }
 
   std::lock_guard<std::mutex> lock(mutex_);
@@ -494,12 +498,15 @@ bool dispatch_if_runnable(EngineImpl &impl, std::size_t slot, Deadline now) {
   EngineImpl::RequestState &state = impl.states[slot];
 
   if (control->cancel_requested.load(std::memory_order_acquire)) {
-    (void)impl.table->apply(key, Action{ActionKind::Cancel, 0, EndReason::cancelled});
-    publish_terminal(impl, slot, id, EndReason::cancelled, StatusCode::cancelled);
+    (void)impl.table->apply(
+        key, Action{ActionKind::Cancel, 0, EndReason::cancelled});
+    publish_terminal(impl, slot, id, EndReason::cancelled,
+                     StatusCode::cancelled);
     return true;
   }
   if (state.deadline <= now) {
-    (void)impl.table->apply(key, Action{ActionKind::Deadline, 0, EndReason::deadline});
+    (void)impl.table->apply(
+        key, Action{ActionKind::Deadline, 0, EndReason::deadline});
     publish_terminal(impl, slot, id, EndReason::deadline,
                      StatusCode::deadline_exceeded);
     return true;
@@ -522,9 +529,9 @@ bool dispatch_if_runnable(EngineImpl &impl, std::size_t slot, Deadline now) {
   const StepTicket ticket{key, epoch, cursor.committed_kv, query_count, 0};
   auto started = impl.source->start(ticket);
   if (!started) {
-    (void)impl.table->apply(key, Action{ActionKind::Error, epoch, EndReason::failed});
-    publish_terminal(impl, slot, id, EndReason::failed,
-                     started.error().code());
+    (void)impl.table->apply(
+        key, Action{ActionKind::Error, epoch, EndReason::failed});
+    publish_terminal(impl, slot, id, EndReason::failed, started.error().code());
   }
   return true;
 }
@@ -546,8 +553,8 @@ void apply_result(EngineImpl &impl, const StepResult &result) {
   EngineImpl::RequestState &state = impl.states[key.slot];
 
   if (phase.value() == Phase::Draining) {
-    (void)impl.table->apply(key, Action{ActionKind::Fence, result.epoch,
-                                  EndReason::max_tokens});
+    (void)impl.table->apply(
+        key, Action{ActionKind::Fence, result.epoch, EndReason::max_tokens});
     return;
   }
   if (phase.value() != Phase::InFlight) {
@@ -555,8 +562,8 @@ void apply_result(EngineImpl &impl, const StepResult &result) {
   }
 
   if (result.error != StatusCode::ok) {
-    (void)impl.table->apply(key, Action{ActionKind::Error, result.epoch,
-                                  EndReason::failed});
+    (void)impl.table->apply(
+        key, Action{ActionKind::Error, result.epoch, EndReason::failed});
     publish_terminal(impl, key.slot, id, EndReason::failed, result.error);
     return;
   }
@@ -581,16 +588,16 @@ void apply_result(EngineImpl &impl, const StepResult &result) {
 
   if (emitted && !pushed) {
     (void)impl.table->apply(key, Action{ActionKind::Overflow, result.epoch,
-                                  EndReason::slow_reader});
+                                        EndReason::slow_reader});
     publish_terminal(impl, key.slot, id, EndReason::slow_reader,
                      StatusCode::backpressure);
   } else if (terminal) {
-    (void)impl.table->apply(key, Action{ActionKind::LastStep, result.epoch,
-                                  result.finish_reason});
+    (void)impl.table->apply(
+        key, Action{ActionKind::LastStep, result.epoch, result.finish_reason});
     publish_terminal(impl, key.slot, id, result.finish_reason, StatusCode::ok);
   } else {
-    (void)impl.table->apply(key, Action{ActionKind::Progress, result.epoch,
-                                  EndReason::max_tokens});
+    (void)impl.table->apply(
+        key, Action{ActionKind::Progress, result.epoch, EndReason::max_tokens});
   }
 }
 
@@ -610,13 +617,13 @@ void drain_ingress(EngineImpl &impl) {
     }
 
     if (accepted->max_new_tokens == 0) {
-      (void)impl.table->apply(accepted->key,
-                        Action{ActionKind::ZeroOutput, 0, EndReason::max_tokens});
+      (void)impl.table->apply(accepted->key, Action{ActionKind::ZeroOutput, 0,
+                                                    EndReason::max_tokens});
       publish_terminal(impl, slot, accepted->id, EndReason::max_tokens,
                        StatusCode::ok);
     } else {
-      (void)impl.table->apply(accepted->key,
-                        Action{ActionKind::Admit, 0, EndReason::max_tokens});
+      (void)impl.table->apply(
+          accepted->key, Action{ActionKind::Admit, 0, EndReason::max_tokens});
     }
   }
 }
@@ -748,13 +755,13 @@ void owner_main(EngineImpl &impl) {
       if (impl.work_pending) {
         impl.work_pending = false;
       } else if (deadline) {
-        impl.owner_cv.wait_until(
-            lock, *deadline,
-            [&impl] { return impl.work_pending || impl.shutdown; });
+        impl.owner_cv.wait_until(lock, *deadline, [&impl] {
+          return impl.work_pending || impl.shutdown;
+        });
         impl.work_pending = false;
       } else {
-        impl.owner_cv.wait(lock,
-                           [&impl] { return impl.work_pending || impl.shutdown; });
+        impl.owner_cv.wait(
+            lock, [&impl] { return impl.work_pending || impl.shutdown; });
         impl.work_pending = false;
       }
     }
@@ -812,8 +819,8 @@ EngineAccess::start(Limits limits, std::shared_ptr<Clock> clock,
   impl.table = impl.ingress->table();
   impl.states.resize(limits.slots());
   impl.controls.resize(limits.slots());
-  impl.owner_thread = std::jthread(
-      [&impl](std::stop_token) { owner_main(impl); });
+  impl.owner_thread =
+      std::jthread([&impl](std::stop_token) { owner_main(impl); });
   return ok(std::move(engine));
 }
 
@@ -851,9 +858,8 @@ Result<Event> Engine::poll(RequestHandle &handle,
     return fail<Event>(
         Error(StatusCode::invalid_argument, "engine: stream exhausted"));
   }
-  const bool ready = mailbox->cv.wait_for(lock, timeout, [&mailbox] {
-    return mailbox->mailbox.has_event();
-  });
+  const bool ready = mailbox->cv.wait_for(
+      lock, timeout, [&mailbox] { return mailbox->mailbox.has_event(); });
   if (!ready) {
     return fail<Event>(Error(StatusCode::timeout, "engine: poll timeout"));
   }

@@ -43,8 +43,7 @@ public:
     result.processed_count = ticket.query_count;
     if (emitted < max_new_) {
       result.has_token = true;
-      result.token =
-          static_cast<TokenId>(100 + ticket.key.slot + emitted);
+      result.token = static_cast<TokenId>(100 + ticket.key.slot + emitted);
       ++emitted;
     }
     if (emitted >= max_new_) {

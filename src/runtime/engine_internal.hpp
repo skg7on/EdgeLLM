@@ -55,7 +55,9 @@ public:
   std::uint32_t ingress_count() const noexcept { return ingress_count_; }
   std::uint64_t ingress_bytes() const noexcept { return ingress_bytes_; }
   std::uint32_t mailbox_tokens() const noexcept { return mailbox_tokens_; }
-  std::uint32_t max_prompt_tokens() const noexcept { return max_prompt_tokens_; }
+  std::uint32_t max_prompt_tokens() const noexcept {
+    return max_prompt_tokens_;
+  }
   std::uint64_t max_prompt_bytes() const noexcept { return max_prompt_bytes_; }
   std::uint32_t max_new_tokens() const noexcept { return max_new_tokens_; }
   std::uint32_t context() const noexcept { return context_; }
@@ -152,7 +154,9 @@ public:
   bool closed() const noexcept;
 
   // Test seam: force the next storage allocation to fail and roll back.
-  void set_fail_storage_for_test(bool fail) noexcept { fail_next_storage_ = fail; }
+  void set_fail_storage_for_test(bool fail) noexcept {
+    fail_next_storage_ = fail;
+  }
 
 private:
   Ingress(Limits limits, std::shared_ptr<RequestTable> table,

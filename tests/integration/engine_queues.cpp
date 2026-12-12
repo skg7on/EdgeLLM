@@ -36,8 +36,8 @@ using edgellm::Engine;
 using edgellm::Event;
 using edgellm::RawLimits;
 using edgellm::RequestHandle;
-using edgellm::Result;
 using edgellm::RequestSpec;
+using edgellm::Result;
 using edgellm::SamplingOptions;
 using edgellm::StatusCode;
 using edgellm::SteadyClock;
@@ -47,8 +47,8 @@ using edgellm::StepTicket;
 using edgellm::TerminalEvent;
 using edgellm::TokenEvent;
 using edgellm::TokenId;
-using edgellm::test::DeterministicStepSource;
 using edgellm::test::build_engine;
+using edgellm::test::DeterministicStepSource;
 
 RawLimits test_limits() {
   RawLimits raw;
@@ -106,9 +106,9 @@ private:
 };
 
 void test_submit_tokens_and_finish() {
-  auto engine = build_engine(
-      test_limits(), std::make_shared<SteadyClock>(),
-      std::make_unique<DeterministicStepSource>(/*max_new=*/2));
+  auto engine =
+      build_engine(test_limits(), std::make_shared<SteadyClock>(),
+                   std::make_unique<DeterministicStepSource>(/*max_new=*/2));
   CHECK(engine.has_value());
   if (!engine)
     return;
@@ -118,8 +118,8 @@ void test_submit_tokens_and_finish() {
   if (!handle)
     return;
 
-  auto first = engine.value()->poll(handle.value(),
-                                    std::chrono::milliseconds(100));
+  auto first =
+      engine.value()->poll(handle.value(), std::chrono::milliseconds(100));
   CHECK(first.has_value());
   if (first) {
     const TokenEvent *token = std::get_if<TokenEvent>(&first.value());
@@ -130,8 +130,8 @@ void test_submit_tokens_and_finish() {
     }
   }
 
-  auto second = engine.value()->poll(handle.value(),
-                                     std::chrono::milliseconds(100));
+  auto second =
+      engine.value()->poll(handle.value(), std::chrono::milliseconds(100));
   CHECK(second.has_value());
   if (second) {
     const TokenEvent *token = std::get_if<TokenEvent>(&second.value());
@@ -140,8 +140,8 @@ void test_submit_tokens_and_finish() {
       CHECK(token->token == 101 && token->position == 3);
   }
 
-  auto terminal = engine.value()->poll(handle.value(),
-                                       std::chrono::milliseconds(100));
+  auto terminal =
+      engine.value()->poll(handle.value(), std::chrono::milliseconds(100));
   CHECK(terminal.has_value());
   if (terminal) {
     const TerminalEvent *end = std::get_if<TerminalEvent>(&terminal.value());
@@ -150,8 +150,8 @@ void test_submit_tokens_and_finish() {
       CHECK(end->reason() == EndReason::max_tokens);
   }
 
-  auto exhausted = engine.value()->poll(handle.value(),
-                                        std::chrono::milliseconds(100));
+  auto exhausted =
+      engine.value()->poll(handle.value(), std::chrono::milliseconds(100));
   CHECK(!exhausted.has_value());
   if (!exhausted)
     CHECK(exhausted.error().code() == StatusCode::invalid_argument);
@@ -178,8 +178,8 @@ void test_cancel_delivers_single_terminal() {
   engine.value()->cancel(id);
   engine.value()->cancel(id); // idempotent
 
-  auto event = engine.value()->poll(handle.value(),
-                                    std::chrono::milliseconds(100));
+  auto event =
+      engine.value()->poll(handle.value(), std::chrono::milliseconds(100));
   CHECK(event.has_value());
   if (event) {
     const TerminalEvent *end = std::get_if<TerminalEvent>(&event.value());
@@ -188,8 +188,8 @@ void test_cancel_delivers_single_terminal() {
       CHECK(end->status() == StatusCode::cancelled);
   }
 
-  auto again = engine.value()->poll(handle.value(),
-                                    std::chrono::milliseconds(100));
+  auto again =
+      engine.value()->poll(handle.value(), std::chrono::milliseconds(100));
   CHECK(!again.has_value());
   if (!again)
     CHECK(again.error().code() == StatusCode::invalid_argument);
@@ -210,22 +210,22 @@ void test_cancel_delivers_single_terminal() {
 }
 
 void test_past_deadline_expires_before_dispatch() {
-  auto engine = build_engine(
-      test_limits(), std::make_shared<SteadyClock>(),
-      std::make_unique<DeterministicStepSource>(/*max_new=*/8));
+  auto engine =
+      build_engine(test_limits(), std::make_shared<SteadyClock>(),
+                   std::make_unique<DeterministicStepSource>(/*max_new=*/8));
   CHECK(engine.has_value());
   if (!engine)
     return;
 
-  const Deadline past = std::chrono::steady_clock::now() -
-                        std::chrono::milliseconds(1);
+  const Deadline past =
+      std::chrono::steady_clock::now() - std::chrono::milliseconds(1);
   auto handle = engine.value()->submit(make_spec({1, 2}, 8, past));
   CHECK(handle.has_value());
   if (!handle)
     return;
 
-  auto event = engine.value()->poll(handle.value(),
-                                    std::chrono::milliseconds(100));
+  auto event =
+      engine.value()->poll(handle.value(), std::chrono::milliseconds(100));
   CHECK(event.has_value());
   if (event) {
     const TerminalEvent *end = std::get_if<TerminalEvent>(&event.value());
@@ -255,16 +255,16 @@ void test_slow_reader_overflow() {
   // reader drains the mailbox, so the slow-reader path is deterministic.
   std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
-  auto first = engine.value()->poll(handle.value(),
-                                    std::chrono::milliseconds(100));
+  auto first =
+      engine.value()->poll(handle.value(), std::chrono::milliseconds(100));
   CHECK(first.has_value());
   if (first)
     CHECK(std::holds_alternative<TokenEvent>(first.value()));
 
   // The second token cannot fit the one-token mailbox; the slow reader is
   // terminated visibly.
-  auto terminal = engine.value()->poll(handle.value(),
-                                       std::chrono::milliseconds(100));
+  auto terminal =
+      engine.value()->poll(handle.value(), std::chrono::milliseconds(100));
   CHECK(terminal.has_value());
   if (terminal) {
     const TerminalEvent *end = std::get_if<TerminalEvent>(&terminal.value());
@@ -395,8 +395,7 @@ void test_blocked_poll_shutdown() {
   // A reader blocked in poll wakes on shutdown with a shutdown terminal.
   std::optional<edgellm::Event> observed;
   std::thread reader([&] {
-    auto result = engine.value()->poll(handle.value(),
-                                       std::chrono::seconds(5));
+    auto result = engine.value()->poll(handle.value(), std::chrono::seconds(5));
     if (result)
       observed = std::move(result.value());
   });
