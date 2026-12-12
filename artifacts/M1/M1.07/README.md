@@ -30,7 +30,7 @@ documented shortfall below the 0.90 target. [Raw ctest transcript](ctest.log) ·
 | Real Qwen2.5 KV dtype | **PASS** | float16, matched |
 | Warm batch-1 prefill ratio | **0.827** | below 0.90, shortfall preserved |
 | Warm batch-1 decode ratio | **0.687** | below 0.90, shortfall preserved |
-| Locked Qwen3-4B real-checkpoint parity | **NOT_RUN** | bfloat16 scales unsupported |
+| Locked Qwen3-4B real-checkpoint parity | **NOT_RUN** | bfloat16 path not yet numerically verified |
 
 ## Throughput results (warm batch-1, Qwen2.5-1.5B-Instruct)
 
@@ -81,8 +81,9 @@ checkpoint surfaced and fixed them:
 ## Not run and why
 
 - **Locked Qwen3-4B (`NOT_RUN`).** The real Qwen3-4B checkpoint uses bfloat16
-  scales/biases, but `AffineConfig` accepts only float16/float32, so the native
-  path cannot bind it. bfloat16 scale support is a follow-up.
+  scales/biases. `AffineConfig` now accepts every floating-point scale/bias
+  dtype (float32, float16, bfloat16), so the checkpoint binds; real-checkpoint
+  parity stays `NOT_RUN` until that bfloat16 path is verified against MLX-LM.
 - **Qwen3-8B (`NOT_RUN`).** No lock or budget; the issue scopes it out.
 - **Linux ARM64 (`NOT_RUN`).** MLX is Apple-only; the fixture generator and
   comparison contract are stdlib-only and portable.

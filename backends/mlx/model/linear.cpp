@@ -16,7 +16,11 @@
 
 #include <string>
 
+#include "model/manifest_parse.hpp"
+
 namespace edgellm::mlx_backend {
+
+using edgellm::detail::is_float_dtype;
 
 Result<AffineConfig> AffineConfig::from(const QuantizationSpec &spec) {
   if (spec.mode != QuantMode::affine) {
@@ -34,15 +38,19 @@ Result<AffineConfig> AffineConfig::from(const QuantizationSpec &spec) {
                                     "affine config: unsupported group_size " +
                                         std::to_string(group)));
   }
-  if (spec.scales_dtype != DType::float16 &&
-      spec.scales_dtype != DType::float32) {
-    return fail<AffineConfig>(Error(StatusCode::unsupported_capability,
-                                    "affine config: unsupported scales dtype"));
+  // Scales and biases are real-valued, so accept every floating-point dtype
+  // MLX can lower (float32, float16, bfloat16) rather than a hardcoded subset.
+  // The only non-float dtype in the portable DType enum is uint32 (the packed
+  // weight word), which is not a valid scale/bias type.
+  if (!is_float_dtype(spec.scales_dtype)) {
+    return fail<AffineConfig>(
+        Error(StatusCode::unsupported_capability,
+              "affine config: scales dtype must be a floating-point type"));
   }
-  if (spec.biases_dtype != DType::float16 &&
-      spec.biases_dtype != DType::float32) {
-    return fail<AffineConfig>(Error(StatusCode::unsupported_capability,
-                                    "affine config: unsupported biases dtype"));
+  if (!is_float_dtype(spec.biases_dtype)) {
+    return fail<AffineConfig>(
+        Error(StatusCode::unsupported_capability,
+              "affine config: biases dtype must be a floating-point type"));
   }
   return ok(
       AffineConfig(spec.bits, group, spec.scales_dtype, spec.biases_dtype));

@@ -38,9 +38,10 @@ greedy token-ID parity against MLX-LM; warm batch-1 prefill/decode throughput is
 measured at ratios 0.827/0.687 versus the 0.90 target (shortfall preserved for
 M5). See `artifacts/M1/M1.07/`.
 
-The real Qwen3-4B checkpoint uses BF16 scales/biases, which the native affine
-path does not yet bind (only FP16/FP32), so real-checkpoint Qwen3 parity is
-`NOT_RUN` and is not advertised.
+The real Qwen3-4B checkpoint uses BF16 scales/biases. `AffineConfig` accepts
+every floating-point scale/bias dtype MLX itself can lower (float32, float16,
+bfloat16), so the checkpoint binds; real-checkpoint Qwen3 parity is still
+`NOT_RUN` until that bfloat16 path is numerically verified against MLX-LM.
 
 ## Locked model definitions
 

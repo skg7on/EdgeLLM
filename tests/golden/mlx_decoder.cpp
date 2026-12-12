@@ -405,6 +405,30 @@ int main(int argc, char **argv) {
     CHECK(edgellm::mlx_backend::AffineConfig::from(supported.quantization)
               .has_value());
   }
+  // Every floating-point scale/bias dtype MLX can lower is accepted; the
+  // packed-word uint32 dtype is not a valid scale/bias type.
+  for (const edgellm::DType dtype :
+       {edgellm::DType::float32, edgellm::DType::float16,
+        edgellm::DType::bfloat16}) {
+    edgellm::ModelSpec float_scales;
+    float_scales.quantization.mode = edgellm::QuantMode::affine;
+    float_scales.quantization.bits = 4;
+    float_scales.quantization.group_size = 64;
+    float_scales.quantization.scales_dtype = dtype;
+    float_scales.quantization.biases_dtype = dtype;
+    CHECK(edgellm::mlx_backend::AffineConfig::from(float_scales.quantization)
+              .has_value());
+  }
+  {
+    edgellm::ModelSpec uint32_scales;
+    uint32_scales.quantization.mode = edgellm::QuantMode::affine;
+    uint32_scales.quantization.bits = 4;
+    uint32_scales.quantization.group_size = 64;
+    uint32_scales.quantization.scales_dtype = edgellm::DType::uint32;
+    uint32_scales.quantization.biases_dtype = edgellm::DType::float32;
+    CHECK(!edgellm::mlx_backend::AffineConfig::from(uint32_scales.quantization)
+               .has_value());
+  }
 
   auto loaded = load_model();
   if (!loaded.has_value()) {
