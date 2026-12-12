@@ -19,6 +19,7 @@
 
 #include "decoder.hpp"
 #include "load_tiny.hpp"
+#include "model/json.hpp"
 #include "model/spec.hpp"
 #include "sampling/reference.hpp"
 #include "tokenizer/adapter.hpp"
@@ -155,79 +156,82 @@ int self_test() {
   return sum == 5 ? 0 : 2;
 }
 
-struct LoadedModel {
-  edgellm::ModelSpec spec;
-  edgellm::Tokenizer tokenizer;
-  edgellm::cpuref::TinyWeights weights;
-};
-
-edgellm::Result<LoadedModel> load_model(const std::string &dir) {
+edgellm::Result<edgellm::ModelSpec> load_spec(const std::string &dir) {
   auto manifest = read_file(dir + "/manifest.json");
   if (!manifest) {
-    return edgellm::fail<LoadedModel>(manifest.error());
+    return edgellm::fail<edgellm::ModelSpec>(manifest.error());
   }
-  auto spec = edgellm::parse_model_spec(manifest.value(), edgellm::Limits{});
-  if (!spec) {
-    return edgellm::fail<LoadedModel>(spec.error());
-  }
+  return edgellm::parse_model_spec(manifest.value(), edgellm::Limits{});
+}
 
-  auto tokenizer_text = read_file(dir + "/tokenizer.json");
-  if (!tokenizer_text) {
-    return edgellm::fail<LoadedModel>(tokenizer_text.error());
+edgellm::Result<edgellm::Tokenizer> load_tokenizer(const std::string &dir) {
+  auto text = read_file(dir + "/tokenizer.json");
+  if (!text) {
+    return edgellm::fail<edgellm::Tokenizer>(text.error());
   }
-  auto tokenizer_config =
-      edgellm::parse_tokenizer(tokenizer_text.value(), edgellm::Limits{});
-  if (!tokenizer_config) {
-    return edgellm::fail<LoadedModel>(tokenizer_config.error());
+  auto config = edgellm::parse_tokenizer(text.value(), edgellm::Limits{});
+  if (!config) {
+    return edgellm::fail<edgellm::Tokenizer>(config.error());
   }
-  auto tokenizer =
-      edgellm::Tokenizer::from_config(std::move(tokenizer_config.value()));
-  if (!tokenizer) {
-    return edgellm::fail<LoadedModel>(tokenizer.error());
-  }
+  return edgellm::Tokenizer::from_config(std::move(config.value()));
+}
 
+edgellm::Result<edgellm::cpuref::TinyWeights>
+load_weights(const edgellm::ModelSpec &spec, const std::string &dir) {
   auto index = read_file(dir + "/weights/index.json");
   if (!index) {
-    return edgellm::fail<LoadedModel>(index.error());
+    return edgellm::fail<edgellm::cpuref::TinyWeights>(index.error());
   }
   auto blob = read_file(dir + "/weights/tensors.bin");
   if (!blob) {
-    return edgellm::fail<LoadedModel>(blob.error());
+    return edgellm::fail<edgellm::cpuref::TinyWeights>(blob.error());
   }
-  auto weights = edgellm::cpuref::load_tiny_weights(spec.value(), index.value(),
-                                                    blob.value());
-  if (!weights) {
-    return edgellm::fail<LoadedModel>(weights.error());
-  }
-
-  return edgellm::ok(LoadedModel{std::move(spec.value()),
-                                 std::move(tokenizer.value()),
-                                 std::move(weights.value())});
+  return edgellm::cpuref::load_tiny_weights(spec, index.value(), blob.value());
 }
 
 edgellm::Result<std::vector<edgellm::TokenId>>
-parse_tokens(std::string_view text) {
-  try {
-    const nlohmann::json array = nlohmann::json::parse(text);
-    if (!array.is_array()) {
-      return edgellm::fail<std::vector<edgellm::TokenId>>(
-          edgellm::Error(edgellm::StatusCode::invalid_argument,
-                         "tokens: expected a JSON array"));
-    }
-    std::vector<edgellm::TokenId> ids;
-    for (const auto &element : array) {
-      if (!element.is_number_integer()) {
+parse_tokens(std::string_view text, const edgellm::ModelSpec &spec) {
+  auto parsed = edgellm::parse_bounded_json(text, edgellm::Limits{});
+  if (!parsed) {
+    return edgellm::fail<std::vector<edgellm::TokenId>>(parsed.error());
+  }
+  const edgellm::Json &array = parsed.value();
+  if (!array.is_array()) {
+    return edgellm::fail<std::vector<edgellm::TokenId>>(
+        edgellm::Error(edgellm::StatusCode::invalid_argument,
+                       "tokens: expected a JSON array"));
+  }
+  if (array.size() > spec.max_position_embeddings) {
+    return edgellm::fail<std::vector<edgellm::TokenId>>(
+        edgellm::Error(edgellm::StatusCode::invalid_argument,
+                       "tokens: prompt exceeds the model context limit"));
+  }
+  std::vector<edgellm::TokenId> ids;
+  ids.reserve(array.size());
+  for (const auto &element : array) {
+    if (element.is_number_unsigned()) {
+      const std::uint64_t value = element.get<std::uint64_t>();
+      if (value >= spec.vocab_size) {
         return edgellm::fail<std::vector<edgellm::TokenId>>(
             edgellm::Error(edgellm::StatusCode::invalid_argument,
-                           "tokens: expected integer IDs"));
+                           "tokens: token id out of vocabulary"));
       }
-      ids.push_back(element.get<edgellm::TokenId>());
+      ids.push_back(static_cast<edgellm::TokenId>(value));
+    } else if (element.is_number_integer()) {
+      const std::int64_t value = element.get<std::int64_t>();
+      if (value < 0 || static_cast<std::uint64_t>(value) >= spec.vocab_size) {
+        return edgellm::fail<std::vector<edgellm::TokenId>>(
+            edgellm::Error(edgellm::StatusCode::invalid_argument,
+                           "tokens: token id out of vocabulary"));
+      }
+      ids.push_back(static_cast<edgellm::TokenId>(value));
+    } else {
+      return edgellm::fail<std::vector<edgellm::TokenId>>(
+          edgellm::Error(edgellm::StatusCode::invalid_argument,
+                         "tokens: expected integer IDs"));
     }
-    return edgellm::ok(std::move(ids));
-  } catch (const std::exception &) {
-    return edgellm::fail<std::vector<edgellm::TokenId>>(edgellm::Error(
-        edgellm::StatusCode::invalid_argument, "tokens: invalid JSON"));
   }
+  return edgellm::ok(std::move(ids));
 }
 
 int generate_main(int argc, char **argv) {
@@ -321,40 +325,43 @@ int generate_main(int argc, char **argv) {
     sampling = std::move(stochastic.value());
   }
 
-  auto loaded = load_model(model_dir);
-  if (!loaded) {
+  // Read the manifest and derive the spec before any request validation.
+  auto spec_result = load_spec(model_dir);
+  if (!spec_result) {
     std::fprintf(stderr, "error: %s\n",
-                 std::string(loaded.error().context()).c_str());
-    return exit_code(loaded.error().code());
+                 std::string(spec_result.error().context()).c_str());
+    return exit_code(spec_result.error().code());
   }
-  LoadedModel model = std::move(loaded.value());
+  const edgellm::ModelSpec spec = std::move(spec_result.value());
 
+  // Build the prompt. The tokenizer is loaded only when text is involved.
+  std::optional<edgellm::Tokenizer> tokenizer;
   std::vector<edgellm::TokenId> prompt;
   if (tokens_text.has_value()) {
-    auto tokens = parse_tokens(tokens_text.value());
+    auto tokens = parse_tokens(tokens_text.value(), spec);
     if (!tokens) {
       std::fprintf(stderr, "error: %s\n",
                    std::string(tokens.error().context()).c_str());
       return exit_code(tokens.error().code());
     }
     prompt = std::move(tokens.value());
-    for (const edgellm::TokenId id : prompt) {
-      if (id < 0 || static_cast<std::uint32_t>(id) >= model.spec.vocab_size) {
-        std::fprintf(stderr, "error: token id %d out of vocabulary\n", id);
-        return kExitInvalidArgument;
-      }
-    }
     if (prompt.empty()) {
-      const auto bos = model.tokenizer.bos_id();
-      if (!bos) {
+      if (!spec.special_tokens.bos) {
         std::fprintf(stderr,
                      "error: empty prompt without a model BOS policy\n");
         return kExitInvalidArgument;
       }
-      prompt.push_back(bos.value());
+      prompt.push_back(spec.special_tokens.bos.value());
     }
   } else {
-    auto templated = model.tokenizer.apply_template(prompt_text.value());
+    auto loaded_tokenizer = load_tokenizer(model_dir);
+    if (!loaded_tokenizer) {
+      std::fprintf(stderr, "error: %s\n",
+                   std::string(loaded_tokenizer.error().context()).c_str());
+      return exit_code(loaded_tokenizer.error().code());
+    }
+    tokenizer = std::move(loaded_tokenizer.value());
+    auto templated = tokenizer->apply_template(prompt_text.value());
     if (!templated) {
       std::fprintf(stderr, "error: %s\n",
                    std::string(templated.error().context()).c_str());
@@ -363,13 +370,38 @@ int generate_main(int argc, char **argv) {
     prompt = std::move(templated.value());
   }
 
-  if (max_new_tokens > 0 &&
-      prompt.size() + static_cast<std::size_t>(max_new_tokens) - 1 >
-          model.spec.max_position_embeddings) {
+  if ((text_output || !stop_strings.empty()) && !tokenizer.has_value()) {
+    auto loaded_tokenizer = load_tokenizer(model_dir);
+    if (!loaded_tokenizer) {
+      std::fprintf(stderr, "error: %s\n",
+                   std::string(loaded_tokenizer.error().context()).c_str());
+      return exit_code(loaded_tokenizer.error().code());
+    }
+    tokenizer = std::move(loaded_tokenizer.value());
+  }
+
+  // Validate the prompt against the context even for zero-output requests, then
+  // apply the output cap.
+  const std::size_t context_limit = spec.max_position_embeddings;
+  if (prompt.size() > context_limit) {
+    std::fprintf(stderr, "error: prompt exceeds the model context limit\n");
+    return kExitInvalidArgument;
+  }
+  if (max_new_tokens > 0 && static_cast<std::size_t>(max_new_tokens) - 1 >
+                                context_limit - prompt.size()) {
     std::fprintf(stderr,
                  "error: prompt plus output exceeds the model context limit\n");
     return kExitInvalidArgument;
   }
+
+  // Load weights only after admission succeeds.
+  auto weights_result = load_weights(spec, model_dir);
+  if (!weights_result) {
+    std::fprintf(stderr, "error: %s\n",
+                 std::string(weights_result.error().context()).c_str());
+    return exit_code(weights_result.error().code());
+  }
+  edgellm::cpuref::TinyWeights weights = std::move(weights_result.value());
 
   edgellm::RequestRng rng(seed);
   std::uint32_t forward_calls = 0;
@@ -392,13 +424,13 @@ int generate_main(int argc, char **argv) {
     return 0;
   }
 
-  edgellm::cpuref::RefPast past = edgellm::cpuref::fresh_past(model.spec);
+  edgellm::cpuref::RefPast past = edgellm::cpuref::fresh_past(spec);
   std::vector<std::uint32_t> positions(prompt.size());
   for (std::size_t index = 0; index < prompt.size(); ++index) {
     positions[index] = static_cast<std::uint32_t>(index);
   }
-  auto step_result = edgellm::cpuref::reference_forward(
-      model.spec, model.weights, past, prompt, positions);
+  auto step_result = edgellm::cpuref::reference_forward(spec, weights, past,
+                                                        prompt, positions);
   if (!step_result) {
     std::fprintf(stderr, "error: %s\n",
                  std::string(step_result.error().context()).c_str());
@@ -418,7 +450,7 @@ int generate_main(int argc, char **argv) {
   edgellm::TokenId current = sampled.value();
 
   while (emitted < max_new_tokens) {
-    const auto eos = model.tokenizer.eos_id();
+    const auto eos = spec.special_tokens.eos;
     if (eos && current == eos.value()) {
       status = "eos";
       break;
@@ -426,11 +458,13 @@ int generate_main(int argc, char **argv) {
 
     if (!text_output) {
       std::cout << current << '\n';
-    } else if (const auto byte = model.tokenizer.byte_token(current)) {
-      const char value = static_cast<char>(byte.value());
-      const std::string chunk = decoder.feed(std::string_view(&value, 1));
-      if (!chunk.empty()) {
-        std::cout << chunk;
+    } else if (tokenizer.has_value()) {
+      if (const auto byte = tokenizer->byte_token(current)) {
+        const char value = static_cast<char>(byte.value());
+        const std::string chunk = decoder.feed(std::string_view(&value, 1));
+        if (!chunk.empty()) {
+          std::cout << chunk;
+        }
       }
     }
     ++emitted;
@@ -447,8 +481,7 @@ int generate_main(int argc, char **argv) {
     const std::uint32_t position =
         static_cast<std::uint32_t>(prompt.size() + emitted - 1);
     auto next_result = edgellm::cpuref::reference_forward(
-        model.spec, model.weights, past,
-        std::span<const edgellm::TokenId>(&current, 1),
+        spec, weights, past, std::span<const edgellm::TokenId>(&current, 1),
         std::span<const std::uint32_t>(&position, 1));
     if (!next_result) {
       std::fprintf(stderr, "error: %s\n",

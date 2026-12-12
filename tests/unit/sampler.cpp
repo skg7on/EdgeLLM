@@ -47,33 +47,33 @@ int main() {
   check_greedy({2.0f, 2.0f, 1.0f}, 0);
   check_greedy({1.0f, 5.0f, 3.0f}, 1);
 
-  // Interleaving two seeded requests matches each solo sequence.
+  // Interleaving two seeded requests over equal finite logits matches each solo
+  // sequence, and the two streams differ.
   {
     SamplingOptions options = SamplingOptions::stochastic(1.0, 0, 1.0).value();
-    std::vector<float> logits(4, -10.0f);
+    const std::vector<float> logits(4, 0.0f);
     auto solo = [&](std::uint64_t seed, int count) {
       RequestRng rng(seed);
       std::vector<TokenId> out;
       for (int i = 0; i < count; ++i) {
-        logits[0] = 1.0f + static_cast<float>(i);
         out.push_back(sample(logits, options, rng).value());
       }
       return out;
     };
-    const auto solo_a = solo(1, 6);
-    const auto solo_b = solo(2, 6);
-    CHECK(solo_a.size() == 6);
-    CHECK(solo_b.size() == 6);
+    const auto solo_a = solo(11, 8);
+    const auto solo_b = solo(22, 8);
+    CHECK(solo_a.size() == 8);
+    CHECK(solo_b.size() == 8);
+    CHECK(solo_a != solo_b);
 
-    RequestRng rng_a(1);
-    RequestRng rng_b(2);
+    RequestRng rng_a(11);
+    RequestRng rng_b(22);
     std::vector<TokenId> interleaved;
-    for (int i = 0; i < 6; ++i) {
-      logits[0] = 1.0f + static_cast<float>(i);
+    for (int i = 0; i < 8; ++i) {
       interleaved.push_back(sample(logits, options, rng_a).value());
       interleaved.push_back(sample(logits, options, rng_b).value());
     }
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 8; ++i) {
       CHECK(interleaved[2 * i] == solo_a[i]);
       CHECK(interleaved[2 * i + 1] == solo_b[i]);
     }
@@ -113,6 +113,27 @@ int main() {
   {
     RequestRng rng(0x9e3779b97f4a7c15ull);
     CHECK(rng.next_u64() == 0x422ea740d0977210ull);
+  }
+
+  // top-k bounds are validated against the actual vocabulary size.
+  {
+    const std::vector<float> logits(4, 0.0f);
+    RequestRng rng(0);
+    const auto unlimited = SamplingOptions::stochastic(1.0, 0, 1.0);
+    CHECK(unlimited.has_value());
+    if (unlimited) {
+      CHECK(sample(logits, unlimited.value(), rng).has_value());
+    }
+    const auto exact = SamplingOptions::stochastic(1.0, 4, 1.0);
+    CHECK(exact.has_value());
+    if (exact) {
+      CHECK(sample(logits, exact.value(), rng).has_value());
+    }
+    const auto oversized = SamplingOptions::stochastic(1.0, 5, 1.0);
+    CHECK(oversized.has_value());
+    if (oversized) {
+      CHECK(!sample(logits, oversized.value(), rng));
+    }
   }
 
   // top-p frequency sanity: softmax([0, -1.0986]) ~ [0.75, 0.25].

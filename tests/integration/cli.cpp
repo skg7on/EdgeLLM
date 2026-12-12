@@ -128,6 +128,88 @@ int main(int argc, char **argv) {
     CHECK(result.exit_code == 3);
   }
 
+  // `[]` and `[256]` both apply the BOS policy and produce identical output.
+  {
+    const Captured empty = run(cli, "generate --model '" + model +
+                                        "' --tokens '[]' --max-new-tokens 2 "
+                                        "--greedy");
+    const Captured bos = run(cli, "generate --model '" + model +
+                                      "' --tokens '[256]' --max-new-tokens 2 "
+                                      "--greedy");
+    CHECK(empty.exit_code == 0);
+    CHECK(bos.exit_code == 0);
+    CHECK(empty.out == "78\n137\n");
+    CHECK(bos.out == empty.out);
+    CHECK(empty.err.find("prompt_tokens=1") != std::string::npos);
+    CHECK(empty.err.find("forward_calls=2") != std::string::npos);
+    CHECK(empty.err.find("status=max_tokens") != std::string::npos);
+  }
+
+  // Context-bound arithmetic: a 64-token prompt with max 1 is legal; max 2
+  // rejects, and a 65-token prompt rejects even with zero output.
+  {
+    auto zeros = [](int count) {
+      std::string text = "[";
+      for (int index = 0; index < count; ++index) {
+        if (index > 0) {
+          text += ",";
+        }
+        text += "0";
+      }
+      text += "]";
+      return text;
+    };
+    const Captured ok =
+        run(cli, "generate --model '" + model + "' --tokens '" + zeros(64) +
+                     "' --max-new-tokens 1 --greedy");
+    CHECK(ok.exit_code == 0);
+    CHECK(ok.err.find("forward_calls=1") != std::string::npos);
+    const Captured over =
+        run(cli, "generate --model '" + model + "' --tokens '" + zeros(64) +
+                     "' --max-new-tokens 2 --greedy");
+    CHECK(over.exit_code == 3);
+    CHECK(over.out.empty());
+    const Captured over_zero =
+        run(cli, "generate --model '" + model + "' --tokens '" + zeros(65) +
+                     "' --max-new-tokens 0 --greedy");
+    CHECK(over_zero.exit_code == 3);
+    CHECK(over_zero.out.empty());
+  }
+
+  // Out-of-range and negative IDs are rejected before any forward.
+  {
+    for (const std::string tokens : {"[4294967296]", "[-1]", "[260]"}) {
+      const Captured result =
+          run(cli, "generate --model '" + model + "' --tokens '" + tokens +
+                       "' --max-new-tokens 1 --greedy");
+      CHECK(result.exit_code == 3);
+      CHECK(result.out.empty());
+    }
+  }
+
+  // High temperature with a fixed seed lands on EOS after a single forward.
+  {
+    const Captured result = run(cli, "generate --model '" + model +
+                                         "' --tokens '[1,2,3]' --temperature "
+                                         "1000 --seed 73 --max-new-tokens 4");
+    CHECK(result.exit_code == 0);
+    CHECK(result.out.empty());
+    CHECK(result.err.find("emitted=0") != std::string::npos);
+    CHECK(result.err.find("forward_calls=1") != std::string::npos);
+    CHECK(result.err.find("status=eos") != std::string::npos);
+  }
+
+  // A valid prompt with max 0 makes zero forwards and emits nothing.
+  {
+    const Captured result = run(cli, "generate --model '" + model +
+                                         "' --tokens '[1,2,3]' "
+                                         "--max-new-tokens 0 --greedy");
+    CHECK(result.exit_code == 0);
+    CHECK(result.out.empty());
+    CHECK(result.err.find("emitted=0") != std::string::npos);
+    CHECK(result.err.find("forward_calls=0") != std::string::npos);
+  }
+
   if (edgellm::test::failures == 0) {
     std::printf("cli: pass\n");
     return 0;
