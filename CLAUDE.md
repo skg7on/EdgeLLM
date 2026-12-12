@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-EdgeLLM is currently **design-first with the M0 feasibility slice complete and M1.01 implemented**. `docs/` contains architecture RFC 0.2 and the M0–M7 implementation plans. M0 provides the reproducible native build skeleton (a portable C++20 core, a mock backend, an installed `edgellm` CLI, a strict C11 ABI conformance check, a conditional native MLX smoke), the pinned model and tokenizer locks, the measured operator/completion and memory evidence, and the frozen benchmark and contract drafts. M1.01 adds bounded model-recipe and tensor-inventory validation: `parse_model_spec` and `validate_inventory` reject malformed, unsupported or inconsistent configs and inventories before any weight allocation, and the C++ core reproduces the M0.03 config and inventory digests for the three locked manifests. Model execution, scheduling, KV state, and the frozen backend ABI do not exist yet. Every other code path, interface, and command in the docs is a proposed target unless an implementation and its evidence exist. Do not describe planned behavior as implemented.
+M0 feasibility is recorded and native MLX forward and dense single-request KV/cursor primitives have fixture evidence through M1.05 and M1.08. The installed CLI currently exposes self-test and version. M1.06–07 cover atomic commit, installed native generation and real-checkpoint qualification. Treat planned paths as proposals until the code and evidence are available.
 
 ## Goal
 
@@ -62,20 +62,20 @@ Key contracts (normative source: `docs/design/draft/02-detailed-architecture.md`
 
 ## Implementation approach
 
-The sequence is **M0 → M1 → M2 → M3 → M5 → M6 → M7**. M4 (physical paged KV + radix sharing) branches from M2/M3 and M0.05 and must never block dense qualification.
+The embedded profile follows **M0 → M1 → M2 → batch-1 M5 → M7**. Dense local serving adds M3 and concurrent qualification. Paged serving adds M4 and paged qualification. M6 preview SDK and optional speculation use independent gates. The public backend ABI freeze uses M8 real-device feedback.
 
 | Milestone | Outcome |
 |---|---|
-| M0 | Reproducible build, MLX API/API-fence/memory spikes, locked model/tokenizer/fixtures, frozen benchmark, paging route decision (A/B/C), draft ABI |
-| M1 | Native single-request Qwen2.5 inference, dense KV cursor, tokenizer/sampling/CLI |
-| M2 | Portable engine: request slots, bounded ingress, typed backend ABI, reservations, budget governor, mock + CPU-ref |
-| M3 | Unified token scheduler, compatible dense batching, chunked prefill, cost model |
-| M4 | Conditional physical paged KV, radix prefix reuse, direct Metal kernels |
-| M5 | Profile-directed runtime/kernel optimization, bounded async overlap |
-| M6 | Frozen v1 C ABI, external plugin loader, graph-only backend, conformance suite, optional greedy speculation |
-| M7 | Release qualification: support matrix, 24h soak, benchmark report, packaging |
+| M0 | Reproducible build, oracle and benchmark locks, MLX feasibility and draft ABI |
+| M1 | Atomic dense KV commit, installed Qwen2.5 generation and matched batch-1 evidence |
+| M2 | Portable embedding API, built-in conformance, bounded request and memory lifecycle |
+| M3 | Compatible batching, chunked prefill, local SSE daemon and operating SLOs |
+| M4 | Direct physical paged KV and exact isolated prefix reuse |
+| M5 | Performance qualification and measured optimization for each profile |
+| M6 | Independent backend SDK track and optional greedy speculation |
+| M7 | Profile-specific support matrix, absolute limits, soak and packaging |
 
-Release profiles: `dense-stable` (mandatory path), `paged-stable`/`paged-experimental` (only with M4 evidence), `spec-experimental` (opt-in, greedy only), `vendor-ready` (ABI conformance only — not real NPU qualification).
+See [RFC §14.8](docs/design/draft/02-detailed-architecture.md#148-product-profiles-and-operating-envelope) for release profiles and [ADR 0006](docs/adr/0006-benchmark.md) for the benchmark contract.
 
 Working discipline enforced by the docs:
 

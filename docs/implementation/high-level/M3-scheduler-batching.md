@@ -1,6 +1,6 @@
 # M3 — Unified scheduling, dense batching and chunked prefill
 
-**Weeks 7–8 | Required | Depends M2 | A scheduler, B batch lowering, C trace replay**
+**Required for serving profiles | Depends M2 | A scheduler, B batch lowering, C trace replay**
 
 Goal: multiplex sessions with bounded latency and memory, using the same cursor model for prompt, decode and replay. Do not claim mixed/ragged execution unless backend implements it. Implement deterministic simple policy first; calibrate time model after correctness.
 
@@ -44,12 +44,12 @@ Measure device/host iteration costs by mode, batch size, query tokens, context l
 
 **T-M3-05:** held-out combinations, report median absolute percentage error and p90 underprediction; initial target ≤25% median relative error on nominated profile, otherwise conservative cap and document. Cost feedback deterministic for same trace. No claim of hard deadline guarantee.
 
-## M3.06 — Trace-driven benchmark and optional loopback server (C/A; M3.01–05)
+## M3.06 — Trace-driven benchmark and local serving adapter (C/A; M3.01–05)
 
-Implement reproducible arrival replay, client consumption rates, fixed output count, record scheduled vs real arrivals and queueing. Compare static/whole prefill, decode-first chunked policy and batch sizes 1/2/4/8; record padding work, batch utilization, rejected/recomputed tokens and peak footprint. Optional lightweight OpenAI-compatible subset server loopback with bounded SSE, explicit unsupported endpoints, auth/TLS external deployment not default; embedded API remains required. Test slow reader and disconnected client. No dependency on server for CLI or core.
+Replay open-loop arrivals, preserve the M0 comparisons, and lock absolute TTFT, ITL, load, attainment, rejection and recovery limits before tuning. Compare matched vLLM Metal on the same target Mac with the same scorer. For serving profiles, implement the loopback SSE, readiness and metrics contract in RFC §14.8. Verify bounded buffers, disconnect, slow reader, typed overload and client-visible drain.
 
 **T-M3-06:** target P95 ITL improvement ≥20% on mixed trace vs own whole-prefill baseline, report TTFT tradeoff; batch-1 regression ≤5% vs M1 matched; all accepted requests terminal; fairness and no hidden OOM. Performance target is not fabricated if trace unsuitable—report miss and revise policy or gate.
 
 ### Gate M3
 
-Required: unified cursor policy, compatible dynamic batching, chunked prefill with parity, deterministic replay, bounded memory and fairness in feasible controlled workload. Optional ragged/mixed and server advertise only when validated. Deliver cost profile, scheduler trace, performance A/B, policy configuration and M4 integration contract. Maintain dense fallback as independently tested stable path.
+Required: unified cursor policy, compatible dynamic batching, chunked prefill with parity, deterministic replay, bounded memory and fairness in feasible controlled workload. Serving profiles require the qualified local adapter, absolute benchmark limits and overload behavior. Mixed/ragged support requires separate parity and performance evidence. Deliver cost profile, scheduler trace, performance A/B, policy configuration and M4 integration contract. Maintain dense fallback as independently tested stable path.

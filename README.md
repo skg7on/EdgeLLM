@@ -6,11 +6,12 @@ memory budget, concurrent sessions, and reuse of shared prompt prefixes.
 
 ## Project status
 
-The repository is design-first and contains the architecture RFC and M0–M7
-implementation plans. M0.01 now provides the first runnable slice: a portable
-C++20 core, a mock backend, an installed `edgellm` CLI, a strict C11 ABI
-conformance check, and a conditional native MLX smoke test. Model loading,
-scheduling, KV state, and the frozen backend ABI are not implemented yet.
+M0 feasibility is recorded. The repository includes checkpoint validation, a
+tiny CPU oracle, native MLX forward and packed-projection trace evidence, and
+tested single-request dense KV and cursor primitives. The installed
+`edgellm` CLI provides self-test and version commands. M1.06–07 cover the next
+checkpoint: atomic KV commit and qualified native generation on the pinned real
+Qwen2.5 checkpoint. [M1 plan](docs/implementation/detailed/M1-native-inference.md)
 
 [Build and test the bootstrap](docs/building.md) ·
 [M0 feasibility plan](docs/implementation/detailed/M0-feasibility.md)
@@ -36,8 +37,10 @@ scheduling, KV state, and the frozen backend ABI are not implemented yet.
 | Milestone dependencies and acceptance gates | [Implementation roadmap](docs/design/draft/03-implementation-roadmap.md) |
 | Detailed work packages, fixtures, and evidence requirements | [M0–M7 implementation plans](docs/implementation/detailed/README.md) |
 
-The dense release follows **M0 → M1 → M2 → M3 → M5 → M6 → M7**. M4 covers
-physical paged KV and radix prefix reuse and has separate qualification gates.
+The embedded release follows **M0 → M1 → M2 → batch-1 M5 → M7**. Local serving
+adds M3 and concurrent qualification. Paged serving adds M4 and its own device
+and prefix-reuse evidence. The public backend SDK qualifies independently of the
+embedding API. [Release profiles](docs/design/draft/02-detailed-architecture.md#148-product-profiles-and-operating-envelope)
 
 ## License
 

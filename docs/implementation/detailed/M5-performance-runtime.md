@@ -2,9 +2,9 @@
 
 > **For agentic workers** Use `superpowers:subagent-driven-development` or `superpowers:executing-plans` for task-by-task implementation. Track each step with its checkbox.
 
-**Goal** Qualify the mandatory dense runtime against the M0 matched workloads and retain only individually justified optimizations.
+**Goal** Qualify batch-1, concurrent dense and paged paths against their own workloads and retain individually justified optimizations.
 
-**Architecture** Instrument the M3 path first. Keep serial execution, native MLX kernels and CPU sampling available as controls. Each selected change gets an independent switch, correctness tests, measured benefit, footprint accounting and rollback.
+**Architecture** Instrument the installed M2 batch-1 path first. Extend it to the M3 and M4 paths when available. Keep serial execution, native MLX kernels and CPU sampling available as controls. Each selected change gets an independent switch, correctness tests, measured benefit, footprint accounting and rollback.
 
 **Tech stack** C++20, CMake/CTest, pinned MLX C++, optional Metal kernels, offline Python benchmark analysis, native target profiling.
 
@@ -12,7 +12,7 @@
 
 ## Global constraints
 
-- Weeks 12–13 start after M3. M4 contributes an independently reported qualified profile when available. M5.01 and M5.06 run for the dense baseline. For a candidate deferred by the M5.01 measurements, verify its switch is off and the control path still passes, then record the omission and reason. Apply the candidate-specific implementation and A/B steps to the selected experiments.
+- M5.01 and M5.06 run for each profile using its prerequisites. M2 supplies the embedded path, M3 supplies concurrent dense and M4 supplies the separately measured paged path. For a candidate deferred by the M5.01 measurements, verify its switch is off and the control path still passes, then record the omission and reason. Apply the candidate-specific implementation and A/B steps to the selected experiments.
 - Preserve single-owner request/cursor mutation, `RequestKey{slot,generation}`, plan epoch, owned immutable `BatchIR`, C++20 `Result<T>` and `EmitPolicy::{none,next_token,greedy_verify}`. No speculative output or silent sampling, dtype, layout or context change. Core remains free of MLX headers and Python dependencies.
 - Reserve unique allocations and overlap peaks through `MemoryEstimate`. Use actual completion to release buffers. Record allocator counters, process footprint, pressure and swap separately. Do not infer device time from a host wait or GPU kernel choice from hardware branding.
 - Consume M0 `configs/bench/interactive.json`, `configs/bench/mixed.json`, `configs/bench/prefix.json`, `configs/bench/pressure.json` and `tools/bench/schema.json`. Match checkpoint, affine bits/group/scale, KV dtype, token IDs, generated count/EOS policy, seed/sampler, arrival trace and cache availability. Lock the MLX-LM revision and actual comparable API from M0.
@@ -53,7 +53,7 @@ For each experiment use the same run pairs for the control and candidate. Freeze
 
 ### M5.01 — Critical-path measurement and optimization backlog
 
-**Owners and prerequisites** C/B after M3.06. Use the M5.01 targets, `tests/unit/profile_comparison.py`, `tests/perf/critical_path.cpp`, `configs/bench/m5_experiments.json` and `artifacts/M5/bottlenecks.md`.
+**Owners and prerequisites** C/B after M1.07 and the M2 installed engine for batch 1, M3.06 for serving, and M4.06 for stable paging. Use the M5.01 targets, `tests/unit/profile_comparison.py`, `tests/perf/critical_path.cpp`, `configs/bench/m5_experiments.json` and `artifacts/M5/bottlenecks.md`.
 
 **Interface** Extend the M2 trace using `StepMetric{batch_id,epoch,key,stage,start_ns,end_ns,clock_domain,allocation_count,copy_bytes}`. Omit tokens/private cache keys. `profile.py` joins by batch/epoch and calibrated clock mapping, emits stage intervals, dependency edges and uncovered intervals. `compare.py` pairs by profile digest, run pair and scenario. Experiment records contain candidate, baseline flag, metric, minimum benefit, permitted regression/footprint limit, replication/uncertainty rule and rollback flag.
 
@@ -118,7 +118,7 @@ For each experiment use the same run pairs for the control and candidate. Freeze
 
 ### M5.06 — Policy calibration and matched qualification
 
-**Owners and prerequisites** A/C after M5.02–05 decisions, including evidenced deferrals. Use the M5.06 file-map targets, `tests/unit/qualify.py` and `tests/perf/matched_qualification.cpp`. Use the M3 profile file identified by its digest under `configs/cost_profiles/` and the M3 calibrator `tools/bench/calibrate.py`.
+**Owners and prerequisites** A/C after M5.02–05 decisions, including evidenced deferrals. Use the M5.06 file-map targets, `tests/unit/qualify.py` and `tests/perf/matched_qualification.cpp`. For serving use the M3 cost profile and the locked open-loop load sweep from M3.06. For embedded qualification run the profile against the installed M2 candidate at batch 1. Apply only the M5 experiments exercised by the profile.
 
 **Interface** `qualify.py` consumes immutable M0 manifests/SLOs, M3 trace/cost schema, raw reference/candidate runs and M5 experiment decisions. Emit each gate as `{id,required_for,status,evidence[],reason?}` with metric, target and measured value in referenced reports. Cost entries key hardware/model/backend revision, context/query, dtype/layout, shape bucket, padding and mode. Unknown keys use conservative caps.
 
@@ -127,7 +127,7 @@ For each experiment use the same run pairs for the control and candidate. Freeze
 - [ ] Retune costs on the selected stable path, lock config/profile digest and independently repeat with every accepted switch off/on from its control plus the final combination. Record rollback to native serial dense and verify parity after disabling. Preserve dense and paged as separate series.
 - [ ] Run randomized alternating paired controls where feasible, with warmup and ≥10 independent batch-1 runs and ≥5 concurrency replays. Cover frozen interactive/mixed/prefix/pressure cases, cold/warm, low/high concurrency. Compare batch-1 to matched MLX-LM and concurrency to equivalent MLX-LM batch/server with identical sharing opportunity. Record sample counts, thermal/power, peak footprint, raw CSV/JSONL, uncertainty and missing cases. Aim for ≥1,000 requests before interpreting P99 TTFT. Label sparse tails.
 - [ ] Compute TTFT from API arrival to first emitted token, ITL from successive emission timestamps and TPOT=(last−first)/(outputs−1) for ≥2 outputs. Use M0 nearest-rank per-request P95 ITL with TTFT on multi-token goodput profiles. Goodput counts completed requests meeting both frozen SLOs per full trace elapsed wall second. Report rejections, cancellations, accepted outputs, p50/p95/p99, prefill and steady decode separately.
-- [ ] Repeat the red command with real measurements. Gate batch-1 decode ≥1.00× the matched 4-bit reference and shared-prefix trace SLO-goodput ≥1.15× matched concurrent reference. Compute scheduler+metadata CPU share as summed nonoverlapping on-critical-path active scheduler/metadata intervals divided by summed measured iteration critical wall time on the nominated profile. Target <10%, disclose overlap/unknowns and tiny-batch results. Report target misses and causes at frozen thresholds.
+- [ ] Repeat the red command with real measurements. Target batch-1 decode ≥1.00× the matched 4-bit reference for every stable profile. Apply the ≥1.15× matched shared-prefix goodput target to the paged profile. For both serving profiles run the frozen absolute latency, attainment, rejection and recovery gates, and publish a same-host vLLM Metal comparison with the common scorer for matched cells. Compute scheduler+metadata CPU share as summed nonoverlapping on-critical-path active scheduler/metadata intervals divided by summed measured iteration critical wall time on the nominated profile. Target <10%, disclose overlap/unknowns and tiny-batch results. Report target misses and causes at frozen thresholds.
 - [ ] Future commit checkpoint — calibrated profile, qualification and rollback evidence in `artifacts/M5/M5.06/`.
 
 ## Exit, evidence and handoff

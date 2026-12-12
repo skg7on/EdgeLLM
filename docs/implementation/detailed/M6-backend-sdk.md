@@ -2,13 +2,13 @@
 
 > **For agentic workers** Use `superpowers:subagent-driven-development` or `superpowers:executing-plans` for task-by-task implementation. Track each step with its checkbox.
 
-**Goal** Install a v1 SDK that lets an independent backend run tiny generation through the existing scheduler on both native ARM64 targets.
+**Goal** Exercise the backend SDK with an independent consumer on both native ARM64 targets before freezing the public ABI.
 
-**Architecture** Freeze the M2 typed C interface and adapt backend objects inside their defining module. Loaders validate explicit factories, and the scheduler plans against negotiated model capabilities. Optional greedy verification uses M2 transactions and a private state suffix.
+**Architecture** Evolve the M2 typed C interface using independent examples and real second-backend feedback. Adapt backend objects inside their defining module. Loaders validate explicit factories, and the scheduler plans against negotiated model capabilities. Optional greedy verification uses M2 transactions and a private state suffix.
 
 **Tech stack** C11 SDK, C++20 host/adapters, CMake package exports, CTest, POSIX dynamic loading, MLX/Metal on Apple, CPU-ref and deterministic mock.
 
-**Spec** Weeks 14–15. [Milestone outline](../high-level/M6-backend-sdk.md) · [Architecture §14](../../design/draft/02-detailed-architecture.md#14-rfc-02-implementation-contracts-normative-design) · [Plan index](README.md)
+**Spec** Independent SDK and speculation track. M6 preview conformance can proceed with mock/CPU. M8 may integrate a real backend through the preview contract. Public v1 freeze and `vendor-ready` qualification require the M8 contract evidence. Stable embedded and serving profiles use built-in conformance from M2. [Milestone outline](../high-level/M6-backend-sdk.md) · [Architecture §14](../../design/draft/02-detailed-architecture.md#14-rfc-02-implementation-contracts-normative-design) · [Plan index](README.md)
 
 ## Global constraints
 
@@ -45,7 +45,7 @@ Use `P=linux-arm64-debug` for the first contract failures, then `P=macos-arm64-d
 | `sdk/conformance/CMakeLists.txt`, `sdk/conformance/report.schema.json` | Independently buildable conformance driver and evidence contract |
 | `src/scheduler/speculative.cpp`, `src/state/tentative.cpp`, `backends/mlx/model/verify.cpp` | Proposal policy, state lease, target row verification |
 
-### M6.01 — Freeze v1 C ABI and SDK
+### M6.01 — Exercise the SDK contract and freeze v1 after M8 evidence
 
 **Owner and dependencies** — A (ABI) with B reviewing device lifetime. Consume M2.02 registry and M2.03 result/lease semantics.
 
@@ -67,11 +67,11 @@ ELLM_STATIC_ASSERT(sizeof(ellm_request_key) == 8, "request identity");
   Define the assertion macro in the consumer test. Compile with only the installed C header and standard C headers, then compile the C++ adapter independently.
 
 - [ ] Run `check 01` against the pre-freeze adapter. Expect missing snapshot, unhandled compatibility case or downstream compile failure attributable to the SDK contract.
-- [ ] Freeze table signatures for probe/open/load/caps, estimate/reserve, prepare/submit/poll, typed result read, release, telemetry and drain. Include optional cancel/copy/snapshot/rollback/sampling gated by size, non-null function and negotiated capability. Record per-call thread, borrow/copy boundaries, error-detail lifetime and allocating-side release. Guard offset+length overflow, null+nonzero count, type alignment, layout and reserved fields.
-- [ ] Specify poll-call status separately from pending/completed and operation status. A rejected submit has no outstanding work, while an accepted or indeterminate submit retains its event or quarantine. Each result item returns key, epoch, processed count, tagged selection and state disposition. Size-gate optional verification and test that a capable backend can return multiple selected rows in query order for one item. M6.05 can then trim a verified prefix on the host using this frozen table. Define device → model → state/plan → event/result ownership, generation checks and child-before-parent release.
+- [ ] Snapshot the preview table signatures for probe/open/load/caps, estimate/reserve, prepare/submit/poll, typed result read, release, telemetry and drain. Include optional cancel/copy/snapshot/rollback/sampling gated by size, non-null function and negotiated capability. Record per-call thread, borrow/copy boundaries, error-detail lifetime and allocating-side release. Guard offset+length overflow, null+nonzero count, type alignment, layout and reserved fields.
+- [ ] Specify poll-call status separately from pending/completed and operation status. A rejected submit has no outstanding work, while an accepted or indeterminate submit retains its event or quarantine. Each result item returns key, epoch, processed count, tagged selection and state disposition. Size-gate optional verification and test that a capable backend can return multiple selected rows in query order for one item. M6.05 can then trim a verified prefix on the host using this negotiated table. Define device → model → state/plan → event/result ownership, generation checks and child-before-parent release.
 - [ ] Export `EdgeLLM::BackendSDK` through `find_package(EdgeLLMBackendSDK CONFIG REQUIRED)`. The independent host program links M2's installed `EdgeLLM::core`. In examples, catch all C++ exceptions before returning C status and use move-only wrappers. Document SDK version/license/platform/compiler matrix, host callback context and optional alloc/free pair, callback threads and prohibition on reentrant scheduler mutation.
 - [ ] Rebuild and run `check 01` on both native targets. Expect C11 and C++20 standalone consumers and sizeof/offsetof snapshot to pass, including bad lengths, wrong owner/kind, stale generation and throwing callback adapter. Build core with only public ABI includes.
-- [ ] Save ABI snapshot, exported table and compile logs under `artifacts/M6/M6.01/`. Future commit checkpoint `feat(sdk): freeze tested v1 ABI and package exports`.
+- [ ] Save the preview ABI snapshot, exported table and compile logs. Use this preview for M6.02–04 and M8. Before the public freeze, require M8 production-shaped estimates, completion/drain, opaque state and rollback or explicit rejection on the real device. Apply contract changes, freeze v1, then rerun snapshots and M6.02–04 downstream suites against the installed v1 artifact.
 
 ### M6.02 — Self-registering dynamic plugin loader
 
@@ -146,6 +146,6 @@ ELLM_STATIC_ASSERT(sizeof(ellm_request_key) == 8, "request identity");
 
 ## Gate and handoff
 
-- Assemble `artifacts/M6/gate.json` with rows containing `id,required_for,status,evidence[],reason`. Require T-M6-01 through T-M6-04 on applicable native targets for dense-stable. A mandatory NOT_RUN or FAIL blocks qualification.
-- Hand M7 the installed CMake package and header snapshot, external project, native loader/conformance reports, limits, ledger/fence evidence, porting checklist and optional speculation decision. Record vendor NPU hardware as NOT_RUN pending M8.
+- Assemble `artifacts/M6/gate.json` with rows containing `id,required_for,status,evidence[],reason`. Require T-M6-01 through T-M6-04 plus the M8 contract evidence for the public SDK profile. A required NOT_RUN or FAIL holds that profile. Report preview conformance separately from a public ABI guarantee.
+- Hand M7 the installed CMake package and header snapshot, external project, native loader/conformance reports, limits, ledger/fence evidence, porting checklist and optional speculation decision. Record vendor hardware as NOT_RUN while M8 evidence is unavailable. Release the external SDK only after the public freeze gate.
 - Keep speculative capability off by default. Report N/A with reason for omitted optional work, FAIL for an executed failing capability, and NOT_RUN for an unavailable target. No measurements or release approvals are produced by this plan.

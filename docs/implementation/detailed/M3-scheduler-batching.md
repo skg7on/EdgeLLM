@@ -14,7 +14,7 @@
 
 - `RequestId` stays unique across recycled slots. Carry `RequestKey{slot,generation}`, epoch and `Cursor{prompt_len,history_len,committed_kv,emitted}` independently of batch row. Retain history on preemption.
 - Use `EmitPolicy::{none,next_token,greedy_verify}` from §14.1. M3 executes the first two. M6 owns greedy verification. M2 owns all reserve/prepare/submit/fence/commit or abort decisions. Limit execution to one command in flight.
-- Reserve checked peak bytes, slots and all padding/copies. Respect negotiated mode, model, dtype, state layout, context and bucket. Keep B=1 dense and separate decode/prefill cohorts available. Mixed/ragged execution and loopback server are conditional.
+- Reserve checked peak bytes, slots and all padding/copies. Respect negotiated mode, model, dtype, state layout, context and bucket. Keep B=1 dense and separate decode/prefill cohorts available. Mixed/ragged execution is conditional. The local adapter is required for the serving profiles.
 - Preserve M1 token, RNG, EOS and stop semantics. Omit token IDs and raw prefix keys from default traces. Keep opaque request identity, generation and epoch for replay. Build the named preset on the matching native host before each CTest invocation, e.g. `cmake --preset macos-arm64-release`, then `cmake --build --preset macos-arm64-release`. Register actual device and performance cases in the applicable preset.
 
 ## Review focus
@@ -119,11 +119,11 @@
 - [ ] Green — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M3-05'` checks fixture behavior. Run `ctest --preset macos-arm64-release --no-tests=error --output-on-failure -R '^T-M3-05'` on the nominated profile. Initial target ≤25% median relative error. On a miss record it, enable conservative caps and preserve the frozen SLO.
 - [ ] Commit forecasting and profile schema. Save calibration/holdout manifests, raw residuals, derived profile and fallback decision.
 
-### M3.06 — Trace-driven benchmark and optional loopback server
+### M3.06 — Trace-driven benchmark and local serving adapter
 
 **Owner/dependencies** — C/A, after M3.01–05, with M0.04 trace locks and M1.07 baseline. Evidence in `artifacts/M3/M3.06/`.
 
-**Files** — `tools/bench/replay_arrivals.cpp`, `tools/bench/report_scheduler.py`, `tests/integration/scheduler_replay.cpp`, `tests/perf/scheduler_ab.cpp`, `tests/CMakeLists.txt`. If enabling loopback, add `apps/server/loopback.cpp` and `tests/integration/loopback_stream.cpp`.
+**Files** — `tools/bench/replay_arrivals.cpp`, `tools/bench/report_scheduler.py`, `tests/integration/scheduler_replay.cpp`, `tests/perf/scheduler_ab.cpp`, `tests/CMakeLists.txt`. For `serve-stable`, add `apps/server/loopback.cpp` and `tests/integration/loopback_stream.cpp`. The daemon links the embedding library as a separate install target.
 
 **Interfaces** — Replay reads the M0 trace/lock, policy configuration, token IDs and output count. Output per request includes scheduled/actual arrival, acceptance/deferral, first and subsequent emission times, consumption/disconnect, terminal reason and queue/prefill times. Iteration rows include selected mode, batch, padding, replay work, peak and forecast residual.
 
@@ -132,7 +132,9 @@
 - [ ] Drive scheduled arrivals independently of previous completions. Log actual API arrivals and consumption rates. Separate queue, prefill, host submit and observed completion. Include recomputed tokens, utilization, sampled lengths, fairness, pressure, dropped trace records and terminal reasons.
 - [ ] Compare **own static/whole-prefill baseline vs own decode-first chunked** on the M0 mixed trace. Sweep B=1/2/4/8 where feasible. Also pair B=1 against M1 native execution. Use identical model revisions/quant, precision, inputs, sampling, output lengths, cache regime and hardware/power conditions. Warm up. Alternate A/B order, run ≥10 independent measured batch-1 trials and ≥5 concurrency replays per arm.
 - [ ] Compute TTFT from actual API arrival. Compute ITL between consecutive emissions. Count successful requests satisfying frozen TTFT and nearest-rank per-request P95 ITL thresholds per wall second from replay start through final drain. Require full requested length on frozen multi-token profiles. Report cancelled/rejected/insufficient-ITL requests and sample counts. Calculate mixed-trace P95 across inter-token intervals within each replay. Report paired replay-level changes and spread, sample counts, TTFT tradeoff, separate cold/compile times and uncertainty. Aim ≥1000 requests for P99 TTFT.
-- [ ] If the loopback subset is selected, bind locally, bound SSE capacity, propagate disconnect as cancel and test unsupported endpoints, slow readers and clean drain. Keep API/CLI build and benchmark independent. Leave mixed, ragged or server capability unadvertised without its own parity/behavior evidence.
+- [ ] Register the serving case under T-M3-06. With the daemon enabled, require the RFC §14.8 routes, a pinned chat template and SSE field/finish/usage behavior. Assert 429 at a saturated ingress, 503 during drain, bounded bytes with a stalled reader, cancellation on disconnect, correct terminal accounting, bounded metric labels and privacy-safe output. Run the loopback suite before adding the adapter and retain the failing acceptance output.
+- [ ] Implement the loopback adapter with the RFC §14.8 contract and the M2 engine API. Keep tokenizer/transport work bounded and keep all socket waits outside the owner. Rerun the loopback suite with Python absent from the installed serving environment. Document the supported request fields and error envelope.
+- [ ] Freeze the M5/M7 production benchmark limits and load sweep under the [benchmark ADR](../../adr/0006-benchmark.md). Retain unchanged M0 controls. Score eligible offered requests across all dispositions, verify the overload recovery calculation with a fixed trace and archive raw client events. Run matched vLLM Metal on the overlapping pinned recipe on the same target Mac. Record unmatched cells with their exact differences. Reuse the scorer at M7.
 - [ ] Green — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M3-06'` verifies replay/accounting. Run `ctest --preset macos-arm64-release --no-tests=error --output-on-failure -R '^T-M3-06'` for measured A/B. Target mixed-trace P95 ITL improvement ≥20% vs own whole-prefill baseline and B=1 regression ≤5% vs matched M1. Record each miss or unavailable comparison explicitly. A harness mismatch requires an ADR and fresh baseline before tuning.
 - [ ] Commit replay and reporting. Attach raw A/B records, policy/config digests, environment, reader outcomes and measurements against both baselines.
 

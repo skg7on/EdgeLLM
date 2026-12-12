@@ -2,7 +2,7 @@
 
 **Weeks 2–4 | Required | Depends M0.01–04 | A loader/API, B model execution, C oracle**
 
-Goal: demonstrate end-to-end native inference with the same model and quantized weights as MLX-LM. No scheduler batching or physical paging needed. First produce tiny CPU numerical reference, then real MLX model. Week 2 loader/reference, week 3 full forward/cache, week 4 generation/Qwen3 and benchmark.
+Demonstrate installed real-checkpoint Qwen2.5-1.5B generation with the same model and quantized weights as MLX-LM. Start from the existing tiny oracle, native forward and dense KV gates.
 
 ## M1.01 — Types, status and model schema (A)
 
@@ -50,13 +50,13 @@ Implement per-session contiguous K/V storage with explicit committed length and 
 
 Provide token-ID JSON input first, then exact supported tokenizer adapter validated against offline fixtures; unsupported tokenizer/template explicit error. Bounded input bytes and token counts. Stream UTF-8 incremental decode with pending bytes and token-spanning stop strings; document whether stop tokens included. Implement greedy tie-break by token ID, temperature/top-k/top-p stable reference with per-request seeded RNG; validate parameters and NaN/all-masked handling. Initially transfer only selected logits row for CPU sampling, no full prompt logits. For reproducible fixture use greedy and deterministic count mode. CLI loads one model, prints tokens/text, stats to separate stderr/JSON; cancellation and error exit statuses.
 
-**T-M1-06:** exact tokenizer parity on fixtures; incremental UTF-8 and stop tests; EOS/max-new=0, seed reproducibility independent of request order, top-p distribution sanity, invalid sampling rejection. `--tokens` path needs no tokenizer dependency. Python absent in runtime linkage.
+**T-M1-06** Require atomic cache/cursor publication, explicit KV dtype and candidate validation before the first real-model caller. Verify invalid steps preserve committed state, then exercise seeded sampling, EOS/stop and UTF-8 streaming on the installed CLI.
 
-## M1.07 — Qwen3 integration and benchmark (B/C; M1.04–06)
+## M1.07 — Real Qwen2.5 integration and benchmark (B/C; M1.04–06)
 
-Add Qwen3-4B architecture recipe with explicit Q/K norms, head dimensions and checkpoint differences; 8B only if budget allows; Llama second family after parity or defer explicitly. Profile prefill and decode separately, same checkpoint/precision and prompt/output lengths as M0. Warm and cold reports; inspect SDPA/quantized matvec dispatch, allocator growth and host readback. Fix correctness before performance; do not claim 90% if workload differs. If throughput falls below target, attribute to graph dispatch, copies, sampling or kernels and create M5 backlog.
+Qualify real Qwen2.5 logits, cursor progression and streamed token IDs against the pinned oracle. Profile warm prefill/decode, cold startup and peak memory on the installed runtime. Qualify Qwen3-4B separately with Q/K norms, explicit head dimension, tokenizer/template parity and capacity evidence.
 
-**T-M1-07:** real Qwen2.5 and nominated Qwen3 fixture parity (if Qwen3 not available, narrow release matrix explicitly); batch-1 decode/prefill target ≥90% matched MLX-LM on nominated profiles, memory within configured cap/reserve, no OOM crash. Raw benchmark and variance included.
+**T-M1-07** Require real Qwen2.5 parity and report each batch-1 prefill/decode ratio against the ≥90% matched MLX-LM target. Include raw runs, sample counts and peak memory.
 
 ### Gate M1
 
