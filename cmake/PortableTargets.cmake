@@ -17,6 +17,7 @@ find_package(Threads REQUIRED)
 add_library(edgellm_core STATIC
   src/runtime/version.cpp
   src/runtime/queue.cpp
+  src/runtime/request_table.cpp
   src/runtime/engine.cpp
   src/model/json.cpp
   src/model/sha256.cpp
