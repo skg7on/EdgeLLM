@@ -463,6 +463,8 @@ if(EDGELLM_TESTS)
   set_target_properties(edgellm_m1_cli PROPERTIES CXX_EXTENSIONS OFF)
   target_include_directories(edgellm_m1_cli PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_include_directories(edgellm_m1_cli SYSTEM PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
   target_compile_definitions(edgellm_m1_cli PRIVATE
     EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   edgellm_apply_warnings(edgellm_m1_cli)

@@ -16,8 +16,12 @@
 
 #include <sys/wait.h>
 
+#include <nlohmann/json.hpp>
+
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -39,6 +43,11 @@ std::string slurp(const std::string &path) {
   std::ostringstream contents;
   contents << input.rdbuf();
   return contents.str();
+}
+
+void write_file(const std::string &path, const std::string &text) {
+  std::ofstream output(path, std::ios::binary | std::ios::trunc);
+  output << text;
 }
 
 std::size_t count_lines(const std::string &text) {
@@ -208,6 +217,115 @@ int main(int argc, char **argv) {
     CHECK(result.out.empty());
     CHECK(result.err.find("emitted=0") != std::string::npos);
     CHECK(result.err.find("forward_calls=0") != std::string::npos);
+  }
+
+  // Tokenizer/template lock enforcement: only the checked-in recipe is
+  // admitted for text operations, and the manifest's self-reported digest is
+  // never trusted.
+  {
+    namespace fs = std::filesystem;
+    const fs::path source =
+        fs::path(EDGELLM_SOURCE_DIR) / "fixtures" / "tiny-gqa";
+    const fs::path dir =
+        fs::temp_directory_path() /
+        ("edgellm-m106-" +
+         std::to_string(static_cast<long long>(std::time(nullptr))));
+    fs::remove_all(dir);
+    fs::create_directories(dir / "weights");
+
+    const auto copy_fixture = [&]() {
+      fs::copy_file(source / "manifest.json", dir / "manifest.json",
+                    fs::copy_options::overwrite_existing);
+      fs::copy_file(source / "tokenizer.json", dir / "tokenizer.json",
+                    fs::copy_options::overwrite_existing);
+      fs::copy_file(source / "weights/index.json", dir / "weights/index.json",
+                    fs::copy_options::overwrite_existing);
+      fs::copy_file(source / "weights/tensors.bin", dir / "weights/tensors.bin",
+                    fs::copy_options::overwrite_existing);
+    };
+
+    // Approved recipe: text input works.
+    copy_fixture();
+    {
+      const Captured result = run(cli, "generate --model '" + dir.string() +
+                                           "' --prompt 'ok' --max-new-tokens 1 "
+                                           "--greedy --text");
+      CHECK(result.exit_code == 0);
+    }
+
+    // Altered template prefix IDs are rejected.
+    {
+      copy_fixture();
+      nlohmann::json tokenizer =
+          nlohmann::json::parse(slurp((dir / "tokenizer.json").string()));
+      tokenizer["template"]["prefix_ids"] = {65, 66};
+      write_file((dir / "tokenizer.json").string(), tokenizer.dump(2) + "\n");
+      const Captured result = run(cli, "generate --model '" + dir.string() +
+                                           "' --prompt 'ok' --max-new-tokens 1 "
+                                           "--greedy --text");
+      CHECK(result.exit_code == 4);
+    }
+
+    // The manifest's self-reported tokenizer digest does not authorize a recipe.
+    {
+      copy_fixture();
+      nlohmann::json tokenizer =
+          nlohmann::json::parse(slurp((dir / "tokenizer.json").string()));
+      tokenizer["template"]["prefix_ids"] = {65, 66};
+      write_file((dir / "tokenizer.json").string(), tokenizer.dump(2) + "\n");
+      nlohmann::json manifest =
+          nlohmann::json::parse(slurp((dir / "manifest.json").string()));
+      manifest["digests"]["tokenizer_sha256"] =
+          "sha256:"
+          "0146d36b853e0c6e24144d5ed302a66667c845c6e2d609bd474206a5a94575ec";
+      write_file((dir / "manifest.json").string(), manifest.dump(2) + "\n");
+      const Captured result = run(cli, "generate --model '" + dir.string() +
+                                           "' --prompt 'ok' --max-new-tokens 1 "
+                                           "--greedy --text");
+      CHECK(result.exit_code == 4);
+    }
+
+    // A missing tokenizer still allows plain token-ID generation; text fails.
+    {
+      copy_fixture();
+      fs::remove(dir / "tokenizer.json");
+      const Captured tokens = run(cli, "generate --model '" + dir.string() +
+                                           "' --tokens '[1,2,3]' "
+                                           "--max-new-tokens 1 --greedy");
+      CHECK(tokens.exit_code == 0);
+      const Captured text = run(cli, "generate --model '" + dir.string() +
+                                         "' --prompt 'ok' --max-new-tokens 1 "
+                                         "--greedy");
+      CHECK(text.exit_code == 5);
+    }
+
+    // A manifest without a BOS token rejects an empty prompt.
+    {
+      copy_fixture();
+      nlohmann::json manifest =
+          nlohmann::json::parse(slurp((dir / "manifest.json").string()));
+      manifest["tokenizer"]["special_tokens"].erase("bos");
+      write_file((dir / "manifest.json").string(), manifest.dump(2) + "\n");
+      const Captured result = run(cli, "generate --model '" + dir.string() +
+                                           "' --tokens '[]' --max-new-tokens 1 "
+                                           "--greedy");
+      CHECK(result.exit_code == 3);
+    }
+
+    // A manifest EOS that disagrees with the tokenizer rejects text input.
+    {
+      copy_fixture();
+      nlohmann::json manifest =
+          nlohmann::json::parse(slurp((dir / "manifest.json").string()));
+      manifest["tokenizer"]["special_tokens"]["eos"]["id"] = 258;
+      write_file((dir / "manifest.json").string(), manifest.dump(2) + "\n");
+      const Captured result = run(cli, "generate --model '" + dir.string() +
+                                           "' --prompt 'ok' --max-new-tokens 1 "
+                                           "--greedy --text");
+      CHECK(result.exit_code == 4);
+    }
+
+    fs::remove_all(dir);
   }
 
   if (edgellm::test::failures == 0) {

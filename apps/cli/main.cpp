@@ -19,7 +19,9 @@
 
 #include "decoder.hpp"
 #include "load_tiny.hpp"
+#include "model/canonical_json.hpp"
 #include "model/json.hpp"
+#include "model/sha256.hpp"
 #include "model/spec.hpp"
 #include "sampling/reference.hpp"
 #include "tokenizer/adapter.hpp"
@@ -164,16 +166,62 @@ edgellm::Result<edgellm::ModelSpec> load_spec(const std::string &dir) {
   return edgellm::parse_model_spec(manifest.value(), edgellm::Limits{});
 }
 
-edgellm::Result<edgellm::Tokenizer> load_tokenizer(const std::string &dir) {
+// Verified M0.03 locks for the tiny-gqa recipe. A digest read from the model
+// directory alone cannot authorize a recipe; these are the checked-in values.
+constexpr std::string_view kTinyConfigDigest =
+    "853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb";
+constexpr std::string_view kTinyTokenizerDigest =
+    "ac34141bac924f27db46e36089073d4152617ccd18e7ef131ea87d7c88b6c1ad";
+
+edgellm::Result<void> verify_recipe(const edgellm::ModelSpec &spec) {
+  if (spec.architecture != edgellm::Architecture::tiny_gqa) {
+    return edgellm::fail<void>(
+        edgellm::Error(edgellm::StatusCode::unsupported_capability,
+                       "model: unverified architecture"));
+  }
+  const std::string expected =
+      std::string("sha256:") + std::string(kTinyConfigDigest);
+  if (spec.config_digest != expected) {
+    return edgellm::fail<void>(
+        edgellm::Error(edgellm::StatusCode::unsupported_capability,
+                       "model: unverified config digest"));
+  }
+  return edgellm::ok();
+}
+
+edgellm::Result<edgellm::Tokenizer>
+load_verified_tokenizer(const std::string &dir,
+                        const edgellm::ModelSpec &spec) {
   auto text = read_file(dir + "/tokenizer.json");
   if (!text) {
     return edgellm::fail<edgellm::Tokenizer>(text.error());
+  }
+  auto parsed = edgellm::parse_bounded_json(text.value(), edgellm::Limits{});
+  if (!parsed) {
+    return edgellm::fail<edgellm::Tokenizer>(parsed.error());
+  }
+  const std::string digest =
+      "sha256:" + edgellm::sha256_hex(edgellm::canonical_json(parsed.value()));
+  if (digest != std::string("sha256:") + std::string(kTinyTokenizerDigest)) {
+    return edgellm::fail<edgellm::Tokenizer>(
+        edgellm::Error(edgellm::StatusCode::unsupported_capability,
+                       "tokenizer: unverified digest"));
   }
   auto config = edgellm::parse_tokenizer(text.value(), edgellm::Limits{});
   if (!config) {
     return edgellm::fail<edgellm::Tokenizer>(config.error());
   }
-  return edgellm::Tokenizer::from_config(std::move(config.value()));
+  auto tokenizer = edgellm::Tokenizer::from_config(std::move(config.value()));
+  if (!tokenizer) {
+    return edgellm::fail<edgellm::Tokenizer>(tokenizer.error());
+  }
+  if (tokenizer.value().bos_id() != spec.special_tokens.bos ||
+      tokenizer.value().eos_id() != spec.special_tokens.eos) {
+    return edgellm::fail<edgellm::Tokenizer>(
+        edgellm::Error(edgellm::StatusCode::unsupported_capability,
+                       "tokenizer: special tokens do not match the manifest"));
+  }
+  return tokenizer;
 }
 
 edgellm::Result<edgellm::cpuref::TinyWeights>
@@ -334,6 +382,14 @@ int generate_main(int argc, char **argv) {
   }
   const edgellm::ModelSpec spec = std::move(spec_result.value());
 
+  // Verify the model recipe against the checked-in lock before any generation.
+  auto recipe = verify_recipe(spec);
+  if (!recipe) {
+    std::fprintf(stderr, "error: %s\n",
+                 std::string(recipe.error().context()).c_str());
+    return exit_code(recipe.error().code());
+  }
+
   // Build the prompt. The tokenizer is loaded only when text is involved.
   std::optional<edgellm::Tokenizer> tokenizer;
   std::vector<edgellm::TokenId> prompt;
@@ -354,7 +410,7 @@ int generate_main(int argc, char **argv) {
       prompt.push_back(spec.special_tokens.bos.value());
     }
   } else {
-    auto loaded_tokenizer = load_tokenizer(model_dir);
+    auto loaded_tokenizer = load_verified_tokenizer(model_dir, spec);
     if (!loaded_tokenizer) {
       std::fprintf(stderr, "error: %s\n",
                    std::string(loaded_tokenizer.error().context()).c_str());
@@ -371,7 +427,7 @@ int generate_main(int argc, char **argv) {
   }
 
   if ((text_output || !stop_strings.empty()) && !tokenizer.has_value()) {
-    auto loaded_tokenizer = load_tokenizer(model_dir);
+    auto loaded_tokenizer = load_verified_tokenizer(model_dir, spec);
     if (!loaded_tokenizer) {
       std::fprintf(stderr, "error: %s\n",
                    std::string(loaded_tokenizer.error().context()).c_str());
