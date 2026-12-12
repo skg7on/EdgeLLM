@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-M0 feasibility is recorded and native MLX forward and dense single-request KV/cursor primitives have fixture evidence through M1.05 and M1.08. The installed CLI currently exposes self-test and version. M1.06–07 cover atomic commit, installed native generation and real-checkpoint qualification. Treat planned paths as proposals until the code and evidence are available.
+M0 feasibility is recorded and native MLX forward and dense single-request KV/cursor primitives have fixture evidence through M1.05 and M1.08. M1.06 adds the reference sampler, byte-level tokenizer/template, streaming detokenizer, the dense KV/cursor atomic commit, and the installed `generate` CLI, gated on the locked tiny-gqa recipe. M1.07 covers real-checkpoint qualification. Treat planned paths as proposals until the code and evidence are available.
 
 ## Goal
 

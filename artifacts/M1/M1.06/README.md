@@ -108,3 +108,17 @@ cmake --install build/macos-arm64-debug --prefix /tmp/edgellm-m106-prefix
 `ctest.log` records the registered result: `T-M1-06.sampler`,
 `T-M1-06.tokenizer` and `T-M1-06.cli` all passed. The wider regression
 (`T-M1-01`, `T-M1-03`, `T-M1-05`, `T-M0-01.format`) also passed.
+
+## Acceptance closure (2026-12-12)
+
+Revision `7b3fab1` (6 commits on `feat/m1-06-acceptance-closure`). Full suite: **51/51 pass** on macOS ARM64.
+
+| Acceptance row | Tests | State |
+|---|---|---|
+| Lowest-ID greedy, seeded streams, sampler validation, BOS/context/EOS/max-output, zero-output | `T-M1-06.sampler`, `T-M1-06.cli` | **PASS** |
+| Split/overlapping stop strings, split UTF-8, cancellation, typed exits, token history preserved | `T-M1-06.tokenizer`, `T-M1-06.generation`, `T-M1-06.cli` | **PASS** |
+| Relocated token-ID CLI with Python absent; verified text recipe | `T-M1-06.installed` | **PASS** |
+| Dense KV/cursor atomic publish, rollback, and FP16/BF16 dtype | `T-M1-05.dense`, `T-M1-05.cursor`, `T-M1-06.sampler` (top-k bound) | **PASS** |
+
+Qwen2.5/Qwen3 byte-level-BPE tokenizer qualification: **NOT_RUN** (M1.07). The
+`tiny-gqa` byte-level recipe is the only advertised text recipe.
