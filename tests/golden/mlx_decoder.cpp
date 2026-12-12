@@ -243,6 +243,76 @@ void check_logits_and_cache(const Loaded &loaded, const json &record,
   }
 }
 
+// forward_dense_incremental must emit only the new-token K/V roots: on an empty
+// past they equal the full roots, and on a decode step they equal the final
+// position of the full roots. This pins the dense-cache commit candidates.
+void test_incremental_forward(const Loaded &loaded) {
+  const ModelSpec &spec = loaded.model.spec;
+  const json &record = loaded.oracle.at("prefill").at(0);
+  const auto token_ids =
+      record.at("token_ids").get<std::vector<std::int32_t>>();
+  const std::uint32_t q_len = static_cast<std::uint32_t>(token_ids.size());
+
+  StepInput input;
+  for (const std::int32_t id : token_ids) {
+    input.token_ids.push_back(static_cast<edgellm::TokenId>(id));
+  }
+  input.prior_kv = 0;
+  input.selected_rows = {q_len - 1};
+
+  MlxPast empty;
+  auto full = edgellm::mlx_backend::forward_dense(loaded.model, empty, input);
+  auto incr = edgellm::mlx_backend::forward_dense_incremental(loaded.model,
+                                                              empty, input);
+  CHECK(full.has_value() && incr.has_value());
+  if (!full || !incr)
+    return;
+
+  // Empty past: full and incremental roots are identical [1, Hkv, Q, D].
+  CHECK(incr.value().k_roots.size() == full.value().k_roots.size());
+  for (std::size_t layer = 0; layer < incr.value().k_roots.size(); ++layer) {
+    const mlx::core::Shape &shape = incr.value().k_roots[layer].shape();
+    CHECK(shape.size() == 4 && shape[0] == 1 &&
+          shape[1] == static_cast<int>(spec.num_key_value_heads) &&
+          shape[2] == static_cast<int>(q_len) &&
+          shape[3] == static_cast<int>(spec.head_dim));
+    compare("incremental k (empty past)",
+            read_floats(incr.value().k_roots[layer]),
+            read_floats(full.value().k_roots[layer]), 1e-4, 1e-4);
+  }
+
+  // Decode step: past = full roots, one token. The incremental roots must be
+  // [1, Hkv, 1, D] and equal the final position of the full roots.
+  MlxPast past;
+  past.prior_kv = q_len;
+  past.k = full.value().k_roots;
+  past.v = full.value().v_roots;
+  StepInput decode;
+  decode.token_ids = {static_cast<edgellm::TokenId>(token_ids.back())};
+  decode.prior_kv = q_len;
+  decode.selected_rows = {0};
+
+  auto full_d = edgellm::mlx_backend::forward_dense(loaded.model, past, decode);
+  auto incr_d = edgellm::mlx_backend::forward_dense_incremental(loaded.model,
+                                                                past, decode);
+  CHECK(full_d.has_value() && incr_d.has_value());
+  if (!full_d || !incr_d)
+    return;
+  for (std::size_t layer = 0; layer < incr_d.value().k_roots.size(); ++layer) {
+    const mlx::core::Shape &shape = incr_d.value().k_roots[layer].shape();
+    CHECK(shape.size() == 4 && shape[2] == 1);
+    const mlx::core::Shape start = {0, 0, static_cast<int>(q_len), 0};
+    const mlx::core::Shape stop = {
+        1, static_cast<int>(spec.num_key_value_heads),
+        static_cast<int>(q_len + 1), static_cast<int>(spec.head_dim)};
+    const mlx::core::array tail =
+        mlx::core::slice(full_d.value().k_roots[layer], start, stop);
+    compare("incremental k (decode)",
+            read_floats(incr_d.value().k_roots[layer]), read_floats(tail), 1e-4,
+            1e-4);
+  }
+}
+
 std::string normalize_trace_path(const std::string &path) {
   std::filesystem::path trace = std::filesystem::absolute(path);
   if (trace.extension() != ".gputrace") {
@@ -438,6 +508,8 @@ int main(int argc, char **argv) {
   if (!trace_path.empty()) {
     return run_trace(trace_path, *loaded);
   }
+
+  test_incremental_forward(*loaded);
 
   MlxContext ctx;
 

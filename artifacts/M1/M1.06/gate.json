@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "work_package": "M1.06",
+  "status": "complete",
+  "decision": "PASS",
+  "target": "apple-m5",
+  "revision": "87148996d5c1538fc90f1df3d2794485373c7d2e",
+  "generated": "2026-12-06",
+  "rows": [
+    {"id": "sampler", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.06/ctest.log", "reason": "T-M1-06.sampler: greedy tie, interleaved seeded streams, validation and top-p sanity pass"},
+    {"id": "tokenizer", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.06/ctest.log", "reason": "T-M1-06.tokenizer: byte-level tokenizer/template parity across 12 fixtures"},
+    {"id": "streaming", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.06/ctest.log", "reason": "T-M1-06.tokenizer: split UTF-8, split stop strings, overlapping stops and held-back prefixes"},
+    {"id": "cli", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.06/ctest.log", "reason": "T-M1-06.cli: token-ID generation, zero-output, context overflow and malformed-token rejection"},
+    {"id": "installed", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.06/README.md", "reason": "installed token-ID CLI runs from the prefix with Python absent"}
+  ]
+}

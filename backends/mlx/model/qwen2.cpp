@@ -194,6 +194,9 @@ LayerForwardResult layer_forward(const MlxModel &model,
   k = apply_rope(k, head_dim, model.rope_traditional, spec.rope_theta,
                  prior_kv);
 
+  const mlx::core::array k_new = k; // [1, Hkv, Q, D] this step only
+  const mlx::core::array v_new = v;
+
   mlx::core::array k_full =
       pk.has_value() ? mlx::core::concatenate({*pk, k}, 2) : k;
   mlx::core::array v_full =
@@ -214,7 +217,8 @@ LayerForwardResult layer_forward(const MlxModel &model,
   out = mlx::core::add(out, layer.down_proj.apply(act));
 
   return LayerForwardResult{std::move(out), std::move(k_full),
-                            std::move(v_full)};
+                            std::move(v_full), std::move(k_new),
+                            std::move(v_new)};
 }
 
 } // namespace edgellm::mlx_backend

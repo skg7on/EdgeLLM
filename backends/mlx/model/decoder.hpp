@@ -116,11 +116,12 @@ struct StepInput {
   std::vector<std::uint32_t> selected_rows; // e.g. {Q-1}; every index < Q
 };
 
-// One step's outputs: candidate cache roots (full past+new K/V per layer) and
-// optional selected logits. Roots are MLX arrays kept alive until completion.
+// One step's outputs: candidate cache roots per layer and optional selected
+// logits. Roots are MLX arrays kept alive until completion. `forward_dense`
+// returns full roots [1, Hkv, prior_kv+Q, D]; `forward_dense_incremental`
+// returns only the new-token roots [1, Hkv, Q, D] for a dense commit.
 struct MlxStep {
-  std::vector<mlx::core::array>
-      k_roots; // size == layers; [1, Hkv, prior_kv+Q, D]
+  std::vector<mlx::core::array> k_roots; // size == layers
   std::vector<mlx::core::array> v_roots;
   std::optional<mlx::core::array>
       logits; // [selected_rows.size(), vocab] when set
@@ -131,6 +132,8 @@ struct LayerForwardResult {
   mlx::core::array out;    // [Q, hidden]
   mlx::core::array k_full; // [1, Hkv, prior_kv+Q, D]
   mlx::core::array v_full;
+  mlx::core::array k_new; // [1, Hkv, Q, D] (this step's tokens, before concat)
+  mlx::core::array v_new;
 };
 
 // Resolves the recipe into a MlxModel. `weights` must already be bound by
@@ -149,6 +152,14 @@ LayerForwardResult layer_forward(const MlxModel &model,
 // the caller materializes the roots through MlxContext before reading.
 Result<MlxStep> forward_dense(const MlxModel &model, const MlxPast &past,
                               const StepInput &input);
+
+// Like forward_dense, but the K/V roots hold only this step's new tokens
+// [1, Hkv, Q, D] rather than the full concatenated past. Intended for the
+// dense-cache commit path, where the committed prefix lives in fixed-size
+// buffers and the append publishes the incremental roots.
+Result<MlxStep> forward_dense_incremental(const MlxModel &model,
+                                          const MlxPast &past,
+                                          const StepInput &input);
 
 // Logits for the selected rows via the tied lm_head: final_hidden @ embedding^T.
 mlx::core::array selected_logits(const mlx::core::array &final_hidden,

@@ -20,8 +20,10 @@
 
 namespace edgellm::mlx_backend {
 
-Result<MlxStep> forward_dense(const MlxModel &model, const MlxPast &past,
-                              const StepInput &input) {
+namespace {
+
+Result<MlxStep> forward_dense_impl(const MlxModel &model, const MlxPast &past,
+                                   const StepInput &input, bool incremental) {
   if (input.token_ids.empty()) {
     return fail<MlxStep>(Error(StatusCode::invalid_argument,
                                "forward_dense: empty token sequence"));
@@ -61,8 +63,10 @@ Result<MlxStep> forward_dense(const MlxModel &model, const MlxPast &past,
     LayerForwardResult out =
         layer_forward(model, model.layers[i], x, pk, pv, input.prior_kv);
     x = out.out;
-    step.k_roots.push_back(std::move(out.k_full));
-    step.v_roots.push_back(std::move(out.v_full));
+    step.k_roots.push_back(incremental ? std::move(out.k_new)
+                                       : std::move(out.k_full));
+    step.v_roots.push_back(incremental ? std::move(out.v_new)
+                                       : std::move(out.v_full));
   }
 
   if (!input.selected_rows.empty()) {
@@ -77,6 +81,19 @@ Result<MlxStep> forward_dense(const MlxModel &model, const MlxPast &past,
     step.logits = selected_logits(final, model.embedding);
   }
   return ok(std::move(step));
+}
+
+} // namespace
+
+Result<MlxStep> forward_dense(const MlxModel &model, const MlxPast &past,
+                              const StepInput &input) {
+  return forward_dense_impl(model, past, input, /*incremental=*/false);
+}
+
+Result<MlxStep> forward_dense_incremental(const MlxModel &model,
+                                          const MlxPast &past,
+                                          const StepInput &input) {
+  return forward_dense_impl(model, past, input, /*incremental=*/true);
 }
 
 mlx::core::array selected_logits(const mlx::core::array &final_hidden,

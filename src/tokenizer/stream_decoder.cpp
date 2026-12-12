@@ -112,6 +112,49 @@ bool valid_utf8(std::string_view text) {
   return true;
 }
 
+// Appends to `out` the longest prefix of `text` made of complete, well-formed
+// UTF-8 code points. Orphan continuation bytes (a continuation byte not
+// consumed by a preceding valid lead) and invalid lead bytes are dropped, never
+// emitted. Scanning stops at a trailing incomplete code point (a valid lead
+// with fewer than the required continuation bytes), which is left for the
+// caller to hold back or discard.
+void sanitize_complete(std::string_view text, std::string &out) {
+  const std::size_t size = text.size();
+  std::size_t offset = 0;
+  while (offset < size) {
+    const std::uint8_t lead = static_cast<std::uint8_t>(text[offset]);
+    std::size_t length = 0;
+    if (lead < 0x80) {
+      length = 1;
+    } else if ((lead & 0xE0) == 0xC0) {
+      length = 2;
+    } else if ((lead & 0xF0) == 0xE0) {
+      length = 3;
+    } else if ((lead & 0xF8) == 0xF0) {
+      length = 4;
+    } else {
+      ++offset; // continuation byte in lead position, or invalid lead
+      continue;
+    }
+    if (offset + length > size) {
+      break; // incomplete trailing code point
+    }
+    bool complete = true;
+    for (std::size_t index = 1; index < length; ++index) {
+      if ((static_cast<std::uint8_t>(text[offset + index]) & 0xC0) != 0x80) {
+        complete = false;
+        break;
+      }
+    }
+    if (!complete) {
+      ++offset; // malformed code point: drop the lead, re-examine the rest
+      continue;
+    }
+    out.append(text.substr(offset, length));
+    offset += length;
+  }
+}
+
 } // namespace
 
 Result<StreamDecoder>
@@ -146,11 +189,8 @@ std::string StreamDecoder::feed(std::string_view bytes) {
   }
   if (match_start != std::string::npos) {
     matched_stop_ = true;
-    std::string emitted = buffer_.substr(0, match_start);
-    const std::size_t incomplete = incomplete_utf8_suffix_len(emitted);
-    if (incomplete > 0) {
-      emitted.resize(emitted.size() - incomplete);
-    }
+    std::string emitted;
+    sanitize_complete(std::string_view(buffer_.data(), match_start), emitted);
     buffer_.clear();
     return emitted;
   }
@@ -159,14 +199,15 @@ std::string StreamDecoder::feed(std::string_view bytes) {
       std::max(incomplete_utf8_suffix_len(buffer_),
                longest_stop_prefix_suffix_len(buffer_, stop_strings_));
   const std::size_t emit_length = buffer_.size() - keep;
-  std::string emitted = buffer_.substr(0, emit_length);
+  std::string emitted;
+  sanitize_complete(std::string_view(buffer_.data(), emit_length), emitted);
   buffer_.erase(0, emit_length);
   return emitted;
 }
 
 std::string StreamDecoder::finish() {
-  const std::size_t incomplete = incomplete_utf8_suffix_len(buffer_);
-  std::string emitted = buffer_.substr(0, buffer_.size() - incomplete);
+  std::string emitted;
+  sanitize_complete(buffer_, emitted);
   buffer_.clear();
   return emitted;
 }

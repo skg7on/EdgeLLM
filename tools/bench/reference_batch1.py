@@ -33,6 +33,14 @@ from mlx_lm.models.cache import make_prompt_cache
 from mlx_lm.utils import load_model
 
 
+def _dtype_name(dtype) -> str:
+    for name, kind in (("float16", mx.float16), ("bfloat16", mx.bfloat16),
+                       ("float32", mx.float32)):
+        if dtype == kind:
+            return name
+    return str(dtype)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-root", required=True)
@@ -73,15 +81,21 @@ def main(argv=None):
             token, _ = next(iterator)
             tokens.append(int(token))
         t2 = time.monotonic()
-        return t1 - t0, t2 - t1, tokens
+        return t1 - t0, t2 - t1, tokens, cache
 
     if not args.no_warmup:
         run()
-    prefill_s, decode_s, tokens = run()
+    prefill_s, decode_s, tokens, cache = run()
+    # Report the actual KV cache dtype (kv_bits=None -> model forward dtype),
+    # read from the filled cache rather than assumed, so a native mismatch is
+    # caught by the comparison.
+    keys = cache[0].keys
+    first_keys = keys[0] if isinstance(keys, (list, tuple)) else keys
+    kv_dtype = _dtype_name(first_keys.dtype)
 
     report = {
         "model": args.model,
-        "kv_dtype": "float16",
+        "kv_dtype": kv_dtype,
         "cache": "empty",
         "prompt_tokens": args.prompt_tokens,
         "decode_tokens": args.max_new_tokens,

@@ -125,6 +125,29 @@ int main() {
     CHECK(!StreamDecoder::create({""}));
     CHECK(!StreamDecoder::create({"\xC3"})); // invalid UTF-8 stop string
   }
+  {
+    // Orphan continuation bytes (0x80-0xBF with no preceding valid lead) are
+    // dropped, never emitted, so every rendered chunk is well-formed UTF-8.
+    auto decoder = StreamDecoder::create({}).value();
+    CHECK(decoder.feed("\x9C") == "");
+    CHECK(decoder.feed("a\x9C") == "a");
+    CHECK(decoder.feed("\xC3\xA9\x9C") == "\xC3\xA9");
+    CHECK(decoder.finish() == "");
+  }
+  {
+    // An invalid lead byte (0xFF) is dropped rather than emitted.
+    auto decoder = StreamDecoder::create({}).value();
+    CHECK(decoder.feed("\xFF") == "");
+    CHECK(decoder.finish() == "");
+  }
+  {
+    // A three-byte code point split across feeds completes when its final
+    // continuation byte arrives.
+    auto decoder = StreamDecoder::create({}).value();
+    CHECK(decoder.feed("\xE2\x82") == "");
+    CHECK(decoder.feed("\xAC") == "\xE2\x82\xAC");
+    CHECK(decoder.finish() == "");
+  }
 
   if (edgellm::test::failures == 0) {
     std::printf("tokenizer: pass\n");

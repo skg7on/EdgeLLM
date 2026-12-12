@@ -230,19 +230,35 @@ int main(int argc, char **argv) {
   const std::vector<TokenId> prompt(args.prompt_tokens, 100);
 
   if (args.warmup) {
+    // Warm both stages, matching the reference's full-run warmup: prefill plus
+    // a full decode, so neither side pays first-step kernel compilation.
     MlxPast past;
     MlxStep step = run_step(model, past, prompt, true);
     materialize(ctx, step);
+    TokenId tok = argmax_token(*step.logits);
+    past.k = step.k_roots;
+    past.v = step.v_roots;
+    past.prior_kv = args.prompt_tokens;
+    for (std::uint32_t i = 0; i < args.max_new_tokens; ++i) {
+      MlxStep decode = run_step(model, past, {tok}, true);
+      materialize(ctx, decode);
+      tok = argmax_token(*decode.logits);
+      past.k = std::move(decode.k_roots);
+      past.v = std::move(decode.v_roots);
+      past.prior_kv += 1;
+    }
   }
 
   MlxPast past;
   MlxStep prefill = run_step(model, past, prompt, true);
   const double t0 = now_seconds();
   materialize(ctx, prefill);
+  // The first greedy token is part of the prefill stage, matching the reference
+  // where `next(iterator)` returns prefill plus the first sampled token.
+  TokenId current = argmax_token(*prefill.logits);
   const double t1 = now_seconds();
 
   std::vector<TokenId> tokens;
-  TokenId current = argmax_token(*prefill.logits);
   if (args.dump_logits) {
     dump_top(*prefill.logits, "prefill");
   }
