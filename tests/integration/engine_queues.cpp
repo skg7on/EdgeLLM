@@ -194,6 +194,43 @@ void test_past_deadline_expires_before_dispatch() {
   CHECK(engine.value()->shutdown(std::chrono::milliseconds(100)).has_value());
 }
 
+void test_slow_reader_overflow() {
+  RawLimits raw = test_limits();
+  raw.mailbox_tokens = 1; // one-token mailbox
+  auto engine = build_engine(raw, std::make_shared<SteadyClock>(),
+                             std::make_unique<DeterministicStepSource>(2));
+  CHECK(engine.has_value());
+  if (!engine)
+    return;
+
+  auto handle = engine.value()->submit(make_spec({1, 2}, 2));
+  CHECK(handle.has_value());
+  if (!handle)
+    return;
+
+  auto first = engine.value()->poll(handle.value(),
+                                    std::chrono::milliseconds(100));
+  CHECK(first.has_value());
+  if (first)
+    CHECK(std::holds_alternative<TokenEvent>(first.value()));
+
+  // The second token cannot fit the one-token mailbox; the slow reader is
+  // terminated visibly.
+  auto terminal = engine.value()->poll(handle.value(),
+                                       std::chrono::milliseconds(100));
+  CHECK(terminal.has_value());
+  if (terminal) {
+    const TerminalEvent *end = std::get_if<TerminalEvent>(&terminal.value());
+    CHECK(end != nullptr);
+    if (end) {
+      CHECK(end->reason() == EndReason::slow_reader);
+      CHECK(end->status() == StatusCode::backpressure);
+    }
+  }
+
+  CHECK(engine.value()->shutdown(std::chrono::milliseconds(100)).has_value());
+}
+
 void test_blocked_poll_shutdown() {
   auto engine = build_engine(test_limits(), std::make_shared<SteadyClock>(),
                              std::make_unique<HoldingStepSource>());
@@ -236,6 +273,7 @@ int main() {
   test_submit_tokens_and_finish();
   test_cancel_delivers_single_terminal();
   test_past_deadline_expires_before_dispatch();
+  test_slow_reader_overflow();
   test_blocked_poll_shutdown();
 
   if (edgellm::test::failures == 0) {
