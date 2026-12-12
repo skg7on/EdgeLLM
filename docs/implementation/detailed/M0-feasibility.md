@@ -93,14 +93,19 @@
 - [x] Verify each summary from raw JSONL and independently recompute goodput for a mixed run and a capped pressure run. Report P99 sample counts and label cohorts below 1,000 observations as descriptive.
 - [x] Commit the frozen workload digests, shared token pool, and complete SLO locks. Use ignored local output directories for per-run journals and generated reports. [Benchmark locks](../../../configs/bench/locks/)
 
-Use the pinned Python environment and verified Qwen2.5 snapshot to reproduce the captures. [M0.03 environment setup](../../model-support.md#verify-a-local-checkpoint-and-reproduce-the-oracle)
+Use the [root MLX-LM environment](../../building.md#mlx-lm-tests-and-benchmarks)
+and [verified Qwen2.5 snapshot](../../building.md#qwen25-reference-benchmark).
+Run the preflight in a fresh directory before capturing the full profile.
 
 ```sh
-python3 tools/bench/run_reference.py --profile configs/bench/interactive.json --out .cache/bench/interactive
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+.venv/bin/python tools/bench/run_reference.py --mode preflight \
+  --profile configs/bench/interactive.json --cohort p512-o128 --out .cache/bench/venv-check-$(date +%s)
+.venv/bin/python tools/bench/run_reference.py --profile configs/bench/interactive.json --out .cache/bench/interactive
 cohort=.cache/bench/interactive/p512-o128
-python3 tools/bench/run_reference.py --mode freeze-slo --raw "$cohort" --out "$cohort"
-python3 tools/bench/run_reference.py --mode summarize --raw "$cohort" --slo-lock "$cohort/slo.json" --out "$cohort"
-python3 tools/bench/run_reference.py --mode verify --raw "$cohort"
+.venv/bin/python tools/bench/run_reference.py --mode freeze-slo --raw "$cohort" --out "$cohort"
+.venv/bin/python tools/bench/run_reference.py --mode summarize --raw "$cohort" --slo-lock "$cohort/slo.json" --out "$cohort"
+.venv/bin/python tools/bench/run_reference.py --mode verify --raw "$cohort"
 ```
 
 ### M0.05 — Decide whether direct physical paging is feasible

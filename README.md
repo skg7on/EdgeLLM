@@ -26,7 +26,8 @@ need to preserve the exact output.
 ## Native inference status
 
 The MLX tests and benchmark run separately from the installed CLI, which
-currently accepts only the `tiny-gqa` recipe.
+currently accepts only the `tiny-gqa` recipe. For Python tests and reference
+benchmarks, [set up MLX-LM in the repository's `.venv/`](docs/building.md#mlx-lm-tests-and-benchmarks).
 
 | Path | Evidence on Apple M5 |
 | --- | --- |

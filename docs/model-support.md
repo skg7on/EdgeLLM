@@ -183,23 +183,25 @@ Each traced call checks its final logits row and all valid KV roots against a se
 
 ## Reproduce and verify
 
-From the repository root:
+From the repository root, [set up the locked MLX-LM environment and configure
+CTest](building.md#mlx-lm-tests-and-benchmarks) on macOS. The portable fixture
+checks also run with a standard Python interpreter on Linux.
 
 ```sh
 # Regenerate the locked fixture into a clean directory and compare digests.
-python3 -I tools/oracle/export_fixture.py verify \
+.venv/bin/python -I tools/oracle/export_fixture.py verify \
   --manifest fixtures/manifests/tiny-gqa.json --out /tmp/tiny-gqa-verify
 
 # Validate every manifest and its derived inventory.
-python3 -I tools/convert/lock_model.py validate \
+.venv/bin/python -I tools/convert/lock_model.py validate \
   --manifest fixtures/manifests/tiny-gqa.json
-python3 -I tools/convert/lock_model.py validate \
+.venv/bin/python -I tools/convert/lock_model.py validate \
   --manifest fixtures/manifests/qwen2.5-1.5b-instruct.json
-python3 -I tools/convert/lock_model.py validate \
+.venv/bin/python -I tools/convert/lock_model.py validate \
   --manifest fixtures/manifests/qwen3-4b.json
 
 # Full contract (also registered as CTest T-M0-03).
-python3 -I tests/golden/fixture_contract.py --repo-root .
+.venv/bin/python -I tests/golden/fixture_contract.py --repo-root .
 ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M0-03'
 ```
 
@@ -218,19 +220,21 @@ The contract proves, from an empty output directory:
 Keep upstream snapshot files and raw oracle arrays in an ignored local store. Acquire the exact revision above and check the downloaded assets against the pinned Hub metadata. The locker requires that metadata and the pinned upstream license when creating a new lock. The checked-in manifest can verify another local copy directly.
 
 ```sh
+MODEL_STORE=.cache/m0.03-models
 profile=qwen3-4b
 revision=4dcb3d101c2a062e5c1d4bb173588c54ea6c4d25
 model_root="$MODEL_STORE/Qwen3-4B-4bit/$revision"
-python3 -m tools.convert.lock_model verify \
+.venv/bin/python -m tools.convert.lock_model verify \
   --lock "fixtures/manifests/$profile.json" --model-root "$model_root"
 ```
 
-Create a fresh CPython 3.14.8 ARM64 virtual environment and install the checked wheelhouse. See the wheel filenames and release commits in [requirements.lock](../tools/oracle/requirements.lock).
+Use the same [root environment](building.md#mlx-lm-tests-and-benchmarks) for
+the export and qualification steps. Start with a fresh output directory for
+each set of runs.
 
 ```sh
-"$ORACLE_PYTHON" -m pip install --no-index --find-links "$WHEELHOUSE" \
-  --only-binary=:all: --require-hashes --force-reinstall -r tools/oracle/requirements.lock
-"$ORACLE_PYTHON" -m pip check
+mkdir -p .cache/oracle
+RUN_ROOT=$(mktemp -d ".cache/oracle/$profile.XXXXXX") || exit 1
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 
 for run in r01 r02 r03 r04 r05 r06; do
@@ -238,15 +242,15 @@ for run in r01 r02 r03 r04 r05 r06; do
     r01|r02|r03) phase=calibration ;;
     *) phase=holdout ;;
   esac
-  "$ORACLE_PYTHON" -m tools.oracle.export_mlx_lm \
+  .venv/bin/python -m tools.oracle.export_mlx_lm \
     --lock "fixtures/manifests/$profile.json" --model-root "$model_root" \
     --cases fixtures/oracle-cases.json --out "$RUN_ROOT/$phase/$run" || exit 1
 done
 
-python3 -m tools.oracle.qualify_fixtures freeze \
+.venv/bin/python -m tools.oracle.qualify_fixtures freeze \
   --calibration "$RUN_ROOT/calibration" --holdout "$RUN_ROOT/holdout" \
   --out "$RUN_ROOT/tolerances.json"
-python3 -m tools.oracle.qualify_fixtures verify \
+.venv/bin/python -m tools.oracle.qualify_fixtures verify \
   --reference "$RUN_ROOT/calibration/r01" --candidate "$RUN_ROOT/holdout/r04" \
   --tolerances "$RUN_ROOT/tolerances.json" --out "$RUN_ROOT/verification.json"
 ```

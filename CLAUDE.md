@@ -119,10 +119,13 @@ Working discipline enforced by the docs:
 
 Use a Metal-capable session for MLX tests. The macOS debug suite includes the
 relocated CLI, dense commit and synthetic Qwen3 checks. Real checkpoint runs
-require separate evidence. See the [build guide](docs/building.md) for setup.
+require separate evidence. Use the repository root's `.venv/bin/python` for
+Python tests, oracle exports and MLX-LM benchmarks on macOS. Follow the
+[locked environment setup](docs/building.md#mlx-lm-tests-and-benchmarks)
+before configuring either test preset.
 
 ```sh
-cmake --preset macos-arm64-debug
+cmake --preset macos-arm64-debug -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
 cmake --build --preset macos-arm64-debug
 ctest --preset macos-arm64-debug --no-tests=error --output-on-failure
 ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-0[567][.]'
