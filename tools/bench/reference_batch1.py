@@ -55,9 +55,6 @@ def main(argv=None):
     model, _ = load_model(Path(args.model_root), strict=True)
     mx.eval(model.parameters())
     mx.synchronize()
-    # The KV cache follows the model dtype (kv_bits=None); report it rather than
-    # assuming FP16 so a mismatch with the native scale dtype is caught.
-    kv_dtype = _dtype_name(next(iter(model.parameters().values())).dtype)
 
     def argmax(logprobs):
         return mx.argmax(logprobs, axis=-1)
@@ -84,11 +81,17 @@ def main(argv=None):
             token, _ = next(iterator)
             tokens.append(int(token))
         t2 = time.monotonic()
-        return t1 - t0, t2 - t1, tokens
+        return t1 - t0, t2 - t1, tokens, cache
 
     if not args.no_warmup:
         run()
-    prefill_s, decode_s, tokens = run()
+    prefill_s, decode_s, tokens, cache = run()
+    # Report the actual KV cache dtype (kv_bits=None -> model forward dtype),
+    # read from the filled cache rather than assumed, so a native mismatch is
+    # caught by the comparison.
+    keys = cache[0].keys
+    first_keys = keys[0] if isinstance(keys, (list, tuple)) else keys
+    kv_dtype = _dtype_name(first_keys.dtype)
 
     report = {
         "model": args.model,

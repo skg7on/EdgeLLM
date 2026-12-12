@@ -26,24 +26,27 @@ documented shortfall below the 0.90 target. [Raw ctest transcript](ctest.log) ·
 | Test catches a missing Q/K norm | **PASS** | disabled-norm run → 55 failures |
 | Comparison helper: 0.89 fails, 0.91 meets the 0.90 threshold | **PASS** | `T-M1-07.baseline` |
 | Comparison helper rejects mismatched KV dtype / cache / model | **PASS** | `T-M1-07.baseline` |
-| Real Qwen2.5 token-ID parity vs MLX-LM | **PASS** | 257 tokens × 3 reps, exact match |
-| Real Qwen2.5 KV dtype | **PASS** | float16, matched |
-| Warm batch-1 prefill ratio | **0.827** | below 0.90, shortfall preserved |
-| Warm batch-1 decode ratio | **0.687** | below 0.90, shortfall preserved |
+| Real Qwen2.5 token-ID parity vs MLX-LM | **PASS** | 257 tokens × 10 reps, exact match |
+| Real Qwen2.5 KV dtype | **PASS** | float16, matched (read from the reference cache) |
+| Warm batch-1 prefill ratio | **0.800** | below 0.90, shortfall preserved |
+| Warm batch-1 decode ratio | **0.645** | below 0.90, shortfall preserved |
 | Locked Qwen3-4B real-checkpoint parity | **FAIL** | bfloat16 binds but greedy diverges at a bfloat16 tie (precision mismatch) |
 
 ## Throughput results (warm batch-1, Qwen2.5-1.5B-Instruct)
 
-2048-token prompt, 256 greedy decode tokens, FP16 KV, three repetitions:
+2048-token prompt, 256 greedy decode tokens, FP16 KV, ten warmed repetitions
+with matched stage boundaries (native prefill includes the first greedy token)
+and matched warmup:
 
 | Stage | Native tps (median) | Reference tps (median) | Ratio |
 |---|---|---|---|
-| Prefill | 3451.4 | 4172.0 | **0.827** |
-| Decode | 66.6 | 96.8 | **0.687** |
+| Prefill | 3585.9 | 4484.2 | **0.800** |
+| Decode | 69.8 | 108.2 | **0.645** |
 
-Both ratios fall short of the 0.90 target. Raw per-run samples are
-`native-qwen2.5-r{1,2,3}.json` and `reference-qwen2.5-r{1,2,3}.json`; the medians
-and ratios are in [comparison-qwen2.5-batch1.json](comparison-qwen2.5-batch1.json).
+Both ratios fall short of the 0.90 target. Raw per-run samples and cold costs
+are in [comparison-qwen2.5-batch1.json](comparison-qwen2.5-batch1.json); the
+earlier three-repetition numbers (0.827 prefill, 0.687 decode) were produced
+with mismatched stage boundaries and warmup and are superseded.
 
 The decode shortfall is dominated by the dense KV re-concatenation: `forward_dense`
 rebuilds the full past-plus-current KV tensor on every decode step

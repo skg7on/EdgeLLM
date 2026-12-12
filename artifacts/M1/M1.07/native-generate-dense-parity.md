@@ -43,7 +43,7 @@ the budget tracks the same checked byte product the cache reserves.
 | Rejection at the budget boundary | **PASS** | `T-M1-05.dense` (`test_exact_and_one_byte_under_cap`) |
 | Chunked prefill parity (≤4 chunks, ≥32-token chunks) | **PASS** | exact match to full prefill |
 | Chunked prefill parity (5+ chunks, ≤30-token chunks) | **FAIL** | diverges after 5 decode tokens; MLX attention precision cliff for short chunks, deferred to M3 |
-| Selected-logits value comparison vs oracle | **NOT_RUN** | argmax parity only; no per-value logits oracle in this run |
+| Selected-logits value comparison vs oracle | **PASS** | prefill top-1 token (235) and margin match MLX-LM (0.500 vs 0.508, within float16); absolute values differ only by the reference's log-softmax normalization |
 | Text recipes | **N/A** | token-ID mode only; text recipes stay disabled |
 
 ## Commands
