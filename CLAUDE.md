@@ -4,7 +4,37 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-M0 feasibility is recorded and native MLX forward and dense single-request KV/cursor primitives have fixture evidence through M1.05 and M1.08. M1.06 adds the reference sampler, byte-level tokenizer/template, streaming detokenizer, the dense KV/cursor atomic commit, and the installed `generate` CLI, gated on the locked tiny-gqa recipe. M1.07 delivers the Qwen3 recipe qualification (per-head pre-RoPE Q/K norms, explicit head dims), the batch-1 native/reference comparison helper, and real Qwen2.5-1.5B native token-ID parity plus measured batch-1 prefill/decode throughput (ratios 0.827/0.687 versus the 0.90 target, shortfall preserved for M5). Real Qwen3-4B binds and runs on the bfloat16 path; the forward now computes in the scale dtype so prefill matches MLX-LM, but decode diverges at a near-tie (~1 bfloat16 ulp). Treat planned paths as proposals until the code and evidence are available.
+M0 feasibility is recorded. The [M1 rollup](artifacts/M1/gate.json) reports
+`PASS` at `cc33118`. At the 2026-12-12 review of `6cfd814`, its M1.07 digest
+matched the earlier revision only, and M1.03 and M1.06 lacked package gates.
+Use [#80](https://github.com/skg7on/EdgeLLM/issues/80) and the
+[M1 handoff](docs/implementation/detailed/M1-native-inference.md#gate-and-handoff)
+to check what remains before relying on the gate for M2 or M5.
+
+- **Installed CLI** — [M1.06](artifacts/M1/M1.06/README.md) uses the CPU
+  reference decoder and locked `tiny-gqa` recipe. Plain token IDs bypass
+  tokenizer I/O. Prompt, text and stop-string paths require the verified
+  tokenizer and template. Test malformed byte sequences as well as split
+  code points. The current decoder can emit invalid UTF-8.
+- **Dense commit** — `commit_step` prepares the cursor and validates the
+  append. `DenseAppend::publish` still builds lazy replacement roots. Before
+  using this path for native generation, check allocation products and stale
+  reservations, fence the replacement roots and retain the transient charge
+  until obsolete roots are released.
+- **Native Qwen2.5** — [M1.07](artifacts/M1/M1.07/README.md) runs
+  `edgellm-native-bench` with `MlxPast` directly. The installed CLI rejects
+  Qwen2.5. Verify full and chunked prefill, selected logits, streamed IDs and
+  modeled load/KV bounds through the installed path. Report MLX allocator
+  peak and process footprint separately.
+- **Batch 1** — The three saved FP16 KV pairs match on 257 greedy IDs each
+  (first token plus 256 decode steps). Prefill/decode ratios of 0.827/0.687
+  miss 0.90. Preserve them as preliminary observations. Match the locked
+  workload, warmup and timing boundaries and collect at least ten independent
+  warmed runs per side under [ADR 0006](docs/adr/0006-benchmark.md).
+- **Qwen3** — The synthetic fixture covers explicit head dimensions and
+  per-head Q/K normalization before RoPE. Real Qwen3-4B BF16 prefill matches
+  MLX-LM, but decode diverges at a near-tie. Keep real parity at `FAIL`
+  and Qwen text qualification at `NOT_RUN`.
 
 ## Goal
 
@@ -87,15 +117,19 @@ Working discipline enforced by the docs:
 
 ## Commands
 
-M0.01 provides the build and test entry points for the bootstrap slice. They are verified on macOS ARM64 locally and on Linux ARM64 through GitHub Actions (`ubuntu-24.04-arm`). `ci/test-preset.sh <preset>` runs the configure, build, and test loop:
+Use a Metal-capable session for MLX tests. The macOS debug suite includes the
+relocated CLI, dense commit and synthetic Qwen3 checks. Real checkpoint runs
+require separate evidence. See the [build guide](docs/building.md) for setup.
 
 ```sh
 cmake --preset macos-arm64-debug
 cmake --build --preset macos-arm64-debug
 ctest --preset macos-arm64-debug --no-tests=error --output-on-failure
-ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M0-01'  # one test package
-./ci/test-preset.sh macos-arm64-debug
+ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-0[567][.]'
 ```
+
+`./ci/test-preset.sh <preset>` runs configure, build and test together.
+Linux ARM64 CI runs the portable M1.06 tests with MLX disabled.
 
 Verified presets: `macos-arm64-debug` and `macos-arm64-release` locally; `linux-arm64-{debug,release,asan,tsan}` in `.github/workflows/linux-arm64-ci.yml` on GitHub Actions. Build trees live under `build/<preset>`. Labels: `unit`, `property`, `conformance`, `golden`, `integration`, `mlx`, `perf`, `soak`. CMake options: `EDGELLM_MLX`, `EDGELLM_CPU_REF`, `EDGELLM_SERVER`, `EDGELLM_TESTS`, `EDGELLM_DYNAMIC_PLUGINS`, `EDGELLM_BUNDLE_MLX`, `EDGELLM_MLX_ROOT`.
 
@@ -109,7 +143,8 @@ Local environment (verified): Apple M5, macOS 27.2.1, arm64, CMake 4.2.3, Apple 
 - `docs/design/draft/04-detailed-implementation-plan.md` — consolidated execution guide + M0–M7.
 - `docs/implementation/detailed/` — per-milestone plans with files, ordered steps, acceptance tests. Start at `M0-feasibility.md`; `README.md` defines the loop and cross-milestone contracts.
 - `docs/implementation/high-level/` — short milestone outlines.
-- `docs/building.md` — build, test, install, and offline/cached loop for the M0.01 bootstrap.
+- `docs/building.md` — build, test, install, offline setup and CLI examples.
+- `docs/model-support.md` — checkpoint locks, reference coverage and native recipe evidence.
 - `docs/adr/` — architecture decision records; start at `0001-platform.md`.
 
 When implementing, read the relevant work package and its predecessors' ADRs and evidence first. Keep public interfaces documented and the capability matrix current.
