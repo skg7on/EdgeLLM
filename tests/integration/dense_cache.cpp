@@ -374,6 +374,67 @@ void test_commit_step_rejects_mismatched_step() {
   CHECK(seq.value().cursor().committed_kv == 0);
 }
 
+void test_overflowing_product_rejected() {
+  // Every factor fits in an int32 shape axis, but the combined byte product
+  // overflows uint64. create must reject before allocating or reserving.
+  DenseConfig cfg;
+  cfg.max_context = 1u << 20;
+  cfg.initial_capacity = 1u << 20;
+  cfg.num_layers = 1u << 20;
+  cfg.heads_kv = 1u << 20;
+  cfg.head_dim = 1u << 20;
+  cfg.kv_dtype = edgellm::DType::float16;
+  LocalBudget budget(1ull << 30);
+  auto cache = DenseCache::create(cfg, budget);
+  CHECK(!cache.has_value());
+  if (!cache)
+    CHECK(cache.error().code() == StatusCode::resource_exhausted);
+  CHECK(budget.charged_resident_bytes() == 0);
+}
+
+void test_dimension_exceeds_shape_range() {
+  // A head count above int32 cannot be lowered to an MLX shape axis.
+  DenseConfig cfg = test_config();
+  cfg.heads_kv = 0x80000000u; // 2^31 > INT_MAX
+  LocalBudget budget(1ull << 30);
+  auto cache = DenseCache::create(cfg, budget);
+  CHECK(!cache.has_value());
+  if (!cache)
+    CHECK(cache.error().code() == StatusCode::invalid_argument);
+  CHECK(budget.charged_resident_bytes() == 0);
+}
+
+void test_stale_append_rejected() {
+  const DenseConfig cfg = test_config();
+  LocalBudget budget(1ull << 30);
+  auto cache = DenseCache::create(cfg, budget);
+  CHECK(cache.has_value());
+  if (!cache)
+    return;
+
+  // Reserve two appends at the same start before either publishes.
+  auto a1 = reserve_append(cache.value(), 0, 2, budget);
+  auto a2 = reserve_append(cache.value(), 0, 2, budget);
+  CHECK(a1.has_value() && a2.has_value());
+  if (!a1 || !a2)
+    return;
+
+  a1.value().attach_candidates(ones_kv(2, 1.0f), ones_kv(2, 2.0f));
+  CHECK(a1.value().publish().has_value());
+  CHECK(cache.value().committed_kv() == 2);
+
+  // The second append is now stale: its start no longer matches the committed
+  // prefix, so publish rejects it without touching the cache.
+  a2.value().attach_candidates(ones_kv(2, 3.0f), ones_kv(2, 4.0f));
+  CHECK(!a2.value().publish().has_value());
+  a2.value().abort();
+
+  CHECK(cache.value().committed_kv() == 2);
+  CHECK(cache.value().capacity() == 4);
+  const auto k = slice_min_max(cache.value().committed_k()[0]);
+  CHECK(k.first == 1.0f && k.second == 1.0f);
+}
+
 // Evidence instrumentation (M1.05 Task 4): drive a capacity-4 cache through
 // appends 0->2->4 and a grow 4->8 to committed=5, then print the measured copy
 // bytes and the LocalBudget demand sampled at the in-flight grow peak (the
@@ -445,6 +506,9 @@ int main(int argc, char **argv) {
   test_commit_step_advances_cursor();
   test_rejected_candidates_preserve_state();
   test_commit_step_rejects_mismatched_step();
+  test_overflowing_product_rejected();
+  test_dimension_exceeds_shape_range();
+  test_stale_append_rejected();
   if (edgellm::test::failures == 0) {
     std::printf("dense_cache: pass\n");
     return 0;

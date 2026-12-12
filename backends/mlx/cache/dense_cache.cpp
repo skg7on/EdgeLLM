@@ -14,7 +14,13 @@
 
 #include "cache/dense_cache.hpp"
 
+#include <limits>
+#include <new>
+#include <stdexcept>
+#include <string>
 #include <utility>
+
+#include "model/checked_arith.hpp"
 
 namespace edgellm::mlx_backend {
 
@@ -61,6 +67,47 @@ committed_slices(const std::vector<mlx::core::array> &buffers,
     slices.push_back(mlx::core::slice(buffer, start, stop));
   }
   return slices;
+}
+
+// Largest value an MLX shape axis (int32) can represent. A config dimension or
+// slot count above this cannot be lowered to a shape without wrapping.
+constexpr std::uint64_t kMlxDimMax =
+    static_cast<std::uint64_t>(std::numeric_limits<int>::max());
+
+// Checked byte product for `slots` positions across every layer's K+V. Rejects
+// an unsupported dtype and any multiplication that overflows std::uint64_t, so
+// an impossible allocation is caught before it can under-report a charge.
+Result<std::uint64_t> checked_buffer_bytes(const DenseConfig &config,
+                                           std::uint32_t slots) {
+  const std::uint64_t width = kv_dtype_bytes(config.kv_dtype);
+  if (width == 0) {
+    return fail<std::uint64_t>(Error(StatusCode::unsupported_capability,
+                                     "dense cache: unsupported KV dtype"));
+  }
+  using edgellm::detail::checked_mul;
+  const std::uint64_t factors[] = {
+      2ull, config.num_layers, config.heads_kv, config.head_dim, width, slots};
+  std::uint64_t product = 1;
+  for (const std::uint64_t factor : factors) {
+    auto next = checked_mul(product, factor, "dense cache");
+    if (!next) {
+      return fail<std::uint64_t>(next.error());
+    }
+    product = next.value();
+  }
+  return ok(product);
+}
+
+// Validates the dimensions lowered into MLX shapes. The layer, head, head-dim
+// and slot counts must each fit in an int32 shape axis; a larger value would
+// wrap when cast, so it is rejected before any array or reservation exists.
+Result<void> check_dimensions(const DenseConfig &config, std::uint32_t slots) {
+  if (config.num_layers > kMlxDimMax || config.heads_kv > kMlxDimMax ||
+      config.head_dim > kMlxDimMax || slots > kMlxDimMax) {
+    return fail<void>(Error(StatusCode::invalid_argument,
+                            "dense cache: dimension exceeds MLX shape range"));
+  }
+  return ok();
 }
 
 } // namespace
@@ -146,9 +193,16 @@ Result<DenseCache> DenseCache::create(const DenseConfig &config,
     return fail<DenseCache>(
         Error(StatusCode::invalid_argument, "dense cache: invalid capacity"));
   }
+  auto dims = check_dimensions(config, config.initial_capacity);
+  if (!dims) {
+    return fail<DenseCache>(dims.error());
+  }
+  auto resident = checked_buffer_bytes(config, config.initial_capacity);
+  if (!resident) {
+    return fail<DenseCache>(resident.error());
+  }
   MemoryEstimate estimate;
-  estimate.extra_resident_bytes =
-      dense_buffer_bytes(config, config.initial_capacity);
+  estimate.extra_resident_bytes = resident.value();
   const Status reserved = budget.reserve(estimate);
   if (!reserved) {
     return fail<DenseCache>(reserved.error());
@@ -241,6 +295,13 @@ Result<void> DenseAppend::publish() {
     return fail<void>(
         Error(StatusCode::invalid_argument, "dense append: already consumed"));
   }
+  // Reject a stale append whose start no longer matches the committed prefix;
+  // the cache may have advanced under a competing reservation since this append
+  // was reserved.
+  if (write_begin_ != cache_->committed_) {
+    return fail<void>(
+        Error(StatusCode::invalid_argument, "dense append: stale write range"));
+  }
   if (cand_k_.size() != old_k_.size() || cand_v_.size() != old_v_.size()) {
     return fail<void>(Error(StatusCode::invalid_argument,
                             "dense append: candidate layer count"));
@@ -306,6 +367,32 @@ Result<void> DenseAppend::publish() {
     }
   }
 
+  // Materialize the replacement roots while the old roots and the reservation
+  // are still held, so the copy completes under the reservation and a
+  // materialization failure leaves the live cache untouched.
+  const Status materialized = [&]() -> Status {
+    try {
+      std::vector<mlx::core::array> roots = new_k;
+      roots.insert(roots.end(), new_v.begin(), new_v.end());
+      mlx::core::eval(roots);
+      mlx::core::synchronize();
+      return ok();
+    } catch (const std::bad_alloc &) {
+      return fail<void>(
+          Error(StatusCode::resource_exhausted,
+                "dense append: cannot materialize replacement roots"));
+    } catch (const std::runtime_error &error) {
+      return fail<void>(
+          Error(StatusCode::io_error,
+                std::string("dense append: materialization failed: ") +
+                    error.what()));
+    }
+  }();
+  if (!materialized) {
+    abort(); // release the reservation, keep the old state
+    return fail<void>(materialized.error());
+  }
+
   cache_->k_buffers_ = std::move(new_k);
   cache_->v_buffers_ = std::move(new_v);
   cache_->capacity_ = new_capacity_;
@@ -314,6 +401,14 @@ Result<void> DenseAppend::publish() {
                           cache_->config_.heads_kv * cache_->config_.head_dim *
                           kv_dtype_bytes(cache_->config_.kv_dtype) *
                           cache_->config_.num_layers;
+
+  // Drop the obsolete root references before releasing the transient charge so
+  // the old buffers are actually reclaimable.
+  old_k_.clear();
+  old_v_.clear();
+  cand_k_.clear();
+  cand_v_.clear();
+
   consumed_ = true;
   if (budget_ != nullptr) {
     budget_->commit(estimate_); // release the transient peak (old buffer)
@@ -345,12 +440,22 @@ Result<DenseAppend> reserve_append(DenseCache &cache, std::uint32_t prior_kv,
           ? next_capacity(cache.config_, cache.capacity_, needed)
           : cache.capacity_;
 
+  auto dims = check_dimensions(cache.config_, new_capacity);
+  if (!dims) {
+    return fail<DenseAppend>(dims.error());
+  }
+  auto resident = checked_buffer_bytes(cache.config_, new_capacity);
+  if (!resident) {
+    return fail<DenseAppend>(resident.error());
+  }
+  auto old_resident = checked_buffer_bytes(cache.config_, cache.capacity_);
+  if (!old_resident) {
+    return fail<DenseAppend>(old_resident.error());
+  }
+
   MemoryEstimate estimate;
-  estimate.extra_resident_bytes =
-      dense_buffer_bytes(cache.config_, new_capacity) -
-      dense_buffer_bytes(cache.config_, cache.capacity_);
-  estimate.extra_peak_temp_bytes = dense_buffer_bytes(
-      cache.config_, cache.capacity_); // old live during copy
+  estimate.extra_resident_bytes = resident.value() - old_resident.value();
+  estimate.extra_peak_temp_bytes = old_resident.value(); // old live during copy
 
   const Status reserved = budget.reserve(estimate);
   if (!reserved) {
