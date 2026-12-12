@@ -32,16 +32,7 @@
     }
   ],
   "milestone": "M1",
-  "missing_package_gates": [
-    {
-      "note": "evidence exists under artifacts/M1/M1.03/ but no gate.json roll-up",
-      "work_package": "M1.03"
-    },
-    {
-      "note": "evidence exists under artifacts/M1/M1.06/ but no gate.json roll-up",
-      "work_package": "M1.06"
-    }
-  ],
+  "missing_package_gates": [],
   "package_gates": [
     {
       "decision": "PASS",
@@ -57,6 +48,12 @@
     },
     {
       "decision": "PASS",
+      "path": "artifacts/M1/M1.03/gate.json",
+      "sha256": "sha256:a845d6bbc5864d3ec11690310df3efa5c7fffe7f9ac80b5411e64423ba41d994",
+      "work_package": "M1.03"
+    },
+    {
+      "decision": "PASS",
       "path": "artifacts/M1/M1.04/gate.json",
       "sha256": "sha256:d06495766d8bf43d4e9b7d59fb8d8fce5ff427ad6ef00c6eedcf156978316e45",
       "work_package": "M1.04"
@@ -69,8 +66,14 @@
     },
     {
       "decision": "PASS",
+      "path": "artifacts/M1/M1.06/gate.json",
+      "sha256": "sha256:8d3c82b605cce3976c83162b1747487499395a97accc30ce6994a8b1710c7c08",
+      "work_package": "M1.06"
+    },
+    {
+      "decision": "PASS",
       "path": "artifacts/M1/M1.07/gate.json",
-      "sha256": "sha256:9bdf2601769d66fb8adc9bce45473249c186793ba762095e5425458e15b22c26",
+      "sha256": "sha256:02beb7d3e604b2809db294136def1fad41cc4dbdecc9bdbcc429dc5abfd3b8dd",
       "work_package": "M1.07"
     },
     {
@@ -86,7 +89,7 @@
       "status": "PASS"
     }
   },
-  "revision": "cc3311842cd0da129bc09b4cabd940875b6be6da",
+  "revision": "002839c322dca4e4c24a8f39afa790fc796f286e",
   "schema": 1,
   "target": "apple-m5"
 }
