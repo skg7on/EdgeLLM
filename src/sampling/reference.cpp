@@ -139,6 +139,10 @@ Result<TokenId> sample(std::span<const float> logits,
     return ok(best);
   }
 
+  if (options.top_k() > logits.size()) {
+    return fail<TokenId>(invalid("sampling: top_k exceeds the vocabulary"));
+  }
+
   const double inverse_temperature = 1.0 / options.temperature();
   std::vector<double> scaled(logits.size());
   for (std::size_t index = 0; index < logits.size(); ++index) {

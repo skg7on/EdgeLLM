@@ -89,6 +89,13 @@ jobs:
           ctest --preset linux-arm64-debug --no-tests=error --output-on-failure \
             -R '^T-M0-06' 2>&1 | tee artifacts/ci/m0.06-portable.log
 
+      - name: Verify portable M1.06 gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          ctest --preset linux-arm64-debug --no-tests=error --output-on-failure \
+            -R '^T-M1-06[.]' 2>&1 | tee artifacts/ci/m1.06-portable.log
+
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4

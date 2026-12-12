@@ -19,6 +19,7 @@
 
 #include <mlx/mlx.h>
 
+#include "model/spec.hpp"
 #include "state/local_budget.hpp"
 #include "state/sequence_cursor.hpp"
 
@@ -30,8 +31,8 @@ struct DenseConfig {
   std::uint32_t num_layers = 0;
   std::uint32_t heads_kv = 0;
   std::uint32_t head_dim = 0;
-  std::uint32_t dtype_bytes = 2; // FP16/BF16 KV (4 for FP32)
-  double growth_factor = 2.0;    // bounded geometric growth step
+  DType kv_dtype = DType::float16; // FP16/BF16/FP32 KV element type
+  double growth_factor = 2.0;      // bounded geometric growth step
 };
 
 // Total bytes for all layers' K+V at `slots` positions.

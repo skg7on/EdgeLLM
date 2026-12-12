@@ -18,13 +18,18 @@
 #include <nlohmann/json.hpp>
 
 #include "decoder.hpp"
+#include "generation.hpp"
 #include "load_tiny.hpp"
+#include "model/canonical_json.hpp"
+#include "model/json.hpp"
+#include "model/sha256.hpp"
 #include "model/spec.hpp"
 #include "sampling/reference.hpp"
 #include "tokenizer/adapter.hpp"
 #include "tokenizer/stream_decoder.hpp"
 
 #include <cerrno>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -155,80 +160,159 @@ int self_test() {
   return sum == 5 ? 0 : 2;
 }
 
-struct LoadedModel {
-  edgellm::ModelSpec spec;
-  edgellm::Tokenizer tokenizer;
-  edgellm::cpuref::TinyWeights weights;
-};
-
-edgellm::Result<LoadedModel> load_model(const std::string &dir) {
+edgellm::Result<edgellm::ModelSpec> load_spec(const std::string &dir) {
   auto manifest = read_file(dir + "/manifest.json");
   if (!manifest) {
-    return edgellm::fail<LoadedModel>(manifest.error());
+    return edgellm::fail<edgellm::ModelSpec>(manifest.error());
   }
-  auto spec = edgellm::parse_model_spec(manifest.value(), edgellm::Limits{});
-  if (!spec) {
-    return edgellm::fail<LoadedModel>(spec.error());
-  }
+  return edgellm::parse_model_spec(manifest.value(), edgellm::Limits{});
+}
 
-  auto tokenizer_text = read_file(dir + "/tokenizer.json");
-  if (!tokenizer_text) {
-    return edgellm::fail<LoadedModel>(tokenizer_text.error());
+// Verified M0.03 locks for the tiny-gqa recipe. A digest read from the model
+// directory alone cannot authorize a recipe; these are the checked-in values.
+constexpr std::string_view kTinyConfigDigest =
+    "853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb";
+constexpr std::string_view kTinyTokenizerDigest =
+    "ac34141bac924f27db46e36089073d4152617ccd18e7ef131ea87d7c88b6c1ad";
+
+edgellm::Result<void> verify_recipe(const edgellm::ModelSpec &spec) {
+  if (spec.architecture != edgellm::Architecture::tiny_gqa) {
+    return edgellm::fail<void>(
+        edgellm::Error(edgellm::StatusCode::unsupported_capability,
+                       "model: unverified architecture"));
   }
-  auto tokenizer_config =
-      edgellm::parse_tokenizer(tokenizer_text.value(), edgellm::Limits{});
-  if (!tokenizer_config) {
-    return edgellm::fail<LoadedModel>(tokenizer_config.error());
+  const std::string expected =
+      std::string("sha256:") + std::string(kTinyConfigDigest);
+  if (spec.config_digest != expected) {
+    return edgellm::fail<void>(
+        edgellm::Error(edgellm::StatusCode::unsupported_capability,
+                       "model: unverified config digest"));
   }
-  auto tokenizer =
-      edgellm::Tokenizer::from_config(std::move(tokenizer_config.value()));
+  return edgellm::ok();
+}
+
+edgellm::Result<edgellm::Tokenizer>
+load_verified_tokenizer(const std::string &dir,
+                        const edgellm::ModelSpec &spec) {
+  auto text = read_file(dir + "/tokenizer.json");
+  if (!text) {
+    return edgellm::fail<edgellm::Tokenizer>(text.error());
+  }
+  auto parsed = edgellm::parse_bounded_json(text.value(), edgellm::Limits{});
+  if (!parsed) {
+    return edgellm::fail<edgellm::Tokenizer>(parsed.error());
+  }
+  const std::string digest =
+      "sha256:" + edgellm::sha256_hex(edgellm::canonical_json(parsed.value()));
+  if (digest != std::string("sha256:") + std::string(kTinyTokenizerDigest)) {
+    return edgellm::fail<edgellm::Tokenizer>(
+        edgellm::Error(edgellm::StatusCode::unsupported_capability,
+                       "tokenizer: unverified digest"));
+  }
+  auto config = edgellm::parse_tokenizer(text.value(), edgellm::Limits{});
+  if (!config) {
+    return edgellm::fail<edgellm::Tokenizer>(config.error());
+  }
+  auto tokenizer = edgellm::Tokenizer::from_config(std::move(config.value()));
   if (!tokenizer) {
-    return edgellm::fail<LoadedModel>(tokenizer.error());
+    return edgellm::fail<edgellm::Tokenizer>(tokenizer.error());
   }
+  if (tokenizer.value().bos_id() != spec.special_tokens.bos ||
+      tokenizer.value().eos_id() != spec.special_tokens.eos) {
+    return edgellm::fail<edgellm::Tokenizer>(
+        edgellm::Error(edgellm::StatusCode::unsupported_capability,
+                       "tokenizer: special tokens do not match the manifest"));
+  }
+  return tokenizer;
+}
 
+edgellm::Result<edgellm::cpuref::TinyWeights>
+load_weights(const edgellm::ModelSpec &spec, const std::string &dir) {
   auto index = read_file(dir + "/weights/index.json");
   if (!index) {
-    return edgellm::fail<LoadedModel>(index.error());
+    return edgellm::fail<edgellm::cpuref::TinyWeights>(index.error());
   }
   auto blob = read_file(dir + "/weights/tensors.bin");
   if (!blob) {
-    return edgellm::fail<LoadedModel>(blob.error());
+    return edgellm::fail<edgellm::cpuref::TinyWeights>(blob.error());
   }
-  auto weights = edgellm::cpuref::load_tiny_weights(spec.value(), index.value(),
-                                                    blob.value());
-  if (!weights) {
-    return edgellm::fail<LoadedModel>(weights.error());
-  }
-
-  return edgellm::ok(LoadedModel{std::move(spec.value()),
-                                 std::move(tokenizer.value()),
-                                 std::move(weights.value())});
+  return edgellm::cpuref::load_tiny_weights(spec, index.value(), blob.value());
 }
 
 edgellm::Result<std::vector<edgellm::TokenId>>
-parse_tokens(std::string_view text) {
-  try {
-    const nlohmann::json array = nlohmann::json::parse(text);
-    if (!array.is_array()) {
-      return edgellm::fail<std::vector<edgellm::TokenId>>(
-          edgellm::Error(edgellm::StatusCode::invalid_argument,
-                         "tokens: expected a JSON array"));
-    }
-    std::vector<edgellm::TokenId> ids;
-    for (const auto &element : array) {
-      if (!element.is_number_integer()) {
+parse_tokens(std::string_view text, const edgellm::ModelSpec &spec) {
+  auto parsed = edgellm::parse_bounded_json(text, edgellm::Limits{});
+  if (!parsed) {
+    return edgellm::fail<std::vector<edgellm::TokenId>>(parsed.error());
+  }
+  const edgellm::Json &array = parsed.value();
+  if (!array.is_array()) {
+    return edgellm::fail<std::vector<edgellm::TokenId>>(
+        edgellm::Error(edgellm::StatusCode::invalid_argument,
+                       "tokens: expected a JSON array"));
+  }
+  if (array.size() > spec.max_position_embeddings) {
+    return edgellm::fail<std::vector<edgellm::TokenId>>(
+        edgellm::Error(edgellm::StatusCode::invalid_argument,
+                       "tokens: prompt exceeds the model context limit"));
+  }
+  std::vector<edgellm::TokenId> ids;
+  ids.reserve(array.size());
+  for (const auto &element : array) {
+    if (element.is_number_unsigned()) {
+      const std::uint64_t value = element.get<std::uint64_t>();
+      if (value >= spec.vocab_size) {
         return edgellm::fail<std::vector<edgellm::TokenId>>(
             edgellm::Error(edgellm::StatusCode::invalid_argument,
-                           "tokens: expected integer IDs"));
+                           "tokens: token id out of vocabulary"));
       }
-      ids.push_back(element.get<edgellm::TokenId>());
+      ids.push_back(static_cast<edgellm::TokenId>(value));
+    } else if (element.is_number_integer()) {
+      const std::int64_t value = element.get<std::int64_t>();
+      if (value < 0 || static_cast<std::uint64_t>(value) >= spec.vocab_size) {
+        return edgellm::fail<std::vector<edgellm::TokenId>>(
+            edgellm::Error(edgellm::StatusCode::invalid_argument,
+                           "tokens: token id out of vocabulary"));
+      }
+      ids.push_back(static_cast<edgellm::TokenId>(value));
+    } else {
+      return edgellm::fail<std::vector<edgellm::TokenId>>(
+          edgellm::Error(edgellm::StatusCode::invalid_argument,
+                         "tokens: expected integer IDs"));
     }
-    return edgellm::ok(std::move(ids));
-  } catch (const std::exception &) {
-    return edgellm::fail<std::vector<edgellm::TokenId>>(edgellm::Error(
-        edgellm::StatusCode::invalid_argument, "tokens: invalid JSON"));
   }
+  return edgellm::ok(std::move(ids));
 }
+
+volatile std::sig_atomic_t g_cancelled = 0;
+
+void handle_signal(int) { g_cancelled = 1; }
+
+// Installs SIGINT/SIGTERM handlers for the duration of one `generate` command
+// and restores the previous handlers on exit. The handler only sets the flag;
+// SA_RESTART lets blocking reads resume and return.
+class SignalGuard {
+public:
+  SignalGuard() {
+    struct sigaction action{};
+    action.sa_handler = handle_signal;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = SA_RESTART;
+    sigaction(SIGINT, &action, &old_int_);
+    sigaction(SIGTERM, &action, &old_term_);
+  }
+  SignalGuard(const SignalGuard &) = delete;
+  SignalGuard &operator=(const SignalGuard &) = delete;
+  ~SignalGuard() {
+    sigaction(SIGINT, &old_int_, nullptr);
+    sigaction(SIGTERM, &old_term_, nullptr);
+  }
+  bool cancelled() const noexcept { return g_cancelled != 0; }
+
+private:
+  struct sigaction old_int_{};
+  struct sigaction old_term_{};
+};
 
 int generate_main(int argc, char **argv) {
   std::string model_dir;
@@ -321,40 +405,53 @@ int generate_main(int argc, char **argv) {
     sampling = std::move(stochastic.value());
   }
 
-  auto loaded = load_model(model_dir);
-  if (!loaded) {
-    std::fprintf(stderr, "error: %s\n",
-                 std::string(loaded.error().context()).c_str());
-    return exit_code(loaded.error().code());
-  }
-  LoadedModel model = std::move(loaded.value());
+  SignalGuard signals;
 
+  // Read the manifest and derive the spec before any request validation.
+  auto spec_result = load_spec(model_dir);
+  if (!spec_result) {
+    std::fprintf(stderr, "error: %s\n",
+                 std::string(spec_result.error().context()).c_str());
+    return exit_code(spec_result.error().code());
+  }
+  const edgellm::ModelSpec spec = std::move(spec_result.value());
+
+  // Verify the model recipe against the checked-in lock before any generation.
+  auto recipe = verify_recipe(spec);
+  if (!recipe) {
+    std::fprintf(stderr, "error: %s\n",
+                 std::string(recipe.error().context()).c_str());
+    return exit_code(recipe.error().code());
+  }
+
+  // Build the prompt. The tokenizer is loaded only when text is involved.
+  std::optional<edgellm::Tokenizer> tokenizer;
   std::vector<edgellm::TokenId> prompt;
   if (tokens_text.has_value()) {
-    auto tokens = parse_tokens(tokens_text.value());
+    auto tokens = parse_tokens(tokens_text.value(), spec);
     if (!tokens) {
       std::fprintf(stderr, "error: %s\n",
                    std::string(tokens.error().context()).c_str());
       return exit_code(tokens.error().code());
     }
     prompt = std::move(tokens.value());
-    for (const edgellm::TokenId id : prompt) {
-      if (id < 0 || static_cast<std::uint32_t>(id) >= model.spec.vocab_size) {
-        std::fprintf(stderr, "error: token id %d out of vocabulary\n", id);
-        return kExitInvalidArgument;
-      }
-    }
     if (prompt.empty()) {
-      const auto bos = model.tokenizer.bos_id();
-      if (!bos) {
+      if (!spec.special_tokens.bos) {
         std::fprintf(stderr,
                      "error: empty prompt without a model BOS policy\n");
         return kExitInvalidArgument;
       }
-      prompt.push_back(bos.value());
+      prompt.push_back(spec.special_tokens.bos.value());
     }
   } else {
-    auto templated = model.tokenizer.apply_template(prompt_text.value());
+    auto loaded_tokenizer = load_verified_tokenizer(model_dir, spec);
+    if (!loaded_tokenizer) {
+      std::fprintf(stderr, "error: %s\n",
+                   std::string(loaded_tokenizer.error().context()).c_str());
+      return exit_code(loaded_tokenizer.error().code());
+    }
+    tokenizer = std::move(loaded_tokenizer.value());
+    auto templated = tokenizer->apply_template(prompt_text.value());
     if (!templated) {
       std::fprintf(stderr, "error: %s\n",
                    std::string(templated.error().context()).c_str());
@@ -363,126 +460,78 @@ int generate_main(int argc, char **argv) {
     prompt = std::move(templated.value());
   }
 
-  if (max_new_tokens > 0 &&
-      prompt.size() + static_cast<std::size_t>(max_new_tokens) - 1 >
-          model.spec.max_position_embeddings) {
+  if ((text_output || !stop_strings.empty()) && !tokenizer.has_value()) {
+    auto loaded_tokenizer = load_verified_tokenizer(model_dir, spec);
+    if (!loaded_tokenizer) {
+      std::fprintf(stderr, "error: %s\n",
+                   std::string(loaded_tokenizer.error().context()).c_str());
+      return exit_code(loaded_tokenizer.error().code());
+    }
+    tokenizer = std::move(loaded_tokenizer.value());
+  }
+
+  // Validate the prompt against the context even for zero-output requests, then
+  // apply the output cap.
+  const std::size_t context_limit = spec.max_position_embeddings;
+  if (prompt.size() > context_limit) {
+    std::fprintf(stderr, "error: prompt exceeds the model context limit\n");
+    return kExitInvalidArgument;
+  }
+  if (max_new_tokens > 0 && static_cast<std::size_t>(max_new_tokens) - 1 >
+                                context_limit - prompt.size()) {
     std::fprintf(stderr,
                  "error: prompt plus output exceeds the model context limit\n");
     return kExitInvalidArgument;
   }
 
-  edgellm::RequestRng rng(seed);
-  std::uint32_t forward_calls = 0;
-  std::uint32_t emitted = 0;
-  std::string status = "ok";
-
-  auto decoder_result = edgellm::StreamDecoder::create(stop_strings);
-  if (!decoder_result) {
+  // Load weights only after admission succeeds.
+  auto weights_result = load_weights(spec, model_dir);
+  if (!weights_result) {
     std::fprintf(stderr, "error: %s\n",
-                 std::string(decoder_result.error().context()).c_str());
-    return exit_code(decoder_result.error().code());
+                 std::string(weights_result.error().context()).c_str());
+    return exit_code(weights_result.error().code());
   }
-  edgellm::StreamDecoder decoder = std::move(decoder_result.value());
+  edgellm::cpuref::TinyWeights weights = std::move(weights_result.value());
 
-  if (max_new_tokens == 0) {
-    std::fprintf(stderr,
-                 "stats: prompt_tokens=%zu emitted=%u forward_calls=%u "
-                 "status=%s\n",
-                 prompt.size(), emitted, forward_calls, status.c_str());
-    return 0;
-  }
+  edgellm::cli::GenerationOptions options{std::move(sampling), seed,
+                                          max_new_tokens, text_output,
+                                          std::move(stop_strings)};
 
-  edgellm::cpuref::RefPast past = edgellm::cpuref::fresh_past(model.spec);
-  std::vector<std::uint32_t> positions(prompt.size());
-  for (std::size_t index = 0; index < prompt.size(); ++index) {
-    positions[index] = static_cast<std::uint32_t>(index);
-  }
-  auto step_result = edgellm::cpuref::reference_forward(
-      model.spec, model.weights, past, prompt, positions);
-  if (!step_result) {
+  const edgellm::Tokenizer *tokenizer_ptr =
+      tokenizer.has_value() ? &tokenizer.value() : nullptr;
+  const auto cancelled = [&signals]() { return signals.cancelled(); };
+  auto run = edgellm::cli::run_generation(spec, weights, tokenizer_ptr, prompt,
+                                          options, std::cout, cancelled);
+  if (!run) {
     std::fprintf(stderr, "error: %s\n",
-                 std::string(step_result.error().context()).c_str());
-    return exit_code(step_result.error().code());
-  }
-  ++forward_calls;
-  edgellm::cpuref::RefStep step = std::move(step_result.value());
-  past = edgellm::cpuref::extend_past(
-      past, step, static_cast<std::uint32_t>(prompt.size()));
-
-  auto sampled = edgellm::sample(step.logits, sampling, rng);
-  if (!sampled) {
-    std::fprintf(stderr, "error: %s\n",
-                 std::string(sampled.error().context()).c_str());
-    return exit_code(sampled.error().code());
-  }
-  edgellm::TokenId current = sampled.value();
-
-  while (emitted < max_new_tokens) {
-    const auto eos = model.tokenizer.eos_id();
-    if (eos && current == eos.value()) {
-      status = "eos";
-      break;
-    }
-
-    if (!text_output) {
-      std::cout << current << '\n';
-    } else if (const auto byte = model.tokenizer.byte_token(current)) {
-      const char value = static_cast<char>(byte.value());
-      const std::string chunk = decoder.feed(std::string_view(&value, 1));
-      if (!chunk.empty()) {
-        std::cout << chunk;
-      }
-    }
-    ++emitted;
-
-    if (emitted >= max_new_tokens) {
-      status = "max_tokens";
-      break;
-    }
-    if (text_output && decoder.matched_stop()) {
-      status = "stop";
-      break;
-    }
-
-    const std::uint32_t position =
-        static_cast<std::uint32_t>(prompt.size() + emitted - 1);
-    auto next_result = edgellm::cpuref::reference_forward(
-        model.spec, model.weights, past,
-        std::span<const edgellm::TokenId>(&current, 1),
-        std::span<const std::uint32_t>(&position, 1));
-    if (!next_result) {
-      std::fprintf(stderr, "error: %s\n",
-                   std::string(next_result.error().context()).c_str());
-      return exit_code(next_result.error().code());
-    }
-    ++forward_calls;
-    edgellm::cpuref::RefStep next_step = std::move(next_result.value());
-    past = edgellm::cpuref::extend_past(past, next_step, 1);
-
-    sampled = edgellm::sample(next_step.logits, sampling, rng);
-    if (!sampled) {
-      std::fprintf(stderr, "error: %s\n",
-                   std::string(sampled.error().context()).c_str());
-      return exit_code(sampled.error().code());
-    }
-    current = sampled.value();
+                 std::string(run.error().context()).c_str());
+    return exit_code(run.error().code());
   }
 
-  if (text_output && !decoder.matched_stop()) {
-    const std::string tail = decoder.finish();
-    if (!tail.empty()) {
-      std::cout << tail;
-    }
-  }
-  if (text_output) {
-    std::cout << '\n';
+  const char *status = "max_tokens";
+  switch (run.value().reason) {
+  case edgellm::cli::FinishReason::eos:
+    status = "eos";
+    break;
+  case edgellm::cli::FinishReason::max_tokens:
+    status = "max_tokens";
+    break;
+  case edgellm::cli::FinishReason::stop:
+    status = "stop";
+    break;
+  case edgellm::cli::FinishReason::cancelled:
+    status = "cancelled";
+    break;
   }
 
   std::fprintf(stderr,
-               "stats: prompt_tokens=%zu emitted=%u forward_calls=%u "
+               "stats: prompt_tokens=%zu emitted=%zu forward_calls=%u "
                "status=%s\n",
-               prompt.size(), emitted, forward_calls, status.c_str());
-  return 0;
+               prompt.size(), run.value().generated_ids.size(),
+               run.value().forward_calls, status);
+  return run.value().reason == edgellm::cli::FinishReason::cancelled
+             ? kExitCancelled
+             : 0;
 }
 
 } // namespace

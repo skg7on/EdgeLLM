@@ -52,7 +52,33 @@ public:
   }
   bool terminal() const noexcept { return terminal_; }
 
-  // Advances the cursor from a completed step, validating the invariants.
+  // A move-only transition bound to its sequence. Preparation validates and
+  // captures the next cursor without changing any state; publish() applies it
+  // exactly once, without further validation or allocation, under the
+  // single-owner contract.
+  class PreparedCommit {
+  public:
+    PreparedCommit(PreparedCommit &&) noexcept;
+    PreparedCommit &operator=(PreparedCommit &&) noexcept;
+    PreparedCommit(const PreparedCommit &) = delete;
+    PreparedCommit &operator=(const PreparedCommit &) = delete;
+
+    void publish() && noexcept;
+
+  private:
+    friend class Sequence;
+    PreparedCommit(Sequence *sequence, Cursor next_cursor, bool terminal);
+
+    Sequence *sequence_ = nullptr;
+    Cursor next_cursor_;
+    bool terminal_ = false;
+  };
+
+  // Validates and captures the cursor transition without applying it.
+  Result<PreparedCommit> prepare_commit(const CompletedStep &step);
+
+  // Advances the cursor from a completed step, validating the invariants. This
+  // is prepare_commit followed by an immediate publish.
   Result<void> commit(const CompletedStep &step);
 
   // Marks the physical KV invalid after a failed, unverifiable append: rewinds

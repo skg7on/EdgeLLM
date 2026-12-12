@@ -91,7 +91,7 @@ target_include_directories(edgellm_cpu_ref SYSTEM PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
 edgellm_apply_warnings(edgellm_cpu_ref)
 
-add_executable(edgellm_cli apps/cli/main.cpp)
+add_executable(edgellm_cli apps/cli/main.cpp apps/cli/generation.cpp)
 target_compile_features(edgellm_cli PRIVATE cxx_std_20)
 set_target_properties(edgellm_cli PROPERTIES
   OUTPUT_NAME edgellm
@@ -458,11 +458,28 @@ if(EDGELLM_TESTS)
   add_test(NAME T-M1-06.tokenizer COMMAND edgellm_m1_tokenizer)
   set_tests_properties(T-M1-06.tokenizer PROPERTIES LABELS "golden;unit" TIMEOUT 60)
 
+  add_executable(edgellm_m1_generation tests/integration/cli_generation.cpp
+    apps/cli/generation.cpp)
+  target_compile_features(edgellm_m1_generation PRIVATE cxx_std_20)
+  set_target_properties(edgellm_m1_generation PROPERTIES CXX_EXTENSIONS OFF)
+  target_link_libraries(edgellm_m1_generation PRIVATE edgellm_core edgellm_cpu_ref)
+  target_include_directories(edgellm_m1_generation PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/apps/cli"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+    "${CMAKE_CURRENT_SOURCE_DIR}/backends/cpu_ref")
+  target_compile_definitions(edgellm_m1_generation PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  edgellm_apply_warnings(edgellm_m1_generation)
+  add_test(NAME T-M1-06.generation COMMAND edgellm_m1_generation)
+  set_tests_properties(T-M1-06.generation PROPERTIES LABELS integration TIMEOUT 120)
+
   add_executable(edgellm_m1_cli tests/integration/cli.cpp)
   target_compile_features(edgellm_m1_cli PRIVATE cxx_std_20)
   set_target_properties(edgellm_m1_cli PROPERTIES CXX_EXTENSIONS OFF)
   target_include_directories(edgellm_m1_cli PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_include_directories(edgellm_m1_cli SYSTEM PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
   target_compile_definitions(edgellm_m1_cli PRIVATE
     EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   edgellm_apply_warnings(edgellm_m1_cli)
@@ -534,6 +551,24 @@ if(EDGELLM_TESTS)
       "-DEDGELLM_MLX_METALLIB_SHA256=${EDGELLM_MLX_METALLIB_SHA256}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/installed_smoke.cmake")
   set_tests_properties(T-M0-01.installed PROPERTIES
+    LABELS integration
+    TIMEOUT 300)
+
+  set(_edgellm_m106_prefix
+    "${_edgellm_test_tmp}/edgellm-T-M1-06-${CMAKE_BUILD_TYPE}-${_edgellm_build_tag}/prefix")
+  set(_edgellm_m106_work
+    "${_edgellm_test_tmp}/edgellm-T-M1-06-${CMAKE_BUILD_TYPE}-${_edgellm_build_tag}/work")
+
+  add_test(NAME T-M1-06.installed
+    COMMAND "${CMAKE_COMMAND}"
+      "-DEDGELLM_BUILD_DIR=${CMAKE_BINARY_DIR}"
+      "-DEDGELLM_CMAKE=${CMAKE_COMMAND}"
+      "-DEDGELLM_PREFIX_DIR=${_edgellm_m106_prefix}"
+      "-DEDGELLM_WORK_DIR=${_edgellm_m106_work}"
+      "-DEDGELLM_CONFIG=$<CONFIG>"
+      "-DEDGELLM_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/installed_generate.cmake")
+  set_tests_properties(T-M1-06.installed PROPERTIES
     LABELS integration
     TIMEOUT 300)
 
