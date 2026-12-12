@@ -81,11 +81,10 @@ checkpoint surfaced and fixed them:
 ## Not run and why
 
 - **Locked Qwen3-4B (`FAIL`).** The bfloat16 path binds and runs (36 layers,
-  bfloat16 KV, ~3.0 GB peak), but greedy token parity diverges from MLX-LM at
-  decode step 2, where MLX-LM's bfloat16 logits have a perfect tie
-  (margin 0.0). The native computes logits in float32, so it resolves the tie
-  differently — a precision mismatch, not a structural Qwen3 bug. Matching
-  MLX-LM requires computing in the model's configured dtype (bfloat16).
+  bfloat16 KV, ~3.0 GB peak). The forward now computes in the scale dtype
+  (bfloat16), so the prefill logits match MLX-LM exactly; decode is within
+  ~1 bfloat16 ulp but diverges at a near-tie (MLX-LM margin 0.0). Bit-identical
+  parity would need MLX-LM's exact kernel and accumulation order.
 - **Qwen3-8B (`NOT_RUN`).** No lock or budget; the issue scopes it out.
 - **Linux ARM64 (`NOT_RUN`).** MLX is Apple-only; the fixture generator and
   comparison contract are stdlib-only and portable.
