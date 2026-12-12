@@ -125,6 +125,34 @@ void test_terminal_suppresses_further_work() {
   CHECK(!seq.value().commit(CompletedStep{1, false, false}).has_value());
 }
 
+void test_prepare_commit() {
+  auto seq = Sequence::from_prompt({1, 2, 3});
+  CHECK(seq.has_value());
+  if (!seq)
+    return;
+
+  // Preparation alone changes no state; publish applies the transition.
+  auto prepared = seq.value().prepare_commit(CompletedStep{3, false, true});
+  CHECK(prepared.has_value());
+  if (prepared) {
+    CHECK(seq.value().cursor().committed_kv == 0);
+    CHECK(!seq.value().terminal());
+    std::move(prepared.value()).publish();
+    CHECK(seq.value().cursor().committed_kv == 3);
+    CHECK(seq.value().terminal());
+  }
+
+  // An invalid prepared step is rejected and leaves the state unchanged.
+  auto seq2 = Sequence::from_prompt({1, 2, 3});
+  CHECK(seq2.has_value());
+  if (seq2) {
+    CHECK(!seq2.value()
+               .prepare_commit(CompletedStep{4, false, false})
+               .has_value());
+    CHECK(seq2.value().cursor().committed_kv == 0);
+  }
+}
+
 // Evidence instrumentation (M1.05 Task 4): the machine-readable cursor trace
 // captured for artifacts/M1/M1.05/cursor_trace.txt. It runs only with --trace;
 // the default no-argument run above is unchanged.
@@ -200,6 +228,7 @@ int main(int argc, char **argv) {
   test_empty_prompt_rejected();
   test_replay_without_duplicate_emit();
   test_terminal_suppresses_further_work();
+  test_prepare_commit();
   if (edgellm::test::failures == 0) {
     std::printf("sequence_cursor: pass\n");
     return 0;

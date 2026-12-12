@@ -46,7 +46,7 @@ DenseConfig test_config() {
   c.num_layers = 1;
   c.heads_kv = 2;
   c.head_dim = 8;
-  c.dtype_bytes = 2; // float16
+  c.kv_dtype = edgellm::DType::float16;
   c.growth_factor = 2.0;
   return c;
 }
@@ -143,6 +143,14 @@ std::vector<mlx::core::array> ones_kv(std::uint32_t q, float value) {
   const int queries = static_cast<int>(q);
   return {
       mlx::core::array(data.data(), {1, 2, queries, 8}, mlx::core::float16)};
+}
+
+// float32 candidates, to exercise dtype rejection against a float16 cache.
+std::vector<mlx::core::array> ones_kv_f32(std::uint32_t q, float value) {
+  std::vector<float> data(2u * q * 8u, value);
+  const int queries = static_cast<int>(q);
+  return {
+      mlx::core::array(data.data(), {1, 2, queries, 8}, mlx::core::float32)};
 }
 
 // Read the committed K/V slice back as float32 scalars. The committed prefix is
@@ -300,6 +308,72 @@ void test_commit_step_advances_cursor() {
   CHECK(seq.value().cursor().emitted == 1);
 }
 
+void test_rejected_candidates_preserve_state() {
+  using edgellm::CompletedStep;
+  using edgellm::Sequence;
+  auto seq = Sequence::from_prompt({1, 2, 3});
+  CHECK(seq.has_value());
+  if (!seq)
+    return;
+  const DenseConfig cfg = test_config();
+  LocalBudget budget(1ull << 30);
+  auto cache = DenseCache::create(cfg, budget);
+  CHECK(cache.has_value());
+  if (!cache)
+    return;
+
+  // A wrong-dtype candidate is rejected before any state changes.
+  auto a1 = reserve_append(cache.value(), 0, 2, budget);
+  CHECK(a1.has_value());
+  if (a1) {
+    a1.value().attach_candidates(ones_kv_f32(2, 1.0f), ones_kv_f32(2, 2.0f));
+    CHECK(!commit_step(seq.value(), std::move(a1.value()),
+                       CompletedStep{2, false, false})
+               .has_value());
+  }
+  CHECK(cache.value().committed_kv() == 0);
+  CHECK(seq.value().cursor().committed_kv == 0);
+
+  // A valid retry at the same position succeeds.
+  auto a2 = reserve_append(cache.value(), 0, 2, budget);
+  CHECK(a2.has_value());
+  if (a2) {
+    a2.value().attach_candidates(ones_kv(2, 1.0f), ones_kv(2, 2.0f));
+    CHECK(commit_step(seq.value(), std::move(a2.value()),
+                      CompletedStep{2, false, false})
+              .has_value());
+  }
+  CHECK(cache.value().committed_kv() == 2);
+  CHECK(seq.value().cursor().committed_kv == 2);
+}
+
+void test_commit_step_rejects_mismatched_step() {
+  using edgellm::CompletedStep;
+  using edgellm::Sequence;
+  auto seq = Sequence::from_prompt({1, 2, 3});
+  CHECK(seq.has_value());
+  if (!seq)
+    return;
+  const DenseConfig cfg = test_config();
+  LocalBudget budget(1ull << 30);
+  auto cache = DenseCache::create(cfg, budget);
+  CHECK(cache.has_value());
+  if (!cache)
+    return;
+
+  // A step whose query count differs from the append's write range is rejected.
+  auto a1 = reserve_append(cache.value(), 0, 2, budget);
+  CHECK(a1.has_value());
+  if (a1) {
+    a1.value().attach_candidates(ones_kv(2, 1.0f), ones_kv(2, 2.0f));
+    CHECK(!commit_step(seq.value(), std::move(a1.value()),
+                       CompletedStep{1, false, false})
+               .has_value());
+  }
+  CHECK(cache.value().committed_kv() == 0);
+  CHECK(seq.value().cursor().committed_kv == 0);
+}
+
 // Evidence instrumentation (M1.05 Task 4): drive a capacity-4 cache through
 // appends 0->2->4 and a grow 4->8 to committed=5, then print the measured copy
 // bytes and the LocalBudget demand sampled at the in-flight grow peak (the
@@ -369,6 +443,8 @@ int main(int argc, char **argv) {
   test_delayed_completion_keeps_old_roots();
   test_forced_failure_aborts_and_preserves_state();
   test_commit_step_advances_cursor();
+  test_rejected_candidates_preserve_state();
+  test_commit_step_rejects_mismatched_step();
   if (edgellm::test::failures == 0) {
     std::printf("dense_cache: pass\n");
     return 0;

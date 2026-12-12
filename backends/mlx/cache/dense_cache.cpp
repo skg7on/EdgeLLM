@@ -20,9 +20,31 @@ namespace edgellm::mlx_backend {
 
 namespace {
 
-// The MLX dtype whose element width matches the configured KV byte width.
-mlx::core::Dtype kv_dtype(const DenseConfig &config) {
-  return config.dtype_bytes == 4 ? mlx::core::float32 : mlx::core::float16;
+// Element byte width for the supported KV dtypes; 0 for unsupported dtypes.
+std::uint32_t kv_dtype_bytes(DType dtype) {
+  switch (dtype) {
+  case DType::float16:
+  case DType::bfloat16:
+    return 2;
+  case DType::float32:
+    return 4;
+  default:
+    return 0;
+  }
+}
+
+// The MLX dtype for a supported KV dtype.
+mlx::core::Dtype kv_mlx_dtype(DType dtype) {
+  switch (dtype) {
+  case DType::float16:
+    return mlx::core::float16;
+  case DType::bfloat16:
+    return mlx::core::bfloat16;
+  case DType::float32:
+    return mlx::core::float32;
+  default:
+    return mlx::core::float32; // unreachable for a validated config
+  }
 }
 
 // Slice the committed prefix [1,Hkv,committed,D] out of each layer buffer.
@@ -48,7 +70,7 @@ std::uint64_t dense_buffer_bytes(const DenseConfig &config,
   // 2 * layers * heads_kv * head_dim * dtype_bytes, all in uint64 to avoid
   // overflow before the multiplication.
   return 2ull * config.num_layers * config.heads_kv * config.head_dim *
-         config.dtype_bytes * slots;
+         kv_dtype_bytes(config.kv_dtype) * slots;
 }
 
 std::uint32_t next_capacity(const DenseConfig &config, std::uint32_t capacity,
@@ -111,6 +133,19 @@ DenseCache::~DenseCache() {
 
 Result<DenseCache> DenseCache::create(const DenseConfig &config,
                                       LocalBudget &budget) {
+  if (kv_dtype_bytes(config.kv_dtype) == 0) {
+    return fail<DenseCache>(Error(StatusCode::unsupported_capability,
+                                  "dense cache: unsupported KV dtype"));
+  }
+  if (config.num_layers == 0 || config.heads_kv == 0 || config.head_dim == 0) {
+    return fail<DenseCache>(
+        Error(StatusCode::invalid_argument, "dense cache: zero dimension"));
+  }
+  if (config.initial_capacity == 0 ||
+      config.initial_capacity > config.max_context) {
+    return fail<DenseCache>(
+        Error(StatusCode::invalid_argument, "dense cache: invalid capacity"));
+  }
   MemoryEstimate estimate;
   estimate.extra_resident_bytes =
       dense_buffer_bytes(config, config.initial_capacity);
@@ -127,8 +162,8 @@ Result<DenseCache> DenseCache::create(const DenseConfig &config,
   k.reserve(config.num_layers);
   v.reserve(config.num_layers);
   for (std::uint32_t layer = 0; layer < config.num_layers; ++layer) {
-    k.push_back(mlx::core::zeros(shape, kv_dtype(config)));
-    v.push_back(mlx::core::zeros(shape, kv_dtype(config)));
+    k.push_back(mlx::core::zeros(shape, kv_mlx_dtype(config.kv_dtype)));
+    v.push_back(mlx::core::zeros(shape, kv_mlx_dtype(config.kv_dtype)));
   }
   return ok(DenseCache(config, config.initial_capacity, std::move(k),
                        std::move(v), &budget));
@@ -211,6 +246,31 @@ Result<void> DenseAppend::publish() {
                             "dense append: candidate layer count"));
   }
 
+  // Validate every candidate against the expected shape and KV dtype before
+  // changing any cache state.
+  const std::uint32_t query = write_end_ - write_begin_;
+  const mlx::core::Dtype expected_dtype =
+      kv_mlx_dtype(cache_->config_.kv_dtype);
+  const int exp_heads = static_cast<int>(cache_->config_.heads_kv);
+  const int exp_query = static_cast<int>(query);
+  const int exp_dim = static_cast<int>(cache_->config_.head_dim);
+  for (std::size_t layer = 0; layer < cand_k_.size(); ++layer) {
+    const mlx::core::Shape &kshape = cand_k_[layer].shape();
+    const mlx::core::Shape &vshape = cand_v_[layer].shape();
+    if (kshape.size() != 4 || vshape.size() != 4 || kshape[0] != 1 ||
+        kshape[1] != exp_heads || kshape[2] != exp_query ||
+        kshape[3] != exp_dim || vshape[0] != 1 || vshape[1] != exp_heads ||
+        vshape[2] != exp_query || vshape[3] != exp_dim) {
+      return fail<void>(
+          Error(StatusCode::invalid_argument, "dense append: candidate shape"));
+    }
+    if (cand_k_[layer].dtype() != expected_dtype ||
+        cand_v_[layer].dtype() != expected_dtype) {
+      return fail<void>(
+          Error(StatusCode::invalid_argument, "dense append: candidate dtype"));
+    }
+  }
+
   const std::uint32_t heads = cache_->config_.heads_kv;
   const std::uint32_t dim = cache_->config_.head_dim;
   const int prefix_stop = static_cast<int>(write_begin_);
@@ -252,7 +312,7 @@ Result<void> DenseAppend::publish() {
   cache_->committed_ = write_end_;
   cache_->bytes_moved_ += static_cast<std::uint64_t>(write_begin_) * 2ull *
                           cache_->config_.heads_kv * cache_->config_.head_dim *
-                          cache_->config_.dtype_bytes *
+                          kv_dtype_bytes(cache_->config_.kv_dtype) *
                           cache_->config_.num_layers;
   consumed_ = true;
   if (budget_ != nullptr) {
@@ -303,12 +363,31 @@ Result<DenseAppend> reserve_append(DenseCache &cache, std::uint32_t prior_kv,
 
 Result<void> commit_step(Sequence &sequence, DenseAppend &&append,
                          const CompletedStep &step) {
+  // The append's write range must match the logical cursor and step.
+  if (sequence.cursor().committed_kv != append.write_begin()) {
+    append.abort();
+    return fail<void>(Error(StatusCode::invalid_argument,
+                            "dense append: cursor does not match"));
+  }
+  if (step.query_count != append.write_end() - append.write_begin()) {
+    append.abort();
+    return fail<void>(Error(StatusCode::invalid_argument,
+                            "dense append: query count mismatch"));
+  }
+  // Prepare the cursor before any cache state changes.
+  auto prepared = sequence.prepare_commit(step);
+  if (!prepared) {
+    append.abort();
+    return fail<void>(prepared.error());
+  }
+  // Publish the append (which validates candidates), then apply the cursor.
   Result<void> published = append.publish();
   if (!published) {
     append.abort();
     return published;
   }
-  return sequence.commit(step);
+  std::move(prepared.value()).publish();
+  return ok();
 }
 
 } // namespace edgellm::mlx_backend
