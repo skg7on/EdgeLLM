@@ -192,6 +192,17 @@ if(EDGELLM_MLX)
     target_compile_definitions(edgellm_native_bench PRIVATE
       EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
+    edgellm_add_mlx_executable(edgellm_native_generate edgellm-native-generate
+      backends/mlx/app/native_generate.cpp
+      backends/mlx/cache/dense_cache.cpp
+      ${_edgellm_mlx_forward_sources})
+    target_include_directories(edgellm_native_generate PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/backends/mlx")
+    target_include_directories(edgellm_native_generate SYSTEM PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
+    target_compile_definitions(edgellm_native_generate PRIVATE
+      EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
     set(_edgellm_m108_trace "${CMAKE_BINARY_DIR}/m1.08-trace.gputrace")
     add_test(NAME T-M1-08.trace
       COMMAND edgellm_m1_mlx_decoder --trace "${_edgellm_m108_trace}")
