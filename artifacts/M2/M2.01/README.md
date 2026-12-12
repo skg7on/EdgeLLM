@@ -22,7 +22,9 @@ Implemented and green on macOS ARM64 (`macos-arm64-debug`, AppleClang 21):
   atomic rollback on rejection).
 - **Task 4** — `src/runtime/event_loop.hpp`, the threaded owner loop and the
   public `Engine` facade (`submit` / `poll` / `cancel` / `shutdown`), with a
-  `Clock` and `StepSource` seam for deterministic driving.
+  `Clock` and `StepSource` seam for deterministic driving. Terminal slots are
+  recycled once their references drain; `shutdown(timeout)` drains in-flight
+  leases and reports `timeout` while a device fence is outstanding.
 
 ## Tests
 
@@ -31,10 +33,10 @@ Implemented and green on macOS ARM64 (`macos-arm64-debug`, AppleClang 21):
   reuse in both release orders, generation wrap, epoch exhaustion, limits
   validation, atomic admission, and ID-source exhaustion.
 - `T-M2-01.queues` (`tests/integration/engine_queues.cpp`) — submit/token/finish
-  through the public API, cancel, deadline expiry, slow-reader overflow, the
-  deterministic replay trace (fixed script, two independent runs), a
-  concurrent submit/cancel race, and a reader blocked in `poll` during
-  shutdown.
+  through the public API, cancel (with a released fence), deadline expiry,
+  slow-reader overflow, the deterministic replay trace (fixed script, two
+  independent runs), a concurrent submit/cancel race, and the shutdown
+  timeout-and-retry path with a reader blocked in `poll`.
 
 Both pass under `-R '^T-M2-01[.]'` together with the predecessor filter
 `^T-M0-06[.]|^T-M1-05[.]cursor$|^T-M1-06[.]|^T-M0-01[.]core_audit$`.
@@ -43,11 +45,11 @@ Both pass under `-R '^T-M2-01[.]'` together with the predecessor filter
 
 The remaining M2.01 slices are not implemented:
 
-- **Task 5** — preemption/replay of retained history (`Sequence::invalidate_kv`
-  and the `Preempted -> Queued` path are present in the transition table but not
-  exercised end-to-end), reader-detach accounting totals.
-- **Task 6** — the shutdown timeout (unfenced) drain path that returns
-  `timeout` and retains leases while a device fence is outstanding.
+- **Task 5** — preemption/replay is covered at the component level (the
+  `Preempted -> Queued` transition matrix rows and the cursor's
+  `invalidate_kv`/replay frontier are unit-tested), but the owner loop has no
+  preemption decision (that is the M3 scheduler's policy) and detach accounting
+  totals are not pinned.
 - **Task 7** — qualification evidence on native Linux ARM64 (`linux-arm64-{debug,
   release,asan,tsan}`), `gate.json`, `transitions.csv`, `watermarks.json` and
   the replay/race artifact files. These require a Linux host and are recorded
