@@ -169,6 +169,19 @@ if(EDGELLM_MLX)
     add_test(NAME T-M1-04.golden COMMAND edgellm_m1_mlx_decoder)
     set_tests_properties(T-M1-04.golden PROPERTIES LABELS "golden;mlx" TIMEOUT 300)
 
+    edgellm_add_mlx_executable(edgellm_m1_qwen3_decoder edgellm-m1-qwen3-decoder
+      tests/golden/qwen3_decoder.cpp
+      ${_edgellm_mlx_forward_sources})
+    target_include_directories(edgellm_m1_qwen3_decoder PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/backends/mlx"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+    target_include_directories(edgellm_m1_qwen3_decoder SYSTEM PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")
+    target_compile_definitions(edgellm_m1_qwen3_decoder PRIVATE
+      EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME T-M1-07.qwen3 COMMAND edgellm_m1_qwen3_decoder)
+    set_tests_properties(T-M1-07.qwen3 PROPERTIES LABELS "golden;mlx" TIMEOUT 300)
+
     set(_edgellm_m108_trace "${CMAKE_BINARY_DIR}/m1.08-trace.gputrace")
     add_test(NAME T-M1-08.trace
       COMMAND edgellm_m1_mlx_decoder --trace "${_edgellm_m108_trace}")
@@ -666,6 +679,14 @@ if(EDGELLM_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/perf/bench_contract.py"
         --repo-root "${CMAKE_CURRENT_SOURCE_DIR}")
     set_tests_properties(T-M0-04.contract PROPERTIES
+      LABELS "unit;perf"
+      TIMEOUT 60)
+
+    add_test(NAME T-M1-07.baseline
+      COMMAND "${Python3_EXECUTABLE}" -I
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/perf/native_baseline.py"
+        --repo-root "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(T-M1-07.baseline PROPERTIES
       LABELS "unit;perf"
       TIMEOUT 60)
 
