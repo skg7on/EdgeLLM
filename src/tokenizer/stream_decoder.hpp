@@ -22,12 +22,20 @@
 
 namespace edgellm {
 
-// Incremental detokenizer. Consumes decoded UTF-8 bytes and emits complete
+// Incremental detokenizer. Consumes decoded UTF-8 bytes and emits well-formed
 // UTF-8 text, holding back any trailing incomplete code point and the longest
-// suffix that could begin one of the configured stop strings. When a stop
-// string completes, matched_stop() becomes true and the text returned for that
-// feed ends immediately before the stop string; later feed() calls return empty
-// and finish() flushes whatever complete text remains.
+// suffix that could begin one of the configured stop strings.
+//
+// Malformed and truncated bytes follow a fixed policy: a trailing incomplete
+// code point (a valid lead with fewer than the required continuation bytes) is
+// held back and completed by a later feed(), and is dropped by finish() if it
+// never completes. Orphan continuation bytes (a continuation byte not consumed
+// by a preceding valid lead) and invalid lead bytes are dropped and never
+// emitted. Only the rendered bytes are affected; the original token IDs are
+// preserved. When a stop string completes, matched_stop() becomes true and the
+// text returned for that feed ends immediately before the stop string; later
+// feed() calls return empty and finish() flushes whatever complete text
+// remains.
 class StreamDecoder {
 public:
   static Result<StreamDecoder> create(std::vector<std::string> stop_strings);
