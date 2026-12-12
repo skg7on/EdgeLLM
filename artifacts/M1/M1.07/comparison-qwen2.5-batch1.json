@@ -1,0 +1,39 @@
+{
+  "cache": "empty",
+  "decode_ratio": 0.6874383977019198,
+  "decode_tokens": 256,
+  "kind": "batch1-comparison",
+  "kv_dtype": "float16",
+  "model": "qwen2.5-1.5b-instruct",
+  "native_decode_tps": [
+    66.56800430178346,
+    66.00017022143284,
+    66.77299992256947
+  ],
+  "native_decode_tps_median": 66.56800430178346,
+  "native_prefill_tps": [
+    3451.3950304398218,
+    3450.748313430222,
+    3454.9991838919454
+  ],
+  "native_prefill_tps_median": 3451.3950304398218,
+  "peak_bytes": 2269449444,
+  "prefill_ratio": 0.8272849648082038,
+  "prompt_tokens": 2048,
+  "reference_decode_tps": [
+    96.83486480289396,
+    97.73986895997362,
+    96.50361161118143
+  ],
+  "reference_decode_tps_median": 96.83486480289396,
+  "reference_prefill_tps": [
+    4169.898591951329,
+    4175.365692936954,
+    4171.954256705229
+  ],
+  "reference_prefill_tps_median": 4171.954256705229,
+  "repetitions": 3,
+  "schema": 1,
+  "threshold": 0.9,
+  "token_parity": "PASS"
+}
