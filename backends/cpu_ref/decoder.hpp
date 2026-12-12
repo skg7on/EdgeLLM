@@ -74,4 +74,12 @@ reference_forward(const ModelSpec &spec, const TinyWeights &weights,
                   const RefPast &past, std::span<const TokenId> token_ids,
                   std::span<const std::uint32_t> positions);
 
+// Fresh empty past for a spec (cache_len == 0).
+[[nodiscard]] RefPast fresh_past(const ModelSpec &spec);
+
+// Appends one step's new K/V (flat [layers][kv_heads][q_len][head_dim]) to the
+// past, growing the cache to cache_len + q_len.
+[[nodiscard]] RefPast extend_past(const RefPast &past, const RefStep &step,
+                                  std::uint32_t q_len);
+
 } // namespace edgellm::cpuref

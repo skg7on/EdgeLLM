@@ -17,7 +17,6 @@
 // float32; the first diverging element is reported with its stage and axes.
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -28,13 +27,13 @@
 #include <numeric>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 
 #include "decoder.hpp"
+#include "load_tiny.hpp"
 #include "model/spec.hpp"
 #include "tensor.hpp"
 #include "test_support.hpp"
@@ -44,8 +43,8 @@ namespace {
 using nlohmann::json;
 
 using edgellm::ModelSpec;
-using edgellm::cpuref::DenseMatrix;
-using edgellm::cpuref::PackedMatrix;
+using edgellm::cpuref::extend_past;
+using edgellm::cpuref::fresh_past;
 using edgellm::cpuref::RefPast;
 using edgellm::cpuref::RefStep;
 using edgellm::cpuref::TinyWeights;
@@ -53,15 +52,6 @@ using edgellm::cpuref::TinyWeights;
 // Every shipped record clears this margin (the oracle's top1_margin_min), so
 // greedy agreement is required. The near-tie branch is informational only.
 constexpr double kStableMargin = 0.2611808776855469;
-
-struct TensorEntry {
-  std::string name;
-  std::string dtype;
-  std::vector<std::uint64_t> shape;
-  std::uint64_t offset_bytes = 0;
-  std::uint64_t nbytes = 0;
-  bool quantized = false;
-};
 
 struct Divergence {
   bool found = false;
@@ -94,172 +84,6 @@ struct RecordResult {
   double expected_margin = 0.0;
   const json *oracle = nullptr;
 };
-
-void tensor_error(const std::string &name, const std::string &detail) {
-  std::fprintf(stderr, "FAIL: tensor '%s': %s\n", name.c_str(), detail.c_str());
-  ++edgellm::test::failures;
-}
-
-[[nodiscard]] std::uint64_t product(const std::vector<std::uint64_t> &shape) {
-  std::uint64_t total = 1;
-  for (const std::uint64_t dimension : shape) {
-    total *= dimension;
-  }
-  return total;
-}
-
-[[nodiscard]] std::uint32_t read_u32(const std::string &blob,
-                                     std::uint64_t offset) {
-  const auto byte = [&](std::uint64_t index) {
-    return static_cast<std::uint32_t>(
-        static_cast<unsigned char>(blob[offset + index]));
-  };
-  return byte(0) | (byte(1) << 8) | (byte(2) << 16) | (byte(3) << 24);
-}
-
-[[nodiscard]] float read_f32(const std::string &blob, std::uint64_t offset) {
-  return std::bit_cast<float>(read_u32(blob, offset));
-}
-
-[[nodiscard]] std::vector<std::uint32_t> read_words(const std::string &blob,
-                                                    const TensorEntry &entry) {
-  std::vector<std::uint32_t> values(static_cast<std::size_t>(entry.nbytes / 4));
-  for (std::size_t index = 0; index < values.size(); ++index) {
-    values[index] = read_u32(blob, entry.offset_bytes + index * 4);
-  }
-  return values;
-}
-
-[[nodiscard]] std::vector<float> read_floats(const std::string &blob,
-                                             const TensorEntry &entry) {
-  std::vector<float> values(static_cast<std::size_t>(entry.nbytes / 4));
-  for (std::size_t index = 0; index < values.size(); ++index) {
-    values[index] = read_f32(blob, entry.offset_bytes + index * 4);
-  }
-  return values;
-}
-
-[[nodiscard]] bool load_weights(const ModelSpec &spec, const json &index,
-                                const std::string &blob, TinyWeights &weights) {
-  std::unordered_map<std::string, TensorEntry> entries;
-  bool ok = true;
-  for (const auto &tensor : index.at("tensors")) {
-    TensorEntry entry;
-    entry.name = tensor.at("name").get<std::string>();
-    entry.dtype = tensor.at("dtype").get<std::string>();
-    entry.shape = tensor.at("shape").get<std::vector<std::uint64_t>>();
-    entry.offset_bytes = tensor.at("offset_bytes").get<std::uint64_t>();
-    entry.nbytes = tensor.at("nbytes").get<std::uint64_t>();
-    entry.quantized = tensor.at("quantized").get<bool>();
-
-    if (entry.dtype != "uint32" && entry.dtype != "float32") {
-      tensor_error(entry.name, "unsupported dtype '" + entry.dtype + "'");
-      ok = false;
-      continue;
-    }
-    if (entry.offset_bytes > blob.size() ||
-        entry.nbytes > blob.size() - entry.offset_bytes) {
-      tensor_error(entry.name, "byte range exceeds the weight blob");
-      ok = false;
-      continue;
-    }
-    if (entry.nbytes != product(entry.shape) * 4) {
-      tensor_error(entry.name, "nbytes does not match the declared shape");
-      ok = false;
-      continue;
-    }
-    entries.emplace(entry.name, std::move(entry));
-  }
-
-  std::unordered_map<std::string, edgellm::TensorRequirement> requirements;
-  for (const auto &requirement : spec.required_tensors) {
-    requirements.emplace(requirement.name, requirement);
-  }
-
-  for (const auto &[name, requirement] : requirements) {
-    const auto found = entries.find(name);
-    if (found == entries.end()) {
-      tensor_error(name, "missing from weights/index.json");
-      ok = false;
-      continue;
-    }
-    if (found->second.shape != requirement.shape) {
-      tensor_error(name, "packed shape does not match the model recipe");
-      ok = false;
-      continue;
-    }
-    const bool wants_uint32 = requirement.quantized;
-    if (found->second.dtype != (wants_uint32 ? "uint32" : "float32")) {
-      tensor_error(name, "dtype does not match the model recipe");
-      ok = false;
-    }
-  }
-  if (!ok) {
-    return false;
-  }
-
-  const auto &quantization = spec.quantization;
-  const std::uint32_t values_per_word = 32 / quantization.bits;
-  for (const auto &[name, requirement] : requirements) {
-    const auto entry = entries.find(name);
-    if (requirement.quantized) {
-      const std::string parameter =
-          name.substr(0, name.size() - std::string_view(".weight").size());
-      const auto scales = entries.find(parameter + ".scales");
-      const auto biases = entries.find(parameter + ".biases");
-      if (scales == entries.end() || biases == entries.end()) {
-        tensor_error(name, "missing affine scales/biases");
-        ok = false;
-        continue;
-      }
-      if (requirement.logical_shape.size() != 2 ||
-          entry->second.shape.size() != 2) {
-        tensor_error(name, "expected a two-dimensional weight");
-        ok = false;
-        continue;
-      }
-      const std::uint64_t rows = requirement.shape[0];
-      const std::uint64_t packed_cols = requirement.shape[1];
-      const std::uint64_t cols = packed_cols * values_per_word;
-      const std::uint64_t groups = cols / quantization.group_size;
-      if (requirement.logical_shape[0] != rows ||
-          requirement.logical_shape[1] != cols) {
-        tensor_error(name, "logical shape is inconsistent with the packing");
-        ok = false;
-        continue;
-      }
-      if (scales->second.shape != std::vector<std::uint64_t>{rows, groups} ||
-          biases->second.shape != std::vector<std::uint64_t>{rows, groups}) {
-        tensor_error(name, "affine scales/biases shape mismatch");
-        ok = false;
-        continue;
-      }
-      PackedMatrix packed;
-      packed.rows = static_cast<std::uint32_t>(rows);
-      packed.cols = static_cast<std::uint32_t>(cols);
-      packed.group_size = quantization.group_size;
-      packed.bits = quantization.bits;
-      packed.words = read_words(blob, entry->second);
-      packed.scales = read_floats(blob, scales->second);
-      packed.biases = read_floats(blob, biases->second);
-      auto dense = edgellm::cpuref::affine_unpack(packed);
-      if (!dense) {
-        tensor_error(name, std::string(dense.error().context()));
-        ok = false;
-        continue;
-      }
-      if (dense.value().rows != rows || dense.value().cols != cols) {
-        tensor_error(name, "unpacked shape mismatch");
-        ok = false;
-        continue;
-      }
-      weights.matrices.emplace(name, std::move(dense.value()));
-    } else {
-      weights.vectors.emplace(name, read_floats(blob, entry->second));
-    }
-  }
-  return ok;
-}
 
 [[nodiscard]] std::string leaf_stage(std::string_view stage) {
   const std::size_t dot = stage.rfind('.');
@@ -615,52 +439,6 @@ build_dump(const std::vector<RecordResult> &records, const ModelSpec &spec) {
   return report;
 }
 
-[[nodiscard]] RefPast fresh_past(const ModelSpec &spec) {
-  RefPast past;
-  past.layers = spec.num_hidden_layers;
-  past.kv_heads = spec.num_key_value_heads;
-  past.head_dim = spec.head_dim;
-  return past;
-}
-
-[[nodiscard]] RefPast extend_past(const RefPast &past, const RefStep &step,
-                                  std::uint32_t q_len) {
-  RefPast next = past;
-  const std::size_t layers = past.layers;
-  const std::size_t kv_heads = past.kv_heads;
-  const std::size_t head_dim = past.head_dim;
-  const std::size_t cache_len_after = past.cache_len + q_len;
-  next.cache_len = static_cast<std::uint32_t>(cache_len_after);
-  next.k.assign(layers * kv_heads * cache_len_after * head_dim, 0.0f);
-  next.v.assign(layers * kv_heads * cache_len_after * head_dim, 0.0f);
-  for (std::size_t layer = 0; layer < layers; ++layer) {
-    for (std::size_t head = 0; head < kv_heads; ++head) {
-      for (std::size_t position = 0; position < cache_len_after; ++position) {
-        const std::size_t out =
-            ((layer * kv_heads + head) * cache_len_after + position) * head_dim;
-        if (position < past.cache_len) {
-          const std::size_t in =
-              ((layer * kv_heads + head) * past.cache_len + position) *
-              head_dim;
-          for (std::size_t dim = 0; dim < head_dim; ++dim) {
-            next.k[out + dim] = past.k[in + dim];
-            next.v[out + dim] = past.v[in + dim];
-          }
-        } else {
-          const std::size_t token = position - past.cache_len;
-          const std::size_t in =
-              ((layer * kv_heads + head) * q_len + token) * head_dim;
-          for (std::size_t dim = 0; dim < head_dim; ++dim) {
-            next.k[out + dim] = step.k[in + dim];
-            next.v[out + dim] = step.v[in + dim];
-          }
-        }
-      }
-    }
-  }
-  return next;
-}
-
 [[nodiscard]] bool run_record(const ModelSpec &spec, const TinyWeights &weights,
                               const RefPast &past, const json &record,
                               RefStep &step) {
@@ -725,25 +503,27 @@ int main(int argc, char **argv) {
   }
   const ModelSpec &spec = spec_result.value();
 
-  json index;
   json oracle;
   try {
-    index = json::parse(
-        edgellm::test::read_file("fixtures/tiny-gqa/weights/index.json"));
     oracle = json::parse(
         edgellm::test::read_file("fixtures/tiny-gqa/oracle/slices.json"));
   } catch (const std::exception &error) {
     std::fprintf(stderr, "FAIL: fixture JSON: %s\n", error.what());
     return 1;
   }
+  const std::string index_text =
+      edgellm::test::read_file("fixtures/tiny-gqa/weights/index.json");
   const std::string blob =
       edgellm::test::read_file("fixtures/tiny-gqa/weights/tensors.bin");
 
-  TinyWeights weights;
-  if (!load_weights(spec, index, blob, weights)) {
-    std::fprintf(stderr, "FAIL: weight load aborted\n");
+  auto weights_result =
+      edgellm::cpuref::load_tiny_weights(spec, index_text, blob);
+  if (!weights_result) {
+    std::fprintf(stderr, "FAIL: load_tiny_weights: %s\n",
+                 std::string(weights_result.error().context()).c_str());
     return 1;
   }
+  TinyWeights weights = std::move(weights_result.value());
 
   const json &tolerances = oracle.at("tolerances").at("float32");
   const json &prefills = oracle.at("prefill");

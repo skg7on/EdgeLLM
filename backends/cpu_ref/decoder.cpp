@@ -635,4 +635,50 @@ Result<RefStep> reference_forward(const ModelSpec &spec,
   return edgellm::ok(std::move(step));
 }
 
+RefPast fresh_past(const ModelSpec &spec) {
+  RefPast past;
+  past.layers = spec.num_hidden_layers;
+  past.kv_heads = spec.num_key_value_heads;
+  past.head_dim = spec.head_dim;
+  return past;
+}
+
+RefPast extend_past(const RefPast &past, const RefStep &step,
+                    std::uint32_t q_len) {
+  RefPast next = past;
+  const std::size_t layers = past.layers;
+  const std::size_t kv_heads = past.kv_heads;
+  const std::size_t head_dim = past.head_dim;
+  const std::size_t cache_len_after = past.cache_len + q_len;
+  next.cache_len = static_cast<std::uint32_t>(cache_len_after);
+  next.k.assign(layers * kv_heads * cache_len_after * head_dim, 0.0f);
+  next.v.assign(layers * kv_heads * cache_len_after * head_dim, 0.0f);
+  for (std::size_t layer = 0; layer < layers; ++layer) {
+    for (std::size_t head = 0; head < kv_heads; ++head) {
+      for (std::size_t position = 0; position < cache_len_after; ++position) {
+        const std::size_t out =
+            ((layer * kv_heads + head) * cache_len_after + position) * head_dim;
+        if (position < past.cache_len) {
+          const std::size_t in =
+              ((layer * kv_heads + head) * past.cache_len + position) *
+              head_dim;
+          for (std::size_t dim = 0; dim < head_dim; ++dim) {
+            next.k[out + dim] = past.k[in + dim];
+            next.v[out + dim] = past.v[in + dim];
+          }
+        } else {
+          const std::size_t token = position - past.cache_len;
+          const std::size_t in =
+              ((layer * kv_heads + head) * q_len + token) * head_dim;
+          for (std::size_t dim = 0; dim < head_dim; ++dim) {
+            next.k[out + dim] = step.k[in + dim];
+            next.v[out + dim] = step.v[in + dim];
+          }
+        }
+      }
+    }
+  }
+  return next;
+}
+
 } // namespace edgellm::cpuref
