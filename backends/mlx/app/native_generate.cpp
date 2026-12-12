@@ -63,6 +63,7 @@ struct Args {
   std::string tokens = "[]";
   std::uint32_t max_new_tokens = 0;
   std::uint64_t budget_bytes = 8ull << 30;
+  std::uint32_t chunk_size = 0; // 0 = full prefill; else chunked prefill
 };
 
 std::string read_file(const std::string &path) {
@@ -187,6 +188,8 @@ int main(int argc, char **argv) {
       args.max_new_tokens = static_cast<std::uint32_t>(std::stoul(next()));
     } else if (arg == "--budget-bytes") {
       args.budget_bytes = std::stoull(next());
+    } else if (arg == "--chunk-size") {
+      args.chunk_size = static_cast<std::uint32_t>(std::stoul(next()));
     }
   }
   if (args.model_root.empty()) {
@@ -234,25 +237,49 @@ int main(int argc, char **argv) {
 
   MlxContext ctx;
 
-  // Prefill: one dense commit of the full prompt, then the first greedy token.
-  MlxPast empty;
-  MlxStep prefill = run_step(model, empty, prompt);
-  materialize(ctx, prefill);
-  TokenId current = argmax_token(*prefill.logits);
+  // Commit a step's incremental K/V roots into the cache at `prior_kv`.
+  auto commit = [&](std::uint32_t prior_kv, std::uint32_t query_count,
+                    const std::vector<mlx::core::array> &k,
+                    const std::vector<mlx::core::array> &v) -> bool {
+    auto append = edgellm::mlx_backend::reserve_append(cache.value(), prior_kv,
+                                                       query_count, budget);
+    if (!append) {
+      std::fprintf(stderr, "FAIL: reserve append: %s\n",
+                   std::string(append.error().context()).c_str());
+      return false;
+    }
+    append.value().attach_candidates(k, v);
+    auto published = append.value().publish();
+    if (!published) {
+      std::fprintf(stderr, "FAIL: publish append: %s\n",
+                   std::string(published.error().context()).c_str());
+      return false;
+    }
+    return true;
+  };
 
-  auto prefill_append = edgellm::mlx_backend::reserve_append(
-      cache.value(), 0, static_cast<std::uint32_t>(prompt.size()), budget);
-  if (!prefill_append) {
-    std::fprintf(stderr, "FAIL: reserve prefill: %s\n",
-                 std::string(prefill_append.error().context()).c_str());
-    return 8;
-  }
-  prefill_append.value().attach_candidates(prefill.k_roots, prefill.v_roots);
-  auto published = prefill_append.value().publish();
-  if (!published) {
-    std::fprintf(stderr, "FAIL: publish prefill: %s\n",
-                 std::string(published.error().context()).c_str());
-    return 8;
+  // Prefill: full or chunked dense commits, then the first greedy token.
+  const std::uint32_t chunk = args.chunk_size == 0
+                                  ? static_cast<std::uint32_t>(prompt.size())
+                                  : args.chunk_size;
+  MlxPast past;
+  TokenId current = 0;
+  for (std::size_t start = 0; start < prompt.size(); start += chunk) {
+    const std::size_t end = std::min(start + chunk, prompt.size());
+    std::vector<TokenId> ids(prompt.begin() + start, prompt.begin() + end);
+    MlxStep step = run_step(model, past, ids);
+    materialize(ctx, step);
+    if (!commit(static_cast<std::uint32_t>(start),
+                static_cast<std::uint32_t>(ids.size()), step.k_roots,
+                step.v_roots)) {
+      return 8;
+    }
+    past.prior_kv = cache.value().committed_kv();
+    past.k = cache.value().committed_k();
+    past.v = cache.value().committed_v();
+    if (end == prompt.size()) {
+      current = argmax_token(*step.logits);
+    }
   }
 
   std::printf("%u\n", current);
@@ -264,7 +291,6 @@ int main(int argc, char **argv) {
       break;
     }
 
-    MlxPast past;
     past.prior_kv = cache.value().committed_kv();
     past.k = cache.value().committed_k();
     past.v = cache.value().committed_v();
@@ -273,18 +299,8 @@ int main(int argc, char **argv) {
     materialize(ctx, decode);
     TokenId next = argmax_token(*decode.logits);
 
-    auto append = edgellm::mlx_backend::reserve_append(
-        cache.value(), cache.value().committed_kv(), 1, budget);
-    if (!append) {
-      std::fprintf(stderr, "FAIL: reserve decode: %s\n",
-                   std::string(append.error().context()).c_str());
-      return 8;
-    }
-    append.value().attach_candidates(decode.k_roots, decode.v_roots);
-    auto committed = append.value().publish();
-    if (!committed) {
-      std::fprintf(stderr, "FAIL: publish decode: %s\n",
-                   std::string(committed.error().context()).c_str());
+    if (!commit(cache.value().committed_kv(), 1, decode.k_roots,
+                decode.v_roots)) {
       return 8;
     }
 

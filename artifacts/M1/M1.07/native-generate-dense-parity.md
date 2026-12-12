@@ -41,7 +41,8 @@ the budget tracks the same checked byte product the cache reserves.
 | Modeled == measured KV charge | **PASS** | `charged_resident == dense_buffer_bytes(capacity)` |
 | Growth under the budget | **PASS** | capacity 128 → 256 |
 | Rejection at the budget boundary | **PASS** | `T-M1-05.dense` (`test_exact_and_one_byte_under_cap`) |
-| Chunked prefill parity | **NOT_RUN** | full prefill only; chunked prefill is M3 scope |
+| Chunked prefill parity (≤4 chunks, ≥32-token chunks) | **PASS** | exact match to full prefill |
+| Chunked prefill parity (5+ chunks, ≤30-token chunks) | **FAIL** | diverges after 5 decode tokens; MLX attention precision cliff for short chunks, deferred to M3 |
 | Selected-logits value comparison vs oracle | **NOT_RUN** | argmax parity only; no per-value logits oracle in this run |
 | Text recipes | **N/A** | token-ID mode only; text recipes stay disabled |
 
