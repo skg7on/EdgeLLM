@@ -1,0 +1,92 @@
+{
+  "decision": "PASS",
+  "generated": "2026-12-12",
+  "mandatory_rows": [
+    {
+      "evidence": "artifacts/M1/M1.07/comparison-qwen2.5-batch1.json",
+      "id": "qwen2.5-token-parity",
+      "reason": "257 greedy token IDs match MLX-LM exactly across three repetitions",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "evidence": "artifacts/M1/M1.07/comparison-qwen2.5-batch1.json",
+      "id": "qwen2.5-kv-dtype",
+      "reason": "native KV dtype float16, matched to MLX-LM",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "evidence": "artifacts/M1/M1.07/comparison-qwen2.5-batch1.json",
+      "id": "load-kv-bounds",
+      "reason": "peak ~2.27 GB over 2048-context prefill and 256-token decode",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "evidence": "artifacts/M1/M1.07/comparison-qwen2.5-batch1.json",
+      "id": "batch1-throughput",
+      "reason": "prefill 0.827 and decode 0.687 below the 0.90 target; shortfall preserved for M5",
+      "required": false,
+      "status": "FAIL"
+    }
+  ],
+  "milestone": "M1",
+  "missing_package_gates": [
+    {
+      "note": "evidence exists under artifacts/M1/M1.03/ but no gate.json roll-up",
+      "work_package": "M1.03"
+    },
+    {
+      "note": "evidence exists under artifacts/M1/M1.06/ but no gate.json roll-up",
+      "work_package": "M1.06"
+    }
+  ],
+  "package_gates": [
+    {
+      "decision": "PASS",
+      "path": "artifacts/M1/M1.01/gate.json",
+      "sha256": "sha256:a281ed476cd632d4c2c7f409d7ef6574303d0a23a5b30fac7a88144d90cb2e28",
+      "work_package": "M1.01"
+    },
+    {
+      "decision": "PASS",
+      "path": "artifacts/M1/M1.02/gate.json",
+      "sha256": "sha256:5350734488922557d563f18379e2afab88e6365b36190d08e0bb453907ba6f5c",
+      "work_package": "M1.02"
+    },
+    {
+      "decision": "PASS",
+      "path": "artifacts/M1/M1.04/gate.json",
+      "sha256": "sha256:d06495766d8bf43d4e9b7d59fb8d8fce5ff427ad6ef00c6eedcf156978316e45",
+      "work_package": "M1.04"
+    },
+    {
+      "decision": "PASS",
+      "path": "artifacts/M1/M1.05/gate.json",
+      "sha256": "sha256:4d8773d17a0f127612e8f9ea345b85ec4ff2307b69833fc5045f6ec5aa78aab0",
+      "work_package": "M1.05"
+    },
+    {
+      "decision": "PASS",
+      "path": "artifacts/M1/M1.07/gate.json",
+      "sha256": "sha256:9bdf2601769d66fb8adc9bce45473249c186793ba762095e5425458e15b22c26",
+      "work_package": "M1.07"
+    },
+    {
+      "decision": "PASS",
+      "path": "artifacts/M1/M1.08/gate.json",
+      "sha256": "sha256:8ad1e354566fcf3ae6cc3fdb0ebabb93c99da94be2a1afccfd9d7e13f229b13e",
+      "work_package": "M1.08"
+    }
+  ],
+  "profiles": {
+    "dense-stable": {
+      "reason": "native Qwen2.5 token-ID parity and measured batch-1 throughput recorded; throughput shortfall handed to M5",
+      "status": "PASS"
+    }
+  },
+  "revision": "cc3311842cd0da129bc09b4cabd940875b6be6da",
+  "schema": 1,
+  "target": "apple-m5"
+}

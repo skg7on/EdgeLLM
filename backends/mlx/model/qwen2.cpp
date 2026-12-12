@@ -93,6 +93,21 @@ Result<MlxModel> build_model(const ModelSpec &spec, const MlxWeights &weights,
       k_norm = std::move(kn.value());
     }
 
+    std::optional<mlx::core::array> q_bias;
+    std::optional<mlx::core::array> k_bias;
+    std::optional<mlx::core::array> v_bias;
+    if (spec.attention_bias) {
+      auto qb = tensor(prefix + ".self_attn.q_proj.bias");
+      auto kb = tensor(prefix + ".self_attn.k_proj.bias");
+      auto vb = tensor(prefix + ".self_attn.v_proj.bias");
+      if (!qb || !kb || !vb) {
+        return fail<MlxModel>(missing(prefix + ".self_attn.{q,k,v}_proj.bias"));
+      }
+      q_bias = std::move(qb.value());
+      k_bias = std::move(kb.value());
+      v_bias = std::move(vb.value());
+    }
+
     if (!attn_norm || !ffn_norm || !q_proj || !k_proj || !v_proj || !o_proj ||
         !gate_proj || !up_proj || !down_proj) {
       return fail<MlxModel>(missing(prefix + ".*"));
@@ -109,7 +124,10 @@ Result<MlxModel> build_model(const ModelSpec &spec, const MlxWeights &weights,
         std::move(up_proj.value()),   // up_proj
         std::move(down_proj.value()), // down_proj
         std::move(q_norm),            // q_norm_w
-        std::move(k_norm)             // k_norm_w
+        std::move(k_norm),            // k_norm_w
+        std::move(q_bias),            // q_bias
+        std::move(k_bias),            // k_bias
+        std::move(v_bias)             // v_bias
     };
     model.layers.push_back(std::move(layer));
   }
@@ -143,6 +161,12 @@ LayerForwardResult layer_forward(const MlxModel &model,
   mlx::core::array q = layer.q_proj.apply(h);
   mlx::core::array k = layer.k_proj.apply(h);
   mlx::core::array v = layer.v_proj.apply(h);
+
+  if (layer.q_bias.has_value()) {
+    q = mlx::core::add(q, *layer.q_bias);
+    k = mlx::core::add(k, *layer.k_bias);
+    v = mlx::core::add(v, *layer.v_bias);
+  }
 
   const int hq = static_cast<int>(heads);
   const int hkv = static_cast<int>(kv_heads);

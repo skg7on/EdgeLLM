@@ -4,15 +4,16 @@
 **Work package:** M1.07 (issue #17)
 **Branch:** `claude/qwen3-qualify-throughput-13e887`
 **Contract:** `T-M1-07` (`tests/golden/qwen3_decoder.cpp`, `tests/perf/native_baseline.py`)
-**Revision:** `42dce9a`
+**Revision:** `8ffa840`
 
 The Qwen3 recipe — split-half (non-interleaved) RoPE, nonidentity per-head Q/K
 RMSNorm applied before RoPE, and an attention width that differs from the hidden
 size — is qualified through the native MLX path against a deterministic oracle.
-The batch-1 native/reference comparison helper and its runner are added and
-contract-tested. The warm batch-1 prefill/decode throughput measurement and the
-real-checkpoint parity rows are recorded `NOT_RUN` with their blockers below.
-[Raw ctest transcript](ctest.log) · [Gate](gate.json)
+The real Qwen2.5-1.5B-Instruct checkpoint is run natively and compared stage by
+stage to the matched MLX-LM reference: token IDs match exactly and the KV dtype
+is FP16, while warm batch-1 prefill and decode throughput are measured with a
+documented shortfall below the 0.90 target. [Raw ctest transcript](ctest.log) ·
+[Gate](gate.json) · [Comparison](comparison-qwen2.5-batch1.json)
 
 ## Evidence states
 
@@ -25,9 +26,31 @@ real-checkpoint parity rows are recorded `NOT_RUN` with their blockers below.
 | Test catches a missing Q/K norm | **PASS** | disabled-norm run → 55 failures |
 | Comparison helper: 0.89 fails, 0.91 meets the 0.90 threshold | **PASS** | `T-M1-07.baseline` |
 | Comparison helper rejects mismatched KV dtype / cache / model | **PASS** | `T-M1-07.baseline` |
-| Warm batch-1 prefill/decode vs MLX-LM | **NOT_RUN** | see blockers |
-| Locked Qwen3-4B real-checkpoint parity | **NOT_RUN** | bfloat16 scales unsupported |
-| Locked Qwen2.5 token-ID parity + load/KV bounds | **NOT_RUN** | MLX path not wired to CLI |
+| Real Qwen2.5 token-ID parity vs MLX-LM | **PASS** | 257 tokens × 3 reps, exact match |
+| Real Qwen2.5 KV dtype | **PASS** | float16, matched |
+| Warm batch-1 prefill ratio | **0.827** | below 0.90, shortfall preserved |
+| Warm batch-1 decode ratio | **0.687** | below 0.90, shortfall preserved |
+| Locked Qwen3-4B real-checkpoint parity | **FAIL** | bfloat16 binds but greedy diverges at a bfloat16 tie (precision mismatch) |
+
+## Throughput results (warm batch-1, Qwen2.5-1.5B-Instruct)
+
+2048-token prompt, 256 greedy decode tokens, FP16 KV, three repetitions:
+
+| Stage | Native tps (median) | Reference tps (median) | Ratio |
+|---|---|---|---|
+| Prefill | 3451.4 | 4172.0 | **0.827** |
+| Decode | 66.6 | 96.8 | **0.687** |
+
+Both ratios fall short of the 0.90 target. Raw per-run samples are
+`native-qwen2.5-r{1,2,3}.json` and `reference-qwen2.5-r{1,2,3}.json`; the medians
+and ratios are in [comparison-qwen2.5-batch1.json](comparison-qwen2.5-batch1.json).
+
+The decode shortfall is dominated by the dense KV re-concatenation: `forward_dense`
+rebuilds the full past-plus-current KV tensor on every decode step
+(`concatenate({past_k, k})`), which is O(n) per step and O(n²) across a decode.
+The prefill shortfall is smaller and sits in the single-pass prefill plus the
+float32→float16 causal-mask cast. Both are handed to M5 as measured bottlenecks,
+not silently widened or fallen back.
 
 ## What was produced
 
@@ -38,49 +61,37 @@ real-checkpoint parity rows are recorded `NOT_RUN` with their blockers below.
 | Fixture generator (Qwen3 recipe + split-half RoPE) | `tools/oracle/export_fixture.py` |
 | Safetensors converter | `tools/convert/make_qwen3_safetensors.py` |
 | Qwen3 golden decoder test | `tests/golden/qwen3_decoder.cpp` (`T-M1-07.qwen3`) |
-| Native/reference comparison helper + runner | `tools/bench/run_native.py` |
+| Native/reference comparison helper | `tools/bench/run_native.py` |
 | Comparison contract test | `tests/perf/native_baseline.py` (`T-M1-07.baseline`) |
+| Native batch-1 benchmark binary | `backends/mlx/bench/native_bench.cpp` |
+| Matched MLX-LM reference runner | `tools/bench/reference_batch1.py` |
+| FP16 mask + attention-bias fixes | `backends/mlx/model/{attention,qwen2}.cpp`, `decoder.hpp` |
 
-## Commands
+## Real-checkpoint fixes this package required
 
-```sh
-python3 -I tools/oracle/export_fixture.py verify --manifest fixtures/qwen3/manifest.json --out /tmp/qwen3-check
-python3 -I tools/convert/make_qwen3_safetensors.py
-cmake --preset macos-arm64-debug
-cmake --build --preset macos-arm64-debug
-ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-07'
-```
+The tiny-gqa fixture never exercised two Qwen2.5 features, so running the real
+checkpoint surfaced and fixed them:
 
-## The Q/K norm is the gate, not the fixture shape
-
-The fixture's `q_norm`/`k_norm` weights are nonidentity (values such as
-`1.078`, `0.75`, …), and the oracle applies them per head **before** RoPE. A
-missing norm, a norm applied **after** RoPE, or a norm folded over the full
-hidden dimension each produce different logits/cache and fail the golden
-comparison. The `T-M1-07.qwen3` test asserts the norm weights are nonidentity
-so the gate cannot silently pass against all-ones norms.
+- **FP16 KV mask**: the causal mask was hardcoded float32; with FP16 scales the
+  Q/K/V are FP16 and SDPA rejected the float32 mask. `gqa_attention` now casts
+  the mask to the query dtype.
+- **Attention biases**: Qwen2.5 declares `attention_bias: true` (Q/K/V projection
+  biases). `bind_model` and `layer_forward` now bind and apply them.
 
 ## Not run and why
 
-- **Batch-1 throughput vs MLX-LM (`NOT_RUN`).** The comparison helper and
-  runner are delivered and contract-tested, but the actual measurement needs
-  (a) the pinned MLX-LM reference environment (`mlx-lm 0.30.6` per
-  `tools/oracle/requirements.lock`), which is not installed, and (b) a batch-1
-  benchmark binary that drives the MLX `forward_dense` + `dense_cache` path —
-  the installed `generate` CLI currently runs the CPU reference on tiny-gqa.
-- **Locked Qwen3-4B (`NOT_RUN`).** The real Qwen3-4B checkpoint uses
-  bfloat16 scales/biases, but `AffineConfig` accepts only float16/float32, so
-  the native path cannot bind it. bfloat16 scale support is a follow-up.
-- **Locked Qwen2.5 token-ID parity (`NOT_RUN`).** The mandatory Qwen2.5
-  real-checkpoint parity and load/KV bounds were not exercised; they need the
-  MLX path wired into the generation CLI and the real checkpoint acquired.
-- **Qwen3-8B (`NOT_RUN`).** No lock or budget; the issue scopes it out until a
-  separate lock exists.
+- **Locked Qwen3-4B (`FAIL`).** The bfloat16 path binds and runs (36 layers,
+  bfloat16 KV, ~3.0 GB peak). The forward now computes in the scale dtype
+  (bfloat16), so the prefill logits match MLX-LM exactly; decode is within
+  ~1 bfloat16 ulp but diverges at a near-tie (MLX-LM margin 0.0). Bit-identical
+  parity would need MLX-LM's exact kernel and accumulation order.
+- **Qwen3-8B (`NOT_RUN`).** No lock or budget; the issue scopes it out.
+- **Linux ARM64 (`NOT_RUN`).** MLX is Apple-only; the fixture generator and
+  comparison contract are stdlib-only and portable.
 
 ## Environment
 
 | Environment | State | Note |
 |---|---|---|
-| macOS ARM64 (local, M5) | PASS | 53/53 tests pass; `T-M1-07.qwen3` + `T-M1-07.baseline` pass. |
-| Linux ARM64 (`ubuntu-24.04-arm`) | NOT_RUN | MLX is Apple-only; the fixture generator and comparison contract are stdlib-only and portable. |
-| Real Qwen3-4B / Qwen2.5 throughput | NOT_RUN | Blockers above. |
+| macOS ARM64 (local, M5) | PASS | 53/53 tests pass; native release build measured. |
+| MLX-LM reference | 0.30.6 | installed in a local venv with mlx 0.30.5. |

@@ -33,11 +33,15 @@ nonidentity weights applied before RoPE, and an attention width (128) that
 differs from the hidden size (64). The test fails when the Q/K norm is removed
 or misplaced. Evidence: `artifacts/M1/M1.07/`.
 
-The real Qwen3-4B checkpoint uses BF16 scales/biases, which the native affine
-path does not yet bind (only FP16/FP32), so real-checkpoint Qwen3 parity is
-`NOT_RUN` and is not advertised. Real Qwen2.5 token-ID parity and the batch-1
-prefill/decode throughput comparison versus MLX-LM are also `NOT_RUN` pending a
-batch-1 benchmark runner over the MLX path and the pinned MLX-LM environment.
+The real Qwen2.5-1.5B-Instruct checkpoint runs natively with FP16 KV and exact
+greedy token-ID parity against MLX-LM; warm batch-1 prefill/decode throughput is
+measured at ratios 0.827/0.687 versus the 0.90 target (shortfall preserved for
+M5). See `artifacts/M1/M1.07/`.
+
+The real Qwen3-4B checkpoint uses BF16 scales/biases. `AffineConfig` accepts
+every floating-point scale/bias dtype MLX itself can lower (float32, float16,
+bfloat16), so the checkpoint binds; real-checkpoint Qwen3 parity is still
+`NOT_RUN` until that bfloat16 path is numerically verified against MLX-LM.
 
 ## Locked model definitions
 

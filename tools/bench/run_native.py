@@ -60,8 +60,8 @@ _VALID_CACHE = ("empty", "seeded_prefix")
 
 
 def validate_sample(sample: dict, label: str) -> dict:
-    if not isinstance(sample, dict) or set(sample) != set(SAMPLE_FIELDS):
-        raise ValueError(f"{label}: expected sample fields {sorted(SAMPLE_FIELDS)}")
+    if not isinstance(sample, dict) or not set(SAMPLE_FIELDS) <= set(sample):
+        raise ValueError(f"{label}: missing sample fields {sorted(set(SAMPLE_FIELDS) - set(sample))}")
     for field, kind in SAMPLE_FIELDS.items():
         value = sample[field]
         if kind is float:

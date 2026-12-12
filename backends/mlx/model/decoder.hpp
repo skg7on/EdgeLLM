@@ -30,10 +30,10 @@ namespace edgellm::mlx_backend {
 
 // Validated affine-quantization configuration the MLX native kernels can
 // lower. It has no default constructor: an AffineConfig that exists always
-// satisfies bits == 4, group_size in {32, 64, 128}, and scales/biases in
-// {float16, float32}. The invariant used to live in a free `check_supported`
-// function; it now lives in the type, so bind_model cannot see an
-// unsupported recipe.
+// satisfies bits == 4, group_size in {32, 64, 128}, and floating-point
+// scales/biases (float32, float16 or bfloat16 — any dtype MLX itself can
+// lower). The invariant used to live in a free `check_supported` function; it
+// now lives in the type, so bind_model cannot see an unsupported recipe.
 class AffineConfig {
 public:
   [[nodiscard]] static Result<AffineConfig> from(const QuantizationSpec &spec);
@@ -91,6 +91,10 @@ struct MlxModel {
         q_norm_w; // [head_dim]; nullopt when !qk_norm
     std::optional<mlx::core::array>
         k_norm_w; // [head_dim]; nullopt when !qk_norm
+    std::optional<mlx::core::array>
+        q_bias; // [q_width]; nullopt when !attention_bias
+    std::optional<mlx::core::array> k_bias; // [kv_width]
+    std::optional<mlx::core::array> v_bias; // [kv_width]
   };
 
   std::vector<Layer> layers;

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-M0 feasibility is recorded and native MLX forward and dense single-request KV/cursor primitives have fixture evidence through M1.05 and M1.08. M1.06 adds the reference sampler, byte-level tokenizer/template, streaming detokenizer, the dense KV/cursor atomic commit, and the installed `generate` CLI, gated on the locked tiny-gqa recipe. M1.07 delivers the Qwen3 recipe qualification (per-head pre-RoPE Q/K norms, explicit head dims) and the batch-1 native/reference comparison helper; real-checkpoint throughput and Qwen2.5 token-ID parity remain NOT_RUN. Treat planned paths as proposals until the code and evidence are available.
+M0 feasibility is recorded and native MLX forward and dense single-request KV/cursor primitives have fixture evidence through M1.05 and M1.08. M1.06 adds the reference sampler, byte-level tokenizer/template, streaming detokenizer, the dense KV/cursor atomic commit, and the installed `generate` CLI, gated on the locked tiny-gqa recipe. M1.07 delivers the Qwen3 recipe qualification (per-head pre-RoPE Q/K norms, explicit head dims), the batch-1 native/reference comparison helper, and real Qwen2.5-1.5B native token-ID parity plus measured batch-1 prefill/decode throughput (ratios 0.827/0.687 versus the 0.90 target, shortfall preserved for M5). Real Qwen3-4B binds and runs on the bfloat16 path; the forward now computes in the scale dtype so prefill matches MLX-LM, but decode diverges at a near-tie (~1 bfloat16 ulp). Treat planned paths as proposals until the code and evidence are available.
 
 ## Goal
 

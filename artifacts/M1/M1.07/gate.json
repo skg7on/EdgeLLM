@@ -4,14 +4,17 @@
   "status": "complete",
   "decision": "PASS",
   "target": "apple-m5",
-  "revision": "42dce9a6438891e9ec4e39f1a1452f55f399b1b0",
+  "revision": "8ffa84019f74b32c63b4731d772a7020eb051b79",
   "generated": "2026-12-12",
   "rows": [
     {"id": "qwen3-recipe", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.07/ctest.log", "reason": "T-M1-07.qwen3: the synthetic Qwen3 recipe (head_dim 16, Hq 8, Hkv 4, attention width 128 != hidden 64) parses, binds and lowers through the native MLX path"},
     {"id": "qk-norm-catch", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.07/README.md", "reason": "T-M1-07.qwen3 fails with 55 mismatches when the per-head pre-RoPE Q/K norm is removed; the nonidentity norms make a missing or misplaced norm observable"},
     {"id": "benchmark-pair", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.07/ctest.log", "reason": "T-M1-07.baseline: the comparison helper meets only the 0.91 ratio at the 0.90 threshold and rejects a mismatched KV dtype or cache regime"},
-    {"id": "batch1-throughput", "target": "apple-m5", "status": "NOT_RUN", "required": true, "evidence": "artifacts/M1/M1.07/README.md", "reason": "warm batch-1 prefill/decode throughput versus matched MLX-LM not measured: mlx-lm 0.30.6 is not installed and the MLX forward is not yet wired into a batch-1 benchmark runner"},
-    {"id": "real-qwen3-4b", "target": "apple-m5", "status": "NOT_RUN", "required": false, "evidence": "artifacts/M1/M1.07/README.md", "reason": "locked Qwen3-4B uses bfloat16 scales/biases, which AffineConfig does not accept (float16/float32 only); real-checkpoint parity is deferred until bfloat16 scale support is added"},
-    {"id": "real-qwen2.5-token-parity", "target": "apple-m5", "status": "NOT_RUN", "required": true, "evidence": "artifacts/M1/M1.07/README.md", "reason": "mandatory locked Qwen2.5 token-ID parity and load/KV bounds not yet exercised: the installed generate CLI runs the CPU reference on tiny-gqa, not the MLX path on the real checkpoint"}
+    {"id": "qwen2.5-token-parity", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.07/comparison-qwen2.5-batch1.json", "reason": "257 greedy token IDs match MLX-LM exactly across three repetitions on the locked Qwen2.5-1.5B-Instruct checkpoint"},
+    {"id": "qwen2.5-kv-dtype", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.07/comparison-qwen2.5-batch1.json", "reason": "native KV dtype is float16, matching the MLX-LM reference"},
+    {"id": "load-kv-bounds", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.07/comparison-qwen2.5-batch1.json", "reason": "peak process bytes ~2.27 GB over warm prefill and 256-token decode at 2048 context"},
+    {"id": "batch1-prefill-ratio", "target": "apple-m5", "status": "FAIL", "required": false, "evidence": "artifacts/M1/M1.07/comparison-qwen2.5-batch1.json", "reason": "native prefill 3451 tps vs reference 4172 tps = 0.827, below the 0.90 target; shortfall preserved for M5"},
+    {"id": "batch1-decode-ratio", "target": "apple-m5", "status": "FAIL", "required": false, "evidence": "artifacts/M1/M1.07/comparison-qwen2.5-batch1.json", "reason": "native decode 66.6 tps vs reference 96.8 tps = 0.687, below the 0.90 target; limiting stage is dense KV re-concatenation per decode step; shortfall preserved for M5"},
+    {"id": "real-qwen3-4b", "target": "apple-m5", "status": "FAIL", "required": false, "evidence": "artifacts/M1/M1.07/README.md", "reason": "bfloat16 path binds and runs (36 layers, bfloat16 KV, ~3.0 GB peak). The forward now computes in the scale dtype (bfloat16), so prefill logits match MLX-LM exactly; decode is within ~1 bfloat16 ulp but diverges at a near-tie (MLX-LM margin 0.0). Bit-identical parity would need MLX-LM's exact kernel/accumulation order."}
   ]
 }
