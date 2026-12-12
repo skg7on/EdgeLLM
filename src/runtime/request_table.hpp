@@ -132,6 +132,10 @@ public:
   std::uint32_t live_slots() const noexcept;
   std::uint32_t outstanding_clients() const noexcept;
 
+  // Slots holding a device lease (InFlight or Draining) that has not yet been
+  // released by a fence.
+  std::uint32_t outstanding_leases() const noexcept;
+
   // Test-only seams for wrap and exhaustion injection.
   void set_generation_for_test(std::uint32_t slot, std::uint32_t generation);
   void set_epoch_for_test(RequestKey key, std::uint64_t epoch);

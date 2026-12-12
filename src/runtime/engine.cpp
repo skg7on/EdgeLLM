@@ -702,7 +702,9 @@ std::optional<Deadline> next_deadline(EngineImpl &impl) {
 }
 
 void drain_all(EngineImpl &impl) {
-  // Publish a shutdown terminal to every still-live request and wake readers.
+  // Transition every still-live request to its shutdown terminal and wake the
+  // reader. An in-flight request becomes Draining and retains its lease until
+  // a real fence arrives.
   for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
     auto &control = impl.controls[slot];
     if (!control) {
@@ -712,8 +714,26 @@ void drain_all(EngineImpl &impl) {
     if (!phase || phase.value() == Phase::Free || is_terminal(phase.value())) {
       continue;
     }
+    (void)impl.table->apply(
+        control->key, Action{ActionKind::Shutdown, 0, EndReason::shutdown});
     publish_terminal(impl, slot, control->id, EndReason::shutdown,
                      StatusCode::cancelled);
+  }
+}
+
+// Publish shutdown terminals and then wait for every device lease to be
+// released by a real fence. The owner stays alive here until drained; the
+// caller's `shutdown(timeout)` enforces the deadline.
+void drain_shutdown(EngineImpl &impl) {
+  drain_all(impl);
+  while (impl.table->outstanding_leases() > 0) {
+    while (auto result = impl.source->poll()) {
+      apply_result(impl, *result);
+    }
+    if (impl.table->outstanding_leases() == 0) {
+      break;
+    }
+    impl.source->wait_ready(std::chrono::milliseconds(10));
   }
 }
 
@@ -740,7 +760,7 @@ void owner_main(EngineImpl &impl) {
     }
     run_turn(impl);
   }
-  drain_all(impl);
+  drain_shutdown(impl);
   {
     std::lock_guard<std::mutex> lock(impl.done_mutex);
     impl.owner_done = true;

@@ -340,6 +340,17 @@ std::uint32_t RequestTable::live_slots() const noexcept {
   return count;
 }
 
+std::uint32_t RequestTable::outstanding_leases() const noexcept {
+  std::lock_guard<std::mutex> lock(*mutex_);
+  std::uint32_t count = 0;
+  for (const Slot &slot : slots_) {
+    if (slot.phase == Phase::InFlight || slot.phase == Phase::Draining) {
+      ++count;
+    }
+  }
+  return count;
+}
+
 std::uint32_t RequestTable::outstanding_clients() const noexcept {
   std::lock_guard<std::mutex> lock(*mutex_);
   std::uint32_t count = 0;

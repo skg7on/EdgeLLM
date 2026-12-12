@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <thread>
 
 #include <edgellm/engine.hpp>
 #include <edgellm/types.hpp>
@@ -78,6 +79,13 @@ public:
   virtual ~StepSource() = default;
   virtual Result<void> start(StepTicket ticket) = 0;
   virtual std::optional<StepResult> poll() = 0;
+
+  // Blocks until a result may be ready or the timeout elapses, used only
+  // during the shutdown drain. The default waits the whole slice; asynchronous
+  // sources override with a condition variable signalled on completion.
+  virtual void wait_ready(std::chrono::milliseconds timeout) {
+    std::this_thread::sleep_for(timeout);
+  }
 };
 
 } // namespace edgellm

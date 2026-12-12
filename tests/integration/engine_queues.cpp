@@ -14,8 +14,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -70,12 +72,37 @@ RequestSpec make_spec(std::vector<TokenId> prompt, std::uint32_t max_new,
                        .value());
 }
 
-// Holds every dispatched step pending so a request stays in flight and a
-// reader can block in poll.
-class HoldingStepSource final : public StepSource {
+// Holds the dispatched step until the test releases a matching fence.
+class ReleasableStepSource final : public StepSource {
 public:
-  Result<void> start(StepTicket) override { return edgellm::ok(); }
-  std::optional<StepResult> poll() override { return std::nullopt; }
+  Result<void> start(StepTicket ticket) override {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ticket_ = ticket;
+    return edgellm::ok();
+  }
+  std::optional<StepResult> poll() override {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return std::exchange(result_, std::nullopt);
+  }
+  void wait_ready(std::chrono::milliseconds timeout) override {
+    std::unique_lock<std::mutex> lock(mutex_);
+    cv_.wait_for(lock, timeout, [&] { return result_.has_value(); });
+  }
+  std::optional<StepTicket> ticket() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return ticket_;
+  }
+  void release(StepResult result) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    result_ = result;
+    cv_.notify_all();
+  }
+
+private:
+  mutable std::mutex mutex_;
+  std::condition_variable cv_;
+  std::optional<StepTicket> ticket_;
+  std::optional<StepResult> result_;
 };
 
 void test_submit_tokens_and_finish() {
@@ -134,8 +161,10 @@ void test_submit_tokens_and_finish() {
 }
 
 void test_cancel_delivers_single_terminal() {
+  auto source = std::make_unique<ReleasableStepSource>();
+  ReleasableStepSource *src = source.get();
   auto engine = build_engine(test_limits(), std::make_shared<SteadyClock>(),
-                             std::make_unique<HoldingStepSource>());
+                             std::move(source));
   CHECK(engine.has_value());
   if (!engine)
     return;
@@ -164,6 +193,18 @@ void test_cancel_delivers_single_terminal() {
   CHECK(!again.has_value());
   if (!again)
     CHECK(again.error().code() == StatusCode::invalid_argument);
+
+  // Release the held fence so the shutdown drain can release the lease.
+  auto ticket = src->ticket();
+  if (ticket) {
+    StepResult result;
+    result.key = ticket->key;
+    result.epoch = ticket->epoch;
+    result.processed_count = ticket->query_count;
+    result.finished = true;
+    result.finish_reason = EndReason::max_tokens;
+    src->release(result);
+  }
 
   CHECK(engine.value()->shutdown(std::chrono::milliseconds(100)).has_value());
 }
@@ -338,8 +379,10 @@ void test_submit_cancel_race() {
 }
 
 void test_blocked_poll_shutdown() {
+  auto source = std::make_unique<ReleasableStepSource>();
+  ReleasableStepSource *src = source.get();
   auto engine = build_engine(test_limits(), std::make_shared<SteadyClock>(),
-                             std::make_unique<HoldingStepSource>());
+                             std::move(source));
   CHECK(engine.has_value());
   if (!engine)
     return;
@@ -349,7 +392,7 @@ void test_blocked_poll_shutdown() {
   if (!handle)
     return;
 
-  // A reader blocked in poll wakes on shutdown with a terminal result.
+  // A reader blocked in poll wakes on shutdown with a shutdown terminal.
   std::optional<edgellm::Event> observed;
   std::thread reader([&] {
     auto result = engine.value()->poll(handle.value(),
@@ -358,10 +401,14 @@ void test_blocked_poll_shutdown() {
       observed = std::move(result.value());
   });
 
-  // Give the owner a moment to dispatch, then shut down.
   std::this_thread::sleep_for(std::chrono::milliseconds(20));
-  auto shutdown = engine.value()->shutdown(std::chrono::milliseconds(1000));
-  CHECK(shutdown.has_value());
+
+  // The fence is still outstanding, so the first shutdown reports timeout and
+  // keeps the owner (and its lease) alive.
+  auto first = engine.value()->shutdown(std::chrono::milliseconds(100));
+  CHECK(!first.has_value());
+  if (!first)
+    CHECK(first.error().code() == StatusCode::timeout);
 
   reader.join();
   CHECK(observed.has_value());
@@ -371,6 +418,29 @@ void test_blocked_poll_shutdown() {
     if (end)
       CHECK(end->reason() == EndReason::shutdown);
   }
+
+  // A submit after closure is rejected with cancelled.
+  auto post = engine.value()->submit(make_spec({1, 2}, 1));
+  CHECK(!post.has_value());
+  if (!post)
+    CHECK(post.error().code() == StatusCode::cancelled);
+
+  // Release the fence; the retry drains the lease and succeeds, and a repeat
+  // observes the same success.
+  auto ticket = src->ticket();
+  CHECK(ticket.has_value());
+  if (ticket) {
+    StepResult result;
+    result.key = ticket->key;
+    result.epoch = ticket->epoch;
+    result.processed_count = ticket->query_count;
+    result.finished = true;
+    result.finish_reason = EndReason::max_tokens;
+    src->release(result);
+  }
+
+  CHECK(engine.value()->shutdown(std::chrono::milliseconds(1000)).has_value());
+  CHECK(engine.value()->shutdown(std::chrono::milliseconds(100)).has_value());
 }
 
 } // namespace
