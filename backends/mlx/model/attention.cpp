@@ -57,8 +57,13 @@ mlx::core::array gqa_attention(const mlx::core::array &q,
                                const mlx::core::array &mask,
                                std::uint32_t head_dim) {
   const float scale = 1.0f / std::sqrt(static_cast<float>(head_dim));
+  // The causal mask is built as float32; when the packed projections produce
+  // FP16/BF16 Q/K (real checkpoints with FP16/BF16 scales), SDPA requires the
+  // mask to promote to that dtype, so cast it to match the query.
+  const mlx::core::array typed_mask =
+      mask.dtype() == q.dtype() ? mask : mlx::core::astype(mask, q.dtype());
   return mlx::core::fast::scaled_dot_product_attention(q, k_full, v_full, scale,
-                                                       "", mask);
+                                                       "", typed_mask);
 }
 
 } // namespace edgellm::mlx_backend

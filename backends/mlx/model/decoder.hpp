@@ -91,6 +91,10 @@ struct MlxModel {
         q_norm_w; // [head_dim]; nullopt when !qk_norm
     std::optional<mlx::core::array>
         k_norm_w; // [head_dim]; nullopt when !qk_norm
+    std::optional<mlx::core::array>
+        q_bias; // [q_width]; nullopt when !attention_bias
+    std::optional<mlx::core::array> k_bias; // [kv_width]
+    std::optional<mlx::core::array> v_bias; // [kv_width]
   };
 
   std::vector<Layer> layers;
