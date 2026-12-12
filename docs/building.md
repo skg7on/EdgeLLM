@@ -69,6 +69,65 @@ ctest --preset macos-arm64-debug --no-tests=error --output-on-failure
 for any preset. The offline Python environment used by later oracle work is not
 part of this loop and is not required.
 
+## MLX-LM tests and benchmarks
+
+Run these commands from the repository root on Apple silicon with macOS 26+
+and ARM64 CPython 3.14.8. The root `.venv/` isolates the offline test tools
+from system Python. The [dependency lock](../tools/oracle/requirements.lock)
+pins MLX and MLX-Metal 0.30.5, MLX-LM 0.30.6 and their dependencies.
+
+For a new checkout, create the environment and download the wheels once.
+Skip the download if `.cache/wheelhouse/` already contains the locked wheels.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip download --only-binary=:all: --require-hashes \
+  --dest .cache/wheelhouse -r tools/oracle/requirements.lock
+```
+
+Install from the local cache. Both directories are ignored by Git.
+
+```sh
+.venv/bin/python -m pip install --no-index --find-links .cache/wheelhouse \
+  --only-binary=:all: --require-hashes --force-reinstall -r tools/oracle/requirements.lock
+.venv/bin/python -m pip check
+```
+
+For subsequent sessions, use `.venv/bin/python` directly or activate with
+`source .venv/bin/activate`. CMake records the interpreter at configure time.
+Set it explicitly for each build tree, including previously configured trees.
+Run the tests with Metal access.
+
+```sh
+cmake --preset macos-arm64-debug -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
+cmake --build --preset macos-arm64-debug
+ctest --preset macos-arm64-debug --no-tests=error --output-on-failure
+```
+
+Use `macos-arm64-release` in all three commands for Release. See
+[model verification](model-support.md#reproduce-and-verify) for fixture tests
+and oracle exports.
+
+### Qwen2.5 reference benchmark
+
+With the [locked Qwen2.5 snapshot](model-support.md#locked-model-definitions)
+in the local model store, verify it before running the batch-1 reference.
+
+```sh
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+revision=8b403126fc14f14cfc99bb4cfa72ecbc129ea677
+model_root=".cache/m0.03-models/Qwen2.5-1.5B-Instruct-4bit/$revision"
+.venv/bin/python -m tools.convert.lock_model verify \
+  --lock fixtures/manifests/qwen2.5-1.5b-instruct.json --model-root "$model_root" &&
+.venv/bin/python -I tools/bench/reference_batch1.py \
+  --model-root "$model_root" --prompt-tokens 2048 --max-new-tokens 256
+```
+
+This produces one warmed sample with the first greedy token and 256 decode
+steps. For performance claims, follow [ADR 0006](adr/0006-benchmark.md) and
+collect at least ten independent warmed runs per side with matched workloads
+and timing boundaries.
+
 ## Tests and audits
 
 ```sh
