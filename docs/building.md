@@ -80,7 +80,7 @@ For a new checkout, create the environment and download the wheels once.
 Skip the download if `.cache/wheelhouse/` already contains the locked wheels.
 
 ```sh
-python3 -m venv .venv
+python3 -m venv --prompt mlx-lm .venv
 .venv/bin/python -m pip download --only-binary=:all: --require-hashes \
   --dest .cache/wheelhouse -r tools/oracle/requirements.lock
 ```
