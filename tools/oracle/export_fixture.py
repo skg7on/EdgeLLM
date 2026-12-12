@@ -116,6 +116,33 @@ DEFAULT_CONFIG = {
     "reference_dtype": "float32",
 }
 
+# Qwen3 fixture: split-half (non-interleaved) RoPE, per-head Q/K RMSNorm with
+# nonidentity weights, and an attention width (heads * head_dim = 128) that
+# differs from the hidden size (64) — the same shape relationship as the real
+# Qwen3-4B (heads * head_dim = 4096 vs hidden = 2560).
+QWEN3_CONFIG = {
+    "architecture": "qwen3",
+    "vocab_size": 260,
+    "hidden_size": 64,
+    "num_hidden_layers": 2,
+    "num_attention_heads": 8,
+    "num_key_value_heads": 4,
+    "head_dim": 16,
+    "intermediate_size": 128,
+    "rms_norm_eps": 1e-5,
+    "rope_theta": 10000.0,
+    "max_position_embeddings": 64,
+    "tie_word_embeddings": True,
+    "qk_norm": True,
+    "attention_bias": False,
+    "hidden_act": "silu",
+    "norm_kind": "rmsnorm",
+    "attention_kind": "gqa",
+    "mlp_kind": "swiglu",
+    "reference_dtype": "float32",
+    "rope_convention": "split-half",
+}
+
 
 # ---------------------------------------------------------------------------
 # Deterministic primitives
@@ -311,8 +338,8 @@ class TinyModel:
         ]
 
 
-def build_model(seed, group_size, bits, pack_order):
-    config = dict(DEFAULT_CONFIG)
+def build_model(seed, group_size, bits, pack_order, config):
+    config = dict(config)
     hidden = config["hidden_size"]
     vocab = config["vocab_size"]
     layers = config["num_hidden_layers"]
@@ -619,6 +646,7 @@ class Session:
         self.eps = config["rms_norm_eps"]
         self.theta = config["rope_theta"]
         self.qk_norm = config["qk_norm"]
+        self.rope_convention = config.get("rope_convention", "interleaved")
         vocab = config["vocab_size"]
         embed_flat = model.matrices["model.embed_tokens.weight"]
         self.embed = [
@@ -675,6 +703,17 @@ class Session:
 
     def rope(self, vector, position):
         out = [0.0] * len(vector)
+        if self.rope_convention == "split-half":
+            half = len(vector) // 2
+            for index in range(half):
+                angle = position * self.inverse_frequency[index]
+                cosine = math.cos(angle)
+                sine = math.sin(angle)
+                first = vector[index]
+                second = vector[index + half]
+                out[index] = self.rnd(first * cosine - second * sine)
+                out[index + half] = self.rnd(first * sine + second * cosine)
+            return out
         for index in range(len(vector) // 2):
             angle = position * self.inverse_frequency[index]
             cosine = math.cos(angle)
@@ -1261,13 +1300,18 @@ def write_fixture(
                 "decode": len(oracle.get("decode", [])),
             },
         }
+    architecture = config["architecture"]
+    display_name = {
+        "tiny-gqa": "Tiny seeded GQA decoder (synthetic)",
+        "qwen3": "Seeded Qwen3 decoder with per-head Q/K norms (synthetic)",
+    }[architecture]
     manifest = {
         "schema": SCHEMA,
-        "id": "tiny-gqa",
-        "display_name": "Tiny seeded GQA decoder (synthetic)",
-        "architecture": "tiny-gqa",
+        "id": architecture,
+        "display_name": display_name,
+        "architecture": architecture,
         "revision": {
-            "repository": "generated://tiny-gqa",
+            "repository": f"generated://{architecture}",
             "commit": f"synthetic-{GENERATOR_VERSION}",
             "status": "PASS",
             "reason": "generated deterministically from the recorded seed",
@@ -1318,8 +1362,9 @@ def write_fixture(
 
 
 def run_generate(args):
+    config = QWEN3_CONFIG if args.architecture == "qwen3" else DEFAULT_CONFIG
     model, stored, quantization = build_model(
-        args.seed, args.group_size, args.bits, args.pack_order
+        args.seed, args.group_size, args.bits, args.pack_order, config
     )
     if args.drop_tensor:
         drop_tensor(stored, model, args.drop_tensor)
@@ -1394,6 +1439,7 @@ def run_verify(args):
         bits=quantization.get("bits", DEFAULT_BITS),
         pack_order=quantization.get("pack_order", DEFAULT_PACK_ORDER),
         tokenizer_normalization=tokenizer.get("normalization", "none"),
+        architecture=expected.get("architecture", "tiny-gqa"),
         drop_tensor=None,
         no_oracle=args.no_oracle,
         manifest_out=None,
@@ -1449,6 +1495,12 @@ def main(argv=None):
     generate.add_argument("--out", required=True)
     generate.add_argument("--manifest-out", default=None)
     generate.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    generate.add_argument(
+        "--architecture",
+        choices=("tiny-gqa", "qwen3"),
+        default="tiny-gqa",
+        help="synthetic recipe to generate (default: tiny-gqa)",
+    )
     generate.add_argument("--group-size", type=int, default=DEFAULT_GROUP_SIZE)
     generate.add_argument("--bits", type=int, default=DEFAULT_BITS)
     generate.add_argument(

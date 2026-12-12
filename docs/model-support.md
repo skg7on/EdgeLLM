@@ -24,6 +24,21 @@ reproduces the M0.03 `config_sha256` and `inventory_sha256` values exactly and
 records an M1 semantic identity digest. The validated projection layouts and the
 typed rejection matrix are in `artifacts/M1/M1.01/`.
 
+## Native inference qualification (M1.07)
+
+`T-M1-07.qwen3` qualifies the Qwen3 recipe through the native MLX path using a
+committed synthetic fixture (`fixtures/qwen3/`, single-shard safetensors copy in
+`fixtures/qwen3-safetensors/`): split-half RoPE, per-head Q/K RMSNorm with
+nonidentity weights applied before RoPE, and an attention width (128) that
+differs from the hidden size (64). The test fails when the Q/K norm is removed
+or misplaced. Evidence: `artifacts/M1/M1.07/`.
+
+The real Qwen3-4B checkpoint uses BF16 scales/biases, which the native affine
+path does not yet bind (only FP16/FP32), so real-checkpoint Qwen3 parity is
+`NOT_RUN` and is not advertised. Real Qwen2.5 token-ID parity and the batch-1
+prefill/decode throughput comparison versus MLX-LM are also `NOT_RUN` pending a
+batch-1 benchmark runner over the MLX path and the pinned MLX-LM environment.
+
 ## Locked model definitions
 
 ### Tiny synthetic GQA decoder
