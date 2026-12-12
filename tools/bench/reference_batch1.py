@@ -33,6 +33,14 @@ from mlx_lm.models.cache import make_prompt_cache
 from mlx_lm.utils import load_model
 
 
+def _dtype_name(dtype) -> str:
+    for name, kind in (("float16", mx.float16), ("bfloat16", mx.bfloat16),
+                       ("float32", mx.float32)):
+        if dtype == kind:
+            return name
+    return str(dtype)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-root", required=True)
@@ -47,6 +55,9 @@ def main(argv=None):
     model, _ = load_model(Path(args.model_root), strict=True)
     mx.eval(model.parameters())
     mx.synchronize()
+    # The KV cache follows the model dtype (kv_bits=None); report it rather than
+    # assuming FP16 so a mismatch with the native scale dtype is caught.
+    kv_dtype = _dtype_name(next(iter(model.parameters().values())).dtype)
 
     def argmax(logprobs):
         return mx.argmax(logprobs, axis=-1)
@@ -81,7 +92,7 @@ def main(argv=None):
 
     report = {
         "model": args.model,
-        "kv_dtype": "float16",
+        "kv_dtype": kv_dtype,
         "cache": "empty",
         "prompt_tokens": args.prompt_tokens,
         "decode_tokens": args.max_new_tokens,
