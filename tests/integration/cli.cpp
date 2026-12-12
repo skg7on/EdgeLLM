@@ -105,8 +105,9 @@ Captured run_blocked_and_signal(const std::string &cli, int signum) {
 
   int out_pipe[2];
   int err_pipe[2];
-  ::pipe(out_pipe);
-  ::pipe(err_pipe);
+  if (::pipe(out_pipe) != 0 || ::pipe(err_pipe) != 0) {
+    return Captured{};
+  }
 
   const pid_t child = ::fork();
   if (child == 0) {
