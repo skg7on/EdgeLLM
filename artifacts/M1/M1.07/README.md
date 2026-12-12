@@ -30,7 +30,7 @@ documented shortfall below the 0.90 target. [Raw ctest transcript](ctest.log) ·
 | Real Qwen2.5 KV dtype | **PASS** | float16, matched |
 | Warm batch-1 prefill ratio | **0.827** | below 0.90, shortfall preserved |
 | Warm batch-1 decode ratio | **0.687** | below 0.90, shortfall preserved |
-| Locked Qwen3-4B real-checkpoint parity | **NOT_RUN** | bfloat16 path not yet numerically verified |
+| Locked Qwen3-4B real-checkpoint parity | **FAIL** | bfloat16 binds but greedy diverges at a bfloat16 tie (precision mismatch) |
 
 ## Throughput results (warm batch-1, Qwen2.5-1.5B-Instruct)
 
@@ -80,10 +80,12 @@ checkpoint surfaced and fixed them:
 
 ## Not run and why
 
-- **Locked Qwen3-4B (`NOT_RUN`).** The real Qwen3-4B checkpoint uses bfloat16
-  scales/biases. `AffineConfig` now accepts every floating-point scale/bias
-  dtype (float32, float16, bfloat16), so the checkpoint binds; real-checkpoint
-  parity stays `NOT_RUN` until that bfloat16 path is verified against MLX-LM.
+- **Locked Qwen3-4B (`FAIL`).** The bfloat16 path binds and runs (36 layers,
+  bfloat16 KV, ~3.0 GB peak), but greedy token parity diverges from MLX-LM at
+  decode step 2, where MLX-LM's bfloat16 logits have a perfect tie
+  (margin 0.0). The native computes logits in float32, so it resolves the tie
+  differently — a precision mismatch, not a structural Qwen3 bug. Matching
+  MLX-LM requires computing in the model's configured dtype (bfloat16).
 - **Qwen3-8B (`NOT_RUN`).** No lock or budget; the issue scopes it out.
 - **Linux ARM64 (`NOT_RUN`).** MLX is Apple-only; the fixture generator and
   comparison contract are stdlib-only and portable.
