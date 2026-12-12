@@ -156,8 +156,7 @@ private:
   Engine();
   friend class EngineAccess;
 
-  struct Impl;
-  std::unique_ptr<Impl> impl_;
+  std::unique_ptr<struct EngineImpl> impl_;
 };
 
 } // namespace edgellm

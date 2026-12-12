@@ -45,6 +45,9 @@ public:
   std::uint32_t capacity() const noexcept { return capacity_; }
   bool finished() const noexcept { return terminal_.has_value(); }
   bool consumed() const noexcept { return consumed_; }
+  bool has_event() const noexcept {
+    return size_ > 0 || (terminal_.has_value() && !consumed_);
+  }
 
 private:
   explicit Mailbox(std::uint32_t capacity) noexcept;

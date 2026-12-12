@@ -69,6 +69,8 @@ enum class ActionKind : std::uint8_t {
 struct Action {
   ActionKind kind = ActionKind::Cancel;
   std::uint64_t epoch = 0;
+  // Terminal reason for LastStep (max_tokens/eos/stop) and Overflow.
+  EndReason terminal_reason = EndReason::max_tokens;
 };
 
 // The observable effect of one applied action: at most one publication, one

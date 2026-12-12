@@ -1,0 +1,247 @@
+// Copyright 2026 EdgeLLM contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <optional>
+#include <thread>
+#include <variant>
+#include <vector>
+
+#include "engine_fixture.hpp"
+#include "test_support.hpp"
+
+namespace {
+
+using edgellm::Clock;
+using edgellm::Deadline;
+using edgellm::EndReason;
+using edgellm::Engine;
+using edgellm::Event;
+using edgellm::RawLimits;
+using edgellm::RequestHandle;
+using edgellm::Result;
+using edgellm::RequestSpec;
+using edgellm::SamplingOptions;
+using edgellm::StatusCode;
+using edgellm::SteadyClock;
+using edgellm::StepResult;
+using edgellm::StepSource;
+using edgellm::StepTicket;
+using edgellm::TerminalEvent;
+using edgellm::TokenEvent;
+using edgellm::TokenId;
+using edgellm::test::DeterministicStepSource;
+using edgellm::test::build_engine;
+
+RawLimits test_limits() {
+  RawLimits raw;
+  raw.slots = 4;
+  raw.ingress_count = 8;
+  raw.ingress_bytes = 256;
+  raw.mailbox_tokens = 4;
+  raw.max_prompt_tokens = 8;
+  raw.max_prompt_bytes = 64;
+  raw.max_new_tokens = 8;
+  raw.context = 16;
+  raw.vocab_size = 256;
+  raw.seed = 1;
+  return raw;
+}
+
+RequestSpec make_spec(std::vector<TokenId> prompt, std::uint32_t max_new,
+                      Deadline deadline = Deadline::max()) {
+  return std::move(RequestSpec::from(std::move(prompt), max_new,
+                                     SamplingOptions::greedy(), 0, deadline)
+                       .value());
+}
+
+// Holds every dispatched step pending so a request stays in flight and a
+// reader can block in poll.
+class HoldingStepSource final : public StepSource {
+public:
+  Result<void> start(StepTicket) override { return edgellm::ok(); }
+  std::optional<StepResult> poll() override { return std::nullopt; }
+};
+
+void test_submit_tokens_and_finish() {
+  auto engine = build_engine(
+      test_limits(), std::make_shared<SteadyClock>(),
+      std::make_unique<DeterministicStepSource>(/*max_new=*/2));
+  CHECK(engine.has_value());
+  if (!engine)
+    return;
+
+  auto handle = engine.value()->submit(make_spec({1, 2}, 2));
+  CHECK(handle.has_value());
+  if (!handle)
+    return;
+
+  auto first = engine.value()->poll(handle.value(),
+                                    std::chrono::milliseconds(100));
+  CHECK(first.has_value());
+  if (first) {
+    const TokenEvent *token = std::get_if<TokenEvent>(&first.value());
+    CHECK(token != nullptr);
+    if (token) {
+      CHECK(token->token == 100);
+      CHECK(token->position == 2);
+    }
+  }
+
+  auto second = engine.value()->poll(handle.value(),
+                                     std::chrono::milliseconds(100));
+  CHECK(second.has_value());
+  if (second) {
+    const TokenEvent *token = std::get_if<TokenEvent>(&second.value());
+    CHECK(token != nullptr);
+    if (token)
+      CHECK(token->token == 101 && token->position == 3);
+  }
+
+  auto terminal = engine.value()->poll(handle.value(),
+                                       std::chrono::milliseconds(100));
+  CHECK(terminal.has_value());
+  if (terminal) {
+    const TerminalEvent *end = std::get_if<TerminalEvent>(&terminal.value());
+    CHECK(end != nullptr);
+    if (end)
+      CHECK(end->reason() == EndReason::max_tokens);
+  }
+
+  auto exhausted = engine.value()->poll(handle.value(),
+                                        std::chrono::milliseconds(100));
+  CHECK(!exhausted.has_value());
+  if (!exhausted)
+    CHECK(exhausted.error().code() == StatusCode::invalid_argument);
+
+  auto shutdown = engine.value()->shutdown(std::chrono::milliseconds(100));
+  CHECK(shutdown.has_value());
+}
+
+void test_cancel_delivers_single_terminal() {
+  auto engine = build_engine(test_limits(), std::make_shared<SteadyClock>(),
+                             std::make_unique<HoldingStepSource>());
+  CHECK(engine.has_value());
+  if (!engine)
+    return;
+
+  auto handle = engine.value()->submit(make_spec({1, 2}, 8));
+  CHECK(handle.has_value());
+  if (!handle)
+    return;
+  const edgellm::RequestId id = handle.value().id();
+
+  engine.value()->cancel(id);
+  engine.value()->cancel(id); // idempotent
+
+  auto event = engine.value()->poll(handle.value(),
+                                    std::chrono::milliseconds(100));
+  CHECK(event.has_value());
+  if (event) {
+    const TerminalEvent *end = std::get_if<TerminalEvent>(&event.value());
+    CHECK(end != nullptr);
+    if (end)
+      CHECK(end->status() == StatusCode::cancelled);
+  }
+
+  auto again = engine.value()->poll(handle.value(),
+                                    std::chrono::milliseconds(100));
+  CHECK(!again.has_value());
+  if (!again)
+    CHECK(again.error().code() == StatusCode::invalid_argument);
+
+  CHECK(engine.value()->shutdown(std::chrono::milliseconds(100)).has_value());
+}
+
+void test_past_deadline_expires_before_dispatch() {
+  auto engine = build_engine(
+      test_limits(), std::make_shared<SteadyClock>(),
+      std::make_unique<DeterministicStepSource>(/*max_new=*/8));
+  CHECK(engine.has_value());
+  if (!engine)
+    return;
+
+  const Deadline past = std::chrono::steady_clock::now() -
+                        std::chrono::milliseconds(1);
+  auto handle = engine.value()->submit(make_spec({1, 2}, 8, past));
+  CHECK(handle.has_value());
+  if (!handle)
+    return;
+
+  auto event = engine.value()->poll(handle.value(),
+                                    std::chrono::milliseconds(100));
+  CHECK(event.has_value());
+  if (event) {
+    const TerminalEvent *end = std::get_if<TerminalEvent>(&event.value());
+    CHECK(end != nullptr);
+    if (end)
+      CHECK(end->status() == StatusCode::deadline_exceeded);
+  }
+
+  CHECK(engine.value()->shutdown(std::chrono::milliseconds(100)).has_value());
+}
+
+void test_blocked_poll_shutdown() {
+  auto engine = build_engine(test_limits(), std::make_shared<SteadyClock>(),
+                             std::make_unique<HoldingStepSource>());
+  CHECK(engine.has_value());
+  if (!engine)
+    return;
+
+  auto handle = engine.value()->submit(make_spec({1, 2}, 4));
+  CHECK(handle.has_value());
+  if (!handle)
+    return;
+
+  // A reader blocked in poll wakes on shutdown with a terminal result.
+  std::optional<edgellm::Event> observed;
+  std::thread reader([&] {
+    auto result = engine.value()->poll(handle.value(),
+                                       std::chrono::seconds(5));
+    if (result)
+      observed = std::move(result.value());
+  });
+
+  // Give the owner a moment to dispatch, then shut down.
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  auto shutdown = engine.value()->shutdown(std::chrono::milliseconds(1000));
+  CHECK(shutdown.has_value());
+
+  reader.join();
+  CHECK(observed.has_value());
+  if (observed) {
+    const TerminalEvent *end = std::get_if<TerminalEvent>(&*observed);
+    CHECK(end != nullptr);
+    if (end)
+      CHECK(end->reason() == EndReason::shutdown);
+  }
+}
+
+} // namespace
+
+int main() {
+  test_submit_tokens_and_finish();
+  test_cancel_delivers_single_terminal();
+  test_past_deadline_expires_before_dispatch();
+  test_blocked_poll_shutdown();
+
+  if (edgellm::test::failures == 0) {
+    std::printf("engine_queues: pass\n");
+    return 0;
+  }
+  std::fprintf(stderr, "engine_queues: %d failures\n", edgellm::test::failures);
+  return 1;
+}

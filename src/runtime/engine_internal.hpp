@@ -15,6 +15,7 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -23,6 +24,8 @@
 
 #include <edgellm/engine.hpp>
 
+#include "runtime/event_loop.hpp"
+#include "runtime/queue.hpp"
 #include "runtime/request_table.hpp"
 
 namespace edgellm {
@@ -89,6 +92,17 @@ private:
   std::shared_ptr<std::atomic<std::uint64_t>> counter_;
 };
 
+// The mailbox plus its synchronization, moved out of the ring so the ring
+// stays a plain movable data structure.
+struct MailboxControl {
+  explicit MailboxControl(std::uint32_t capacity)
+      : mailbox(std::move(Mailbox::from(capacity).value())) {}
+  std::mutex mutex;
+  std::condition_variable cv;
+  Mailbox mailbox;
+  bool closed = false;
+};
+
 // Shared per-request control block. The handle keeps this alive so a dropped
 // or moved-from handle can signal cancellation and release its client credit
 // safely even after the owner has recycled the slot.
@@ -97,6 +111,7 @@ struct RequestControl {
   RequestKey key{};
   std::atomic<bool> cancel_requested{false};
   std::shared_ptr<RequestTable> table;
+  std::shared_ptr<MailboxControl> mailbox;
 };
 
 // A fully admitted, dequeueable request. The prompt storage is normalized to
@@ -111,6 +126,7 @@ struct Accepted {
   Deadline deadline{};
   std::uint64_t seed = 0;
   std::uint64_t byte_cost = 0;
+  std::shared_ptr<RequestControl> control;
 };
 
 // Bounded admission. `accept` reserves a slot, a cancellation cell, an ID and
@@ -130,6 +146,8 @@ public:
   std::size_t cancel_cells() const noexcept;
   std::size_t outstanding_handles() const noexcept;
 
+  std::shared_ptr<RequestTable> table() const noexcept { return table_; }
+
   void close() noexcept;
   bool closed() const noexcept;
 
@@ -148,9 +166,17 @@ private:
   std::shared_ptr<IdSource> id_source_;
   std::deque<Accepted> queue_;
   std::uint64_t queued_bytes_ = 0;
-  std::vector<std::shared_ptr<RequestControl>> controls_;
   bool closed_ = false;
   bool fail_next_storage_ = false;
+};
+
+// Private construction seam for the engine until M2.06 publishes the portable
+// embedding constructor. Binds a validated profile, a clock and a step source.
+class EngineAccess {
+public:
+  static Result<std::unique_ptr<Engine>>
+  start(Limits limits, std::shared_ptr<Clock> clock,
+        std::unique_ptr<StepSource> source);
 };
 
 } // namespace edgellm

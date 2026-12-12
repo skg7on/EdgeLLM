@@ -195,7 +195,7 @@ Result<Effects> RequestTable::apply(RequestKey key, Action action) {
       --slot.device_leases;
     }
     ++slot.terminal_count;
-    effects = Effects{EffectKind::PublishTerminal, 0, EndReason::max_tokens};
+    effects = Effects{EffectKind::PublishTerminal, 0, action.terminal_reason};
     break;
   case ActionKind::Error:
     if (slot.device_leases > 0) {

@@ -15,9 +15,11 @@
 #include <edgellm/engine.hpp>
 
 #include <limits>
+#include <thread>
 
 #include "model/checked_arith.hpp"
 #include "runtime/engine_internal.hpp"
+#include "state/sequence_cursor.hpp"
 
 namespace edgellm {
 
@@ -233,7 +235,7 @@ Result<Limits> Limits::from(RawLimits raw) {
 Ingress::Ingress(Limits limits, std::shared_ptr<RequestTable> table,
                  std::shared_ptr<IdSource> id_source)
     : limits_(std::move(limits)), table_(std::move(table)),
-      id_source_(std::move(id_source)), controls_(limits_.slots()) {}
+      id_source_(std::move(id_source)) {}
 
 Result<std::unique_ptr<Ingress>> Ingress::create(Limits limits) {
   return create(std::move(limits), std::make_shared<IdSource>());
@@ -326,7 +328,7 @@ Result<RequestHandle> Ingress::accept(RequestSpec spec) {
   control->id = id.value();
   control->key = key.value();
   control->table = table_;
-  controls_[key.value().slot] = control;
+  control->mailbox = std::make_shared<MailboxControl>(limits_.mailbox_tokens());
 
   Accepted accepted;
   accepted.id = id.value();
@@ -338,6 +340,7 @@ Result<RequestHandle> Ingress::accept(RequestSpec spec) {
   accepted.deadline = spec.deadline();
   accepted.seed = spec.seed();
   accepted.byte_cost = cost;
+  accepted.control = control;
   queue_.push_back(std::move(accepted));
   queued_bytes_ += cost;
 
@@ -384,6 +387,473 @@ void Ingress::close() noexcept {
 bool Ingress::closed() const noexcept {
   std::lock_guard<std::mutex> lock(mutex_);
   return closed_;
+}
+
+namespace {
+
+TerminalEvent terminal_for(RequestId id, EndReason reason, StatusCode status) {
+  switch (reason) {
+  case EndReason::eos:
+    return TerminalEvent::eos(id);
+  case EndReason::stop:
+    return TerminalEvent::stop(id);
+  case EndReason::cancelled:
+    return TerminalEvent::cancelled(id);
+  case EndReason::deadline:
+    return TerminalEvent::deadline(id);
+  case EndReason::slow_reader:
+    return TerminalEvent::slow_reader(id);
+  case EndReason::shutdown:
+    return TerminalEvent::shutdown(id);
+  case EndReason::failed:
+    return TerminalEvent::failed(id, status);
+  case EndReason::max_tokens:
+  default:
+    return TerminalEvent::max_tokens(id);
+  }
+}
+
+} // namespace
+
+struct EngineImpl {
+  explicit EngineImpl(Limits l) : limits(std::move(l)) {}
+
+  Limits limits;
+  std::shared_ptr<Clock> clock;
+  std::unique_ptr<StepSource> source;
+  std::unique_ptr<Ingress> ingress;
+  std::shared_ptr<RequestTable> table;
+
+  struct RequestState {
+    std::optional<Sequence> sequence;
+    std::uint32_t max_new_tokens = 0;
+    Deadline deadline = Deadline::max();
+  };
+  std::vector<RequestState> states;
+  std::vector<std::shared_ptr<RequestControl>> controls;
+  std::mutex controls_mutex;
+
+  std::mutex owner_mutex;
+  std::condition_variable owner_cv;
+  bool work_pending = false;
+  bool shutdown = false;
+
+  std::mutex done_mutex;
+  std::condition_variable done_cv;
+  bool owner_done = false;
+
+  std::jthread owner_thread;
+};
+
+namespace {
+
+void publish_terminal(EngineImpl &impl, std::size_t slot, RequestId id,
+                      EndReason reason, StatusCode status) {
+  auto control = impl.controls[slot];
+  if (!control || !control->mailbox) {
+    return;
+  }
+  auto &mailbox = control->mailbox;
+  {
+    std::lock_guard<std::mutex> lock(mailbox->mutex);
+    if (mailbox->mailbox.finish(terminal_for(id, reason, status))) {
+      mailbox->cv.notify_all();
+    }
+  }
+}
+
+bool try_push_token(EngineImpl &impl, std::size_t slot, RequestId id,
+                    TokenId token) {
+  auto control = impl.controls[slot];
+  if (!control || !control->mailbox) {
+    return false;
+  }
+  auto &mailbox = control->mailbox;
+  std::lock_guard<std::mutex> lock(mailbox->mutex);
+  const std::uint32_t position =
+      impl.states[slot].sequence->cursor().history_len - 1;
+  if (mailbox->mailbox.try_push(TokenEvent{id, token, position})) {
+    mailbox->cv.notify_all();
+    return true;
+  }
+  return false;
+}
+
+// Dispatch a runnable request to the step source, or apply a terminal control.
+bool dispatch_if_runnable(EngineImpl &impl, std::size_t slot, Deadline now) {
+  auto &control = impl.controls[slot];
+  if (!control) {
+    return false;
+  }
+  const RequestKey key = control->key;
+  auto phase = impl.table->phase_of(key);
+  if (!phase || phase.value() != Phase::Runnable) {
+    return false;
+  }
+  const RequestId id = control->id;
+  EngineImpl::RequestState &state = impl.states[slot];
+
+  if (control->cancel_requested.load(std::memory_order_acquire)) {
+    (void)impl.table->apply(key, Action{ActionKind::Cancel, 0, EndReason::cancelled});
+    publish_terminal(impl, slot, id, EndReason::cancelled, StatusCode::cancelled);
+    return true;
+  }
+  if (state.deadline <= now) {
+    (void)impl.table->apply(key, Action{ActionKind::Deadline, 0, EndReason::deadline});
+    publish_terminal(impl, slot, id, EndReason::deadline,
+                     StatusCode::deadline_exceeded);
+    return true;
+  }
+
+  const Cursor &cursor = state.sequence->cursor();
+  std::uint32_t query_count = 0;
+  if (cursor.committed_kv < cursor.prompt_len) {
+    query_count = cursor.prompt_len - cursor.committed_kv;
+  } else {
+    query_count = 1;
+  }
+
+  auto dispatch = impl.table->apply(
+      key, Action{ActionKind::Dispatch, 0, EndReason::max_tokens});
+  if (!dispatch) {
+    return false;
+  }
+  const std::uint64_t epoch = dispatch.value().epoch;
+  const StepTicket ticket{key, epoch, cursor.committed_kv, query_count, 0};
+  auto started = impl.source->start(ticket);
+  if (!started) {
+    (void)impl.table->apply(key, Action{ActionKind::Error, epoch, EndReason::failed});
+    publish_terminal(impl, slot, id, EndReason::failed,
+                     started.error().code());
+  }
+  return true;
+}
+
+void apply_result(EngineImpl &impl, const StepResult &result) {
+  const RequestKey key = result.key;
+  if (key.slot >= impl.states.size()) {
+    return;
+  }
+  auto &control = impl.controls[key.slot];
+  if (!control || control->key.generation != key.generation) {
+    return;
+  }
+  auto phase = impl.table->phase_of(key);
+  if (!phase) {
+    return;
+  }
+  const RequestId id = control->id;
+  EngineImpl::RequestState &state = impl.states[key.slot];
+
+  if (phase.value() == Phase::Draining) {
+    (void)impl.table->apply(key, Action{ActionKind::Fence, result.epoch,
+                                  EndReason::max_tokens});
+    return;
+  }
+  if (phase.value() != Phase::InFlight) {
+    return;
+  }
+
+  if (result.error != StatusCode::ok) {
+    (void)impl.table->apply(key, Action{ActionKind::Error, result.epoch,
+                                  EndReason::failed});
+    publish_terminal(impl, key.slot, id, EndReason::failed, result.error);
+    return;
+  }
+
+  const bool emitted = result.has_token;
+  const bool terminal = result.finished;
+  if (emitted) {
+    (void)state.sequence->commit(
+        CompletedStep{result.processed_count, true, false});
+  } else if (terminal) {
+    (void)state.sequence->commit(
+        CompletedStep{result.processed_count, false, true});
+  } else {
+    (void)state.sequence->commit(
+        CompletedStep{result.processed_count, false, false});
+  }
+
+  bool pushed = true;
+  if (emitted) {
+    pushed = try_push_token(impl, key.slot, id, result.token);
+  }
+
+  if (emitted && !pushed) {
+    (void)impl.table->apply(key, Action{ActionKind::Overflow, result.epoch,
+                                  EndReason::slow_reader});
+    publish_terminal(impl, key.slot, id, EndReason::slow_reader,
+                     StatusCode::backpressure);
+  } else if (terminal) {
+    (void)impl.table->apply(key, Action{ActionKind::LastStep, result.epoch,
+                                  result.finish_reason});
+    publish_terminal(impl, key.slot, id, result.finish_reason, StatusCode::ok);
+  } else {
+    (void)impl.table->apply(key, Action{ActionKind::Progress, result.epoch,
+                                  EndReason::max_tokens});
+  }
+}
+
+void drain_ingress(EngineImpl &impl) {
+  while (auto accepted = impl.ingress->take()) {
+    const std::size_t slot = accepted->key.slot;
+    auto sequence = Sequence::from_prompt(std::move(accepted->prompt));
+    EngineImpl::RequestState &state = impl.states[slot];
+    if (sequence) {
+      state.sequence = std::move(sequence.value());
+    }
+    state.max_new_tokens = accepted->max_new_tokens;
+    state.deadline = accepted->deadline;
+    {
+      std::lock_guard<std::mutex> lock(impl.controls_mutex);
+      impl.controls[slot] = accepted->control;
+    }
+
+    if (accepted->max_new_tokens == 0) {
+      (void)impl.table->apply(accepted->key,
+                        Action{ActionKind::ZeroOutput, 0, EndReason::max_tokens});
+      publish_terminal(impl, slot, accepted->id, EndReason::max_tokens,
+                       StatusCode::ok);
+    } else {
+      (void)impl.table->apply(accepted->key,
+                        Action{ActionKind::Admit, 0, EndReason::max_tokens});
+    }
+  }
+}
+
+void process_controls(EngineImpl &impl, Deadline now) {
+  for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
+    auto &control = impl.controls[slot];
+    if (!control) {
+      continue;
+    }
+    auto phase = impl.table->phase_of(control->key);
+    if (!phase || phase.value() != Phase::InFlight) {
+      continue;
+    }
+    const RequestId id = control->id;
+    if (control->cancel_requested.load(std::memory_order_acquire)) {
+      (void)impl.table->apply(
+          control->key, Action{ActionKind::Cancel, 0, EndReason::cancelled});
+      publish_terminal(impl, slot, id, EndReason::cancelled,
+                       StatusCode::cancelled);
+    } else if (impl.states[slot].deadline <= now) {
+      (void)impl.table->apply(
+          control->key, Action{ActionKind::Deadline, 0, EndReason::deadline});
+      publish_terminal(impl, slot, id, EndReason::deadline,
+                       StatusCode::deadline_exceeded);
+    }
+  }
+}
+
+void run_turn(EngineImpl &impl) {
+  const Deadline now = impl.clock->now();
+  drain_ingress(impl);
+  bool progressed = true;
+  while (progressed) {
+    progressed = false;
+    process_controls(impl, now);
+    for (std::size_t slot = 0; slot < impl.states.size(); ++slot) {
+      progressed |= dispatch_if_runnable(impl, slot, now);
+    }
+    while (auto result = impl.source->poll()) {
+      apply_result(impl, *result);
+      progressed = true;
+    }
+  }
+}
+
+std::optional<Deadline> next_deadline(EngineImpl &impl) {
+  std::optional<Deadline> earliest;
+  for (const auto &state : impl.states) {
+    if (!state.sequence) {
+      continue;
+    }
+    if (state.deadline == Deadline::max()) {
+      continue;
+    }
+    if (!earliest || state.deadline < *earliest) {
+      earliest = state.deadline;
+    }
+  }
+  return earliest;
+}
+
+void drain_all(EngineImpl &impl) {
+  // Publish a shutdown terminal to every still-live request and wake readers.
+  for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
+    auto &control = impl.controls[slot];
+    if (!control) {
+      continue;
+    }
+    auto phase = impl.table->phase_of(control->key);
+    if (!phase || phase.value() == Phase::Free || is_terminal(phase.value())) {
+      continue;
+    }
+    publish_terminal(impl, slot, control->id, EndReason::shutdown,
+                     StatusCode::cancelled);
+  }
+}
+
+void owner_main(EngineImpl &impl) {
+  while (true) {
+    {
+      std::unique_lock<std::mutex> lock(impl.owner_mutex);
+      if (impl.shutdown) {
+        break;
+      }
+      auto deadline = next_deadline(impl);
+      if (impl.work_pending) {
+        impl.work_pending = false;
+      } else if (deadline) {
+        impl.owner_cv.wait_until(
+            lock, *deadline,
+            [&impl] { return impl.work_pending || impl.shutdown; });
+        impl.work_pending = false;
+      } else {
+        impl.owner_cv.wait(lock,
+                           [&impl] { return impl.work_pending || impl.shutdown; });
+        impl.work_pending = false;
+      }
+    }
+    run_turn(impl);
+  }
+  drain_all(impl);
+  {
+    std::lock_guard<std::mutex> lock(impl.done_mutex);
+    impl.owner_done = true;
+  }
+  impl.done_cv.notify_all();
+}
+
+void wake_owner(EngineImpl &impl) {
+  {
+    std::lock_guard<std::mutex> lock(impl.owner_mutex);
+    impl.work_pending = true;
+  }
+  impl.owner_cv.notify_one();
+}
+
+} // namespace
+
+Engine::Engine() = default;
+
+Engine::~Engine() {
+  if (!impl_) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(impl_->owner_mutex);
+    impl_->shutdown = true;
+    impl_->ingress->close();
+  }
+  impl_->owner_cv.notify_all();
+  if (impl_->owner_thread.joinable()) {
+    impl_->owner_thread.request_stop();
+    impl_->owner_thread.join();
+  }
+}
+
+Result<std::unique_ptr<Engine>>
+EngineAccess::start(Limits limits, std::shared_ptr<Clock> clock,
+                    std::unique_ptr<StepSource> source) {
+  auto ingress = Ingress::create(limits);
+  if (!ingress) {
+    return fail<std::unique_ptr<Engine>>(ingress.error());
+  }
+  std::unique_ptr<Engine> engine(new Engine());
+  engine->impl_ = std::make_unique<EngineImpl>(limits);
+  EngineImpl &impl = *engine->impl_;
+  impl.clock = std::move(clock);
+  impl.source = std::move(source);
+  impl.ingress = std::move(ingress.value());
+  impl.table = impl.ingress->table();
+  impl.states.resize(limits.slots());
+  impl.controls.resize(limits.slots());
+  impl.owner_thread = std::jthread(
+      [&impl](std::stop_token) { owner_main(impl); });
+  return ok(std::move(engine));
+}
+
+Result<RequestHandle> Engine::submit(RequestSpec request) {
+  auto handle = impl_->ingress->accept(std::move(request));
+  if (handle) {
+    // Publish the control immediately so a concurrent cancel() can find it
+    // before the owner has drained the ingress queue.
+    if (auto control = handle.value().control_) {
+      std::lock_guard<std::mutex> lock(impl_->controls_mutex);
+      impl_->controls[control->key.slot] = control;
+    }
+    wake_owner(*impl_);
+  }
+  return handle;
+}
+
+Result<Event> Engine::poll(RequestHandle &handle,
+                           std::chrono::milliseconds timeout) {
+  if (!handle) {
+    return fail<Event>(
+        Error(StatusCode::invalid_argument, "engine: moved-from handle"));
+  }
+  if (!handle.control_ || !handle.control_->mailbox) {
+    return fail<Event>(
+        Error(StatusCode::invalid_argument, "engine: no reader attached"));
+  }
+  if (timeout.count() < 0) {
+    return fail<Event>(
+        Error(StatusCode::invalid_argument, "engine: negative timeout"));
+  }
+  auto &mailbox = handle.control_->mailbox;
+  std::unique_lock<std::mutex> lock(mailbox->mutex);
+  if (mailbox->mailbox.consumed()) {
+    return fail<Event>(
+        Error(StatusCode::invalid_argument, "engine: stream exhausted"));
+  }
+  const bool ready = mailbox->cv.wait_for(lock, timeout, [&mailbox] {
+    return mailbox->mailbox.has_event();
+  });
+  if (!ready) {
+    return fail<Event>(Error(StatusCode::timeout, "engine: poll timeout"));
+  }
+  auto event = mailbox->mailbox.try_pop();
+  if (event) {
+    return event;
+  }
+  return fail<Event>(
+      Error(StatusCode::invalid_argument, "engine: stream exhausted"));
+}
+
+void Engine::cancel(RequestId id) noexcept {
+  std::lock_guard<std::mutex> lock(impl_->controls_mutex);
+  for (auto &control : impl_->controls) {
+    if (control && control->id == id) {
+      control->cancel_requested.store(true, std::memory_order_release);
+      wake_owner(*impl_);
+      return;
+    }
+  }
+}
+
+Result<void> Engine::shutdown(std::chrono::milliseconds timeout) {
+  {
+    std::lock_guard<std::mutex> lock(impl_->owner_mutex);
+    impl_->shutdown = true;
+    impl_->ingress->close();
+  }
+  impl_->owner_cv.notify_all();
+  {
+    std::unique_lock<std::mutex> lock(impl_->done_mutex);
+    const bool finished = impl_->done_cv.wait_for(
+        lock, timeout, [&impl = *impl_] { return impl.owner_done; });
+    if (!finished) {
+      return fail<void>(Error(StatusCode::timeout, "engine: drain timed out"));
+    }
+  }
+  impl_->owner_thread.request_stop();
+  if (impl_->owner_thread.joinable()) {
+    impl_->owner_thread.join();
+  }
+  return ok();
 }
 
 } // namespace edgellm
