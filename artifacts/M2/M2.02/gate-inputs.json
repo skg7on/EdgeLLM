@@ -2,12 +2,12 @@
   "schema": 1,
   "work_package": "M2.02",
   "revision": "162a31eb6960c2973c9f2559d2bf1541cdf8e87a",
-  "evidence_revision": "9070c7033149e99e73772f595bb9e50fbfdccff1",
-  "revision_state": "`revision` is the tested Tasks 1-6 code; `evidence_revision` is the audit/consumer/CI/evidence commit that produced the raw logs. The fix round adds dependency-scanner controls and regenerates the logs from the follow-up fix commit.",
+  "evidence_revision": "fd2a7bac575000759d3ce893090f03ff290a3851",
+  "revision_state": "`revision` is the tested Tasks 1-6 code; `evidence_revision` is the commit whose tree contains the refreshed audit script and raw logs. Check out `evidence_revision` to reproduce the script and logs; this follow-up metadata commit carries the revision pair.",
   "reproduction": {
     "tested_code": "git checkout 162a31eb6960c2973c9f2559d2bf1541cdf8e87a",
-    "evidence": "git checkout 9070c7033149e99e73772f595bb9e50fbfdccff1",
-    "note": "check out evidence_revision, then run the commands below"
+    "evidence": "git checkout fd2a7bac575000759d3ce893090f03ff290a3851",
+    "note": "check out evidence_revision, then run the commands below; raw/reproduce-evidence.txt records the script and core-audit-log hashes"
   },
   "generated": "2026-12-13T03:51:13Z",
   "algorithm": "sha256",
@@ -220,6 +220,11 @@
       "path": "artifacts/M2/M2.02/raw/portable-mlx-off-tests-off-configure.log",
       "sha256": "7542c7847229114861500b98b29f1e0e0a0863c948bdf15303e7b0b9a686f340",
       "bytes": 239
+    },
+    {
+      "path": "artifacts/M2/M2.02/raw/reproduce-evidence.txt",
+      "sha256": "9fe74df6280c074d1147409fce042179e60175a4d9abba13014056be71498e1f",
+      "bytes": 846
     }
   ]
 }

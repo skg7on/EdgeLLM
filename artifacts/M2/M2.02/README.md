@@ -12,13 +12,15 @@ updated but not pushed.
 
 - **Tested code revision** `162a31eb6960c2973c9f2559d2bf1541cdf8e87a`
   (Tasks 1–6).
-- **Evidence revision** `9070c7033149e99e73772f595bb9e50fbfdccff1` — the
-  audit, consumer, CI, docs and raw logs. To reproduce, check out the evidence
-  revision and run the commands below. The fix round
-  (`fix: [M2.02] prove audit dependency controls and pin evidence revision`)
-  adds dependency-scanner controls and regenerates the logs.
+- **Evidence revision** `fd2a7bac575000759d3ce893090f03ff290a3851` — the
+  commit whose tree contains the refreshed audit script, consumer, CI step and
+  raw logs. Check out that revision to reproduce the script and logs; this
+  follow-up metadata commit carries the revision pair.
 - **Reproduction pair:** `revision` is the tested code; `evidence_revision` is
   the tree that produced the logs ([gate-inputs.json](gate-inputs.json)).
+  [raw/reproduce-evidence.txt](raw/reproduce-evidence.txt) records
+  `git show <evidence_revision>:<path>` hashes for the audit script and core
+  audit log and confirms they match `gate-inputs.json`.
 - **Host:** Apple M5, macOS 27.2.1 (26B131), arm64, Apple clang 21.0.0,
   CMake 4.2.3, Ninja 1.13.2, MLX 0.30.5. See [raw/environment.txt](raw/environment.txt).
 - **CMake flags:** macOS presets use `EDGELLM_MLX=ON`, `EDGELLM_TESTS=ON`,
