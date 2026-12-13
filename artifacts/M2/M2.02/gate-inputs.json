@@ -2,12 +2,12 @@
   "schema": 1,
   "work_package": "M2.02",
   "revision": "8b218bb5cff7077ebde1b120c10e080a909f8513",
-  "evidence_revision": "2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
-  "revision_state": "`revision` is the CI-tested tree; `code_revision` is the production code tip (docs/evidence commits follow it); `evidence_revision` is the commit that contains the refreshed Mac and Linux raw logs, pinned by the follow-up metadata commit. Check out `evidence_revision` to reproduce the logs.",
+  "evidence_revision": "f5b86f44faf9f647f8eb6f6888be80946fbdfce2",
+  "revision_state": "`revision` is the CI-tested tree; `code_revision` is the production code tip (docs/evidence commits follow it); `evidence_revision` is the commit whose tree contains the refreshed Mac and Linux raw logs. This follow-up metadata commit pins the revision pair; check out `evidence_revision` to reproduce the logs.",
   "reproduction": {
     "code": "git checkout 2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
     "ci_tested": "git checkout 8b218bb5cff7077ebde1b120c10e080a909f8513",
-    "evidence": "pinned by the follow-up metadata commit",
+    "evidence": "git checkout f5b86f44faf9f647f8eb6f6888be80946fbdfce2",
     "note": "check out evidence_revision to reproduce the logs; raw/reproduce-evidence.txt records the script and core-audit-log hashes"
   },
   "generated": "2026-12-13T04:12:27Z",
@@ -277,8 +277,8 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/reproduce-evidence.txt",
-      "sha256": "2808f00556b70a3d0cc68906c054bff6d6f80ef8859f61285fce3cbdd1b936e0",
-      "bytes": 968
+      "sha256": "93c38a9002f5cfd9a2694ecd715e33ab33c0f6b9b244d1efc9b1ef89a1437f8b",
+      "bytes": 911
     }
   ],
   "code_revision": "2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",

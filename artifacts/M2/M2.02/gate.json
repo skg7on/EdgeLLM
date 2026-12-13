@@ -8,7 +8,7 @@
     "linux-arm64"
   ],
   "revision": "8b218bb5cff7077ebde1b120c10e080a909f8513",
-  "revision_state": "`revision` is the CI-tested tree; `code_revision` is the production code tip (docs/evidence commits follow it); `evidence_revision` is the commit that contains the refreshed Mac and Linux raw logs, pinned by the follow-up metadata commit. Check out `evidence_revision` to reproduce the logs.",
+  "revision_state": "`revision` is the CI-tested tree; `code_revision` is the production code tip (docs/evidence commits follow it); `evidence_revision` is the commit whose tree contains the refreshed Mac and Linux raw logs. This follow-up metadata commit pins the revision pair; check out `evidence_revision` to reproduce the logs.",
   "generated": "2026-12-13",
   "pins": {
     "catalog": "configs/gates/v0.1.json",
@@ -230,11 +230,11 @@
       "reason": "8/8 portable T-M2-02 cases pass on Linux ARM64 tsan in CI run 49071213336 (head 8b218bb5cff7077ebde1b120c10e080a909f8513); the inventory lists exactly eight portable cases and no MLX case"
     }
   ],
-  "evidence_revision": "2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
+  "evidence_revision": "f5b86f44faf9f647f8eb6f6888be80946fbdfce2",
   "reproduction": {
     "code": "git checkout 2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
     "ci_tested": "git checkout 8b218bb5cff7077ebde1b120c10e080a909f8513",
-    "evidence": "pinned by the follow-up metadata commit",
+    "evidence": "git checkout f5b86f44faf9f647f8eb6f6888be80946fbdfce2",
     "note": "check out evidence_revision to reproduce the logs; raw/reproduce-evidence.txt records the script and core-audit-log hashes"
   },
   "code_revision": "2a3b1844dd5b1be4b8db7b381ab2c6278293cd08"

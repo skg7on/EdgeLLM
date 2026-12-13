@@ -13,10 +13,10 @@ verified.
 - **Production code (`code_revision`)** `2a3b1844dd5b1be4b8db7b381ab2c6278293cd08`
   (Tasks 1–6 plus the final and libstdc++ fix waves); the commits after it are
   documentation and evidence only.
-- **Evidence revision** — this evidence commit, pinned by the follow-up
-  metadata commit. Its tree contains the refreshed Mac logs, the
-  [CI logs](#linux-arm64-and-ci) and `reproduce-evidence.txt`. Check out that
-  revision to reproduce the logs.
+- **Evidence revision** `f5b86f44faf9f647f8eb6f6888be80946fbdfce2` — the
+  evidence commit whose tree contains the refreshed Mac logs, the
+  [CI logs](#linux-arm64-and-ci) and `reproduce-evidence.txt`; this metadata
+  commit pins it. Check out that revision to reproduce the logs.
 - **Reproduction pair:** `revision` is the CI-tested tree, `code_revision` is
   the production code, and `evidence_revision` is the tree that produced the
   logs ([gate-inputs.json](gate-inputs.json)).
