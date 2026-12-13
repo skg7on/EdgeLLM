@@ -512,6 +512,9 @@ struct EngineImpl {
     std::uint64_t seed = 0;
     std::optional<TokenId> eos;
     std::optional<MemoryEstimate> retained_charge;
+    // The serial of the one physical command this request currently owns; a
+    // control is bound to it so it can never abort another request's step.
+    std::uint64_t device_serial = 0;
     // A sequence the worker refused to close; retried outside the step.
     std::vector<SequenceHandle> deferred_closes;
 
@@ -587,6 +590,52 @@ void publish_terminal(EngineImpl &impl, std::size_t slot, RequestId id,
       impl.duplicate_terminals.fetch_add(1, std::memory_order_relaxed);
     }
   }
+}
+
+// The single owner control decision shared by the scripted and device paths.
+// It is a fenced `ControlCommit` from InFlight (one transition, one terminal,
+// one lease release) or a `Fence` when a control already drained the request.
+// It never makes a backend call and publishes at most one terminal.
+void apply_owner_control(EngineImpl &impl, std::size_t slot, RequestId id,
+                         const RequestKey &key, std::uint64_t epoch,
+                         EndReason reason, StatusCode status) {
+  auto phase = impl.table->phase_of(key);
+  if (!phase) {
+    return;
+  }
+  if (phase.value() == Phase::InFlight) {
+    auto applied = impl.table->apply(
+        key, Action{ActionKind::ControlCommit, epoch, reason});
+    if (applied && applied.value().kind == EffectKind::PublishTerminal) {
+      publish_terminal(impl, slot, id, reason, status);
+    }
+  } else if (phase.value() == Phase::Draining) {
+    (void)impl.table->apply(key, Action{ActionKind::Fence, epoch, reason});
+  }
+}
+
+// The scripted source has no backend batch or candidate; this adapter carries
+// the already-sampled, fenced reply into the same owner control/reducer and
+// publication ordering the device path uses.
+struct ScriptedFence {
+  std::uint32_t processed_count = 0;
+  bool has_token = false;
+  TokenId token = -1;
+  bool finished = false;
+  EndReason reason = EndReason::max_tokens;
+  StatusCode error = StatusCode::ok;
+};
+
+[[nodiscard]] ScriptedFence
+adapt_scripted_reply(const StepResult &result) noexcept {
+  ScriptedFence fence;
+  fence.processed_count = result.processed_count;
+  fence.has_token = result.has_token;
+  fence.token = result.token;
+  fence.finished = result.finished;
+  fence.reason = result.finish_reason;
+  fence.error = result.error;
+  return fence;
 }
 
 // Claim under the shutdown lock, but call the source only after unlocking.
@@ -666,27 +715,23 @@ void apply_result(EngineImpl &impl, const StepResult &result) {
   if (phase.value() != Phase::InFlight)
     return;
 
-  // Recheck controls at the publication decision. A matching completion
+  // Recheck controls at the publication decision through the same shared
+  // `ControlCommit` decision the device path uses. A matching completion
   // still resolves the lease when shutdown or cancellation won the race.
-  auto control_wins = [&](ActionKind kind, EndReason reason,
-                          StatusCode status) {
-    if (impl.table->apply(key, Action{kind, 0, reason}) &&
-        resolve(ActionKind::Fence, reason))
-      publish_terminal(impl, key.slot, id, reason, status);
+  auto control_wins = [&](EndReason reason, StatusCode status) {
+    impl.active_step.reset();
+    apply_owner_control(impl, key.slot, id, key, ticket.epoch, reason, status);
   };
   if (impl.wake->shutdown) {
-    control_wins(ActionKind::Shutdown, EndReason::shutdown,
-                 StatusCode::cancelled);
+    control_wins(EndReason::shutdown, StatusCode::cancelled);
     return;
   }
   if (control->cancel_requested.load(std::memory_order_acquire)) {
-    control_wins(ActionKind::Cancel, EndReason::cancelled,
-                 StatusCode::cancelled);
+    control_wins(EndReason::cancelled, StatusCode::cancelled);
     return;
   }
   if (state.deadline <= impl.clock->now()) {
-    control_wins(ActionKind::Deadline, EndReason::deadline,
-                 StatusCode::deadline_exceeded);
+    control_wins(EndReason::deadline, StatusCode::deadline_exceeded);
     return;
   }
 
@@ -694,20 +739,21 @@ void apply_result(EngineImpl &impl, const StepResult &result) {
     if (resolve(ActionKind::Error, EndReason::failed))
       publish_terminal(impl, key.slot, id, EndReason::failed, status);
   };
-  if (result.error != StatusCode::ok) {
-    fail_step(result.error);
+  const ScriptedFence reply = adapt_scripted_reply(result);
+  if (reply.error != StatusCode::ok) {
+    fail_step(reply.error);
     return;
   }
 
   auto &sequence = *state.sequence;
-  if (result.processed_count != ticket.query_count ||
+  if (reply.processed_count != ticket.query_count ||
       sequence.cursor().committed_kv != ticket.prior_kv) {
     fail_step(StatusCode::internal_invariant);
     return;
   }
   auto prepared = sequence.prepare_commit(
-      CompletedStep{result.processed_count, result.has_token,
-                    result.finished && !result.has_token});
+      CompletedStep{reply.processed_count, reply.has_token,
+                    reply.finished && !reply.has_token});
   if (!prepared) {
     fail_step(prepared.error().code());
     return;
@@ -717,21 +763,20 @@ void apply_result(EngineImpl &impl, const StepResult &result) {
   // and preserves both the cursor and the prefix already visible to readers.
   auto &mailbox = *control->mailbox;
   std::unique_lock<std::mutex> reader_lock(mailbox.mutex);
-  if (result.has_token && !mailbox.mailbox.can_push()) {
+  if (reply.has_token && !mailbox.mailbox.can_push()) {
     if (!resolve(ActionKind::Overflow, EndReason::slow_reader))
       return;
     mailbox.mailbox.finish(TerminalEvent::slow_reader(id));
   } else {
-    if (!resolve(result.finished ? ActionKind::LastStep : ActionKind::Progress,
-                 result.finish_reason))
+    if (!resolve(reply.finished ? ActionKind::LastStep : ActionKind::Progress,
+                 reply.reason))
       return;
     const auto position = sequence.cursor().history_len;
     std::move(prepared.value()).publish();
-    if (result.has_token)
-      mailbox.mailbox.try_push(TokenEvent{id, result.token, position});
-    if (result.finished)
-      mailbox.mailbox.finish(
-          terminal_for(id, result.finish_reason, StatusCode::ok));
+    if (reply.has_token)
+      mailbox.mailbox.try_push(TokenEvent{id, reply.token, position});
+    if (reply.finished)
+      mailbox.mailbox.finish(terminal_for(id, reply.reason, StatusCode::ok));
   }
   reader_lock.unlock();
   mailbox.cv.notify_all();
@@ -801,16 +846,18 @@ void process_controls(EngineImpl &impl, Deadline now) {
           control->key, Action{ActionKind::Cancel, 0, EndReason::cancelled});
       publish_terminal(impl, slot, id, EndReason::cancelled,
                        StatusCode::cancelled);
-      if (impl.worker) {
-        impl.worker->set_control(execution::WorkerControl::cancel);
+      if (impl.worker && impl.states[slot].device_serial != 0) {
+        impl.worker->set_control(execution::WorkerControl::cancel,
+                                 impl.states[slot].device_serial);
       }
     } else if (impl.states[slot].deadline <= now) {
       (void)impl.table->apply(
           control->key, Action{ActionKind::Deadline, 0, EndReason::deadline});
       publish_terminal(impl, slot, id, EndReason::deadline,
                        StatusCode::deadline_exceeded);
-      if (impl.worker) {
-        impl.worker->set_control(execution::WorkerControl::deadline);
+      if (impl.worker && impl.states[slot].device_serial != 0) {
+        impl.worker->set_control(execution::WorkerControl::deadline,
+                                 impl.states[slot].device_serial);
       }
     }
   }
@@ -868,7 +915,7 @@ execution::WorkerReply wait_worker(EngineImpl &impl) {
   while (true) {
     if (!drained && impl.shutdown_requested.load(std::memory_order_acquire)) {
       drain_all(impl);
-      impl.worker->set_control(execution::WorkerControl::shutdown);
+      impl.worker->set_control(execution::WorkerControl::shutdown, 0);
       drained = true;
     }
     auto reply = impl.worker->try_take_reply(std::chrono::milliseconds(2));
@@ -905,23 +952,20 @@ void fail_device_step(EngineImpl &impl, std::size_t slot,
   }
 }
 
-void enter_quarantine(EngineImpl &impl, StatusCode status) {
-  bool expected = false;
-  if (!impl.quarantined.compare_exchange_strong(expected, true,
-                                                std::memory_order_acq_rel)) {
-    return;
-  }
-  impl.quarantine_status.store(status, std::memory_order_release);
-  // Close ingress under the admission decision lock and stop every new claim.
+void close_if_terminal(EngineImpl &impl, std::size_t slot);
+
+// Idempotent quarantine sweep. It closes ingress, disables claims, gives every
+// still-live request one failure terminal (unless a control already won) and
+// releases a terminated launched request's source and charge. It is safe to
+// call again after a submit that raced the initial quarantine.
+void quarantine_sweep(EngineImpl &impl) {
+  const StatusCode status =
+      impl.quarantine_status.load(std::memory_order_acquire);
   impl.ingress->close();
-  impl.worker->set_control(execution::WorkerControl::shutdown);
+  impl.worker->set_control(execution::WorkerControl::shutdown, 0);
   for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
     auto control = control_at(impl, slot);
     if (!control) {
-      continue;
-    }
-    auto phase = impl.table->phase_of(control->key);
-    if (!phase || phase.value() == Phase::Free || is_terminal(phase.value())) {
       continue;
     }
     auto effects = impl.table->apply(
@@ -930,6 +974,22 @@ void enter_quarantine(EngineImpl &impl, StatusCode status) {
       publish_terminal(impl, slot, control->id, EndReason::failed, status);
     }
   }
+  // A launched waiting request that this sweep terminated keeps its physical
+  // source; return it (and its charge) now. The draining command stays pinned
+  // for verified teardown.
+  for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
+    close_if_terminal(impl, slot);
+  }
+}
+
+void enter_quarantine(EngineImpl &impl, StatusCode status) {
+  bool expected = false;
+  if (!impl.quarantined.compare_exchange_strong(expected, true,
+                                                std::memory_order_acq_rel)) {
+    return;
+  }
+  impl.quarantine_status.store(status, std::memory_order_release);
+  quarantine_sweep(impl);
 }
 
 void retire_draining(EngineImpl &impl) {
@@ -1000,6 +1060,12 @@ void close_if_terminal(EngineImpl &impl, std::size_t slot) {
     route_close(impl, slot, state.device->take_owner());
   }
   retry_deferred_closes(impl, slot);
+  // The physical prefix is gone once every close was acknowledged; only then
+  // is its resident charge returned. A refused close keeps the charge.
+  if (state.retained_charge && state.deferred_closes.empty()) {
+    impl.budget->release(*state.retained_charge);
+    state.retained_charge.reset();
+  }
 }
 
 void close_all_sequences(EngineImpl &impl) {
@@ -1088,6 +1154,9 @@ bool launch_replay(EngineImpl &impl, std::size_t slot) {
     enter_quarantine(impl, replayed.error().code());
     return false;
   }
+  // A real replay was admitted on fresh storage. Fatal device loss never
+  // reaches this path, so the counter distinguishes recovery from quarantine.
+  impl.successful_restarts.fetch_add(1, std::memory_order_relaxed);
   return true;
 }
 
@@ -1102,6 +1171,9 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     return;
   }
   const std::uint64_t step_id = impl.next_step_id++;
+
+  // Drop any binding left by a previous step before staging a new command.
+  impl.worker->clear_control();
 
   execution::StageRequest stage;
   stage.step_id = step_id;
@@ -1147,6 +1219,16 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     return;
   }
   execution::CommandLease lease = std::move(claimed).value();
+  state.device_serial = lease.serial();
+  struct SerialReset {
+    EngineImpl &impl;
+    std::size_t slot;
+    ~SerialReset() {
+      impl.states[slot].device_serial = 0;
+      impl.worker->clear_control();
+    }
+  } serial_reset{impl, slot};
+  (void)serial_reset;
   const execution::Observation prepared_observation{
       execution::ObservationKind::Prepared, lease.serial(), ticket.epoch, {}};
   if (!lease.observe(prepared_observation)) {
@@ -1165,7 +1247,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   } else if (state.deadline <= impl.clock->now()) {
     control_kind = execution::WorkerControl::deadline;
   }
-  impl.worker->set_control(control_kind);
+  impl.worker->set_control(control_kind, lease.serial());
 
   auto advance_posted = impl.worker->post_advance(execution::AdvanceRequest{
       step_id, lease.serial(), impl.worker->negotiated_features()});
@@ -1193,21 +1275,12 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
         kind == execution::WorkerControl::shutdown   ? EndReason::shutdown
         : kind == execution::WorkerControl::deadline ? EndReason::deadline
                                                      : EndReason::cancelled;
-    auto phase = impl.table->phase_of(ticket.key);
-    if (phase && phase.value() == Phase::InFlight) {
-      auto applied = impl.table->apply(
-          ticket.key, Action{ActionKind::ControlCommit, ticket.epoch, reason});
-      if (applied) {
-        publish_terminal(impl, slot, control->id, reason,
-                         reason == EndReason::shutdown ? StatusCode::cancelled
-                         : reason == EndReason::deadline
-                             ? StatusCode::deadline_exceeded
-                             : StatusCode::cancelled);
-      }
-    } else if (phase && phase.value() == Phase::Draining) {
-      (void)impl.table->apply(ticket.key,
-                              Action{ActionKind::Fence, ticket.epoch, reason});
-    }
+    const StatusCode status =
+        reason == EndReason::shutdown   ? StatusCode::cancelled
+        : reason == EndReason::deadline ? StatusCode::deadline_exceeded
+                                        : StatusCode::cancelled;
+    apply_owner_control(impl, slot, control->id, ticket.key, ticket.epoch,
+                        reason, status);
     reservation.rollback();
     retire(false);
   };
@@ -1229,6 +1302,24 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   }
 
   execution::FencedReply &fenced = reply.fenced;
+  if (fenced.submission == execution::SubmissionKind::none) {
+    // A local reserve/prepare/adopt failure never transferred the command.
+    // Observe the proven no-work outcome so the one-command serial stream is
+    // resolved, then roll back and fail the request.
+    (void)lease.observe(
+        execution::Observation{execution::ObservationKind::RejectedNoWork,
+                               lease.serial(),
+                               ticket.epoch,
+                               {}});
+    reservation.rollback();
+    fail_device_step(impl, slot, ticket,
+                     fenced.status == StatusCode::ok
+                         ? StatusCode::internal_invariant
+                         : fenced.status);
+    retire(false);
+    close_if_terminal(impl, slot);
+    return;
+  }
   if (fenced.submission == execution::SubmissionKind::rejected) {
     (void)lease.observe(
         execution::Observation{execution::ObservationKind::RejectedNoWork,
@@ -1342,9 +1433,15 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   context.deadline_expired = state.deadline <= impl.clock->now();
   context.recoverable_mock_fault = std::move(recoverable);
 
+  // Hold the mailbox lock across the capacity check, the final reducer call
+  // and the noexcept publication, then notify the reader after unlocking, as
+  // the scripted path does.
+  MailboxControl &mailbox = *control->mailbox;
+  std::unique_lock<std::mutex> reader_lock(mailbox.mutex);
   auto prepared =
       state.device->apply_completion(plan, std::move(*result), context);
   if (!prepared) {
+    reader_lock.unlock();
     const execution::Observation abort{
         execution::ObservationKind::AbortCompletion, lease.serial(),
         ticket.epoch, fenced.event};
@@ -1361,8 +1458,13 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
 
   execution::PreparedPublication publication = std::move(prepared).value();
   const execution::PublicationKind kind = publication.kind();
-  std::optional<SequenceHandle> displaced = publication.take_displaced();
+  // Publication populates `displaced_`; take it only after publish, so the
+  // replaced owner is routed back to the worker instead of being destroyed on
+  // the owner thread.
   std::move(publication).publish();
+  std::optional<SequenceHandle> displaced = publication.take_displaced();
+  reader_lock.unlock();
+  mailbox.cv.notify_all();
 
   const bool committed = kind == execution::PublicationKind::Tokens ||
                          kind == execution::PublicationKind::Overflow;
@@ -1401,6 +1503,9 @@ bool run_turn_device(EngineImpl &impl) {
     drain_ingress(impl);
     process_controls(impl, impl.clock->now());
     if (impl.quarantined.load(std::memory_order_acquire)) {
+      // Re-sweep: a submit that raced the initial quarantine may have won the
+      // ingress lock and been admitted after the first sweep.
+      quarantine_sweep(impl);
       return progressed;
     }
     // A control can terminate a launched request while another step was in
@@ -1583,10 +1688,14 @@ void drain_all(EngineImpl &impl) {
     if (!phase || phase.value() == Phase::Free || is_terminal(phase.value())) {
       continue;
     }
-    (void)impl.table->apply(
+    auto effects = impl.table->apply(
         control->key, Action{ActionKind::Shutdown, 0, EndReason::shutdown});
-    publish_terminal(impl, slot, control->id, EndReason::shutdown,
-                     StatusCode::cancelled);
+    // A request already draining published its control terminal; the reducer
+    // returns no publication effect and this path must not add a second one.
+    if (effects && effects.value().kind == EffectKind::PublishTerminal) {
+      publish_terminal(impl, slot, control->id, EndReason::shutdown,
+                       StatusCode::cancelled);
+    }
   }
 }
 
@@ -1720,7 +1829,7 @@ void request_shutdown(EngineImpl &impl) {
   }
   impl.shutdown_requested.store(true, std::memory_order_release);
   if (impl.worker) {
-    impl.worker->set_control(execution::WorkerControl::shutdown);
+    impl.worker->set_control(execution::WorkerControl::shutdown, 0);
   }
   impl.wake->cv.notify_all();
 }
@@ -1813,6 +1922,14 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   impl.query_limit = query_limit;
   impl.eos = eos;
   impl.host_allowance = host_sum.value();
+  // Prepay the host metadata allowance once, before any query is copied, so
+  // the byte bound is a real budget charge rather than a structural claim.
+  // Physical estimates subtract it to avoid a double charge.
+  MemoryEstimate host_estimate;
+  host_estimate.extra_resident_bytes = impl.host_allowance;
+  if (auto charged = impl.budget->reserve(host_estimate); !charged) {
+    return fail<std::unique_ptr<Engine>>(charged.error());
+  }
   impl.states.resize(limits.slots());
   impl.controls.resize(limits.slots());
   impl.wake = std::make_shared<OwnerWake>();
@@ -1868,6 +1985,7 @@ Result<bool> EngineAccess::plain_drain(Engine &engine) {
   EngineImpl &impl = *engine.impl_;
   // The seam is used while the owner is idle; the command cell rejects a
   // concurrent post rather than stealing an owner command.
+  const std::uint32_t leases_before = impl.table->outstanding_leases();
   auto posted = impl.worker->post_plain_drain();
   if (!posted) {
     return fail<bool>(posted.error());
@@ -1877,9 +1995,33 @@ Result<bool> EngineAccess::plain_drain(Engine &engine) {
     return fail<bool>(
         Error(StatusCode::timeout, "engine: plain drain did not answer"));
   }
-  // An ordinary drain carries no destruction proof and must not release any
-  // retained device lease. The seam reports whether a release was authorized.
-  return ok(reply->teardown.destroyed);
+  // An ordinary drain carries no destruction proof; observe whether it
+  // actually released a retained device lease.
+  const std::uint32_t leases_after = impl.table->outstanding_leases();
+  return ok(leases_after < leases_before);
+}
+
+Result<ellm_telemetry> EngineAccess::backend_telemetry(Engine &engine) {
+  if (!engine.impl_ || !engine.impl_->worker) {
+    return fail<ellm_telemetry>(
+        Error(StatusCode::unsupported_capability,
+              "engine: no device worker for telemetry"));
+  }
+  EngineImpl &impl = *engine.impl_;
+  auto posted = impl.worker->post_telemetry();
+  if (!posted) {
+    return fail<ellm_telemetry>(posted.error());
+  }
+  auto reply = impl.worker->try_take_reply(std::chrono::seconds(2));
+  if (!reply || reply->kind != execution::WorkerReply::Kind::telemetry) {
+    return fail<ellm_telemetry>(
+        Error(StatusCode::timeout, "engine: telemetry did not answer"));
+  }
+  if (reply->status != StatusCode::ok) {
+    return fail<ellm_telemetry>(
+        Error(reply->status, "engine: backend telemetry failed"));
+  }
+  return ok(reply->telemetry);
 }
 
 void EngineAccess::set_record_transitions(Engine &engine, bool enabled) {

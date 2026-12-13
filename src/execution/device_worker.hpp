@@ -154,6 +154,7 @@ struct WorkerReply {
     closed,        // a sequence was released (or is already gone)
     close_refused, // live children pin the sequence; retry later
     teardown,      // drain/teardown result
+    telemetry,     // backend telemetry snapshot
     error,         // a typed local failure
     stopped,
   };
@@ -171,6 +172,8 @@ struct WorkerReply {
   std::optional<SequenceHandle> refused;
   // teardown
   TeardownReply teardown{};
+  // telemetry
+  ellm_telemetry telemetry{};
 };
 
 // One command/reply cell driven by a single std::jthread. The owner posts at
@@ -202,6 +205,7 @@ public:
   [[nodiscard]] Result<void> post_close(SequenceHandle sequence);
   void post_teardown();
   [[nodiscard]] Result<void> post_plain_drain();
+  [[nodiscard]] Result<void> post_telemetry();
 
   // Waits at most `timeout` for the next reply. `nullopt` means the worker is
   // still busy; the caller may process owner controls and retry.
@@ -211,8 +215,13 @@ public:
   [[nodiscard]] bool busy() const noexcept;
 
   // Records the control snapshot the worker must recheck at the serialized
-  // prepared-to-submit decision.
-  void set_control(WorkerControl control) noexcept;
+  // prepared-to-submit decision. `serial` binds the control to one physical
+  // command; zero is reserved for a global shutdown that no later step may
+  // start after.
+  void set_control(WorkerControl control, std::uint64_t serial) noexcept;
+
+  // Clears any stale binding before a new command is staged.
+  void clear_control() noexcept;
 
   // Stops the worker, releasing every retained handle on the worker thread
   // before the session is destroyed.
@@ -235,6 +244,7 @@ private:
     close_sequence,
     teardown,
     plain_drain,
+    telemetry,
     stop,
   };
 
@@ -261,7 +271,8 @@ private:
   [[nodiscard]] WorkerReply execute_stage(StageRequest &request);
   [[nodiscard]] WorkerReply execute_advance(AdvanceRequest &request);
   void cleanup_unsubmitted() noexcept;
-  [[nodiscard]] WorkerControl control_snapshot() const noexcept;
+  [[nodiscard]] WorkerControl
+  control_snapshot(std::uint64_t serial) const noexcept;
   [[nodiscard]] Result<SequenceHandle> create_sequence();
 
   mutable std::mutex mutex_;
@@ -288,6 +299,7 @@ private:
   std::vector<SequenceHandle> deferred_closes_;
 
   std::atomic<WorkerControl> control_{WorkerControl::none};
+  std::atomic<std::uint64_t> control_serial_{0};
   std::jthread thread_;
 };
 

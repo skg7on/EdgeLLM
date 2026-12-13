@@ -239,6 +239,19 @@ Result<void> DeviceWorker::post_plain_drain() {
   return ok();
 }
 
+Result<void> DeviceWorker::post_telemetry() {
+  Command command;
+  command.kind = CommandKind::telemetry;
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (command_ || reply_ || stop_) {
+    return fail<void>(
+        Error(StatusCode::backpressure, "worker: command cell busy"));
+  }
+  command_ = std::move(command);
+  command_cv_.notify_one();
+  return ok();
+}
+
 Result<void> DeviceWorker::post_close(SequenceHandle sequence) {
   if (!sequence) {
     return ok();
@@ -275,12 +288,31 @@ bool DeviceWorker::busy() const noexcept {
   return command_.has_value() || reply_.has_value();
 }
 
-void DeviceWorker::set_control(WorkerControl control) noexcept {
+void DeviceWorker::set_control(WorkerControl control,
+                               std::uint64_t serial) noexcept {
+  // Publish the binding before the control so a reader that observes a
+  // non-none control also observes its serial.
+  control_serial_.store(serial, std::memory_order_relaxed);
   control_.store(control, std::memory_order_release);
 }
 
-WorkerControl DeviceWorker::control_snapshot() const noexcept {
-  return control_.load(std::memory_order_acquire);
+void DeviceWorker::clear_control() noexcept {
+  control_.store(WorkerControl::none, std::memory_order_release);
+  control_serial_.store(0, std::memory_order_release);
+}
+
+WorkerControl
+DeviceWorker::control_snapshot(std::uint64_t serial) const noexcept {
+  const WorkerControl control = control_.load(std::memory_order_acquire);
+  if (control == WorkerControl::none) {
+    return WorkerControl::none;
+  }
+  const std::uint64_t bound = control_serial_.load(std::memory_order_acquire);
+  // Zero is a global shutdown; any other binding must name this command.
+  if (bound != 0 && bound != serial) {
+    return WorkerControl::none;
+  }
+  return control;
 }
 
 void DeviceWorker::shutdown() noexcept {
@@ -453,6 +485,26 @@ WorkerReply DeviceWorker::execute(Command command) {
     reply.teardown.destroyed = false;
     return reply;
   }
+  case CommandKind::telemetry: {
+    ellm_telemetry out{};
+    out.header.abi_version = ELLM_ABI_VERSION;
+    out.header.struct_size = static_cast<std::uint32_t>(sizeof(ellm_telemetry));
+    ellm_telemetry_desc desc{};
+    desc.header.abi_version = ELLM_ABI_VERSION;
+    desc.header.struct_size =
+        static_cast<std::uint32_t>(sizeof(ellm_telemetry_desc));
+    desc.device = session_.device();
+    desc.telemetry_out = &out;
+    const ellm_status status = guard_thunk([&]() -> ellm_status {
+      return session_.domain().api().telemetry(&desc);
+    });
+    reply.kind = WorkerReply::Kind::telemetry;
+    reply.status = to_status_code(status);
+    if (status == ELLM_STATUS_OK) {
+      reply.telemetry = out;
+    }
+    return reply;
+  }
   case CommandKind::stop: {
     // Close every retained handle before the thread exits.
     close_handle(live_event_);
@@ -600,7 +652,7 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
   // Serialized prepared-to-submit decision. No backend call runs while this
   // snapshot is taken; a control that won before the decision rolls back
   // without ever transferring the command.
-  const WorkerControl control = control_snapshot();
+  const WorkerControl control = control_snapshot(request.serial);
   if (control != WorkerControl::none) {
     cleanup_unsubmitted();
     reply.kind = WorkerReply::Kind::aborted;
@@ -626,7 +678,7 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
     reply.kind = WorkerReply::Kind::fenced;
     reply.fenced.submission = SubmissionKind::unproven;
     reply.fenced.status = StatusCode::internal_invariant;
-    reply.fenced.control = control_snapshot();
+    reply.fenced.control = control_snapshot(request.serial);
     return reply;
   }
 
@@ -634,6 +686,7 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
   live_event_ = std::move(accepted.event());
   live_step_ = request.step_id;
   const execution::EventHandle bound{live_event_->get()};
+  reply.kind = WorkerReply::Kind::fenced;
   reply.fenced.submission = SubmissionKind::accepted;
   reply.fenced.event = bound;
 

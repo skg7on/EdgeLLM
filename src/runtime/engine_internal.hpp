@@ -230,6 +230,11 @@ public:
   // reports whether any device lease was released. A plain drain never
   // authorizes release, so this must be false.
   static Result<bool> plain_drain(Engine &engine);
+
+  // Test-only backend telemetry snapshot, taken on the worker thread while the
+  // owner is idle. It detects backend-side double releases and leaks that the
+  // owner-side residency cannot see.
+  static Result<ellm_telemetry> backend_telemetry(Engine &engine);
   static bool wait_owner_idle(Engine &engine,
                               std::chrono::milliseconds timeout);
 
