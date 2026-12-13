@@ -736,6 +736,9 @@ void compare_with_cpu(const CpuReference &reference,
         observation.v_roots.size() <= layer ||
         observation.v_roots[layer].size() != layer_stride) {
       kv_ok = false;
+      // Keep the per-layer array aligned with `layers`; NaN marks a layer that
+      // could not be compared rather than silently shortening the array.
+      per_layer_max.push_back(std::numeric_limits<double>::quiet_NaN());
       continue;
     }
     const std::vector<float> expected_k(next.k.begin() + offset,

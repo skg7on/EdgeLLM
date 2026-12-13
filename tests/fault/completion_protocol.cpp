@@ -685,6 +685,33 @@ void test_trace_writer_bounds(const std::string &path) {
   std::remove((path + ".bounded").c_str());
 }
 
+// Regression for the mock trace's epoch semantics: every token or committed
+// terminal row must carry the producing step's dispatch/plan epoch, never the
+// admission epoch. The canonical first two token rows pin the two-step shape.
+void check_mock_epochs(const std::string &path,
+                       const std::vector<TraceRecord> &records) {
+  if (path.find("mock.jsonl") == std::string::npos) {
+    return;
+  }
+  std::vector<std::uint64_t> token_epochs;
+  for (const TraceRecord &record : records) {
+    const bool produced_output =
+        record.disposition == "token" ||
+        (record.terminal_count == 1 && record.phase == "committed");
+    if (!produced_output) {
+      continue;
+    }
+    CHECK(record.epoch >= 2);
+    if (record.disposition == "token") {
+      token_epochs.push_back(record.epoch);
+    }
+  }
+  CHECK(token_epochs.size() >= 2);
+  if (token_epochs.size() >= 2) {
+    CHECK(token_epochs[0] == 2 && token_epochs[1] == 3);
+  }
+}
+
 // Reads and validates one emitted JSONL trace. Used by the evidence capture to
 // prove both the engine and native traces satisfy the project validator.
 void test_trace_validate_file(const std::string &path) {
@@ -695,6 +722,9 @@ void test_trace_validate_file(const std::string &path) {
       edgellm::test::trace::validate(records);
   CHECK(read_ok);
   CHECK(verdict.ok);
+  if (read_ok && verdict.ok) {
+    check_mock_epochs(path, records);
+  }
   std::printf("trace %s: %s (%zu records)\n", path.c_str(),
               verdict.ok && read_ok ? "accepted" : "REJECTED", records.size());
   if (!verdict.ok) {

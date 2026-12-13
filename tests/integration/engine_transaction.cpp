@@ -85,23 +85,22 @@ TraceIdentity identity_for(const edgellm::RequestHandle &handle) {
 }
 
 // Builds one observation from the owner-visible state. `identity` carries the
-// real RequestKey and dispatch epoch; `snapshot` is a charge/lease sample taken
-// before the event that produced this record (so completion rows show the
-// pre-publication timeline) and defaults to a fresh sample. The residency seam
-// is synchronized by the owner-mutex/charge-mutex fix, so a sample is safe at
-// any boundary.
+// real RequestKey; `epoch` is the step epoch that produced this observation;
+// `snapshot` is a charge/lease sample taken before the event (so completion
+// rows show the pre-publication timeline) and defaults to a fresh sample. The
+// residency seam is synchronized by the charge-mutex fix, so a sample is safe.
 edgellm::test::trace::Record
 make_trace_record(edgellm::Engine &engine, const TraceIdentity &identity,
-                  const char *phase, std::uint64_t cursor_before,
-                  std::uint64_t cursor_after, const char *disposition,
-                  std::uint32_t terminal_count = 0,
+                  std::uint64_t epoch, const char *phase,
+                  std::uint64_t cursor_before, std::uint64_t cursor_after,
+                  const char *disposition, std::uint32_t terminal_count = 0,
                   const Residency *snapshot = nullptr) {
   edgellm::test::trace::Record record;
   const auto instance = g_engine_instances.find(&engine);
   record.instance = instance != g_engine_instances.end() ? instance->second : 0;
   record.slot = identity.slot;
   record.generation = identity.generation;
-  record.epoch = identity.epoch;
+  record.epoch = epoch;
   record.phase = phase;
   record.cursor_before = cursor_before;
   record.cursor_after = cursor_after;
@@ -125,6 +124,26 @@ make_trace_record(edgellm::Engine &engine, const TraceIdentity &identity,
       trace_observe(make_trace_record((engine), __VA_ARGS__));                 \
     }                                                                          \
   } while (0)
+
+// Control/pre-dispatch row: the claimed dispatch epoch is the only one that
+// exists. Gated so a disabled sink pays no identity lookup.
+void trace_pause(edgellm::Engine &engine, const edgellm::RequestHandle &handle,
+                 const char *phase, const char *disposition) {
+  if (g_trace == nullptr) {
+    return;
+  }
+  const TraceIdentity identity = identity_for(handle);
+  trace_observe(make_trace_record(engine, identity, identity.dispatch_epoch,
+                                  phase, 0, 0, disposition));
+}
+
+// The producing epoch of a published event, or the claimed dispatch epoch for
+// a pre-dispatch control terminal. Admission epoch 1 never labels an event that
+// a step produced.
+[[nodiscard]] std::uint64_t producing_epoch(const TraceIdentity &identity) {
+  return identity.event_epoch != 0 ? identity.event_epoch
+                                   : identity.dispatch_epoch;
+}
 
 const char *end_reason_name(edgellm::EndReason reason) noexcept {
   switch (reason) {
@@ -648,7 +667,7 @@ bool wait_for(const std::function<bool()> &predicate,
                      telemetry.live_sequences == 0;
   if (g_trace != nullptr) {
     edgellm::test::trace::Record record = make_trace_record(
-        engine, TraceIdentity{}, "aborted", 0, 0, clean ? "clean" : "dirty");
+        engine, TraceIdentity{}, 0, "aborted", 0, 0, clean ? "clean" : "dirty");
     record.live_plans = telemetry.live_plans;
     record.live_events = telemetry.live_events;
     record.live_results = telemetry.live_results;
@@ -662,12 +681,10 @@ bool wait_for(const std::function<bool()> &predicate,
 [[nodiscard]] bool poll_terminal(Engine &engine, RequestHandle &handle,
                                  EndReason reason,
                                  std::chrono::milliseconds timeout = 5s) {
-  // Capture the dispatch identity and the pre-publication charge before the
-  // poll hands the terminal to the client. A disabled sink pays neither.
-  TraceIdentity identity;
+  // Sample the pre-publication charge before the poll; read the producing
+  // event identity after the poll has handed the terminal to the client.
   Residency snapshot;
   if (g_trace != nullptr) {
-    identity = identity_for(handle);
     snapshot = EngineAccess::residency(engine);
   }
   auto event = engine.poll(handle, timeout);
@@ -678,8 +695,12 @@ bool wait_for(const std::function<bool()> &predicate,
   if (terminal == nullptr) {
     return false;
   }
+  const TraceIdentity identity =
+      g_trace != nullptr ? identity_for(handle) : TraceIdentity{};
   const bool committed = commits_on_terminal(terminal->reason());
-  TRACE_OBSERVE(engine, identity, committed ? "committed" : "aborted", 0, 0,
+  TRACE_OBSERVE(engine, identity, producing_epoch(identity),
+                committed ? "committed" : "aborted",
+                identity.event_cursor_before, identity.event_cursor_after,
                 end_reason_name(terminal->reason()), 1, &snapshot);
   return terminal->reason() == reason;
 }
@@ -687,10 +708,8 @@ bool wait_for(const std::function<bool()> &predicate,
 [[nodiscard]] std::optional<TokenId>
 poll_token(Engine &engine, RequestHandle &handle,
            std::chrono::milliseconds timeout = 5s) {
-  TraceIdentity identity;
   Residency snapshot;
   if (g_trace != nullptr) {
-    identity = identity_for(handle);
     snapshot = EngineAccess::residency(engine);
   }
   auto event = engine.poll(handle, timeout);
@@ -701,9 +720,11 @@ poll_token(Engine &engine, RequestHandle &handle,
   if (token == nullptr) {
     return std::nullopt;
   }
-  const std::uint64_t position = token->position;
-  TRACE_OBSERVE(engine, identity, "committed", position == 0 ? 0 : position - 1,
-                position, "token", 0, &snapshot);
+  const TraceIdentity identity =
+      g_trace != nullptr ? identity_for(handle) : TraceIdentity{};
+  TRACE_OBSERVE(engine, identity, producing_epoch(identity), "committed",
+                identity.event_cursor_before, identity.event_cursor_after,
+                "token", 0, &snapshot);
   return token->token;
 }
 
@@ -773,8 +794,7 @@ void test_pause_before_transfer() {
     return;
   }
   CHECK(rig.barrier->wait_entered(MockBarrier::submit_before, 5s));
-  TRACE_OBSERVE(eng, identity_for(handle.value()), "submitted", 0, 0,
-                "pause:submit_before");
+  trace_pause(eng, handle.value(), "submitted", "pause:submit_before");
   CHECK(EngineAccess::residency(eng).outstanding_leases == 1);
   rig.barrier->release(MockBarrier::submit_before);
   CHECK(poll_token(eng, handle.value()).has_value());
@@ -792,8 +812,7 @@ void test_pause_after_acceptance() {
     return;
   }
   CHECK(rig.barrier->wait_entered(MockBarrier::submit_after, 5s));
-  TRACE_OBSERVE(eng, identity_for(handle.value()), "submitted", 0, 0,
-                "pause:submit_after");
+  trace_pause(eng, handle.value(), "submitted", "pause:submit_after");
   CHECK(EngineAccess::residency(eng).outstanding_leases == 1);
   rig.barrier->release(MockBarrier::submit_after);
   CHECK(poll_token(eng, handle.value()).has_value());
@@ -811,8 +830,7 @@ void test_pause_during_poll() {
     return;
   }
   CHECK(rig.barrier->wait_entered(MockBarrier::poll, 5s));
-  TRACE_OBSERVE(eng, identity_for(handle.value()), "submitted", 0, 0,
-                "pause:poll");
+  trace_pause(eng, handle.value(), "submitted", "pause:poll");
   CHECK(EngineAccess::residency(eng).outstanding_leases == 1);
   rig.barrier->release(MockBarrier::poll);
   CHECK(poll_token(eng, handle.value()).has_value());
@@ -830,8 +848,7 @@ void test_pause_after_fence() {
     return;
   }
   CHECK(rig.barrier->wait_entered(MockBarrier::after_fence, 5s));
-  TRACE_OBSERVE(eng, identity_for(handle.value()), "completed", 0, 0,
-                "pause:after_fence");
+  trace_pause(eng, handle.value(), "completed", "pause:after_fence");
   // The fence is observed but no publication happened yet.
   CHECK(EngineAccess::residency(eng).outstanding_leases == 1);
   rig.barrier->release(MockBarrier::after_fence);
@@ -850,8 +867,7 @@ void test_pause_before_retire() {
     return;
   }
   CHECK(rig.barrier->wait_entered(MockBarrier::before_retire, 5s));
-  TRACE_OBSERVE(eng, identity_for(handle.value()), "committed", 0, 0,
-                "pause:before_retire");
+  trace_pause(eng, handle.value(), "committed", "pause:before_retire");
   // The token is visible while the physical command is still pinned for the
   // owner's retire acknowledgment.
   CHECK(poll_token(eng, handle.value()).has_value());
@@ -871,8 +887,7 @@ void test_pause_at_estimate() {
     return;
   }
   CHECK(rig.barrier->wait_entered(MockBarrier::estimate, 5s));
-  TRACE_OBSERVE(eng, identity_for(handle.value()), "prepared", 0, 0,
-                "pause:estimate");
+  trace_pause(eng, handle.value(), "prepared", "pause:estimate");
   CHECK(rig.barrier->submit_calls.load() == 0);
   rig.barrier->release(MockBarrier::estimate);
   CHECK(poll_token(eng, handle.value()).has_value());
@@ -1162,7 +1177,7 @@ void finish_quarantine(Engine &eng, MockBarrier &barrier) {
   CHECK(eng.shutdown(10s).has_value());
   CHECK(EngineAccess::residency(eng).outstanding_leases == 0);
   CHECK(EngineAccess::residency(eng).retained_bytes == 0);
-  TRACE_OBSERVE(eng, TraceIdentity{}, "aborted", 0, 0, "verified_teardown");
+  TRACE_OBSERVE(eng, TraceIdentity{}, 0, "aborted", 0, 0, "verified_teardown");
 }
 
 void check_ambiguous_quarantine(Engine &eng, MockBarrier &barrier,
@@ -1173,7 +1188,12 @@ void check_ambiguous_quarantine(Engine &eng, MockBarrier &barrier,
   // Both sequences stay live: the source owned by the request and the private
   // destination the worker wrote.
   const ellm_telemetry telemetry = backend_telemetry(eng);
-  TRACE_OBSERVE(eng, identity_for(handle), "quarantined", 0, 0, "ambiguous");
+  if (g_trace != nullptr) {
+    const TraceIdentity identity = identity_for(handle);
+    TRACE_OBSERVE(eng, identity, producing_epoch(identity), "quarantined",
+                  identity.event_cursor_before, identity.event_cursor_after,
+                  "ambiguous");
+  }
   CHECK(telemetry.live_sequences == 2);
   auto rejected = eng.submit(make_spec({4}, 1));
   CHECK(!rejected.has_value());
@@ -1201,8 +1221,12 @@ void test_event_lost_after_write() {
   CHECK(
       wait_for([&] { return EngineAccess::diagnostics(eng).quarantined; }, 5s));
   (void)EngineAccess::wait_owner_idle(eng, 5s);
-  TRACE_OBSERVE(eng, identity_for(live.value()), "quarantined", 0, 0,
-                "event_lost");
+  if (g_trace != nullptr) {
+    const TraceIdentity identity = identity_for(live.value());
+    TRACE_OBSERVE(eng, identity, producing_epoch(identity), "quarantined",
+                  identity.event_cursor_before, identity.event_cursor_after,
+                  "event_lost");
+  }
 
   auto rejected = eng.submit(make_spec({4}, 1));
   const bool new_submit_accepted = rejected.has_value();
