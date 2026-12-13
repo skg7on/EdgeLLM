@@ -22,9 +22,9 @@ final-head Linux ARM64 presets pass.
   logit offsets 1 and 259 and rejects 260/261, and accepts token 259 and
   rejects 260 for the 260-token model; a 70-event test covers the removed
   64-read horizon.
-- **Evidence revision** — this evidence commit, pinned by the follow-up
-  metadata commit. Its tree contains the refreshed Mac logs, the final-head
-  [CI logs](#linux-arm64-and-ci) and `reproduce-evidence.txt`. Check out that
+- **Evidence revision** `815ac829f75dcc7be74d8e6291ae45f2ca31c0e8` — the
+  evidence commit whose tree contains the refreshed Mac logs and the final-head
+  [CI logs](#linux-arm64-and-ci); this metadata commit pins it. Check out that
   revision to reproduce the logs.
 - **Reproduction pair:** `revision` is the CI-tested tree, `code_revision` is
   the production code, and `evidence_revision` is the tree that produced the

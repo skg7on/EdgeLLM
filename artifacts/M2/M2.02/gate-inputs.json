@@ -2,12 +2,12 @@
   "schema": 1,
   "work_package": "M2.02",
   "revision": "f47ec4e76c5bc5c1823d4938dce3af6b1ff2b926",
-  "evidence_revision": "978ffee8a1a7c4ea04e36e41984573294dc0462b",
-  "revision_state": "`revision` is the CI-tested tree; `code_revision` is the round-3 production code (round-1 b0f48ed, round-2 209de22, round-3 978ffee); `evidence_revision` is the commit whose tree contains the refreshed Mac and Linux raw logs, pinned by the follow-up metadata commit. Check out `evidence_revision` to reproduce the logs.",
+  "evidence_revision": "815ac829f75dcc7be74d8e6291ae45f2ca31c0e8",
+  "revision_state": "`revision` is the CI-tested tree; `code_revision` is the round-3 production code (round-1 b0f48ed, round-2 209de22, round-3 978ffee); `evidence_revision` is the commit whose tree contains the refreshed Mac and Linux raw logs. This follow-up metadata commit pins the revision pair; check out `evidence_revision` to reproduce the logs.",
   "reproduction": {
     "code": "git checkout 978ffee8a1a7c4ea04e36e41984573294dc0462b",
     "ci_tested": "git checkout f47ec4e76c5bc5c1823d4938dce3af6b1ff2b926",
-    "evidence": "pinned by the follow-up metadata commit",
+    "evidence": "git checkout 815ac829f75dcc7be74d8e6291ae45f2ca31c0e8",
     "note": "check out evidence_revision to reproduce the logs; raw/reproduce-evidence.txt is a metadata-commit file recorded separately from the raw snapshot"
   },
   "generated": "2026-12-13T08:13:26Z",
@@ -336,8 +336,8 @@
   "metadata_files": [
     {
       "path": "artifacts/M2/M2.02/raw/reproduce-evidence.txt",
-      "sha256": "8a3bdf8a8bd90c1e37f99438933d685567269417865a258d672cf27ef48a3685",
-      "bytes": 1058,
+      "sha256": "47f0b0e2b52f105e10977dd8e156a4f763b48f54ba67e15b7e5e9e6f0302de41",
+      "bytes": 911,
       "note": "metadata-commit file; updated in the pin commit and kept out of raw[] so every raw[] hash matches evidence_revision"
     }
   ]
