@@ -607,6 +607,8 @@ const char *action_name(edgellm::ActionKind action) {
     return "Dispatch";
   case ActionKind::Preempt:
     return "Preempt";
+  case ActionKind::Retry:
+    return "Retry";
   case ActionKind::Replay:
     return "Replay";
   case ActionKind::Progress:

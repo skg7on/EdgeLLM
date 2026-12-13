@@ -984,4 +984,17 @@ BackendSession::read_result(const ResultHandle &result,
   return ExecutionResult::from(*this, result, batch);
 }
 
+namespace detail {
+
+ExecutionResult
+ExecutionResultTestAccess::make(std::vector<ExecutionResult::Item> items,
+                                ellm_status operation_status) {
+  ExecutionResult result;
+  result.items_ = std::move(items);
+  result.operation_status_ = operation_status;
+  return result;
+}
+
+} // namespace detail
+
 } // namespace edgellm

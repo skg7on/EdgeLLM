@@ -25,6 +25,10 @@
 
 namespace edgellm {
 
+namespace detail {
+struct ExecutionResultTestAccess;
+} // namespace detail
+
 // A fully validated, plan-owned copy of one immutable execution batch. The
 // caller's arrays may be overwritten as soon as `from` returns: every range,
 // pointer, identity and cursor invariant was checked and copied first.
@@ -112,10 +116,26 @@ public:
   }
 
 private:
+  friend struct detail::ExecutionResultTestAccess;
+
   ExecutionResult() = default;
 
   std::vector<Item> items_;
   ellm_status operation_status_ = ELLM_STATUS_OK;
 };
+
+namespace detail {
+
+// Test-only construction seam. Production code builds results exclusively
+// through `ExecutionResult::from`, which keeps every protocol check; this
+// accessor exists so fault-injection tests can hand the owner a synthetic
+// payload (a wrong row, a duplicated row or a NaN logits row) that `from`
+// would have rejected before the owner ever saw it.
+struct ExecutionResultTestAccess {
+  [[nodiscard]] static ExecutionResult
+  make(std::vector<ExecutionResult::Item> items, ellm_status operation_status);
+};
+
+} // namespace detail
 
 } // namespace edgellm

@@ -21,6 +21,7 @@ namespace {
 
 bool is_fenced(ActionKind kind) noexcept {
   switch (kind) {
+  case ActionKind::Retry:
   case ActionKind::Progress:
   case ActionKind::LastStep:
   case ActionKind::Error:
@@ -87,6 +88,8 @@ std::optional<Phase> next_phase(Phase from, ActionKind action) {
     return from == P::Runnable ? std::optional{P::InFlight} : std::nullopt;
   case A::Preempt:
     return from == P::Runnable ? std::optional{P::Preempted} : std::nullopt;
+  case A::Retry:
+    return from == P::InFlight ? std::optional{P::Preempted} : std::nullopt;
   case A::Replay:
     return from == P::Preempted ? std::optional{P::Queued} : std::nullopt;
   case A::Progress:
@@ -190,6 +193,14 @@ Result<Effects> RequestTable::apply(RequestKey key, Action action) {
     ++slot.epoch;
     ++slot.device_leases;
     effects = Effects{EffectKind::Dispatch, slot.epoch, EndReason::max_tokens};
+    break;
+  case ActionKind::Retry:
+    // The invalidated command's one device lease ends here; the fresh rebuild
+    // is admitted later through Replay/Admit. No publication is produced.
+    if (slot.device_leases > 0) {
+      --slot.device_leases;
+    }
+    effects = Effects{};
     break;
   case ActionKind::Progress:
     if (slot.device_leases > 0) {

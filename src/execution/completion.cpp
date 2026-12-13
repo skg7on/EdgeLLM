@@ -487,15 +487,19 @@ Result<Phase> CommandLease::duplicate() {
 }
 
 SubmitOutcome submit_transaction(std::shared_ptr<BackendDomain> domain,
+                                 std::uint32_t negotiated_features,
                                  ellm_handle plan,
                                  ellm_handle candidate) noexcept {
   if (!domain) {
     return Unproven{};
   }
   const ellm_backend_api &api = domain->api();
-  // Never build the extension against a table that cannot interpret it.
+  // Never build the extension against a table that cannot interpret it, and
+  // never dispatch an extension the session did not negotiate. The table bit
+  // alone is not consent: only the device/model intersection authorizes it.
   if (api.submit == nullptr ||
-      (api.provided_features & ELLM_FEATURE_TRANSACTION) == 0) {
+      (api.provided_features & ELLM_FEATURE_TRANSACTION) == 0 ||
+      (negotiated_features & ELLM_FEATURE_TRANSACTION) == 0) {
     return Unproven{};
   }
 

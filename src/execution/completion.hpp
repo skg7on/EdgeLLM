@@ -119,12 +119,15 @@ using SubmitOutcome = std::variant<RejectedNoWork, AcceptedEvent, Unproven>;
 
 // Submits one prepared plan through the negotiable ELLM_FEATURE_TRANSACTION
 // extension into an empty candidate sequence. The source sequence named by the
-// plan is never mutated. The raw event handle is validated for kind and owner
-// before `OwnedHandle::adopt`, because adopt releases a same-owner handle of a
-// known kind when validation fails. The function never throws; every ambiguous
-// path becomes `Unproven`.
+// plan is never mutated. `negotiated_features` is the device/model intersection
+// from `BackendSession::profile().actual.caps.feature_flags`; an extension the
+// table provides but the profile did not negotiate is denied. The raw event
+// handle is validated for kind and owner before `OwnedHandle::adopt`, because
+// adopt releases a same-owner handle of a known kind when validation fails. The
+// function never throws; every ambiguous path becomes `Unproven`.
 [[nodiscard]] SubmitOutcome
-submit_transaction(std::shared_ptr<BackendDomain> domain, ellm_handle plan,
+submit_transaction(std::shared_ptr<BackendDomain> domain,
+                   std::uint32_t negotiated_features, ellm_handle plan,
                    ellm_handle candidate) noexcept;
 
 namespace detail {

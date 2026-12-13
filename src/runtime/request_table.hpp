@@ -56,6 +56,11 @@ enum class ActionKind : std::uint8_t {
   ZeroOutput,
   Dispatch,
   Preempt,
+  // Fenced recovery from an invalidated source: InFlight -> Preempted,
+  // releasing exactly one device lease so the worker can rebuild on fresh
+  // storage and replay through Replay/Admit. Terminal and control phases are
+  // rejected, so a fatal or repeated failure cannot silently restart output.
+  Retry,
   Replay,
   Progress,
   LastStep,

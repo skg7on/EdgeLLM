@@ -176,9 +176,9 @@ std::optional<Phase> expected_next(Phase from, ActionKind action) {
   using A = ActionKind;
   const bool control = action == A::Cancel || action == A::Detach ||
                        action == A::Shutdown || action == A::Deadline;
-  const bool fenced = action == A::Progress || action == A::LastStep ||
-                      action == A::Error || action == A::Overflow ||
-                      action == A::Fence;
+  const bool fenced = action == A::Retry || action == A::Progress ||
+                      action == A::LastStep || action == A::Error ||
+                      action == A::Overflow || action == A::Fence;
 
   if ((control || fenced) &&
       (from == P::Finished || from == P::Failed || from == P::Cancelled)) {
@@ -197,6 +197,8 @@ std::optional<Phase> expected_next(Phase from, ActionKind action) {
     return from == P::Runnable ? std::optional{P::InFlight} : std::nullopt;
   case A::Preempt:
     return from == P::Runnable ? std::optional{P::Preempted} : std::nullopt;
+  case A::Retry:
+    return from == P::InFlight ? std::optional{P::Preempted} : std::nullopt;
   case A::Replay:
     return from == P::Preempted ? std::optional{P::Queued} : std::nullopt;
   case A::Progress:
@@ -291,6 +293,7 @@ DrivenRequest drive_to(Phase phase) {
 
 bool is_fenced_action(ActionKind action) {
   switch (action) {
+  case ActionKind::Retry:
   case ActionKind::Progress:
   case ActionKind::LastStep:
   case ActionKind::Error:
@@ -302,16 +305,72 @@ bool is_fenced_action(ActionKind action) {
   }
 }
 
+// A fenced Retry is the only transition that recovers an invalidated source:
+// InFlight -> Preempted, releasing exactly one device lease with no
+// publication. A stale epoch is rejected without mutation and a second retry
+// from the wrong phase is an invalid transition; the rebuild then proceeds
+// through Replay, Admit and a fresh Dispatch with a new epoch.
+void test_retry_releases_one_lease() {
+  CHECK(edgellm::next_phase(Phase::InFlight, ActionKind::Retry) ==
+        std::optional<Phase>{Phase::Preempted});
+  CHECK(!edgellm::next_phase(Phase::Runnable, ActionKind::Retry).has_value());
+
+  auto table = RequestTable::from(1);
+  CHECK(table.has_value());
+  if (!table)
+    return;
+  RequestTable t = std::move(table).value();
+  RequestKey key = t.allocate(21).value();
+  CHECK(t.apply(key, Action{ActionKind::Admit, 0}).has_value());
+  const std::uint64_t epoch =
+      t.apply(key, Action{ActionKind::Dispatch, 0}).value().epoch;
+  CHECK(t.outstanding_leases() == 1);
+
+  auto retried = t.apply(key, Action{ActionKind::Retry, epoch});
+  CHECK(retried.has_value());
+  if (retried)
+    CHECK(retried.value().kind == edgellm::EffectKind::None);
+  CHECK(t.phase_of(key).value() == Phase::Preempted);
+  CHECK(t.outstanding_leases() == 0);
+  CHECK(t.terminal_count(key).value() == 0);
+
+  // Stale epoch: rejected before any mutation.
+  auto stale = t.apply(key, Action{ActionKind::Retry, epoch - 1});
+  CHECK(!stale.has_value());
+  if (!stale)
+    CHECK(stale.error().code() == StatusCode::invalid_argument);
+  CHECK(t.phase_of(key).value() == Phase::Preempted);
+  CHECK(t.outstanding_leases() == 0);
+
+  // A repeated retry is outside the transition table.
+  auto repeated = t.apply(key, Action{ActionKind::Retry, epoch});
+  CHECK(!repeated.has_value());
+  if (!repeated)
+    CHECK(repeated.error().code() == StatusCode::internal_invariant);
+  CHECK(t.phase_of(key).value() == Phase::Preempted);
+
+  // Replay -> Admit -> Dispatch admits the rebuild with a new epoch.
+  CHECK(t.apply(key, Action{ActionKind::Replay, 0}).has_value());
+  CHECK(t.phase_of(key).value() == Phase::Queued);
+  CHECK(t.apply(key, Action{ActionKind::Admit, 0}).has_value());
+  CHECK(t.phase_of(key).value() == Phase::Runnable);
+  auto dispatched = t.apply(key, Action{ActionKind::Dispatch, 0});
+  CHECK(dispatched.has_value());
+  if (dispatched)
+    CHECK(dispatched.value().epoch == epoch + 1);
+  CHECK(t.outstanding_leases() == 1);
+}
+
 void test_all_state_action_pairs() {
   constexpr Phase kPhases[] = {
       Phase::Queued,    Phase::Runnable, Phase::InFlight,  Phase::Draining,
       Phase::Preempted, Phase::Finished, Phase::Cancelled, Phase::Failed};
   constexpr ActionKind kActions[] = {
       ActionKind::Admit,    ActionKind::ZeroOutput, ActionKind::Dispatch,
-      ActionKind::Preempt,  ActionKind::Replay,     ActionKind::Progress,
-      ActionKind::LastStep, ActionKind::Error,      ActionKind::Overflow,
-      ActionKind::Fence,    ActionKind::Cancel,     ActionKind::Detach,
-      ActionKind::Shutdown, ActionKind::Deadline};
+      ActionKind::Preempt,  ActionKind::Retry,      ActionKind::Replay,
+      ActionKind::Progress, ActionKind::LastStep,   ActionKind::Error,
+      ActionKind::Overflow, ActionKind::Fence,      ActionKind::Cancel,
+      ActionKind::Detach,   ActionKind::Shutdown,   ActionKind::Deadline};
 
   for (Phase phase : kPhases) {
     for (ActionKind action : kActions) {
@@ -688,6 +747,7 @@ int main() {
   test_live_empty_mailbox_reports_timeout();
   test_zero_capacity_rejected();
   test_request_spec_rejects_malformed_input();
+  test_retry_releases_one_lease();
   test_all_state_action_pairs();
   test_stale_keys_rejected_before_indexing();
   test_reuse_requires_both_releases();

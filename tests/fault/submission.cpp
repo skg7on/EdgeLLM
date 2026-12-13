@@ -573,7 +573,8 @@ void run_submit_proof(BackendSession &session,
     CHECK(prepare_step(session, batch.desc, 1, handles));
     g_mode = 1;
     auto outcome = edgellm::execution::submit_transaction(
-        faulty_domain, handles.plan, handles.candidate);
+        faulty_domain, session.profile().actual.caps.feature_flags,
+        handles.plan, handles.candidate);
     g_mode = 0;
     CHECK(std::holds_alternative<edgellm::execution::RejectedNoWork>(outcome));
     if (std::holds_alternative<edgellm::execution::RejectedNoWork>(outcome)) {
@@ -591,7 +592,8 @@ void run_submit_proof(BackendSession &session,
     g_stashed_event = ELLM_HANDLE_INVALID;
     g_mode = 2;
     auto outcome = edgellm::execution::submit_transaction(
-        faulty_domain, handles.plan, handles.candidate);
+        faulty_domain, session.profile().actual.caps.feature_flags,
+        handles.plan, handles.candidate);
     g_mode = 0;
     CHECK(std::holds_alternative<edgellm::execution::Unproven>(outcome));
     if (std::holds_alternative<edgellm::execution::Unproven>(outcome)) {
@@ -616,7 +618,8 @@ void run_submit_proof(BackendSession &session,
     bad_event_releases = 0;
     g_mode = 3;
     auto outcome = edgellm::execution::submit_transaction(
-        faulty_domain, handles.plan, handles.candidate);
+        faulty_domain, session.profile().actual.caps.feature_flags,
+        handles.plan, handles.candidate);
     g_mode = 0;
     g_watch_bad = false;
     CHECK(std::holds_alternative<edgellm::execution::Unproven>(outcome));
@@ -634,8 +637,9 @@ void run_submit_proof(BackendSession &session,
     BatchFixture batch =
         make_batch(session.model(), source, 4, 0, tokens, positions);
     CHECK(prepare_step(session, batch.desc, 4, handles));
-    auto outcome = edgellm::execution::submit_transaction(domain, handles.plan,
-                                                          handles.candidate);
+    auto outcome = edgellm::execution::submit_transaction(
+        domain, session.profile().actual.caps.feature_flags, handles.plan,
+        handles.candidate);
     auto *accepted = std::get_if<edgellm::execution::AcceptedEvent>(&outcome);
     CHECK(accepted != nullptr);
     if (accepted != nullptr) {

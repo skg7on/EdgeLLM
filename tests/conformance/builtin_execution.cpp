@@ -286,8 +286,8 @@ execute_step(BackendSession &session, ellm_handle sequence, std::uint64_t epoch,
     return output;
   }
 
-  auto outcome =
-      edgellm::execution::submit_transaction(domain, plan, candidate);
+  auto outcome = edgellm::execution::submit_transaction(
+      domain, session.profile().actual.caps.feature_flags, plan, candidate);
   auto *accepted = std::get_if<edgellm::execution::AcceptedEvent>(&outcome);
   CHECK(accepted != nullptr);
   if (accepted == nullptr) {

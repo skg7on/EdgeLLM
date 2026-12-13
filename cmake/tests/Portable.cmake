@@ -186,6 +186,13 @@ edgellm_add_fixture_test(edgellm_m2_queues T-M2-01.queues
 edgellm_add_fixture_test(edgellm_m1_sampler T-M1-06.sampler
   tests/unit/sampler.cpp edgellm_core unit 60)
 
+# The owner-side commit decision: a fenced plan plus a validated result becomes
+# one atomic publication, with replay/invalidation policy and no fallible step
+# after the reducer accepts the transition.
+edgellm_add_fixture_test(edgellm_m2_transaction_commit T-M2-03.commit
+  tests/unit/transaction_commit.cpp edgellm_builtins_portable
+  "unit;conformance" 120)
+
 # The M2.03 completion protocol runs a synchronous one-command transaction
 # script: lease retention across pending, timeout and controls, serial
 # identity, quarantine and verified teardown.

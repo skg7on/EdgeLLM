@@ -32,6 +32,7 @@ add_library(edgellm_core STATIC
   src/model/spec.cpp
   src/model/registry.cpp
   src/state/sequence_cursor.cpp
+  src/state/sequence_state.cpp
   src/weights/manifest.cpp
   src/weights/safetensors.cpp
   src/weights/weight_manifest.cpp
