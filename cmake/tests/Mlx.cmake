@@ -103,6 +103,20 @@ edgellm_add_mlx_test(edgellm_m1_dense_cache edgellm-m1-dense-cache
 add_test(NAME T-M1-05.dense COMMAND edgellm_m1_dense_cache)
 set_tests_properties(T-M1-05.dense PROPERTIES LABELS "integration;mlx" TIMEOUT 300)
 
+# M2.03 fenced native dense execution. Apple composition: drives the real MLX
+# backend through EngineAccess::start_backend and observes the actual fenced
+# destination against the CPU reference and the locked slices.
+edgellm_add_mlx_test(edgellm_m2_mlx_fence edgellm-m2-mlx-fence
+  tests/integration/mlx_fence.cpp)
+edgellm_use_json(edgellm_m2_mlx_fence)
+target_link_libraries(edgellm_m2_mlx_fence PRIVATE
+  edgellm_builtins_apple
+  edgellm_cpu_ref)
+add_test(NAME T-M2-03.mlx_fence COMMAND edgellm_m2_mlx_fence)
+set_tests_properties(T-M2-03.mlx_fence PROPERTIES
+  LABELS "integration;mlx"
+  TIMEOUT 300)
+
 function(edgellm_add_trace_test name target filename)
   add_test(NAME ${name}
     COMMAND ${target} --trace "${CMAKE_BINARY_DIR}/${filename}")

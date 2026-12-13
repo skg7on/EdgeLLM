@@ -1,0 +1,807 @@
+// Copyright 2026 EdgeLLM contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// T-M2-03.mlx_fence (Apple only): every native MLX output and KV root is fenced
+// before publication.
+//
+// The test drives the real MLX backend through EngineAccess::start_backend with
+// the M1.02 shards and the negotiated FP32 tiny-GQA profile. A backend-private
+// observer records the actual fenced destination: submit, enqueue return,
+// synchronization return, availability and the owner decision are distinct
+// observations, and full K/V roots are cross-checked against the CPU reference
+// and the locked slices. Full prefill, split 3/3/2 prefill with two non-emitting
+// steps, one-token decode, cancellation after enqueue and the two fault
+// controls (missing last V root, skipped synchronization) are exercised.
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+#include <thread>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <mlx/mlx.h>
+#include <nlohmann/json.hpp>
+
+#include <edgellm/backend/capabilities.hpp>
+#include <edgellm/backend/registry.hpp>
+#include <edgellm/engine.hpp>
+#include <edgellm/types.hpp>
+
+#include "decoder.hpp" // cpuref reference decoder
+#include "execution/device_worker.hpp"
+#include "load_tiny.hpp"     // cpuref::load_tiny_weights
+#include "model/decoder.hpp" // mlx_backend::forward_dense
+#include "model/spec.hpp"
+#include "model/weights.hpp"
+#include "runtime/context.hpp"
+#include "runtime/engine_internal.hpp"
+#include "runtime/event_loop.hpp"
+#include "runtime/events.hpp"
+#include "runtime/executor.hpp"
+#include "state/local_budget.hpp"
+#include "test_support.hpp"
+#include "weights/loader.hpp"
+#include "weights/manifest.hpp"
+
+namespace {
+
+using namespace std::chrono_literals;
+
+using edgellm::BackendRegistry;
+using edgellm::Engine;
+using edgellm::EngineAccess;
+using edgellm::ModelSource;
+using edgellm::ProfileRequest;
+using edgellm::RawLimits;
+using edgellm::RequestSpec;
+using edgellm::StatusCode;
+using edgellm::TerminalEvent;
+using edgellm::TokenEvent;
+using edgellm::TokenId;
+using edgellm::execution::BackendConfig;
+using edgellm::mlx_backend::DenseEvent;
+using edgellm::mlx_backend::FenceObservation;
+using edgellm::mlx_backend::FenceObserver;
+using edgellm::mlx_backend::FenceTestControls;
+
+using nlohmann::json;
+
+constexpr double kAtol = 5e-2;
+constexpr double kRtol = 5e-2;
+constexpr std::uint32_t kKvHeads = 2;
+constexpr std::uint32_t kHeadDim = 8;
+const std::vector<TokenId> kCanonical{256, 259, 104, 101, 108, 108, 111, 257};
+
+struct CapturingObserver final : FenceObserver {
+  std::mutex mutex;
+  std::vector<FenceObservation> observations;
+
+  void on_fence(const FenceObservation &observation) noexcept override {
+    std::lock_guard<std::mutex> lock(mutex);
+    try {
+      observations.push_back(observation);
+    } catch (...) {
+    }
+  }
+
+  std::vector<FenceObservation> take() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return std::move(observations);
+  }
+};
+
+[[nodiscard]] bool finite(const std::vector<float> &values) {
+  for (const float value : values) {
+    if (!std::isfinite(value)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+[[nodiscard]] bool in_tolerance(const std::vector<float> &actual,
+                                const std::vector<float> &expected) {
+  if (actual.size() != expected.size() || !finite(actual) ||
+      !finite(expected)) {
+    return false;
+  }
+  for (std::size_t index = 0; index < actual.size(); ++index) {
+    const double diff =
+        std::fabs(static_cast<double>(actual[index]) - expected[index]);
+    if (diff > kAtol + kRtol * std::fabs(expected[index])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// The fence ordering is one shared invariant: submit precedes the observed
+// fence, and the observed fence precedes the owner's decision.
+void check_fence_order(std::uint64_t submit_sequence,
+                       std::uint64_t observed_fence,
+                       std::uint64_t owner_decision) {
+  CHECK(submit_sequence < observed_fence && observed_fence < owner_decision);
+}
+
+[[nodiscard]] int argmax(const std::vector<float> &logits) {
+  int best = 0;
+  for (std::size_t index = 1; index < logits.size(); ++index) {
+    if (logits[index] > logits[static_cast<std::size_t>(best)]) {
+      best = static_cast<int>(index);
+    }
+  }
+  return best;
+}
+
+// The oracle cache slice: positions {0, last}, kv_heads {0..}, dims {0..3},
+// flattened in [position][kv_head][dim] order over [Hkv, kv_len, D].
+[[nodiscard]] std::vector<float> cache_slice(const std::vector<float> &root,
+                                             int kv_heads, int kv_len,
+                                             int head_dim) {
+  const int dims = head_dim < 4 ? head_dim : 4;
+  std::vector<float> out;
+  const int last = kv_len - 1;
+  for (const int position : {0, last}) {
+    for (int head = 0; head < kv_heads; ++head) {
+      for (int dim = 0; dim < dims; ++dim) {
+        out.push_back(
+            root[static_cast<std::size_t>(head * kv_len + position) * head_dim +
+                 dim]);
+      }
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Loading: native MLX model, CPU reference weights, locked oracle slices.
+// ---------------------------------------------------------------------------
+
+struct MlxFixture {
+  edgellm::mlx_backend::MlxModel model;
+};
+
+[[nodiscard]] std::optional<MlxFixture> load_mlx_model() {
+  const std::string manifest_json =
+      edgellm::test::read_file("fixtures/m1-02/manifest.json");
+  auto spec = edgellm::parse_model_spec(manifest_json, edgellm::Limits{});
+  auto index = edgellm::parse_tensor_index(manifest_json, edgellm::Limits{});
+  if (!spec || !index) {
+    std::fprintf(stderr, "FAIL: m1-02 manifest parse\n");
+    return std::nullopt;
+  }
+  auto manifest = edgellm::validate_inventory(spec.value(), index.value());
+  if (!manifest) {
+    std::fprintf(stderr, "FAIL: m1-02 validate_inventory\n");
+    return std::nullopt;
+  }
+  edgellm::ModelRoot root{edgellm::test::source_path("fixtures/m1-02")};
+  auto checkpoint =
+      edgellm::open_checkpoint(root, manifest.value(), edgellm::ReaderLimits{});
+  if (!checkpoint) {
+    std::fprintf(stderr, "FAIL: m1-02 open_checkpoint: %s\n",
+                 std::string(checkpoint.error().context()).c_str());
+    return std::nullopt;
+  }
+  edgellm::LocalBudget budget(1ull << 30);
+  auto weights = edgellm::load_weights(checkpoint.value(), budget);
+  if (!weights) {
+    std::fprintf(stderr, "FAIL: m1-02 load_weights: %s\n",
+                 std::string(weights.error().context()).c_str());
+    return std::nullopt;
+  }
+  auto model = edgellm::mlx_backend::bind_model(spec.value(), weights.value());
+  if (!model) {
+    std::fprintf(stderr, "FAIL: m1-02 bind_model: %s\n",
+                 std::string(model.error().context()).c_str());
+    return std::nullopt;
+  }
+  return MlxFixture{std::move(model).value()};
+}
+
+struct CpuReference {
+  edgellm::ModelSpec spec;
+  edgellm::cpuref::TinyWeights weights;
+};
+
+[[nodiscard]] std::optional<CpuReference> load_cpu_reference() {
+  const std::string manifest_json =
+      edgellm::test::read_file("fixtures/tiny-gqa/manifest.json");
+  auto spec = edgellm::parse_model_spec(manifest_json, edgellm::Limits{});
+  if (!spec) {
+    std::fprintf(stderr, "FAIL: tiny-gqa manifest parse\n");
+    return std::nullopt;
+  }
+  auto weights = edgellm::cpuref::load_tiny_weights(
+      spec.value(),
+      edgellm::test::read_file("fixtures/tiny-gqa/weights/index.json"),
+      edgellm::test::read_file("fixtures/tiny-gqa/weights/tensors.bin"));
+  if (!weights) {
+    std::fprintf(stderr, "FAIL: tiny-gqa load_tiny_weights: %s\n",
+                 std::string(weights.error().context()).c_str());
+    return std::nullopt;
+  }
+  return CpuReference{std::move(spec).value(), std::move(weights).value()};
+}
+
+[[nodiscard]] std::optional<json> load_oracle() {
+  try {
+    return json::parse(
+        edgellm::test::read_file("fixtures/tiny-gqa/oracle/slices.json"));
+  } catch (const std::exception &error) {
+    std::fprintf(stderr, "FAIL: oracle parse: %s\n", error.what());
+    return std::nullopt;
+  }
+}
+
+// Finds the templated_hello record that began at `start_position`.
+[[nodiscard]] const json *find_record(const json &records, int start_position) {
+  for (const json &record : records) {
+    if (record.value("name", "") == "templated_hello" &&
+        record.value("start_position", 0) == start_position) {
+      return &record;
+    }
+  }
+  return nullptr;
+}
+
+// ---------------------------------------------------------------------------
+// Direct fenced-destination tests.
+// ---------------------------------------------------------------------------
+
+[[nodiscard]] edgellm::mlx_backend::StepInput
+canonical_input(std::uint32_t prior_kv, bool emit) {
+  edgellm::mlx_backend::StepInput input;
+  input.token_ids.assign(kCanonical.begin(), kCanonical.end());
+  input.prior_kv = prior_kv;
+  if (emit) {
+    input.selected_rows = {static_cast<std::uint32_t>(kCanonical.size() - 1)};
+  }
+  return input;
+}
+
+[[nodiscard]] std::unique_ptr<DenseEvent>
+make_event(const edgellm::mlx_backend::MlxModel &model,
+           const edgellm::mlx_backend::StepInput &input) {
+  edgellm::mlx_backend::MlxPast past;
+  auto prepared = edgellm::mlx_backend::prepare_dense(model, past, input);
+  if (!prepared) {
+    std::fprintf(stderr, "FAIL: prepare_dense: %s\n",
+                 std::string(prepared.error().context()).c_str());
+    return nullptr;
+  }
+  return std::make_unique<DenseEvent>(
+      std::move(prepared).value(), model.spec.num_hidden_layers,
+      model.spec.num_key_value_heads, model.spec.head_dim, input.prior_kv,
+      static_cast<std::uint32_t>(input.token_ids.size()), input.token_ids);
+}
+
+void test_direct_fence(const MlxFixture &fixture, const json &oracle) {
+  CapturingObserver observer;
+  edgellm::mlx_backend::set_fence_observer_for_test(&observer);
+  {
+    edgellm::mlx_backend::MlxContext context;
+    auto event = make_event(fixture.model, canonical_input(0, true));
+    CHECK(event != nullptr);
+    if (event == nullptr) {
+      edgellm::mlx_backend::set_fence_observer_for_test(nullptr);
+      return;
+    }
+    CHECK(event->enqueue(context).has_value());
+    CHECK(event->observe(context).has_value());
+    event.reset(); // records the decision and notifies the observer
+  }
+  edgellm::mlx_backend::set_fence_observer_for_test(nullptr);
+  const std::vector<FenceObservation> records = observer.take();
+  CHECK(records.size() == 1);
+  if (records.size() != 1) {
+    return;
+  }
+  const FenceObservation &final = records.front();
+
+  const std::size_t available_k = final.available_k;
+  const std::size_t available_v = final.available_v;
+  const std::size_t layers = final.layers;
+  CHECK(available_k == layers && available_v == layers);
+  const bool emit = final.expected_outputs == 1;
+  const std::size_t available_outputs = final.available_outputs;
+  const std::uint32_t early_releases = final.early_releases;
+  CHECK(available_outputs == (emit ? 1u : 0u) && early_releases == 0);
+  check_fence_order(final.submit_sequence, final.fence_sequence,
+                    final.decision_sequence);
+
+  // Locked slices at the prompt frontier.
+  CHECK(final.k_roots.size() == final.layers &&
+        final.v_roots.size() == final.layers);
+  CHECK(final.logits.size() == 260);
+  const json &record = oracle.at("prefill").at(0);
+  CHECK(in_tolerance(final.logits, record.at("stages")
+                                       .at("logits")
+                                       .at("float32")
+                                       .get<std::vector<float>>()));
+  CHECK(argmax(final.logits) == record.at("greedy").at("argmax").get<int>());
+  for (std::size_t layer = 0; layer < final.k_roots.size(); ++layer) {
+    const std::string key = "layers." + std::to_string(layer);
+    CHECK(
+        in_tolerance(cache_slice(final.k_roots[layer], kKvHeads,
+                                 static_cast<int>(kCanonical.size()), kHeadDim),
+                     record.at("stages")
+                         .at(key + ".k_cache")
+                         .at("float32")
+                         .get<std::vector<float>>()));
+    CHECK(
+        in_tolerance(cache_slice(final.v_roots[layer], kKvHeads,
+                                 static_cast<int>(kCanonical.size()), kHeadDim),
+                     record.at("stages")
+                         .at(key + ".v_cache")
+                         .at("float32")
+                         .get<std::vector<float>>()));
+  }
+}
+
+// A missing last V root must never publish, even though every other root is
+// available on fast hardware.
+void test_missing_last_v_root(const MlxFixture &fixture) {
+  CapturingObserver observer;
+  edgellm::mlx_backend::set_fence_observer_for_test(&observer);
+  bool withheld = true;
+  {
+    edgellm::mlx_backend::MlxContext context;
+    edgellm::mlx_backend::fence_test_controls().arm(
+        FenceTestControls::Fault::missing_last_v);
+    auto event = make_event(fixture.model, canonical_input(0, true));
+    CHECK(event != nullptr);
+    if (event != nullptr) {
+      CHECK(event->enqueue(context).has_value());
+      const edgellm::Status status = event->observe(context);
+      CHECK(!status.has_value() &&
+            status.error().code() == StatusCode::internal_invariant);
+      const FenceObservation &current = event->observation();
+      withheld = !current.published && current.available_v < current.layers;
+    }
+    event.reset();
+    edgellm::mlx_backend::fence_test_controls().disarm();
+  }
+  edgellm::mlx_backend::set_fence_observer_for_test(nullptr);
+  CHECK(withheld);
+  const std::vector<FenceObservation> records = observer.take();
+  CHECK(records.size() == 1);
+  if (records.size() == 1) {
+    CHECK(!records.front().published);
+    CHECK(records.front().early_releases != 0);
+  }
+}
+
+// Availability without a synchronization is not a fence; the control must
+// withhold success even when an immediate availability check would be true.
+void test_skipped_synchronization(const MlxFixture &fixture) {
+  CapturingObserver observer;
+  edgellm::mlx_backend::set_fence_observer_for_test(&observer);
+  bool withheld = true;
+  {
+    edgellm::mlx_backend::MlxContext context;
+    edgellm::mlx_backend::fence_test_controls().arm(
+        FenceTestControls::Fault::skip_synchronize);
+    auto event = make_event(fixture.model, canonical_input(0, true));
+    CHECK(event != nullptr);
+    if (event != nullptr) {
+      CHECK(event->enqueue(context).has_value());
+      const edgellm::Status status = event->observe(context);
+      CHECK(!status.has_value() &&
+            status.error().code() == StatusCode::internal_invariant);
+      const FenceObservation &current = event->observation();
+      withheld = !current.published && !current.synchronized;
+    }
+    event.reset();
+    edgellm::mlx_backend::fence_test_controls().disarm();
+  }
+  edgellm::mlx_backend::set_fence_observer_for_test(nullptr);
+  CHECK(withheld);
+  const std::vector<FenceObservation> records = observer.take();
+  CHECK(records.size() == 1);
+  if (records.size() == 1) {
+    CHECK(!records.front().published);
+    CHECK(!records.front().synchronized);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Real engine path: negotiation, chunked prefill, decode and cancellation.
+// ---------------------------------------------------------------------------
+
+[[nodiscard]] RawLimits engine_limits() {
+  RawLimits raw;
+  raw.slots = 4;
+  raw.ingress_count = 4;
+  raw.ingress_bytes = 4096;
+  raw.mailbox_tokens = 8;
+  raw.max_prompt_tokens = 8;
+  raw.max_prompt_bytes = 1024;
+  raw.max_new_tokens = 2;
+  raw.context = 64;
+  raw.vocab_size = 260;
+  raw.seed = 2;
+  return raw;
+}
+
+[[nodiscard]] ProfileRequest dense_profile() {
+  ProfileRequest request;
+  request.state_mode = ELLM_STATE_MODE_DENSE;
+  request.layout_id = ELLM_LAYOUT_DENSE;
+  request.dtype = ELLM_DTYPE_F32;
+  request.page_span = 0;
+  request.batch = 1;
+  request.query = 64;
+  request.context = 64;
+  request.required_features = ELLM_FEATURE_DENSE | ELLM_FEATURE_TRANSACTION;
+  return request;
+}
+
+[[nodiscard]] ModelSource make_source() {
+  auto source = ModelSource::from_paths(
+      std::string(EDGELLM_SOURCE_DIR) + "/fixtures/m1-02/manifest.json",
+      std::string(EDGELLM_SOURCE_DIR) + "/fixtures/m1-02");
+  if (!source) {
+    std::terminate();
+  }
+  return std::move(source).value();
+}
+
+[[nodiscard]] BackendRegistry builtins() {
+  BackendRegistry registry;
+  if (!edgellm::register_builtins(registry)) {
+    std::terminate();
+  }
+  return registry;
+}
+
+[[nodiscard]] std::unique_ptr<Engine>
+start_mlx_engine(std::uint32_t query_limit) {
+  auto limits = edgellm::EngineLimits::from(engine_limits());
+  if (!limits) {
+    std::terminate();
+  }
+  auto config = BackendConfig::make(
+      builtins(), "mlx", make_source(), dense_profile(),
+      /*application_bytes=*/std::uint64_t{1} << 26, query_limit, std::nullopt);
+  if (!config) {
+    std::terminate();
+  }
+  auto engine = EngineAccess::start_backend(
+      std::move(limits).value(), std::make_shared<edgellm::ManualClock>(),
+      std::move(config).value());
+  if (!engine) {
+    std::fprintf(stderr, "FAIL: start_backend (mlx): %s\n",
+                 std::string(engine.error().context()).c_str());
+    return nullptr;
+  }
+  return std::move(engine).value();
+}
+
+struct EngineRun {
+  std::unique_ptr<Engine> engine;
+  std::vector<TokenId> greedy_ids;
+  std::vector<std::uint32_t> positions;
+  std::vector<FenceObservation> observations;
+  bool finished = false;
+};
+
+[[nodiscard]] EngineRun run_fenced_engine(std::uint32_t query_limit,
+                                          std::uint32_t max_new_tokens) {
+  EngineRun run;
+  CapturingObserver observer;
+  edgellm::mlx_backend::set_fence_observer_for_test(&observer);
+  run.engine = start_mlx_engine(query_limit);
+  if (run.engine == nullptr) {
+    edgellm::mlx_backend::set_fence_observer_for_test(nullptr);
+    return run;
+  }
+  Engine &engine = *run.engine;
+  auto spec = RequestSpec::from(kCanonical, max_new_tokens,
+                                edgellm::SamplingOptions::greedy(), 0,
+                                edgellm::Deadline::max());
+  CHECK(spec.has_value());
+  if (!spec) {
+    edgellm::mlx_backend::set_fence_observer_for_test(nullptr);
+    return run;
+  }
+  auto handle = engine.submit(std::move(spec).value());
+  CHECK(handle.has_value());
+  if (!handle) {
+    edgellm::mlx_backend::set_fence_observer_for_test(nullptr);
+    return run;
+  }
+  bool done = false;
+  while (!done) {
+    auto event = engine.poll(handle.value(), 10s);
+    CHECK(event.has_value());
+    if (!event) {
+      break;
+    }
+    if (const TokenEvent *token = std::get_if<TokenEvent>(&event.value())) {
+      run.greedy_ids.push_back(token->token);
+      run.positions.push_back(token->position);
+      continue;
+    }
+    done = true;
+  }
+  CHECK(engine.shutdown(10s).has_value());
+  run.engine.reset();
+  edgellm::mlx_backend::set_fence_observer_for_test(nullptr);
+  run.observations = observer.take();
+  run.finished = done;
+  return run;
+}
+
+// Compares one fenced destination step with the CPU reference (full per-layer
+// K/V) and, on emitting steps, the selected logits.
+void compare_with_cpu(const CpuReference &reference,
+                      const FenceObservation &observation,
+                      edgellm::cpuref::RefPast &past, bool &logits_ok,
+                      bool &kv_ok) {
+  std::vector<std::uint32_t> positions;
+  for (std::uint32_t index = 0; index < observation.q_len; ++index) {
+    positions.push_back(observation.prior_kv + index);
+  }
+  const std::span<const TokenId> tokens(observation.tokens.data(),
+                                        observation.tokens.size());
+  auto forward = edgellm::cpuref::reference_forward(
+      reference.spec, reference.weights, past, tokens, positions);
+  CHECK(forward.has_value());
+  if (!forward) {
+    logits_ok = false;
+    kv_ok = false;
+    return;
+  }
+  edgellm::cpuref::RefPast next =
+      edgellm::cpuref::extend_past(past, forward.value(), observation.q_len);
+  past = next;
+
+  const std::uint32_t total = observation.prior_kv + observation.q_len;
+  const std::size_t layer_stride =
+      static_cast<std::size_t>(kKvHeads) * total * kHeadDim;
+  for (std::uint32_t layer = 0; layer < observation.layers; ++layer) {
+    const std::size_t offset = static_cast<std::size_t>(layer) * layer_stride;
+    if (observation.k_roots.size() <= layer ||
+        observation.k_roots[layer].size() != layer_stride ||
+        observation.v_roots.size() <= layer ||
+        observation.v_roots[layer].size() != layer_stride) {
+      kv_ok = false;
+      continue;
+    }
+    const std::vector<float> expected_k(next.k.begin() + offset,
+                                        next.k.begin() + offset + layer_stride);
+    const std::vector<float> expected_v(next.v.begin() + offset,
+                                        next.v.begin() + offset + layer_stride);
+    if (!in_tolerance(observation.k_roots[layer], expected_k) ||
+        !in_tolerance(observation.v_roots[layer], expected_v)) {
+      kv_ok = false;
+    }
+  }
+
+  if (observation.expected_outputs != 0) {
+    if (!in_tolerance(observation.logits, forward.value().logits) ||
+        !finite(observation.logits)) {
+      logits_ok = false;
+    }
+    // Greedy agreement with the double-precision reference and the locked
+    // oracle argmax.
+    if (argmax(observation.logits) != argmax(forward.value().logits)) {
+      logits_ok = false;
+    }
+  }
+}
+
+// Cross-checks the locked K/V slices and selected logits at the prompt
+// frontier and each decode position.
+void compare_with_oracle(const json &oracle,
+                         const FenceObservation &observation, bool &logits_ok,
+                         bool &kv_ok) {
+  const std::uint32_t total = observation.prior_kv + observation.q_len;
+  const json *record = nullptr;
+  if (total == 8) {
+    record = find_record(oracle.at("prefill"), 0);
+  } else if (total == 9) {
+    record = find_record(oracle.at("decode"), 8);
+  } else if (total == 10) {
+    record = find_record(oracle.at("decode"), 9);
+  }
+  if (record == nullptr) {
+    // Non-emitting or intermediate chunk: the CPU reference already covers it.
+    return;
+  }
+  if (observation.expected_outputs != 0) {
+    const auto expected_logits = record->at("stages")
+                                     .at("logits")
+                                     .at("float32")
+                                     .get<std::vector<float>>();
+    if (!in_tolerance(observation.logits, expected_logits) ||
+        argmax(observation.logits) !=
+            record->at("greedy").at("argmax").get<int>()) {
+      logits_ok = false;
+    }
+  }
+  for (std::uint32_t layer = 0; layer < observation.layers; ++layer) {
+    const std::string key = "layers." + std::to_string(layer);
+    if (observation.k_roots.size() <= layer ||
+        observation.v_roots.size() <= layer) {
+      kv_ok = false;
+      continue;
+    }
+    if (!in_tolerance(cache_slice(observation.k_roots[layer], kKvHeads,
+                                  static_cast<int>(total), kHeadDim),
+                      record->at("stages")
+                          .at(key + ".k_cache")
+                          .at("float32")
+                          .get<std::vector<float>>()) ||
+        !in_tolerance(cache_slice(observation.v_roots[layer], kKvHeads,
+                                  static_cast<int>(total), kHeadDim),
+                      record->at("stages")
+                          .at(key + ".v_cache")
+                          .at("float32")
+                          .get<std::vector<float>>())) {
+      kv_ok = false;
+    }
+  }
+}
+
+void test_native_fence_and_parity(const CpuReference &reference,
+                                  const json &oracle) {
+  bool logits_in_tolerance = true;
+  bool every_layer_k_and_v_in_tolerance = true;
+
+  struct Case {
+    std::uint32_t query_limit;
+    std::vector<std::uint32_t> expected_chunks;
+  };
+  const std::vector<Case> cases{{8, {8, 1}}, {3, {3, 3, 2, 1}}};
+
+  for (const Case &test_case : cases) {
+    EngineRun run = run_fenced_engine(test_case.query_limit, 2);
+    CHECK(run.finished);
+    const std::vector<TokenId> greedy_ids = run.greedy_ids;
+    CHECK((greedy_ids == std::vector<TokenId>{173, 93}));
+    // Both the full and the split prefill emit at output positions 8 and 9.
+    CHECK((run.positions == std::vector<std::uint32_t>{8, 9}));
+    CHECK(run.observations.size() == test_case.expected_chunks.size());
+    if (run.observations.size() != test_case.expected_chunks.size()) {
+      logits_in_tolerance = false;
+      every_layer_k_and_v_in_tolerance = false;
+      continue;
+    }
+
+    edgellm::cpuref::RefPast past = edgellm::cpuref::fresh_past(reference.spec);
+    for (std::size_t index = 0; index < run.observations.size(); ++index) {
+      const FenceObservation &observation = run.observations[index];
+      // The verbatim fence observations.
+      check_fence_order(observation.submit_sequence, observation.fence_sequence,
+                        observation.decision_sequence);
+      const std::size_t available_k = observation.available_k;
+      const std::size_t available_v = observation.available_v;
+      const std::size_t layers = observation.layers;
+      CHECK(available_k == layers && available_v == layers);
+      const bool emit = observation.expected_outputs == 1;
+      const std::size_t available_outputs = observation.available_outputs;
+      const std::uint32_t early_releases = observation.early_releases;
+      CHECK(available_outputs == (emit ? 1u : 0u) && early_releases == 0);
+
+      CHECK(observation.submitted && observation.synchronized &&
+            observation.published);
+      CHECK(observation.q_len == test_case.expected_chunks[index]);
+      CHECK(observation.prior_kv + observation.q_len <= 10);
+
+      compare_with_cpu(reference, observation, past, logits_in_tolerance,
+                       every_layer_k_and_v_in_tolerance);
+      compare_with_oracle(oracle, observation, logits_in_tolerance,
+                          every_layer_k_and_v_in_tolerance);
+    }
+    // The split prefill's first two steps are non-emitting; the frontier and
+    // decode steps emit exactly one selected row.
+    if (test_case.query_limit == 3) {
+      CHECK(run.observations[0].expected_outputs == 0);
+      CHECK(run.observations[1].expected_outputs == 0);
+      CHECK(run.observations[2].expected_outputs == 1);
+      CHECK(run.observations[3].expected_outputs == 1);
+    }
+  }
+
+  CHECK(logits_in_tolerance && every_layer_k_and_v_in_tolerance);
+}
+
+// Cancellation at a controlled post-enqueue barrier must drain without
+// publishing a token.
+void test_cancellation_after_enqueue() {
+  CapturingObserver observer;
+  edgellm::mlx_backend::set_fence_observer_for_test(&observer);
+  auto engine = start_mlx_engine(8);
+  CHECK(engine != nullptr);
+  if (engine == nullptr) {
+    edgellm::mlx_backend::set_fence_observer_for_test(nullptr);
+    return;
+  }
+  edgellm::mlx_backend::fence_test_controls().arm(
+      FenceTestControls::Fault::post_enqueue_barrier);
+  auto spec =
+      RequestSpec::from(kCanonical, 1, edgellm::SamplingOptions::greedy(), 0,
+                        edgellm::Deadline::max());
+  CHECK(spec.has_value());
+  auto handle = engine->submit(std::move(spec).value());
+  CHECK(handle.has_value());
+  bool barrier_hit = false;
+  bool cancelled = false;
+  bool no_token = true;
+  if (spec && handle) {
+    barrier_hit =
+        edgellm::mlx_backend::fence_test_controls().wait_barrier_entered(5s);
+    engine->cancel(handle.value().id());
+    edgellm::mlx_backend::fence_test_controls().release_barrier();
+    auto event = engine->poll(handle.value(), 10s);
+    CHECK(event.has_value());
+    if (event) {
+      if (std::get_if<TokenEvent>(&event.value()) != nullptr) {
+        no_token = false;
+      } else if (const TerminalEvent *terminal =
+                     std::get_if<TerminalEvent>(&event.value())) {
+        cancelled = terminal->reason() == edgellm::EndReason::cancelled;
+      }
+    }
+  }
+  CHECK(barrier_hit);
+  CHECK(cancelled);
+  CHECK(no_token);
+  CHECK(engine->shutdown(10s).has_value());
+  engine.reset();
+  edgellm::mlx_backend::fence_test_controls().disarm();
+  edgellm::mlx_backend::set_fence_observer_for_test(nullptr);
+  const std::vector<FenceObservation> records = observer.take();
+  // The command was fenced before the owner dropped it; no early release.
+  for (const FenceObservation &record : records) {
+    CHECK(record.early_releases == 0);
+  }
+}
+
+} // namespace
+
+int main() {
+  const auto mlx_fixture = load_mlx_model();
+  const auto reference = load_cpu_reference();
+  const auto oracle = load_oracle();
+  CHECK(mlx_fixture.has_value() && reference.has_value() && oracle.has_value());
+  if (!mlx_fixture || !reference || !oracle) {
+    std::fprintf(stderr, "mlx_fence: fixture load failed\n");
+    return 1;
+  }
+
+  test_direct_fence(*mlx_fixture, *oracle);
+  test_missing_last_v_root(*mlx_fixture);
+  test_skipped_synchronization(*mlx_fixture);
+  test_native_fence_and_parity(*reference, *oracle);
+  test_cancellation_after_enqueue();
+
+  if (edgellm::test::failures == 0) {
+    std::printf("mlx_fence: pass\n");
+    return 0;
+  }
+  std::fprintf(stderr, "mlx_fence: %d failures\n", edgellm::test::failures);
+  return 1;
+}

@@ -15,11 +15,15 @@
 // Apple MLX backend registration. Device probing, model loading and model
 // capability reporting are real: the backend opens the native MLX context,
 // loads a validated safetensors checkpoint through the M1.04 loader and binds
-// it to the dense MLX model. Execution entries stay unavailable until a fenced
-// completion path exists, so estimate/reserve/prepare/submit/poll/read return
-// unsupported_capability before allocating anything. The capability rows are
-// still advertised for reporting; the cost of that ruling is that a caller can
-// negotiate an MLX profile and only learns execution is unavailable at reserve.
+// it to the dense MLX model.
+//
+// The dense transaction path is qualified only for the locked tiny-GQA FP32
+// fixture. `estimate`/`reserve`/`prepare`/`submit`/`poll`/`read_result`/
+// `read_selection` implement the same private-destination semantics as the CPU
+// reference, but the destination is a lazily built MLX graph: submit enqueues
+// the full K/V and selected-logit roots through `async_eval`, and poll is the
+// only place a fence is proven (`synchronize` + per-root availability) before
+// readback. Every other profile stays ineligible and fails closed.
 
 #include <algorithm>
 #include <cstddef>
@@ -44,6 +48,8 @@
 #include "model/spec.hpp"
 #include "model/weights.hpp"
 #include "runtime/context.hpp"
+#include "runtime/events.hpp"
+#include "runtime/executor.hpp"
 #include "state/local_budget.hpp"
 #include "weights/loader.hpp"
 #include "weights/manifest.hpp"
@@ -59,8 +65,27 @@ constexpr std::uint32_t kEnvelopeContext = 16384;
 constexpr std::uint64_t kApplicationBudget = 8ull << 30;
 constexpr std::size_t kHandleSlots = 16;
 
+// Verified locks for the tiny-GQA recipe. A manifest read from the model
+// directory alone cannot authorize mutation of the fenced transaction path.
+constexpr std::uint32_t kQualifiedVocab = 260;
+constexpr std::uint32_t kQualifiedPositions = 64;
+constexpr std::uint32_t kQualifiedLayers = 2;
+constexpr std::uint32_t kQualifiedKvHeads = 2;
+constexpr std::uint32_t kQualifiedHeadDim = 8;
+constexpr std::uint32_t kQualifiedHidden = 32;
+constexpr std::uint32_t kQualifiedIntermediate = 64;
+constexpr std::uint32_t kQualifiedHeads = 4;
+
 [[nodiscard]] ellm_status abi_status(const Error &error) noexcept {
   return to_abi_status(error.code());
+}
+
+[[nodiscard]] bool range_fits(const void *pointer, std::uint64_t count,
+                              const ellm_range &range) noexcept {
+  if (count != 0 && pointer == nullptr) {
+    return false;
+  }
+  return range.offset <= count && range.length <= count - range.offset;
 }
 
 struct ModelState {
@@ -72,17 +97,59 @@ struct ModelState {
   std::uint64_t resident_bytes = 0;
 };
 
-struct SequenceState {};
+// The dense source/destination sequence: one full K/V root per layer, plus the
+// committed prefix length. A fresh sequence owns no roots.
+struct SequenceState {
+  mlx_backend::MlxPast past;
+};
+
+struct ReservationState {
+  ellm_handle model = ELLM_HANDLE_INVALID;
+};
+
+struct PlanState {
+  ellm_handle model = ELLM_HANDLE_INVALID;
+  ellm_handle reservation = ELLM_HANDLE_INVALID;
+  ellm_handle sequence = ELLM_HANDLE_INVALID;
+  ellm_batch_item item{};
+  std::uint64_t epoch = 0;
+  std::vector<std::int32_t> tokens;
+  std::vector<std::uint32_t> positions;
+  // At most one accepted submission per plan, plus a back-pointer so verified
+  // teardown can still find the event when the caller lost its handle.
+  bool submitted = false;
+  ellm_handle event = ELLM_HANDLE_INVALID;
+};
+
+struct ResultState {
+  ellm_handle model = ELLM_HANDLE_INVALID;
+  std::uint32_t selection_mode = ELLM_SELECTION_NONE;
+  std::vector<ellm_result_item> rows;
+  std::vector<float> logits;
+};
+
+struct EventState {
+  ellm_handle result = ELLM_HANDLE_INVALID;
+  bool emit = false;
+  bool observed = false;
+  // The fenced destination owns the lazy candidate roots until release.
+  std::optional<mlx_backend::DenseEvent> event;
+};
 
 struct Slot {
   std::unique_ptr<ModelState> model;
   std::unique_ptr<SequenceState> sequence;
+  std::unique_ptr<ReservationState> reservation;
+  std::unique_ptr<PlanState> plan;
+  std::unique_ptr<EventState> event;
+  std::unique_ptr<ResultState> result;
 };
 
 struct DeviceState {
   OwnerIdAllocator::Lease lease;
   HandleTable table;
   std::vector<Slot> slots;
+  std::unique_ptr<mlx_backend::MlxContext> context;
   std::uint64_t resident_bytes = 0;
   std::uint64_t peak_bytes = 0;
 
@@ -138,8 +205,30 @@ void erase_device(std::uint32_t owner) {
   }
 }
 
+// The only recipe this transaction path is qualified for: the locked tiny-GQA
+// FP32 fixture with exact batch 1, 64 positions, 2 layers, Hkv 2, head_dim 8.
+// Anything else is ineligible and negotiation with ELLM_FEATURE_TRANSACTION
+// fails closed.
+[[nodiscard]] bool qualified_recipe(const ModelSpec &spec) noexcept {
+  return spec.architecture == Architecture::tiny_gqa &&
+         spec.quantization.mode == QuantMode::affine &&
+         spec.quantization.bits == 4 && spec.quantization.group_size == 32 &&
+         spec.quantization.scales_dtype == DType::float32 &&
+         spec.quantization.biases_dtype == DType::float32 &&
+         spec.vocab_size == kQualifiedVocab &&
+         spec.max_position_embeddings == kQualifiedPositions &&
+         spec.num_hidden_layers == kQualifiedLayers &&
+         spec.num_key_value_heads == kQualifiedKvHeads &&
+         spec.num_attention_heads == kQualifiedHeads &&
+         spec.head_dim == kQualifiedHeadDim &&
+         spec.hidden_size == kQualifiedHidden &&
+         spec.intermediate_size == kQualifiedIntermediate && spec.qk_norm &&
+         spec.tie_word_embeddings;
+}
+
 [[nodiscard]] ellm_model_caps make_caps(std::uint32_t dtype,
-                                        std::uint32_t context) noexcept {
+                                        std::uint32_t context,
+                                        std::uint32_t features) noexcept {
   ellm_model_caps caps{};
   caps.header.abi_version = ELLM_ABI_VERSION;
   caps.header.struct_size = static_cast<std::uint32_t>(sizeof(ellm_model_caps));
@@ -150,26 +239,34 @@ void erase_device(std::uint32_t owner) {
   caps.max_query = context;
   caps.max_context = context;
   caps.page_span = 0;
-  caps.feature_flags = ELLM_FEATURE_DENSE;
+  caps.feature_flags = features;
   caps.device_memory_limit = 0;
   return caps;
 }
 
 // The dense MLX device envelope: batch 1 and a 16K context/query ceiling, with
-// the three activation dtypes the native kernels lower.
+// the three activation dtypes the native kernels lower. The transaction
+// extension is provided by the dispatch table and intersected with the model
+// row, which advertises it only for the qualified recipe.
 [[nodiscard]] std::vector<ellm_model_caps> device_rows() {
-  return {make_caps(ELLM_DTYPE_F32, kEnvelopeContext),
-          make_caps(ELLM_DTYPE_F16, kEnvelopeContext),
-          make_caps(ELLM_DTYPE_BF16, kEnvelopeContext)};
+  constexpr std::uint32_t kFeatures =
+      ELLM_FEATURE_DENSE | ELLM_FEATURE_TRANSACTION;
+  return {make_caps(ELLM_DTYPE_F32, kEnvelopeContext, kFeatures),
+          make_caps(ELLM_DTYPE_F16, kEnvelopeContext, kFeatures),
+          make_caps(ELLM_DTYPE_BF16, kEnvelopeContext, kFeatures)};
 }
 
 [[nodiscard]] ellm_profile_row model_row(const ModelSpec &spec) noexcept {
   const std::uint32_t context =
       std::min(spec.max_position_embeddings, kEnvelopeContext);
+  std::uint32_t features = ELLM_FEATURE_DENSE;
+  if (qualified_recipe(spec)) {
+    features |= ELLM_FEATURE_TRANSACTION;
+  }
   ellm_profile_row row{};
   row.header.abi_version = ELLM_ABI_VERSION;
   row.header.struct_size = static_cast<std::uint32_t>(sizeof(ellm_profile_row));
-  row.caps = make_caps(model_dtype(spec), context);
+  row.caps = make_caps(model_dtype(spec), context, features);
   row.exact_batch = kMaxBatch;
   row.exact_query = 0;
   row.vocab_size = spec.vocab_size;
@@ -193,6 +290,7 @@ ellm_status open_device_thunk(const ellm_open_device_desc *desc) noexcept {
     std::shared_ptr<DeviceState> state;
     try {
       state = std::make_shared<DeviceState>(lease.value());
+      state->context = std::make_unique<mlx_backend::MlxContext>();
     } catch (...) {
       allocator.release(lease.value().owner, 0);
       throw;
@@ -386,68 +484,433 @@ create_sequence_thunk(const ellm_create_sequence_desc *desc) noexcept {
   });
 }
 
-// Execution is not available until a fenced completion path exists. Each entry
-// still validates its descriptor header and handle, then rejects before
-// allocating or mutating anything.
+// Validates the descriptor fields every execution entry shares: model identity,
+// the qualified recipe, dense/batch-1 shape, cursor/position bounds, the source
+// sequence's committed prefix and its FP32 KV geometry.
+[[nodiscard]] ellm_status
+validate_dense_batch(DeviceState &state, ellm_handle model,
+                     const ellm_batch_desc *batch) noexcept {
+  if (batch == nullptr) {
+    return ELLM_STATUS_INVALID_ARGUMENT;
+  }
+  if (ellm_check_header(&batch->header,
+                        static_cast<std::uint32_t>(sizeof(ellm_batch_desc))) !=
+      ELLM_STATUS_OK) {
+    return ELLM_STATUS_ABI_MISMATCH;
+  }
+  if (batch->model != model) {
+    return ELLM_STATUS_INVALID_ARGUMENT;
+  }
+  if (auto valid = state.table.validate(model, HandleKind::model); !valid) {
+    return abi_status(valid.error());
+  }
+  const auto &record = slot_of(state, model).model;
+  if (!record || !record->model.has_value()) {
+    return ELLM_STATUS_INVALID_ARGUMENT;
+  }
+  const ModelSpec &spec = record->model->spec;
+  if (!qualified_recipe(spec)) {
+    return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
+  }
+  if (batch->mode != ELLM_STATE_MODE_DENSE ||
+      batch->layout_id != ELLM_LAYOUT_DENSE) {
+    return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
+  }
+  if (batch->item_count != 1) {
+    return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
+  }
+  if (batch->items == nullptr) {
+    return ELLM_STATUS_INVALID_ARGUMENT;
+  }
+  if (batch->token_count != 0 && batch->tokens == nullptr) {
+    return ELLM_STATUS_INVALID_ARGUMENT;
+  }
+  if (batch->position_count != 0 && batch->positions == nullptr) {
+    return ELLM_STATUS_INVALID_ARGUMENT;
+  }
+
+  const ellm_batch_item &item = batch->items[0];
+  if (item.query_count == 0) {
+    return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
+  }
+  if (item.prior_kv > spec.max_position_embeddings ||
+      item.query_count > spec.max_position_embeddings - item.prior_kv) {
+    return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
+  }
+  if (item.token_range.length != item.query_count ||
+      item.position_range.length != item.query_count) {
+    return ELLM_STATUS_INVALID_ARGUMENT;
+  }
+  if (!range_fits(batch->tokens, batch->token_count, item.token_range) ||
+      !range_fits(batch->positions, batch->position_count,
+                  item.position_range)) {
+    return ELLM_STATUS_INVALID_ARGUMENT;
+  }
+  // Absolute positions must be contiguous from the committed prefix; RoPE and
+  // the cache append both depend on it.
+  for (std::uint32_t index = 0; index < item.query_count; ++index) {
+    if (batch->positions[item.position_range.offset + index] !=
+        item.prior_kv + index) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
+  }
+  if (auto valid = state.table.validate(item.sequence_state,
+                                        HandleKind::sequence, model);
+      !valid) {
+    return abi_status(valid.error());
+  }
+  const auto &sequence = slot_of(state, item.sequence_state).sequence;
+  if (!sequence) {
+    return ELLM_STATUS_INVALID_ARGUMENT;
+  }
+  const mlx_backend::MlxPast &past = sequence->past;
+  if (past.prior_kv != item.prior_kv) {
+    return ELLM_STATUS_INVALID_ARGUMENT;
+  }
+  if (!past.k.empty() && (past.k.size() != spec.num_hidden_layers ||
+                          past.v.size() != spec.num_hidden_layers)) {
+    return ELLM_STATUS_INVALID_ARGUMENT;
+  }
+  return ELLM_STATUS_OK;
+}
 
 ellm_status estimate_thunk(const ellm_estimate_desc *desc) noexcept {
   return backend::guarded_thunk(desc, [&]() -> ellm_status {
+    if (desc->batch == nullptr || desc->estimate_out == nullptr) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
     const auto state = find_device(ellm_handle_owner(desc->model));
     if (!state) {
       return ELLM_STATUS_INVALID_ARGUMENT;
     }
-    if (auto valid = state->table.validate(desc->model, HandleKind::model);
-        !valid) {
-      return abi_status(valid.error());
+    const ellm_status batch_status =
+        validate_dense_batch(*state, desc->model, desc->batch);
+    if (batch_status != ELLM_STATUS_OK) {
+      return batch_status;
     }
-    return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
+    const auto &record = slot_of(*state, desc->model).model;
+    if (!record || !record->model.has_value()) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
+    const ModelSpec &spec = record->model->spec;
+    const ellm_batch_item &item = desc->batch->items[0];
+    const std::uint64_t query = item.query_count;
+    // The private destination holds the full replacement prefix; the source
+    // prefix stays resident while the lazy candidate is built. This is
+    // 2 (K and V) x layers x Hkv x (prior + Q) x head_dim x element_bytes.
+    const std::uint64_t kv_tokens =
+        static_cast<std::uint64_t>(item.prior_kv) + query;
+    const std::uint64_t kv_bytes =
+        static_cast<std::uint64_t>(spec.num_hidden_layers) *
+        spec.num_key_value_heads * spec.head_dim * kv_tokens * 2u *
+        sizeof(float);
+    // Simultaneous scratch/readback: the selected vocabulary row and one
+    // query-wide activation scratch buffer.
+    const std::uint64_t temporary =
+        static_cast<std::uint64_t>(spec.vocab_size) * sizeof(float) +
+        query * spec.hidden_size * sizeof(float);
+
+    ellm_memory_estimate &estimate = *desc->estimate_out;
+    if (ellm_check_header(&estimate.header, static_cast<std::uint32_t>(sizeof(
+                                                ellm_memory_estimate))) !=
+        ELLM_STATUS_OK) {
+      return ELLM_STATUS_ABI_MISMATCH;
+    }
+    // Only the known fields are written; the caller's header is preserved.
+    estimate.resident_delta = kv_bytes;
+    estimate.temporary_peak = temporary;
+    estimate.slots = 1;
+    estimate.margin = 0;
+    return ELLM_STATUS_OK;
   });
 }
 
 ellm_status reserve_thunk(const ellm_reserve_desc *desc) noexcept {
   return backend::guarded_thunk(desc, [&]() -> ellm_status {
+    if (desc->batch == nullptr || desc->estimate == nullptr ||
+        desc->reservation_out == nullptr) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
     const auto state = find_device(ellm_handle_owner(desc->model));
     if (!state) {
       return ELLM_STATUS_INVALID_ARGUMENT;
     }
-    if (auto valid = state->table.validate(desc->model, HandleKind::model);
-        !valid) {
-      return abi_status(valid.error());
+    const ellm_status batch_status =
+        validate_dense_batch(*state, desc->model, desc->batch);
+    if (batch_status != ELLM_STATUS_OK) {
+      return batch_status;
     }
-    return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
+    if (ellm_check_header(&desc->estimate->header,
+                          static_cast<std::uint32_t>(sizeof(
+                              ellm_memory_estimate))) != ELLM_STATUS_OK) {
+      return ELLM_STATUS_ABI_MISMATCH;
+    }
+    auto handle = state->table.allocate(HandleKind::reservation, desc->model);
+    if (!handle) {
+      return abi_status(handle.error());
+    }
+    const std::uint32_t slot = ellm_handle_index(handle.value());
+    try {
+      auto reservation = std::make_unique<ReservationState>();
+      reservation->model = desc->model;
+      state->slots[slot].reservation = std::move(reservation);
+    } catch (...) {
+      (void)state->table.release(handle.value());
+      throw;
+    }
+    *desc->reservation_out = handle.value();
+    return ELLM_STATUS_OK;
   });
 }
 
 ellm_status prepare_thunk(const ellm_prepare_desc *desc) noexcept {
   return backend::guarded_thunk(desc, [&]() -> ellm_status {
+    if (desc->batch == nullptr || desc->plan_out == nullptr) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
     const auto state = find_device(ellm_handle_owner(desc->model));
     if (!state) {
       return ELLM_STATUS_INVALID_ARGUMENT;
     }
-    if (auto valid = state->table.validate(desc->model, HandleKind::model);
+    if (auto valid = state->table.validate(
+            desc->reservation, HandleKind::reservation, desc->model);
         !valid) {
       return abi_status(valid.error());
     }
-    return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
+    const ellm_status batch_status =
+        validate_dense_batch(*state, desc->model, desc->batch);
+    if (batch_status != ELLM_STATUS_OK) {
+      return batch_status;
+    }
+    const ellm_batch_item &item = desc->batch->items[0];
+    // The plan depends directly on both the reservation and the sequence, so
+    // neither may be released while it is live.
+    auto handle = state->table.allocate(HandleKind::plan, desc->reservation,
+                                        item.sequence_state);
+    if (!handle) {
+      return abi_status(handle.error());
+    }
+    const std::uint32_t slot = ellm_handle_index(handle.value());
+    try {
+      auto plan = std::make_unique<PlanState>();
+      plan->model = desc->model;
+      plan->reservation = desc->reservation;
+      plan->sequence = item.sequence_state;
+      plan->item = item;
+      plan->epoch = desc->epoch;
+      const std::size_t query = item.query_count;
+      plan->tokens.assign(desc->batch->tokens + item.token_range.offset,
+                          desc->batch->tokens + item.token_range.offset +
+                              query);
+      plan->positions.assign(
+          desc->batch->positions + item.position_range.offset,
+          desc->batch->positions + item.position_range.offset + query);
+      state->slots[slot].plan = std::move(plan);
+    } catch (...) {
+      (void)state->table.release(handle.value());
+      throw;
+    }
+    *desc->plan_out = handle.value();
+    return ELLM_STATUS_OK;
   });
 }
 
 ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
   return backend::guarded_thunk(desc, [&]() -> ellm_status {
+    const backend::TxRecordStatus tx_status = backend::tx_submit_status(desc);
+    if (tx_status == backend::TxRecordStatus::invalid) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
+    if (tx_status == backend::TxRecordStatus::absent) {
+      // An unextended submit may not publish into the live source; a private
+      // destination is mandatory.
+      return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
+    }
+    const ellm_tx_submit_desc &tx = *backend::tx_submit_of(desc);
+    *tx.outcome_out = ELLM_TX_UNPROVEN;
+
+    const auto reject_no_work = [&](ellm_status status) {
+      *tx.outcome_out = ELLM_TX_NO_WORK;
+      return status;
+    };
+
+    if (desc->event_out == nullptr) {
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+    }
     const auto state = find_device(ellm_handle_owner(desc->plan));
     if (!state) {
-      return ELLM_STATUS_INVALID_ARGUMENT;
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
     }
     if (auto valid = state->table.validate(desc->plan, HandleKind::plan);
         !valid) {
-      return abi_status(valid.error());
+      return reject_no_work(abi_status(valid.error()));
     }
-    return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
+    Slot &plan_slot = slot_of(*state, desc->plan);
+    if (!plan_slot.plan) {
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+    }
+    PlanState &plan = *plan_slot.plan;
+    if (plan.submitted) {
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+    }
+    const auto &model = slot_of(*state, plan.model).model;
+    if (!model || !model->model.has_value()) {
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+    }
+    const ModelSpec &spec = model->model->spec;
+    if (!qualified_recipe(spec)) {
+      return reject_no_work(ELLM_STATUS_UNSUPPORTED_CAPABILITY);
+    }
+    // The reservation is a direct dependency of the plan; revalidate its
+    // identity and liveness before dispatch.
+    if (auto valid = state->table.validate(plan.reservation,
+                                           HandleKind::reservation, plan.model);
+        !valid) {
+      return reject_no_work(abi_status(valid.error()));
+    }
+    if (!slot_of(*state, plan.reservation).reservation) {
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+    }
+    // Both sequence generations are validated: the plan's source and the empty
+    // private destination.
+    if (auto valid = state->table.validate(plan.sequence, HandleKind::sequence,
+                                           plan.model);
+        !valid) {
+      return reject_no_work(abi_status(valid.error()));
+    }
+    Slot &sequence_slot = slot_of(*state, plan.sequence);
+    if (!sequence_slot.sequence) {
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+    }
+    SequenceState &sequence = *sequence_slot.sequence;
+    if (plan.item.prior_kv != sequence.past.prior_kv) {
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+    }
+    if (tx.candidate == ELLM_HANDLE_INVALID || tx.candidate == plan.sequence) {
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+    }
+    if (auto valid = state->table.validate(tx.candidate, HandleKind::sequence,
+                                           plan.model);
+        !valid) {
+      return reject_no_work(abi_status(valid.error()));
+    }
+    Slot &candidate_slot = slot_of(*state, tx.candidate);
+    if (!candidate_slot.sequence) {
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+    }
+    SequenceState &candidate = *candidate_slot.sequence;
+    if (candidate.past.prior_kv != 0 || !candidate.past.k.empty()) {
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+    }
+    if (plan.item.emit_policy != ELLM_EMIT_NONE &&
+        plan.item.emit_policy != ELLM_EMIT_NEXT_TOKEN) {
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+    }
+
+    const std::uint32_t query = plan.item.query_count;
+    const bool emit = plan.item.emit_policy == ELLM_EMIT_NEXT_TOKEN;
+
+    // The private destination is a lazy full-root graph: every K/V root carries
+    // the new prefix, and only row Q-1 is selected at the frontier.
+    mlx_backend::StepInput input;
+    input.token_ids = plan.tokens;
+    input.prior_kv = plan.item.prior_kv;
+    if (emit) {
+      input.selected_rows = {query - 1};
+    }
+    auto prepared =
+        mlx_backend::prepare_dense(*model->model, sequence.past, input);
+    if (!prepared) {
+      return reject_no_work(abi_status(prepared.error()));
+    }
+
+    auto event_handle =
+        state->table.allocate(HandleKind::event, desc->plan, tx.candidate);
+    if (!event_handle) {
+      return reject_no_work(abi_status(event_handle.error()));
+    }
+    auto result_handle =
+        state->table.allocate(HandleKind::result, event_handle.value());
+    if (!result_handle) {
+      (void)state->table.release(event_handle.value());
+      return reject_no_work(abi_status(result_handle.error()));
+    }
+
+    auto result = std::make_unique<ResultState>();
+    result->model = plan.model;
+    result->selection_mode = emit ? ELLM_SELECTION_LOGITS : ELLM_SELECTION_NONE;
+    ellm_result_item row{};
+    row.request = plan.item.request;
+    row.epoch = plan.epoch;
+    row.processed_count = query;
+    row.state_disposition = ELLM_STATE_REPLACED;
+    if (emit) {
+      row.selected.offset = 0;
+      row.selected.length = spec.vocab_size;
+      row.selected_count = spec.vocab_size;
+    }
+    result->rows.push_back(row);
+    if (emit) {
+      try {
+        result->logits.assign(spec.vocab_size, 0.0f);
+      } catch (...) {
+        (void)state->table.release(result_handle.value());
+        (void)state->table.release(event_handle.value());
+        throw;
+      }
+    }
+
+    auto event = std::make_unique<EventState>();
+    event->result = result_handle.value();
+    event->emit = emit;
+    try {
+      event->event.emplace(std::move(prepared).value(), spec.num_hidden_layers,
+                           spec.num_key_value_heads, spec.head_dim,
+                           plan.item.prior_kv, query, plan.tokens);
+    } catch (...) {
+      (void)state->table.release(result_handle.value());
+      (void)state->table.release(event_handle.value());
+      throw;
+    }
+
+    // The candidate roots and the event are owned before enqueue. An ambiguous
+    // enqueue keeps them reachable: observe will fail closed rather than
+    // publish, and teardown can see the unproven context.
+    (void)event->event->enqueue(*state->context);
+
+    try {
+      state->slots[ellm_handle_index(result_handle.value())].result =
+          std::move(result);
+      state->slots[ellm_handle_index(event_handle.value())].event =
+          std::move(event);
+    } catch (...) {
+      (void)state->table.release(result_handle.value());
+      (void)state->table.release(event_handle.value());
+      throw;
+    }
+
+    // Commit the replacement into the private destination only after every
+    // allocation succeeded; the source remains at its original prefix.
+    candidate.past.prior_kv = plan.item.prior_kv + query;
+    candidate.past.k = state->slots[ellm_handle_index(event_handle.value())]
+                           .event->event->step()
+                           .k_roots;
+    candidate.past.v = state->slots[ellm_handle_index(event_handle.value())]
+                           .event->event->step()
+                           .v_roots;
+    plan.submitted = true;
+    plan.event = event_handle.value();
+    *tx.outcome_out = ELLM_TX_ACCEPTED;
+    *desc->event_out = event_handle.value();
+    return ELLM_STATUS_OK;
   });
 }
 
 ellm_status poll_thunk(const ellm_poll_desc *desc) noexcept {
   return backend::guarded_thunk(desc, [&]() -> ellm_status {
+    if (desc->completion_out == nullptr) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
     const auto state = find_device(ellm_handle_owner(desc->event));
     if (!state) {
       return ELLM_STATUS_INVALID_ARGUMENT;
@@ -456,12 +919,44 @@ ellm_status poll_thunk(const ellm_poll_desc *desc) noexcept {
         !valid) {
       return abi_status(valid.error());
     }
-    return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
+    const auto &event_state = slot_of(*state, desc->event).event;
+    if (!event_state || !event_state->event.has_value()) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
+    ellm_completion &completion = *desc->completion_out;
+    if (ellm_check_header(&completion.header, static_cast<std::uint32_t>(
+                                                  sizeof(ellm_completion))) !=
+        ELLM_STATUS_OK) {
+      return ELLM_STATUS_ABI_MISMATCH;
+    }
+    if (!event_state->observed) {
+      auto observed = event_state->event->observe(*state->context);
+      if (!observed) {
+        // The fence was not proven. This is not a completion error; the caller
+        // must treat the command as quarantined.
+        return abi_status(observed.error());
+      }
+      if (event_state->emit) {
+        const auto &result_slot = slot_of(*state, event_state->result).result;
+        if (!result_slot) {
+          return ELLM_STATUS_INTERNAL_INVARIANT;
+        }
+        result_slot->logits = event_state->event->logits();
+      }
+      event_state->observed = true;
+    }
+    completion.completion_state = ELLM_COMPLETION_OK;
+    completion.operation_status = ELLM_STATUS_OK;
+    completion.result = event_state->result;
+    return ELLM_STATUS_OK;
   });
 }
 
 ellm_status read_result_thunk(const ellm_read_result_desc *desc) noexcept {
   return backend::guarded_thunk(desc, [&]() -> ellm_status {
+    if (desc->items_out == nullptr) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
     const auto state = find_device(ellm_handle_owner(desc->result));
     if (!state) {
       return ELLM_STATUS_INVALID_ARGUMENT;
@@ -470,13 +965,42 @@ ellm_status read_result_thunk(const ellm_read_result_desc *desc) noexcept {
         !valid) {
       return abi_status(valid.error());
     }
-    return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
+    const auto &result = slot_of(*state, desc->result).result;
+    if (!result) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
+    ellm_result_desc &out = *desc->items_out;
+    if (ellm_check_header(&out.header, static_cast<std::uint32_t>(
+                                           sizeof(ellm_result_desc))) !=
+        ELLM_STATUS_OK) {
+      return ELLM_STATUS_ABI_MISMATCH;
+    }
+    out.model = result->model;
+    out.selection_mode = result->selection_mode;
+    const std::size_t count = result->rows.size();
+    out.item_count = count;
+    if (count != 0 && out.items == nullptr) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
+    if (out.item_capacity < count) {
+      return ELLM_STATUS_RESOURCE_EXHAUSTED;
+    }
+    for (std::size_t index = 0; index < count; ++index) {
+      out.items[index] = result->rows[index];
+      if (result->selection_mode == ELLM_SELECTION_LOGITS) {
+        out.items[index].selected_data = desc->result;
+      }
+    }
+    return ELLM_STATUS_OK;
   });
 }
 
 ellm_status
 read_selection_thunk(const ellm_read_selection_desc *desc) noexcept {
   return backend::guarded_thunk(desc, [&]() -> ellm_status {
+    if (desc->written_out == nullptr) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
     const auto state = find_device(ellm_handle_owner(desc->result));
     if (!state) {
       return ELLM_STATUS_INVALID_ARGUMENT;
@@ -485,7 +1009,30 @@ read_selection_thunk(const ellm_read_selection_desc *desc) noexcept {
         !valid) {
       return abi_status(valid.error());
     }
-    return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
+    const auto &result = slot_of(*state, desc->result).result;
+    if (!result) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
+    *desc->written_out = 0;
+    if (desc->selection_mode != result->selection_mode) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
+    if (desc->selection_mode != ELLM_SELECTION_LOGITS) {
+      return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
+    }
+    if (desc->logits == nullptr || desc->range.offset > result->logits.size()) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
+    const std::uint64_t available =
+        static_cast<std::uint64_t>(result->logits.size()) - desc->range.offset;
+    const std::uint64_t count =
+        std::min({desc->range.length, desc->capacity, available});
+    for (std::uint64_t index = 0; index < count; ++index) {
+      desc->logits[index] =
+          result->logits[static_cast<std::size_t>(desc->range.offset + index)];
+    }
+    *desc->written_out = count;
+    return ELLM_STATUS_OK;
   });
 }
 
@@ -514,9 +1061,7 @@ ellm_status release_thunk(const ellm_release_desc *desc) noexcept {
         state->resident_bytes -= model->resident_bytes;
       }
     }
-    if (kind == ELLM_HANDLE_MODEL || kind == ELLM_HANDLE_SEQUENCE) {
-      state->slots[index] = Slot{};
-    }
+    state->slots[index] = Slot{};
     if (kind == ELLM_HANDLE_DEVICE) {
       const std::uint32_t high = state->table.generation_high_water();
       erase_device(owner);
@@ -555,6 +1100,10 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
     for (const Slot &slot : state->slots) {
       out.live_models += slot.model ? 1u : 0u;
       out.live_sequences += slot.sequence ? 1u : 0u;
+      out.live_reservations += slot.reservation ? 1u : 0u;
+      out.live_plans += slot.plan ? 1u : 0u;
+      out.live_events += slot.event ? 1u : 0u;
+      out.live_results += slot.result ? 1u : 0u;
     }
     out.resident_bytes = state->resident_bytes;
     out.peak_bytes = state->peak_bytes;
@@ -564,6 +1113,10 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
 
 ellm_status drain_thunk(const ellm_drain_desc *desc) noexcept {
   return backend::guarded_thunk(desc, [&]() -> ellm_status {
+    const backend::TxRecordStatus tx_status = backend::tx_teardown_status(desc);
+    if (tx_status == backend::TxRecordStatus::invalid) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
     const auto state = find_device(ellm_handle_owner(desc->device));
     if (!state) {
       return ELLM_STATUS_INVALID_ARGUMENT;
@@ -571,6 +1124,12 @@ ellm_status drain_thunk(const ellm_drain_desc *desc) noexcept {
     if (auto valid = state->table.validate(desc->device, HandleKind::device);
         !valid) {
       return abi_status(valid.error());
+    }
+    if (tx_status == backend::TxRecordStatus::present) {
+      // Destructing an MLX array is a host-side release, but the pinned runtime
+      // offers no completion fence proving the context is gone. Return no proof
+      // so the engine follows the Task 5 containment policy.
+      *backend::tx_teardown_of(desc)->destroyed_out = 0;
     }
     return ELLM_STATUS_OK;
   });
@@ -580,7 +1139,7 @@ ellm_status drain_thunk(const ellm_drain_desc *desc) noexcept {
   ellm_backend_api api{};
   api.header.abi_version = ELLM_ABI_VERSION;
   api.header.struct_size = static_cast<std::uint32_t>(sizeof(ellm_backend_api));
-  api.provided_features = 0;
+  api.provided_features = ELLM_FEATURE_TRANSACTION;
   api.open_device = &open_device_thunk;
   api.probe = &probe_thunk;
   api.load_model = &load_model_thunk;
