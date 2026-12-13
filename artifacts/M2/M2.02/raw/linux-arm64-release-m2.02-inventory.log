@@ -1,0 +1,11 @@
+Test project /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release
+  Test  #4: T-M2-02.abi_c11
+  Test #14: T-M2-02.registry
+  Test #15: T-M2-02.handles
+  Test #16: T-M2-02.profiles
+  Test #17: T-M2-02.descriptors
+  Test #18: T-M2-02.cpu_ref
+  Test #19: T-M2-02.mock
+  Test #29: T-M2-02.core_audit
+
+Total Tests: 8

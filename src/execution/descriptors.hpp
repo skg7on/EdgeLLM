@@ -1,0 +1,116 @@
+// Copyright 2026 EdgeLLM contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#pragma once
+
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include <edgellm/backend/abi.h>
+#include <edgellm/backend/capabilities.hpp>
+#include <edgellm/backend/cpp_adapter.hpp>
+#include <edgellm/types.hpp>
+
+namespace edgellm {
+
+// A fully validated, plan-owned copy of one immutable execution batch. The
+// caller's arrays may be overwritten as soon as `from` returns: every range,
+// pointer, identity and cursor invariant was checked and copied first.
+class CheckedBatch {
+public:
+  static Result<CheckedBatch> from(const BackendSession &session,
+                                   const ellm_batch_desc &batch);
+
+  CheckedBatch(CheckedBatch &&) noexcept = default;
+  CheckedBatch &operator=(CheckedBatch &&) noexcept = default;
+  CheckedBatch(const CheckedBatch &) = delete;
+  CheckedBatch &operator=(const CheckedBatch &) = delete;
+  ~CheckedBatch() = default;
+
+  [[nodiscard]] ellm_handle model() const noexcept { return model_; }
+  [[nodiscard]] std::uint32_t layout_id() const noexcept { return layout_id_; }
+  [[nodiscard]] std::uint32_t mode() const noexcept { return mode_; }
+
+  [[nodiscard]] std::span<const ellm_batch_item> items() const noexcept {
+    return std::span<const ellm_batch_item>(items_.data(), items_.size());
+  }
+  [[nodiscard]] std::span<const std::int32_t> tokens() const noexcept {
+    return std::span<const std::int32_t>(tokens_.data(), tokens_.size());
+  }
+  [[nodiscard]] std::span<const std::uint32_t> positions() const noexcept {
+    return std::span<const std::uint32_t>(positions_.data(), positions_.size());
+  }
+  // Dense: page_ids/write_slots are empty. The spans stay for paged work.
+  [[nodiscard]] std::span<const std::uint32_t> page_ids() const noexcept {
+    return std::span<const std::uint32_t>(page_ids_.data(), page_ids_.size());
+  }
+  [[nodiscard]] std::span<const std::uint32_t> write_slots() const noexcept {
+    return std::span<const std::uint32_t>(write_slots_.data(),
+                                          write_slots_.size());
+  }
+
+private:
+  CheckedBatch() = default;
+
+  ellm_handle model_ = ELLM_HANDLE_INVALID;
+  std::uint32_t layout_id_ = ELLM_LAYOUT_UNSPECIFIED;
+  std::uint32_t mode_ = ELLM_STATE_MODE_UNSPECIFIED;
+  std::vector<ellm_batch_item> items_;
+  std::vector<std::int32_t> tokens_;
+  std::vector<std::uint32_t> positions_;
+  std::vector<std::uint32_t> page_ids_;
+  std::vector<std::uint32_t> write_slots_;
+};
+
+// The validated, copied output of one execution. `operation_status` is the
+// status recorded at adoption: an operation error is preserved without
+// emitting, and a malformed response never produces a value.
+class ExecutionResult {
+public:
+  struct Item {
+    ellm_request_key request{};
+    std::uint64_t epoch = 0;
+    std::uint32_t processed_count = 0;
+    std::uint32_t state_disposition = ELLM_STATE_PRESERVED;
+    std::uint32_t selection_mode = ELLM_SELECTION_NONE;
+    std::vector<float> logits;
+    std::int32_t token = -1;
+  };
+
+  static Result<ExecutionResult> from(const BackendSession &session,
+                                      const ResultHandle &result,
+                                      const CheckedBatch &batch);
+
+  ExecutionResult(ExecutionResult &&) noexcept = default;
+  ExecutionResult &operator=(ExecutionResult &&) noexcept = default;
+  ExecutionResult(const ExecutionResult &) = delete;
+  ExecutionResult &operator=(const ExecutionResult &) = delete;
+  ~ExecutionResult() = default;
+
+  [[nodiscard]] std::span<const Item> items() const noexcept {
+    return std::span<const Item>(items_.data(), items_.size());
+  }
+  [[nodiscard]] ellm_status operation_status() const noexcept {
+    return operation_status_;
+  }
+
+private:
+  ExecutionResult() = default;
+
+  std::vector<Item> items_;
+  ellm_status operation_status_ = ELLM_STATUS_OK;
+};
+
+} // namespace edgellm

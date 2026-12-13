@@ -1,0 +1,5 @@
+# T-M2-02.abi_c11 compile command (from build/macos-arm64-debug)
+/usr/bin/clang -DEDGELLM_M2_ABI_TABLE=1 -I/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/include -g -std=c11 -arch arm64 -mmacosx-version-min=26.0 -Wall -Wextra -Wpedantic -Werror -MD -MT CMakeFiles/edgellm_m2_abi_table.dir/tests/conformance/abi_c11.c.o -MF CMakeFiles/edgellm_m2_abi_table.dir/tests/conformance/abi_c11.c.o.d -o CMakeFiles/edgellm_m2_abi_table.dir/tests/conformance/abi_c11.c.o -c /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/tests/conformance/abi_c11.c
+
+# M0 smoke for comparison
+/usr/bin/clang  -I/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/include -g -std=c11 -arch arm64 -mmacosx-version-min=26.0 -Wall -Wextra -Wpedantic -Werror -MD -MT CMakeFiles/edgellm_abi_c11.dir/tests/conformance/abi_c11.c.o -MF CMakeFiles/edgellm_abi_c11.dir/tests/conformance/abi_c11.c.o.d -o CMakeFiles/edgellm_abi_c11.dir/tests/conformance/abi_c11.c.o -c /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/tests/conformance/abi_c11.c

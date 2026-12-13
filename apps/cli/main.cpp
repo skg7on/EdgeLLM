@@ -142,18 +142,23 @@ void print_generate_usage(std::FILE *stream) {
 
 int self_test() {
   edgellm::BackendRegistry registry;
-  edgellm::register_mock(registry);
+  if (auto registered = edgellm::register_mock(registry); !registered) {
+    std::fprintf(stderr, "error: cannot register mock backend: %s\n",
+                 std::string(registered.error().context()).c_str());
+    return 1;
+  }
 
   const auto backend = registry.find("mock");
   if (!backend) {
-    std::fprintf(stderr, "error: required mock backend is not registered\n");
+    std::fprintf(stderr, "error: required mock backend is not registered: %s\n",
+                 std::string(backend.error().context()).c_str());
     return 1;
   }
 
   const int sum = kAddendA + kAddendB;
   std::cout << "edgellm " << edgellm::version_string() << '\n';
-  std::cout << "backend=" << backend->id << " device=" << backend->device
-            << '\n';
+  std::cout << "backend=" << backend.value().id
+            << " device=" << backend.value().device << '\n';
   std::cout << "materialized: " << kAddendA << " + " << kAddendB
             << " == " << sum << '\n';
   std::cout << "result=" << sum << '\n';

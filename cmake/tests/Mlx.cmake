@@ -35,6 +35,23 @@ target_include_directories(edgellm_m1_weight_load PRIVATE
 target_compile_definitions(edgellm_m1_weight_load PRIVATE
   EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
+# Apple-only: the Apple composition registers mlx and the backend reports real
+# device/model rows while execution stays closed.
+add_executable(edgellm_m2_mlx_registration
+  tests/conformance/mlx_registration.cpp)
+edgellm_configure_cxx(edgellm_m2_mlx_registration PRIVATE)
+target_link_libraries(edgellm_m2_mlx_registration PRIVATE
+  edgellm_builtins_apple)
+target_include_directories(edgellm_m2_mlx_registration PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_compile_definitions(edgellm_m2_mlx_registration PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME T-M2-02.mlx_registration
+  COMMAND edgellm_m2_mlx_registration)
+set_tests_properties(T-M2-02.mlx_registration PROPERTIES
+  LABELS "conformance;unit;mlx"
+  TIMEOUT 300)
+
 add_test(NAME T-M1-02.load COMMAND edgellm_m1_weight_load load)
 set_tests_properties(T-M1-02.load PROPERTIES
   LABELS "integration;mlx"

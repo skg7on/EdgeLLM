@@ -39,6 +39,12 @@ edgellm_add_c11_test(edgellm_abi_c11 T-M0-01.abi_c11
 edgellm_add_c11_test(edgellm_abi_contract_c11 T-M0-06.abi_c11
   tests/conformance/abi_contract_c11.c)
 
+# The same C11 source compiled a second time with the M2 table asserts and
+# callbacks; the M0-01 smoke target above stays unchanged.
+edgellm_add_c11_test(edgellm_m2_abi_table T-M2-02.abi_c11
+  tests/conformance/abi_c11.c)
+target_compile_definitions(edgellm_m2_abi_table PRIVATE EDGELLM_M2_ABI_TABLE=1)
+
 add_executable(edgellm_abi_contract_cpp
   tests/conformance/abi_contract_cpp.cpp)
 edgellm_configure_cxx(edgellm_abi_contract_cpp PRIVATE)
@@ -88,6 +94,71 @@ edgellm_add_fixture_test(edgellm_m1_local_budget T-M1-02.budget
 
 edgellm_add_fixture_test(edgellm_m1_sequence_cursor T-M1-05.cursor
   tests/unit/sequence_cursor.cpp edgellm_core unit 60)
+
+# edgellm_mock publicly links edgellm_core, which owns the registry itself.
+add_executable(edgellm_m2_registry tests/conformance/registry.cpp)
+edgellm_configure_cxx(edgellm_m2_registry PRIVATE)
+target_link_libraries(edgellm_m2_registry PRIVATE edgellm_mock)
+target_include_directories(edgellm_m2_registry PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+add_test(NAME T-M2-02.registry COMMAND edgellm_m2_registry)
+set_tests_properties(T-M2-02.registry PROPERTIES
+  LABELS "conformance;unit"
+  TIMEOUT 60)
+
+add_executable(edgellm_m2_handles tests/conformance/backend_handles.cpp)
+edgellm_configure_cxx(edgellm_m2_handles PRIVATE)
+target_link_libraries(edgellm_m2_handles PRIVATE edgellm_core)
+target_include_directories(edgellm_m2_handles PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+add_test(NAME T-M2-02.handles COMMAND edgellm_m2_handles)
+set_tests_properties(T-M2-02.handles PROPERTIES
+  LABELS "conformance;unit"
+  TIMEOUT 60)
+
+add_executable(edgellm_m2_profiles tests/conformance/capabilities.cpp)
+edgellm_configure_cxx(edgellm_m2_profiles PRIVATE)
+target_link_libraries(edgellm_m2_profiles PRIVATE edgellm_core)
+target_include_directories(edgellm_m2_profiles PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+add_test(NAME T-M2-02.profiles COMMAND edgellm_m2_profiles)
+set_tests_properties(T-M2-02.profiles PROPERTIES
+  LABELS "conformance;unit"
+  TIMEOUT 60)
+
+add_executable(edgellm_m2_descriptors tests/conformance/backend_descriptors.cpp)
+edgellm_configure_cxx(edgellm_m2_descriptors PRIVATE)
+target_link_libraries(edgellm_m2_descriptors PRIVATE edgellm_core)
+target_include_directories(edgellm_m2_descriptors PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+add_test(NAME T-M2-02.descriptors COMMAND edgellm_m2_descriptors)
+set_tests_properties(T-M2-02.descriptors PROPERTIES
+  LABELS "conformance;unit"
+  TIMEOUT 60)
+
+# The shared built-in driver runs the same protocol against cpu_ref and mock
+# through the generated portable composition target.
+add_executable(edgellm_m2_builtin_execution
+  tests/conformance/builtin_execution.cpp)
+edgellm_configure_cxx(edgellm_m2_builtin_execution PRIVATE)
+target_link_libraries(edgellm_m2_builtin_execution PRIVATE
+  edgellm_builtins_portable)
+target_include_directories(edgellm_m2_builtin_execution PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_compile_definitions(edgellm_m2_builtin_execution PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
+add_test(NAME T-M2-02.cpu_ref
+  COMMAND edgellm_m2_builtin_execution cpu_ref)
+set_tests_properties(T-M2-02.cpu_ref PROPERTIES
+  LABELS "conformance;unit"
+  TIMEOUT 300)
+
+add_test(NAME T-M2-02.mock
+  COMMAND edgellm_m2_builtin_execution mock)
+set_tests_properties(T-M2-02.mock PROPERTIES
+  LABELS "conformance;unit"
+  TIMEOUT 60)
 
 edgellm_add_fixture_test(edgellm_m2_lifecycle T-M2-01.lifecycle
   tests/unit/request_lifecycle.cpp edgellm_core unit 60)
@@ -158,8 +229,31 @@ if(EDGELLM_MLX)
 endif()
 add_test(NAME T-M0-01.core_audit
   COMMAND "${CMAKE_COMMAND}" ${_edgellm_audit_args}
+    "-DAUDIT_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/m001-audit"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/core_include_audit.cmake")
 set_tests_properties(T-M0-01.core_audit PROPERTIES LABELS unit)
+
+# A standalone consumer of the public backend headers. It includes only the
+# portable `include/` path and links no first-party library, so the M2.02 audit
+# can prove the headers compile and link against the system alone. The audit
+# also checks its compile command carries no private include directory.
+add_executable(edgellm_m2_backend_headers
+  tests/conformance/backend_headers.cpp)
+edgellm_configure_cxx(edgellm_m2_backend_headers PRIVATE)
+target_include_directories(edgellm_m2_backend_headers PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/include")
+
+add_test(NAME T-M2-02.core_audit
+  COMMAND "${CMAKE_COMMAND}" ${_edgellm_audit_args}
+    "-DPORTABLE_CONSUMER=$<TARGET_FILE:edgellm_m2_backend_headers>"
+    "-DPORTABLE_CORE=$<TARGET_FILE:edgellm_core>"
+    "-DPORTABLE_CONSUMER_SOURCE=tests/conformance/backend_headers.cpp"
+    "-DPORTABLE_INCLUDE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "-DAUDIT_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/m202-audit"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/core_include_audit.cmake")
+set_tests_properties(T-M2-02.core_audit PROPERTIES
+  LABELS "unit;conformance"
+  TIMEOUT 120)
 
 find_program(EDGELLM_CLANG_FORMAT NAMES clang-format)
 if(EDGELLM_CLANG_FORMAT)

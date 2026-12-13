@@ -1,0 +1,29 @@
+date: 2026-12-13T08:27:21Z
+ci_tested_revision: f47ec4e76c5bc5c1823d4938dce3af6b1ff2b926
+code_revision: 978ffee8a1a7c4ea04e36e41984573294dc0462b
+branch: feat/m2-02-backend-registry
+--- uname ---
+Darwin Gangs-M5-MBP.local 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:48:06 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T8142 arm64
+--- sw_vers ---
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+--- cmake ---
+cmake version 4.2.3
+--- ninja ---
+1.13.2
+--- clang ---
+Apple clang version 21.0.0 (clang-2100.4.1.1)
+Target: arm64-apple-darwin27.2.0
+Thread model: posix
+InstalledDir: /Library/Developer/CommandLineTools/usr/bin
+--- xcode sdk ---
+27.2
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
+--- sysctl hw ---
+Apple M5
+34359738368
+--- mlx ---
+mlx 0.30.5
+--- python ---
+Python 3.14.8

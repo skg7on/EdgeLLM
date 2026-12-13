@@ -42,6 +42,59 @@ edgellm_add_mlx_executable(edgellm_mlx_async_probe edgellm-mlx-async-probe
 edgellm_add_mlx_executable(edgellm_mlx_memory_probe edgellm-mlx-memory-probe
   spikes/mlx/memory.cpp)
 
+# Built-in MLX registration and the native model loader it binds. This static
+# library is the only place an ABI backend may include MLX; core and portable
+# targets never depend on it. It builds with tests disabled.
+add_library(edgellm_mlx_registration STATIC
+  backends/mlx/registration.cpp
+  backends/mlx/model/decoder.cpp
+  backends/mlx/model/linear.cpp
+  backends/mlx/model/attention.cpp
+  backends/mlx/model/qwen2.cpp
+  backends/mlx/model/weights.cpp
+  backends/mlx/runtime/context.cpp)
+edgellm_configure_cxx(edgellm_mlx_registration PUBLIC)
+target_include_directories(edgellm_mlx_registration SYSTEM PRIVATE
+  "${EDGELLM_MLX_INCLUDE_DIR}"
+  "${EDGELLM_MLX_INCLUDE_DIR}/metal_cpp")
+target_include_directories(edgellm_mlx_registration PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends/mlx")
+edgellm_use_json(edgellm_mlx_registration)
+target_link_libraries(edgellm_mlx_registration PUBLIC
+  edgellm_core
+  "${EDGELLM_MLX_LIBRARY}"
+  "-framework Metal"
+  "-framework Foundation"
+  "-framework QuartzCore"
+  "-framework Accelerate")
+
+# Apple composition: the portable calls plus mlx. Linking the portable
+# composition target itself would define register_builtins twice, so the Apple
+# target links the same registration libraries instead.
+set(EDGELLM_BUILTIN_CALLS
+"  if (auto status = register_mock(registry); !status) {
+    return status;
+  }
+  if (auto status = register_cpu_ref(registry); !status) {
+    return status;
+  }
+  if (auto status = register_mlx(registry); !status) {
+    return status;
+  }")
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends/common/builtins.cpp.in"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/builtins_apple.cpp"
+  @ONLY)
+add_library(edgellm_builtins_apple STATIC
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/builtins_apple.cpp")
+edgellm_configure_cxx(edgellm_builtins_apple PUBLIC)
+target_link_libraries(edgellm_builtins_apple PUBLIC
+  edgellm_mock
+  edgellm_cpu_ref_registration
+  edgellm_mlx_registration)
+
 set(_edgellm_paged_kv_kernel_dir "${CMAKE_BINARY_DIR}/paged-kv-kernels")
 file(COPY
   "${CMAKE_CURRENT_SOURCE_DIR}/spikes/paged_kv/page_write.metal"

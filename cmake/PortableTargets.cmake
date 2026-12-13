@@ -19,6 +19,10 @@ add_library(edgellm_core STATIC
   src/runtime/queue.cpp
   src/runtime/request_table.cpp
   src/runtime/engine.cpp
+  src/execution/registry.cpp
+  src/execution/cpp_adapter.cpp
+  src/execution/capabilities.cpp
+  src/execution/descriptors.cpp
   src/model/json.cpp
   src/model/sha256.cpp
   src/model/canonical_json.cpp
@@ -37,11 +41,17 @@ target_include_directories(edgellm_core PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>"
   "$<INSTALL_INTERFACE:include>")
+# Private: the core guards backend thunks through the shared ABI helper.
+# Handle-table headers stay backend-only.
+target_include_directories(edgellm_core PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
 edgellm_use_json(edgellm_core)
 target_link_libraries(edgellm_core PUBLIC Threads::Threads)
 
 add_library(edgellm_mock STATIC backends/mock/registration.cpp)
 edgellm_configure_cxx(edgellm_mock PUBLIC)
+target_include_directories(edgellm_mock PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
 target_link_libraries(edgellm_mock PUBLIC edgellm_core)
 
 # The installed CLI always uses the reference decoder for tiny-gqa.
@@ -55,6 +65,38 @@ target_link_libraries(edgellm_cpu_ref PUBLIC edgellm_core)
 target_include_directories(edgellm_cpu_ref PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/backends/cpu_ref>")
 edgellm_use_json(edgellm_cpu_ref)
+
+# Explicit built-in registration. These libraries build even when tests are
+# disabled; no static constructor and no dynamic loader decides availability.
+add_library(edgellm_cpu_ref_registration STATIC
+  backends/cpu_ref/registration.cpp)
+edgellm_configure_cxx(edgellm_cpu_ref_registration PUBLIC)
+target_include_directories(edgellm_cpu_ref_registration PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_link_libraries(edgellm_cpu_ref_registration PUBLIC
+  edgellm_core
+  edgellm_cpu_ref)
+
+# The portable composition registers mock then cpu_ref. The Apple composition
+# in MlxTargets.cmake appends mlx; both are generated from one template.
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set(EDGELLM_BUILTIN_CALLS
+"  if (auto status = register_mock(registry); !status) {
+    return status;
+  }
+  if (auto status = register_cpu_ref(registry); !status) {
+    return status;
+  }")
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends/common/builtins.cpp.in"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/builtins_portable.cpp"
+  @ONLY)
+add_library(edgellm_builtins_portable STATIC
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/builtins_portable.cpp")
+edgellm_configure_cxx(edgellm_builtins_portable PUBLIC)
+target_link_libraries(edgellm_builtins_portable PUBLIC
+  edgellm_mock
+  edgellm_cpu_ref_registration)
 
 add_executable(edgellm_cli apps/cli/main.cpp apps/cli/generation.cpp)
 edgellm_configure_cxx(edgellm_cli PRIVATE)

@@ -1,0 +1,33 @@
+UpdateCTestConfiguration  from :/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/DartConfiguration.tcl
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-release
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 49
+    Start 49: T-M2-02.core_audit
+
+49: Test command: /opt/homebrew/bin/cmake "-DCOMPILE_COMMANDS=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-release/compile_commands.json" "-DEDGELLM_CLI=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-release/edgellm" "-DEDGELLM_MLX=ON" "-DEDGELLM_MLX_INCLUDE_DIR=/opt/homebrew/opt/mlx/include" "-DEDGELLM_MLX_SMOKE=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-release/edgellm-mlx-smoke" "-DPORTABLE_CONSUMER=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-release/edgellm_m2_backend_headers" "-DPORTABLE_CORE=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-release/libedgellm_core.a" "-DPORTABLE_CONSUMER_SOURCE=tests/conformance/backend_headers.cpp" "-DPORTABLE_INCLUDE_DIR=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/include" "-DAUDIT_WORK_DIR=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-release/m202-audit" "-P" "/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/tests/integration/core_include_audit.cmake"
+49: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-release
+49: Test timeout computed to be: 120
+49: -- core audit self-test: synthetic MLX include entry rejected
+49: -- core audit self-test: synthetic MLX link entry rejected
+49: -- core audit self-test: missing execution translation unit rejected
+49: -- core audit self-test: synthetic libmlx dependency rejected
+49: -- core audit self-test: synthetic Python dependency rejected
+49: -- core audit self-test: synthetic accelerator symbol rejected
+49: -- core include and linkage audit passed (115 compile units)
+1/1 Test #49: T-M2-02.core_audit ...............   Passed    0.14 sec
+
+The following tests passed:
+	T-M2-02.core_audit
+
+100% tests passed, 0 tests failed out of 1
+
+Label Time Summary:
+conformance    =   0.14 sec*proc (1 test)
+unit           =   0.14 sec*proc (1 test)
+
+Total Test time (real) =   0.14 sec

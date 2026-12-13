@@ -36,6 +36,95 @@ _Static_assert(offsetof(ellm_batch_item, request) == 0,
                "request must be first");
 _Static_assert(offsetof(ellm_batch_desc, header) == 0, "header must be first");
 
+#if defined(EDGELLM_M2_ABI_TABLE)
+// T-M2-02.abi_c11: the complete draft dispatch table keeps the same fixed,
+// header-first LP64 layout. These asserts are compiled only for the M2 target;
+// the M0 smoke build above stays byte-identical.
+
+_Static_assert(ELLM_DTYPE_Q4_AFFINE == 4, "dtype constants shifted");
+_Static_assert(ELLM_LAYOUT_OPAQUE == 3, "layout constants shifted");
+_Static_assert((uint32_t)ELLM_FEATURE_COPY == (1u << 7), "copy feature bit");
+_Static_assert((uint32_t)ELLM_FEATURE_ROLLBACK == (1u << 8),
+               "rollback feature bit");
+
+_Static_assert(sizeof(ellm_profile_row) == 72, "ellm_profile_row layout");
+_Static_assert(sizeof(ellm_open_device_desc) == 24,
+               "ellm_open_device_desc layout");
+_Static_assert(sizeof(ellm_probe_desc) == 40, "ellm_probe_desc layout");
+_Static_assert(sizeof(ellm_model_source) == 40, "ellm_model_source layout");
+_Static_assert(sizeof(ellm_load_model_desc) == 32,
+               "ellm_load_model_desc layout");
+_Static_assert(sizeof(ellm_model_caps_desc) == 40,
+               "ellm_model_caps_desc layout");
+_Static_assert(sizeof(ellm_create_sequence_desc) == 32,
+               "ellm_create_sequence_desc layout");
+_Static_assert(sizeof(ellm_reserve_desc) == 40, "ellm_reserve_desc layout");
+_Static_assert(sizeof(ellm_read_result_desc) == 24,
+               "ellm_read_result_desc layout");
+_Static_assert(sizeof(ellm_read_selection_desc) == 72,
+               "ellm_read_selection_desc layout");
+_Static_assert(sizeof(ellm_telemetry) == 80, "ellm_telemetry layout");
+_Static_assert(sizeof(ellm_telemetry_desc) == 24, "ellm_telemetry_desc layout");
+_Static_assert(sizeof(ellm_drain_desc) == 24, "ellm_drain_desc layout");
+_Static_assert(sizeof(ellm_snapshot_desc) == 24, "ellm_snapshot_desc layout");
+_Static_assert(sizeof(ellm_share_desc) == 32, "ellm_share_desc layout");
+_Static_assert(sizeof(ellm_copy_desc) == 24, "ellm_copy_desc layout");
+_Static_assert(sizeof(ellm_rollback_desc) == 24, "ellm_rollback_desc layout");
+_Static_assert(sizeof(ellm_device_sampling_desc) == 24,
+               "ellm_device_sampling_desc layout");
+_Static_assert(sizeof(ellm_backend_api) == 176, "ellm_backend_api layout");
+_Static_assert(ELLM_BACKEND_API_V1_REQUIRED_SIZE == 136,
+               "required dispatch prefix size");
+
+_Static_assert(offsetof(ellm_profile_row, header) == 0,
+               "profile row header must be first");
+_Static_assert(offsetof(ellm_profile_row, caps) == 8, "profile caps offset");
+_Static_assert(offsetof(ellm_profile_row, exact_batch) == 56,
+               "exact batch offset");
+_Static_assert(offsetof(ellm_profile_row, exact_query) == 60,
+               "exact query offset");
+_Static_assert(offsetof(ellm_profile_row, vocab_size) == 64,
+               "vocab size offset");
+_Static_assert(offsetof(ellm_profile_row, reserved) == 68,
+               "profile row reserved offset");
+_Static_assert(offsetof(ellm_backend_api, header) == 0,
+               "table header must be first");
+_Static_assert(offsetof(ellm_backend_api, provided_features) == 8,
+               "provided features offset");
+_Static_assert(offsetof(ellm_backend_api, open_device) == 16,
+               "open_device offset");
+_Static_assert(offsetof(ellm_backend_api, probe) == 24, "probe offset");
+_Static_assert(offsetof(ellm_backend_api, drain) == 128, "drain offset");
+_Static_assert(offsetof(ellm_backend_api, snapshot) ==
+                   ELLM_BACKEND_API_V1_REQUIRED_SIZE,
+               "required prefix ends at the first optional slot");
+_Static_assert(offsetof(ellm_backend_api, device_sampling) == 168,
+               "last optional slot offset");
+
+#define ELLM_DEFINE_CALLBACK(name, descriptor_type)                            \
+  static ellm_status name(const descriptor_type *desc) {                       \
+    return desc == NULL ? ELLM_STATUS_INVALID_ARGUMENT : ELLM_STATUS_OK;       \
+  }
+
+ELLM_DEFINE_CALLBACK(cb_open_device, ellm_open_device_desc)
+ELLM_DEFINE_CALLBACK(cb_probe, ellm_probe_desc)
+ELLM_DEFINE_CALLBACK(cb_load_model, ellm_load_model_desc)
+ELLM_DEFINE_CALLBACK(cb_model_caps, ellm_model_caps_desc)
+ELLM_DEFINE_CALLBACK(cb_create_sequence, ellm_create_sequence_desc)
+ELLM_DEFINE_CALLBACK(cb_reserve, ellm_reserve_desc)
+ELLM_DEFINE_CALLBACK(cb_estimate, ellm_estimate_desc)
+ELLM_DEFINE_CALLBACK(cb_prepare, ellm_prepare_desc)
+ELLM_DEFINE_CALLBACK(cb_submit, ellm_submit_desc)
+ELLM_DEFINE_CALLBACK(cb_poll, ellm_poll_desc)
+ELLM_DEFINE_CALLBACK(cb_read_result, ellm_read_result_desc)
+ELLM_DEFINE_CALLBACK(cb_read_selection, ellm_read_selection_desc)
+ELLM_DEFINE_CALLBACK(cb_release, ellm_release_desc)
+ELLM_DEFINE_CALLBACK(cb_telemetry, ellm_telemetry_desc)
+ELLM_DEFINE_CALLBACK(cb_drain, ellm_drain_desc)
+
+#undef ELLM_DEFINE_CALLBACK
+#endif /* EDGELLM_M2_ABI_TABLE */
+
 int main(void) {
   ellm_header header = ELLM_ABI_HEADER_INIT(ellm_header);
   ellm_batch_desc batch = {0};
@@ -73,5 +162,100 @@ int main(void) {
   if (ELLM_STATUS_OK != 0 || ELLM_STATUS_DEVICE_LOST >= 0) {
     return 6;
   }
+
+#if defined(EDGELLM_M2_ABI_TABLE)
+  ellm_backend_api table = {0};
+  table.header.abi_version = ELLM_ABI_VERSION;
+  table.header.struct_size = (uint32_t)sizeof(table);
+  table.provided_features = 0;
+  table.open_device = cb_open_device;
+  table.probe = cb_probe;
+  table.load_model = cb_load_model;
+  table.model_caps = cb_model_caps;
+  table.create_sequence = cb_create_sequence;
+  table.reserve = cb_reserve;
+  table.estimate = cb_estimate;
+  table.prepare = cb_prepare;
+  table.submit = cb_submit;
+  table.poll = cb_poll;
+  table.read_result = cb_read_result;
+  table.read_selection = cb_read_selection;
+  table.release = cb_release;
+  table.telemetry = cb_telemetry;
+  table.drain = cb_drain;
+
+  if (ellm_check_header(&table.header, ELLM_BACKEND_API_V1_REQUIRED_SIZE) !=
+      ELLM_STATUS_OK) {
+    return 21;
+  }
+  if (table.snapshot != NULL || table.device_sampling != NULL) {
+    return 22;
+  }
+
+  ellm_open_device_desc open_device = {0};
+  if (table.open_device(&open_device) != ELLM_STATUS_OK) {
+    return 23;
+  }
+  ellm_probe_desc probe = {0};
+  if (table.probe(&probe) != ELLM_STATUS_OK) {
+    return 24;
+  }
+  ellm_load_model_desc load_model = {0};
+  if (table.load_model(&load_model) != ELLM_STATUS_OK) {
+    return 25;
+  }
+  ellm_model_caps_desc model_caps = {0};
+  if (table.model_caps(&model_caps) != ELLM_STATUS_OK) {
+    return 26;
+  }
+  ellm_create_sequence_desc create_sequence = {0};
+  if (table.create_sequence(&create_sequence) != ELLM_STATUS_OK) {
+    return 27;
+  }
+  ellm_reserve_desc reserve = {0};
+  if (table.reserve(&reserve) != ELLM_STATUS_OK) {
+    return 28;
+  }
+  ellm_estimate_desc estimate_desc = {0};
+  if (table.estimate(&estimate_desc) != ELLM_STATUS_OK) {
+    return 29;
+  }
+  ellm_prepare_desc prepare = {0};
+  if (table.prepare(&prepare) != ELLM_STATUS_OK) {
+    return 30;
+  }
+  ellm_submit_desc submit = {0};
+  if (table.submit(&submit) != ELLM_STATUS_OK) {
+    return 31;
+  }
+  ellm_poll_desc poll = {0};
+  if (table.poll(&poll) != ELLM_STATUS_OK) {
+    return 32;
+  }
+  ellm_read_result_desc read_result = {0};
+  if (table.read_result(&read_result) != ELLM_STATUS_OK) {
+    return 33;
+  }
+  ellm_read_selection_desc read_selection = {0};
+  if (table.read_selection(&read_selection) != ELLM_STATUS_OK) {
+    return 34;
+  }
+  ellm_release_desc release = {0};
+  if (table.release(&release) != ELLM_STATUS_OK) {
+    return 35;
+  }
+  ellm_telemetry_desc telemetry = {0};
+  if (table.telemetry(&telemetry) != ELLM_STATUS_OK) {
+    return 36;
+  }
+  ellm_drain_desc drain = {0};
+  if (table.drain(&drain) != ELLM_STATUS_OK) {
+    return 37;
+  }
+  if (table.open_device(NULL) != ELLM_STATUS_INVALID_ARGUMENT) {
+    return 38;
+  }
+#endif /* EDGELLM_M2_ABI_TABLE */
+
   return 0;
 }

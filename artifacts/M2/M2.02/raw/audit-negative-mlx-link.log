@@ -1,0 +1,18 @@
+# Negative control: expected to fail
+# cmake -DCOMPILE_COMMANDS=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug/m202-audit/control-mlx-link.json -DEDGELLM_CLI=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug/edgellm -DEDGELLM_MLX=OFF -DAUDIT_WORK_DIR=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/m202-negative-audit -P /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/tests/integration/core_include_audit.cmake
+-- core audit self-test: synthetic MLX include entry rejected
+-- core audit self-test: synthetic MLX link entry rejected
+-- core audit self-test: missing execution translation unit rejected
+-- core audit self-test: synthetic libmlx dependency rejected
+-- core audit self-test: synthetic Python dependency rejected
+-- core audit self-test: synthetic accelerator symbol rejected
+CMake Error at tests/integration/core_include_audit.cmake:551 (message):
+  core include and linkage audit failed:
+
+  core translation unit links MLX:
+
+  /syn/src/execution/cpp_adapter.cpp
+
+  clang++ -c /syn/src/execution/cpp_adapter.cpp -lmlx
+
+# exit=1 (expected nonzero)
