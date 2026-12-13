@@ -3,9 +3,9 @@
   "work_package": "M2.03",
   "revision": "26534553a34eaa43fdc1191b468d846b31a47f44",
   "code_revision": "26534553a34eaa43fdc1191b468d846b31a47f44",
-  "evidence_revision": "__EVIDENCE_REVISION__",
+  "evidence_revision": "38370afbe893b4290071f5fcabe1a5bacccde411",
   "revision_state": "`revision` is the tree built and tested on both hosts; `code_revision` adds the dedicated retained-charge mutex that synchronizes the residency seam with every owner write (scripted and device paths). `evidence_revision` is the commit whose tree contains the refreshed raw logs and traces; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
-  "generated": "2026-12-13T14:07:48Z",
+  "generated": "2026-12-13T14:07:51Z",
   "algorithm": "sha256",
   "targets": [
     "apple-m5",
@@ -372,11 +372,11 @@
   "metadata_files": [
     {
       "path": "artifacts/M2/M2.03/README.md",
-      "sha256": "843b53106486a97cfb56cdaea53496e88105aa33ee2e15a63bad4067095564fe"
+      "sha256": "343f12b825536206a6a9b5679219ee0226a7cf970147d87b24e7e79fb6dc32b9"
     },
     {
       "path": "artifacts/M2/M2.03/gate.json",
-      "sha256": "2af52a4fbcdb6368c7bbf63bcf066ec1f3a1b564b98b113a12083125f743a1fd"
+      "sha256": "417753df73394cb666cdfd16cbc09e7374fa9d3ef9217ff0cdd40e75676bc16d"
     },
     {
       "path": "artifacts/M2/M2.03/parity.json",
