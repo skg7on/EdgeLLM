@@ -12,21 +12,21 @@ test 14
 14: Test command: /home/ubuntu/EdgeLLM/build/linux-arm64-asan/edgellm_m2_execution_plan
 14: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-asan
 14: Test timeout computed to be: 60
-1/7 Test #14: T-M2-03.plan .....................   Passed    0.02 sec
+1/7 Test #14: T-M2-03.plan .....................   Passed    0.01 sec
 test 24
     Start 24: T-M2-03.commit
 
 24: Test command: /home/ubuntu/EdgeLLM/build/linux-arm64-asan/edgellm_m2_transaction_commit
 24: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-asan
 24: Test timeout computed to be: 120
-2/7 Test #24: T-M2-03.commit ...................   Passed    0.03 sec
+2/7 Test #24: T-M2-03.commit ...................   Passed    0.02 sec
 test 25
     Start 25: T-M2-03.protocol
 
 25: Test command: /home/ubuntu/EdgeLLM/build/linux-arm64-asan/edgellm_m2_completion_protocol
 25: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-asan
 25: Test timeout computed to be: 60
-3/7 Test #25: T-M2-03.protocol .................   Passed    0.00 sec
+3/7 Test #25: T-M2-03.protocol .................   Passed    0.01 sec
 test 26
     Start 26: T-M2-03.trace
 
@@ -49,7 +49,7 @@ test 28
 28: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-asan
 28: Test timeout computed to be: 180
 28: engine_transaction engine: pass
-6/7 Test #28: T-M2-03.engine ...................   Passed    0.24 sec
+6/7 Test #28: T-M2-03.engine ...................   Passed    0.25 sec
 test 29
     Start 29: T-M2-03.quarantine
 
@@ -57,7 +57,7 @@ test 29
 29: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-asan
 29: Test timeout computed to be: 180
 29: engine_transaction quarantine: pass
-7/7 Test #29: T-M2-03.quarantine ...............   Passed    0.19 sec
+7/7 Test #29: T-M2-03.quarantine ...............   Passed    0.14 sec
 
 The following tests passed:
 	T-M2-03.plan
@@ -71,9 +71,9 @@ The following tests passed:
 100% tests passed, 0 tests failed out of 7
 
 Label Time Summary:
-conformance    =   0.09 sec*proc (3 tests)
-fault          =   0.50 sec*proc (5 tests)
-integration    =   0.43 sec*proc (2 tests)
-unit           =   0.05 sec*proc (4 tests)
+conformance    =   0.08 sec*proc (3 tests)
+fault          =   0.46 sec*proc (5 tests)
+integration    =   0.40 sec*proc (2 tests)
+unit           =   0.04 sec*proc (4 tests)
 
-Total Test time (real) =   0.54 sec
+Total Test time (real) =   0.49 sec

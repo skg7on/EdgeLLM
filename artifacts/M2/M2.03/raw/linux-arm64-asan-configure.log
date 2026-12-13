@@ -15,6 +15,6 @@
 -- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
 -- Found Threads: TRUE
 -- clang-format not found; T-M0-01.format is not registered
--- Configuring done (0.3s)
+-- Configuring done (0.2s)
 -- Generating done (0.0s)
 -- Build files have been written to: /home/ubuntu/EdgeLLM/build/linux-arm64-asan

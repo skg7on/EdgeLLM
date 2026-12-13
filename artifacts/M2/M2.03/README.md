@@ -12,25 +12,31 @@ and release, and the same seven portable cases on all four Linux ARM64 presets
 (debug, release, ASan+UBSan, TSan). The required predecessor filter passes 17/17
 on every preset, including three consecutive TSan reruns with zero
 ThreadSanitizer warnings. The task added tracing, validation, audit inventory
-and evidence, plus one narrow production correctness fix for the race the TSan
-predecessor run exposed.
+and evidence, plus the review-driven production fixes for the TSan residency
+race, the per-step dispatch identity and per-event provenance.
 
-- **Tested code revision (`revision`)** `1d124f3e0b367edcf0a329f76f80beaad3e2a8fc`.
-  This is the tree built and tested on both hosts. It adds the residency-seam
-  synchronization on top of `19e739a`.
-- **Evidence revision (`evidence_revision`)** `92783dfb8d02ee023b15e5eda8a4a31db399e9ee` — the
+- **Tested code revision (`revision`)** `c73df80d8ea77df1631214c22e2d772a0f574a1f`.
+  This is the tree built and tested on both hosts. It adds per-event provenance
+  on top of the residency-seam and dispatch-epoch fixes.
+- **Evidence revision (`evidence_revision`)** `__EVIDENCE_REVISION__` — the
   commit whose tree adds the refreshed raw logs, traces and metadata. A later
   metadata commit pins this value; the raw files did not change between the
   evidence and pin commits, so every `raw[]` digest matches `evidence_revision`.
-- **Production code** `19e739a` (Tasks 1–6) plus `bf592e0` and `2653455`:
-  `bf592e0` adds a dedicated leaf `charge_mutex` held by every
-  `retained_charge` read/write (publish commit, close/teardown release,
-  quarantine retain and the `RequestState` reset) and by the
-  `EngineAccess::residency` scan, covering the scripted and device owner
-  paths. `2653455` records the claimed dispatch epoch/KV range and the epoch/KV
-  range of the step that produced the last published token/terminal on the
-  request control, exposed only through the test trace seam. Neither changes
-  lifecycle semantics.
+- **Production code** `19e739a` (Tasks 1–6) plus `bf592e0`, `2653455` and
+  `c73df80`, with `1d124f3` superseded:
+  - `bf592e0` adds a dedicated leaf `charge_mutex` held by every
+    `retained_charge` read/write (publish commit, close/teardown release,
+    quarantine retain and the `RequestState` reset) and by the
+    `EngineAccess::residency` scan, covering the scripted and device owner
+    paths.
+  - `2653455` records the claimed dispatch epoch/KV range of the step currently
+    claimed for a request and stamps the native terminal count.
+  - `1d124f3` first recorded the producing step's epoch/KV range on the mutable
+    request control; `c73df80` replaces that with provenance on each
+    `TokenEvent`/`TerminalEvent`, stamped at publication from the ticket or
+    plan, and reduces the request control to one mutex-guarded dispatch
+    snapshot used only by control rows. Both are exposed only through the test
+    trace seam.
 - **Mac host:** Apple M5, macOS 27.2.1 (26B131), arm64, Apple clang 21.0.0,
   CMake 4.2.3, Ninja 1.13.2, MLX 0.30.5, Metal available. See
   [raw/environment.txt](raw/environment.txt).
@@ -76,7 +82,7 @@ case ([raw/macos-arm64-debug-inventory.log](raw/macos-arm64-debug-inventory.log)
 | Trace validator verbose | `ctest --preset macos-arm64-debug -V -R '^T-M2-03[.]trace$'` | `PASS` | [raw/macos-arm64-debug-trace.log](raw/macos-arm64-debug-trace.log) |
 | Core audit | `ctest --preset macos-arm64-debug -V -R '^T-M2-0[12][.]core_audit$'` | `PASS`, 128 compile units | [raw/core-audit-m2.log](raw/core-audit-m2.log), [raw/core-audit-m0.log](raw/core-audit-m0.log) |
 | Engine trace | `build/macos-arm64-debug/edgellm_m2_engine_transaction --trace artifacts/M2/M2.03/raw/mock.jsonl` | 64 observations | [raw/mock.jsonl](raw/mock.jsonl), [driver](raw/mock-trace-driver.log) |
-| Native trace + parity | `build/macos-arm64-debug/edgellm_m2_mlx_fence --trace artifacts/M2/M2.03/raw/mlx-fence.jsonl --parity artifacts/M2/M2.03/parity.json` | 10 observations | [raw/mlx-fence.jsonl](raw/mlx-fence.jsonl), [parity.json](parity.json) |
+| Native trace + parity | `build/macos-arm64-debug/edgellm-m2-mlx-fence --trace artifacts/M2/M2.03/raw/mlx-fence.jsonl --parity artifacts/M2/M2.03/parity.json` (target `edgellm_m2_mlx_fence`) | 10 observations | [raw/mlx-fence.jsonl](raw/mlx-fence.jsonl), [parity.json](parity.json) |
 | Emitted trace validation | `build/macos-arm64-debug/edgellm_m2_completion_protocol validate artifacts/M2/M2.03/raw/mock.jsonl artifacts/M2/M2.03/raw/mlx-fence.jsonl` | both accepted | [raw/trace-validate.log](raw/trace-validate.log) |
 
 ## Linux ARM64
@@ -115,24 +121,32 @@ filter. The existing M2.02 step still asserts exactly eight portable cases.
 `--trace <path>` on `edgellm_m2_engine_transaction` runs the complete engine and
 quarantine matrix; `--trace <path>` on `edgellm_m2_mlx_fence` runs the complete
 native matrix. Each writes bounded, monotonically sequenced JSONL with
-`serial, instance, slot, generation, epoch, phase, cursor_before, cursor_after,
-leased, resident, pending, disposition, path, time_ns`, per-kind handle counts,
-submission/fence order and root counts. `instance` names the independent engine
-(or direct-destination test); `slot`/`generation` are the real `RequestKey`;
-`epoch` is the per-step plan/dispatch epoch that produced the observation (the
-current dispatch epoch for control/pre-dispatch rows, never the admission
-epoch for a produced output), so both traces use one definition.
-`cursor_before`/`cursor_after` are the KV commit range of that step: the mock
-driver records the producing step's `prior_kv` -> `prior_kv + query_count`
-(the claimed dispatch range for control rows) and the native driver records
-`prior_kv` -> `prior_kv + q_len`. Both are the request's committed-KV range,
-not the emitted token position. Prompt contents, token IDs and isolation keys
-are never written. The writer owns the serial, stamps the monotonic clock, refuses
-to exceed 65536 records and reports any short write. The validator detects a
-non-contiguous sequence (a lost earlier/middle observation) from the record
-stream; a post-hoc truncated tail is not detectable from the records alone,
-which is why the writer's short-write/bound checks and the driver's `ok()` /
-count also gate qualification.
+`serial, instance, slot, generation, epoch, produced, phase, cursor_before,
+cursor_after, leased, resident, pending, disposition, path, time_ns`, per-kind
+handle counts, submission/fence order and root counts. `instance` names the
+independent engine (or direct-destination test); `slot`/`generation` are the
+real `RequestKey`. `produced` is 1 only when the observation came from a
+claimed execution step: `epoch` and the cursor range are then that step's
+provenance, stamped on the `TokenEvent`/`TerminalEvent` itself at publication.
+A produced row therefore names the step that created it even when a later step
+publishes on the same request. Control, pre-dispatch and direct-API rows carry
+`produced: 0`; `epoch` and the range are then the claimed dispatch identity
+(the mock driver) or the plan identity (the native driver), and are 0 where no
+step was ever claimed. `cursor_before`/`cursor_after` are the KV commit range
+of the named step: the mock driver records `prior_kv` ->
+`prior_kv + query_count` and the native driver records `prior_kv` ->
+`prior_kv + q_len` (its per-chunk prefill observations are contiguous across
+chunks). Both are the request's committed-KV range, not the emitted token
+position. Prompt contents, token IDs and isolation keys are never written. The
+writer owns the serial, stamps the monotonic clock, refuses to exceed 65536
+records and reports any short write. The validator detects a non-contiguous
+sequence (a lost earlier/middle observation) from the record stream, rejects a
+produced row below epoch 2, a token row with no producing step, two observations
+of one step with different KV ranges, an older epoch, and a later step that does
+not continue the committed KV (except a replay restart from 0). A post-hoc
+truncated tail is not detectable from the records alone, which is why the
+writer's short-write/bound checks and the driver's `ok()` / count also gate
+qualification.
 
 - `raw/mock.jsonl` — 64 observations from the engine/quarantine matrix. Serials
   are contiguous; no terminal is duplicated, no live record is released and no
@@ -163,6 +177,20 @@ while a fenced abort, a verified teardown and a suppression are accepted
 run in release builds too (`macos-arm64-release` focused run), and both emitted
 traces pass the same validator
 ([raw/trace-validate.log](raw/trace-validate.log)).
+
+`T-M2-03.trace` also owns the produced-epoch regression. It constructs the
+canonical overflow prefix (token at epoch 2, KV 0 -> 2; terminal at epoch 3,
+KV 2 -> 3), then proves the checker rejects the pre-fix mislabel where the
+prefill token carries the overflow step's epoch and range, a token at the
+admission epoch or with no producing step, a produced terminal at epoch 0 and a
+later epoch that does not continue the KV. When the emitted evidence is
+validated, the overflow shape is pinned independently of the filename: the only
+`slow_reader` case must have serial 38 as its token (epoch 2, KV 0 -> 2) and
+serial 39 as its terminal (epoch 3, KV 2 -> 3). Relabelling serial 38 to the
+pre-fix shape makes `validate` exit non-zero with
+`first produced step starts at KV 2` and `produced-epoch regression failed`
+([raw/trace-validator-epoch-red.log](raw/trace-validator-epoch-red.log)); the
+unmodified evidence is accepted as above.
 
 The synthetic prefixes prove the validator. In the driver traces, terminal
 phases release the engine lease (the mock pre-terminal snapshots show the held
@@ -218,12 +246,16 @@ dependency and accelerator-symbol inputs
 
 ## Deviations and notes
 
-- **Production change.** Besides the tests, audit, CMake test registration and
-  CI workflow, commit `bf592e0` adds the dedicated retained-charge mutex that
-  synchronizes `EngineAccess::residency` with every owner write of
-  `retained_charge` (including the `RequestState` reset). It changes no
-  lifecycle semantics. The milestone result and M2.04 handoff are intentionally
-  left to the post-review addendum.
+- **Production changes.** Besides the tests, audit, CMake test registration and
+  CI workflow, three narrow fixes land on the task branch:
+  `bf592e0` adds the dedicated retained-charge mutex that synchronizes
+  `EngineAccess::residency` with every owner write of `retained_charge`
+  (including the `RequestState` reset); `2653455` records the claimed dispatch
+  epoch/KV range; and `c73df80` moves the producing epoch/KV range onto each
+  published event and makes the dispatch identity a single guarded snapshot.
+  None changes lifecycle semantics. `1d124f3`'s request-level event identity is
+  superseded by `c73df80`. The milestone result and M2.04 handoff are
+  intentionally left to the post-review addendum.
 - **TSan races fixed.** Two races were exposed and closed. (1) The first trace
   driver sampled `EngineAccess::residency` immediately after a terminal poll
   while the owner released the charge; the residency seam is now synchronized

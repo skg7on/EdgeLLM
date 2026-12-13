@@ -1,1 +1,2 @@
+$ ./build/macos-arm64-debug/edgellm_m2_completion_protocol trace
 completion_protocol trace: pass

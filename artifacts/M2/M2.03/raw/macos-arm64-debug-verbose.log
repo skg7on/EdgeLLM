@@ -31,14 +31,14 @@ test 35
 35: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-debug/edgellm_m2_execution_plan
 35: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-debug
 35: Test timeout computed to be: 60
-2/8 Test #35: T-M2-03.plan .....................   Passed    0.53 sec
+2/8 Test #35: T-M2-03.plan .....................   Passed    0.01 sec
 test 45
     Start 45: T-M2-03.commit
 
 45: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-debug/edgellm_m2_transaction_commit
 45: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-debug
 45: Test timeout computed to be: 120
-3/8 Test #45: T-M2-03.commit ...................   Passed    0.48 sec
+3/8 Test #45: T-M2-03.commit ...................   Passed    0.01 sec
 test 46
     Start 46: T-M2-03.protocol
 
@@ -60,7 +60,7 @@ test 48
 48: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-debug/edgellm_m2_submission
 48: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-debug
 48: Test timeout computed to be: 120
-6/8 Test #48: T-M2-03.submission ...............   Passed    0.51 sec
+6/8 Test #48: T-M2-03.submission ...............   Passed    0.02 sec
 test 49
     Start 49: T-M2-03.engine
 
@@ -91,10 +91,10 @@ The following tests passed:
 100% tests passed, 0 tests failed out of 8
 
 Label Time Summary:
-conformance    =   1.52 sec*proc (3 tests)
-fault          =   0.85 sec*proc (5 tests)
-integration    =   0.46 sec*proc (3 tests)
+conformance    =   0.03 sec*proc (3 tests)
+fault          =   0.35 sec*proc (5 tests)
+integration    =   0.45 sec*proc (3 tests)
 mlx            =   0.13 sec*proc (1 test)
-unit           =   1.02 sec*proc (4 tests)
+unit           =   0.02 sec*proc (4 tests)
 
-Total Test time (real) =   1.99 sec
+Total Test time (real) =   0.49 sec

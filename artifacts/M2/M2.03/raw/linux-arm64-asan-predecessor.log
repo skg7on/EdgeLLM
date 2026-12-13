@@ -48,14 +48,14 @@ test 15
 15: Test command: /home/ubuntu/EdgeLLM/build/linux-arm64-asan/edgellm_m2_registry
 15: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-asan
 15: Test timeout computed to be: 60
- 6/17 Test #15: T-M2-02.registry .................   Passed    0.01 sec
+ 6/17 Test #15: T-M2-02.registry .................   Passed    0.00 sec
 test 16
       Start 16: T-M2-02.handles
 
 16: Test command: /home/ubuntu/EdgeLLM/build/linux-arm64-asan/edgellm_m2_handles
 16: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-asan
 16: Test timeout computed to be: 60
- 7/17 Test #16: T-M2-02.handles ..................   Passed    0.01 sec
+ 7/17 Test #16: T-M2-02.handles ..................   Passed    0.00 sec
 test 17
       Start 17: T-M2-02.profiles
 
@@ -99,7 +99,7 @@ test 22
 22: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-asan
 22: Test timeout computed to be: 60
 22: engine_queues: pass
-13/17 Test #22: T-M2-01.queues ...................   Passed    0.58 sec
+13/17 Test #22: T-M2-01.queues ...................   Passed    0.54 sec
 test 23
       Start 23: T-M1-06.sampler
 
@@ -159,10 +159,10 @@ test 43
 43: test_rollup_requires_selected_route (__main__.RollupContract.test_rollup_requires_selected_route) ... ok
 43: 
 43: ----------------------------------------------------------------------
-43: Ran 21 tests in 0.016s
+43: Ran 21 tests in 0.009s
 43: 
 43: OK
-17/17 Test #43: T-M0-06.contract .................   Passed    0.06 sec
+17/17 Test #43: T-M0-06.contract .................   Passed    0.04 sec
 
 The following tests passed:
 	T-M0-06.abi_c11
@@ -186,8 +186,8 @@ The following tests passed:
 100% tests passed, 0 tests failed out of 17
 
 Label Time Summary:
-conformance    =   0.42 sec*proc (13 tests)
-integration    =   0.58 sec*proc (1 test)
-unit           =   0.47 sec*proc (14 tests)
+conformance    =   0.39 sec*proc (13 tests)
+integration    =   0.54 sec*proc (1 test)
+unit           =   0.44 sec*proc (14 tests)
 
-Total Test time (real) =   1.06 sec
+Total Test time (real) =   0.98 sec

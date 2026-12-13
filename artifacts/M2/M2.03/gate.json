@@ -7,23 +7,36 @@
     "apple-m5",
     "linux-arm64"
   ],
-  "revision": "1d124f3e0b367edcf0a329f76f80beaad3e2a8fc",
-  "code_revision": "1d124f3e0b367edcf0a329f76f80beaad3e2a8fc",
-  "evidence_revision": "92783dfb8d02ee023b15e5eda8a4a31db399e9ee",
-  "revision_state": "`revision` is the tree built and tested on both hosts; `code_revision` adds the retained-charge mutex (bf592e0) and the per-step producing epoch/KV range recorded on the request control (2653455), both synchronized with the scripted and device owner paths. `evidence_revision` is the commit whose tree contains the refreshed raw logs and traces; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
-  "generated": "2026-12-13T14:14:10Z",
+  "revision": "c73df80d8ea77df1631214c22e2d772a0f574a1f",
+  "code_revision": "c73df80d8ea77df1631214c22e2d772a0f574a1f",
+  "evidence_revision": "__EVIDENCE_REVISION__",
+  "revision_state": "`revision` is the tree built and tested on both hosts; `code_revision` adds the retained-charge mutex (bf592e0), the claimed dispatch epoch/KV range (2653455) and per-event provenance on each published TokenEvent/TerminalEvent with a mutex-guarded dispatch snapshot (c73df80). `1d124f3`'s request-level event identity is superseded by c73df80. `evidence_revision` is the commit whose tree contains the refreshed raw logs and traces; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
+  "generated": "2026-12-13T14:31:08Z",
   "reviewer": "independent task review pending",
   "resolved_issues": [
     {
       "id": "tsan-residency-seam-race",
       "severity": "resolved-required-run-failure",
       "target": "linux-arm64",
-      "fix": "1d124f3e0b367edcf0a329f76f80beaad3e2a8fc",
+      "fix": "bf592e085b2d3e32d4108e3bf2ad54cdf9fef482",
       "evidence": [
         "artifacts/M2/M2.03/raw/linux-arm64-tsan-predecessor.log",
         "artifacts/M2/M2.03/raw/linux-arm64-tsan-predecessor-repeat.log"
       ],
       "reason": "A dedicated leaf charge_mutex is held by every retained_charge read/write (publish commit, close/teardown release, quarantine retain and the RequestState reset) and by the EngineAccess::residency scan, so the invariant holds for both the scripted and device owner paths. The predecessor filter now passes 17/17 under TSan with zero warnings, reproduced 3/3 times."
+    },
+    {
+      "id": "trace-producing-epoch",
+      "severity": "resolved-important-review-finding",
+      "target": "apple-m5",
+      "fix": "c73df80d8ea77df1631214c22e2d772a0f574a1f",
+      "evidence": [
+        "artifacts/M2/M2.03/raw/mock.jsonl",
+        "artifacts/M2/M2.03/raw/trace-validate.log",
+        "artifacts/M2/M2.03/raw/trace-validator-epoch-red.log",
+        "artifacts/M2/M2.03/raw/macos-arm64-debug-trace.log"
+      ],
+      "reason": "each published TokenEvent and TerminalEvent carries the producing step epoch and KV commit range from its ticket/plan, so a later publication can no longer relabel a queued token; the request slot retains only a mutex-guarded dispatch snapshot for control rows. The validator rejects produced rows below epoch 2, token rows with no producing step, mixed step/KV associations and non-contiguous steps, and pins the overflow evidence: serial 38 token epoch 2 KV 0->2 and serial 39 terminal epoch 3 KV 2->3. Relabelling serial 38 to the pre-fix shape fails validation."
     }
   ],
   "pins": {
@@ -121,9 +134,10 @@
         "artifacts/M2/M2.03/raw/trace-validator-red.log",
         "artifacts/M2/M2.03/raw/trace-validator-green.log",
         "artifacts/M2/M2.03/raw/macos-arm64-debug-trace.log",
-        "artifacts/M2/M2.03/raw/macos-arm64-release-verbose.log"
+        "artifacts/M2/M2.03/raw/macos-arm64-release-verbose.log",
+        "artifacts/M2/M2.03/raw/trace-validator-epoch-red.log"
       ],
-      "reason": "incomplete checker accepted the corrupted replay prefixes (7 RED failures); the real validator rejects early release, duplicate terminal, lost quarantine charge, missing V root and a dropped observation, accepts a fenced abort, a verified teardown and a suppression, and both emitted traces pass it; the writer proves serial contiguity by reading the emitted file back; debug and release"
+      "reason": "incomplete checker accepted the corrupted replay prefixes (7 RED failures); the real validator rejects early release, duplicate terminal, lost quarantine charge, missing V root and a dropped observation, accepts a fenced abort, a verified teardown and a suppression, and both emitted traces pass it; the produced-epoch regression rejects the pre-fix overflow mislabel and pins serial 38 to epoch 2/KV 0->2 and serial 39 to epoch 3/KV 2->3; the writer proves serial contiguity by reading the emitted file back; debug and release"
     },
     {
       "id": "t-m2-03-mlx-fence",
@@ -153,7 +167,7 @@
         "artifacts/M2/M2.03/raw/mock-trace-driver.log",
         "artifacts/M2/M2.03/raw/mlx-trace-driver.log"
       ],
-      "reason": "the engine matrix emits 64 contiguous observations and the native matrix emits 10, each carrying the engine instance, real RequestKey slot/generation and plan epoch (native path); both emitted files pass the project validator (trace-validate.log); the writer owns the serial, bounds records at 65536 and fails on a short write; no prompt, token ID or isolation key is written"
+      "reason": "the engine matrix emits 64 contiguous observations and the native matrix emits 10, each carrying the engine instance, real RequestKey slot/generation, a produced flag and the producing plan epoch/KV range (or the claimed dispatch identity for control rows); both emitted files pass the project validator (trace-validate.log); the writer owns the serial, bounds records at 65536 and fails on a short write; no prompt, token ID or isolation key is written"
     },
     {
       "id": "transition-fault-matrix",
