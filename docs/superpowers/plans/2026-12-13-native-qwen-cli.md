@@ -10,6 +10,11 @@
 
 **Spec** [FR-07 and §14.8](../../design/draft/02-detailed-architecture.md#148-product-profiles-and-operating-envelope) · [ADR 0007](../../adr/0007-native-qwen-text.md) · [M1.09](https://github.com/skg7on/EdgeLLM/issues/92) · [M1.10](https://github.com/skg7on/EdgeLLM/issues/93) · [M2.06](https://github.com/skg7on/EdgeLLM/issues/23)
 
+## Model-specific implementation plans
+
+- [M1.09 · Qwen2.5 text generation](2026-12-13-m1-09-native-qwen25-text-generation.md) expands Tasks 1–3 for [#92](https://github.com/skg7on/EdgeLLM/issues/92) and defines the shared CLI and test interfaces.
+- [M1.10 · Qwen3-4B inference and text generation](2026-12-13-m1-10-native-qwen3-4b-inference.md) expands Tasks 2 and 4 for [#93](https://github.com/skg7on/EdgeLLM/issues/93). Start the BF16 reproduction in parallel and reuse the M1.09 interfaces for installation.
+
 ## Global constraints
 
 - One device, one model, batch 1. Keep packed affine 4-bit group-64 weights. Qwen2.5-1.5B-Instruct uses FP16 KV and Qwen3-4B uses BF16 KV. Keep the [locks](../../model-support.md#qwen25-15b-instruct-and-qwen3-4b) and tolerances fixed.
