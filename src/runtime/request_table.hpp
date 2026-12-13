@@ -111,8 +111,11 @@ public:
   // internal_invariant. No mutation happens on any failure.
   Result<Effects> apply(RequestKey key, Action action);
 
-  // Detach a client reader. Idempotent; stale or recycled keys are harmless.
-  void release_client(RequestKey key) noexcept;
+  // Detach a client reader. Returns true only when `key` still identified a
+  // live slot and the reference was released, so the caller can wake the owner
+  // exactly when a release can matter. Idempotent; stale or recycled keys are
+  // harmless no-ops that return false.
+  bool release_client(RequestKey key) noexcept;
 
   // Recycle a terminal slot when every reference has drained. Returns true only
   // when the slot became available again.

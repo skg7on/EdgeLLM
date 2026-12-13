@@ -14,8 +14,10 @@
 
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <thread>
 
@@ -26,12 +28,45 @@
 
 namespace edgellm {
 
+// Lifetime-safe owner wake handle. The engine hands one to its clock and step
+// source; signalling it sets the owner's persistent work flag and wakes its
+// wait. It retains only a weak reference, so a late signal after engine
+// destruction is harmless.
+class WakeSignal {
+public:
+  virtual ~WakeSignal() = default;
+  virtual void signal() noexcept = 0;
+};
+
 // Monotonic time source. SteadyClock wraps the process clock; ManualClock is
-// injected by tests to drive deterministic virtual time.
+// injected by tests to drive deterministic virtual time. Both accept a wake
+// signal from the engine so a time advance or an asynchronous completion can
+// wake an idle owner instead of relying on a real-time poll.
 class Clock {
 public:
   virtual ~Clock() = default;
   virtual Deadline now() const = 0;
+
+  // Real time the owner may block before `deadline`. `nullopt` means the clock
+  // is externally driven: `now()` only changes when the driver advances it, so
+  // the owner must wait for a wake signal rather than for real time to pass.
+  virtual std::optional<std::chrono::milliseconds>
+  real_delay_until(Deadline deadline) const {
+    const Deadline current = now();
+    if (deadline <= current) {
+      return std::chrono::milliseconds(0);
+    }
+    auto delay = std::chrono::duration_cast<std::chrono::milliseconds>(
+        deadline - current);
+    if (delay.count() == 0) {
+      delay = std::chrono::milliseconds(1);
+    }
+    return delay;
+  }
+
+  virtual void set_wake_signal(std::shared_ptr<WakeSignal> signal) {
+    (void)signal;
+  }
 };
 
 class SteadyClock final : public Clock {
@@ -41,12 +76,37 @@ public:
 
 class ManualClock final : public Clock {
 public:
-  Deadline now() const override { return now_; }
-  void advance(std::chrono::nanoseconds delta) noexcept { now_ += delta; }
-  void set(Deadline when) noexcept { now_ = when; }
+  Deadline now() const override { return now_.load(std::memory_order_acquire); }
+
+  void advance(std::chrono::nanoseconds delta) noexcept {
+    now_.store(now_.load(std::memory_order_relaxed) + delta,
+               std::memory_order_release);
+    signal_wake();
+  }
+
+  void set(Deadline when) noexcept {
+    now_.store(when, std::memory_order_release);
+    signal_wake();
+  }
+
+  std::optional<std::chrono::milliseconds>
+  real_delay_until(Deadline) const override {
+    return std::nullopt;
+  }
+
+  void set_wake_signal(std::shared_ptr<WakeSignal> signal) override {
+    wake_ = std::move(signal);
+  }
 
 private:
-  Deadline now_{};
+  void signal_wake() noexcept {
+    if (wake_) {
+      wake_->signal();
+    }
+  }
+
+  std::atomic<Deadline> now_{};
+  std::shared_ptr<WakeSignal> wake_;
 };
 
 // One dispatch to the device owner. The ticket owns its identity and the
@@ -79,6 +139,14 @@ public:
   virtual ~StepSource() = default;
   virtual Result<void> start(StepTicket ticket) = 0;
   virtual std::optional<StepResult> poll() = 0;
+
+  // Binds a lifetime-safe owner wake handle. Asynchronous sources publish a
+  // result into bounded storage, release their own lock, then signal so an
+  // idle owner observes the completion without a shutdown or unrelated
+  // command. Synchronous sources may ignore it.
+  virtual void set_wake_signal(std::shared_ptr<WakeSignal> signal) {
+    (void)signal;
+  }
 
   // Blocks until a result may be ready or the timeout elapses, used only
   // during the shutdown drain. The default waits the whole slice; asynchronous

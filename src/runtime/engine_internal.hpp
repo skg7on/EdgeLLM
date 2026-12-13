@@ -15,7 +15,9 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -114,6 +116,9 @@ struct RequestControl {
   std::atomic<bool> cancel_requested{false};
   std::shared_ptr<RequestTable> table;
   std::shared_ptr<MailboxControl> mailbox;
+  // Wakes the owner after the last reader reference drains. Weak so a handle
+  // that outlives the engine can still be destroyed safely.
+  std::weak_ptr<WakeSignal> wake;
 };
 
 // A fully admitted, dequeueable request. The prompt storage is normalized to
@@ -153,6 +158,10 @@ public:
   void close() noexcept;
   bool closed() const noexcept;
 
+  // Wires the owner wake handle into each subsequently accepted request, so a
+  // dropped reader can ask an idle owner to recycle the slot.
+  void set_wake_signal(std::shared_ptr<WakeSignal> signal) noexcept;
+
   // Test seam: force the next storage allocation to fail and roll back.
   void set_fail_storage_for_test(bool fail) noexcept {
     fail_next_storage_ = fail;
@@ -172,6 +181,7 @@ private:
   std::uint64_t queued_bytes_ = 0;
   bool closed_ = false;
   bool fail_next_storage_ = false;
+  std::weak_ptr<WakeSignal> wake_signal_;
 };
 
 // Private construction seam for the engine until M2.06 publishes the portable
@@ -181,6 +191,21 @@ public:
   static Result<std::unique_ptr<Engine>>
   start(Limits limits, std::shared_ptr<Clock> clock,
         std::unique_ptr<StepSource> source);
+
+  // Test seams. They observe the owner and the request table without changing
+  // lifecycle behavior, so a regression can order a release against a truly
+  // idle owner instead of racing a sleep.
+  struct Residency {
+    std::uint32_t live_slots = 0;
+    std::uint32_t outstanding_clients = 0;
+    std::uint32_t outstanding_leases = 0;
+    std::size_t queued_count = 0;
+    std::uint64_t queued_bytes = 0;
+  };
+
+  static Residency residency(Engine &engine);
+  static bool wait_owner_idle(Engine &engine,
+                              std::chrono::milliseconds timeout);
 };
 
 } // namespace edgellm

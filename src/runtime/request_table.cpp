@@ -240,19 +240,20 @@ Result<Effects> RequestTable::apply(RequestKey key, Action action) {
   return ok(effects);
 }
 
-void RequestTable::release_client(RequestKey key) noexcept {
+bool RequestTable::release_client(RequestKey key) noexcept {
   std::lock_guard<std::mutex> lock(*mutex_);
   auto index = index_by_generation(key);
   if (!index) {
-    return;
+    return false;
   }
   Slot &slot = slots_[index.value()];
   if (slot.phase == Phase::Free) {
-    return;
+    return false;
   }
   if (slot.client_refs > 0) {
     --slot.client_refs;
   }
+  return true;
 }
 
 Result<bool> RequestTable::try_recycle(RequestKey key) {

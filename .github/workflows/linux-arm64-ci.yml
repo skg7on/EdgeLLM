@@ -60,6 +60,20 @@ jobs:
               2>&1 | tee "artifacts/ci/${preset}.log"
           done
 
+      - name: Run T-M2-01 owner loop and ingress tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          for preset in \
+            linux-arm64-debug \
+            linux-arm64-release \
+            linux-arm64-asan \
+            linux-arm64-tsan; do
+            ctest --preset "$preset" --no-tests=error --output-on-failure \
+              -R '^T-M2-01[.]' \
+              2>&1 | tee "artifacts/ci/${preset}-m2.01.log"
+          done
+
       - name: Repeat debug preset with cached inputs
         shell: bash
         run: |
