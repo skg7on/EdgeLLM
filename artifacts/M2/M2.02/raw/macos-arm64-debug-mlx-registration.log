@@ -12,7 +12,7 @@ test 3
 3: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug/edgellm_m2_mlx_registration
 3: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug
 3: Test timeout computed to be: 300
-1/1 Test #3: T-M2-02.mlx_registration .........   Passed    0.06 sec
+1/1 Test #3: T-M2-02.mlx_registration .........   Passed    0.07 sec
 
 The following tests passed:
 	T-M2-02.mlx_registration
@@ -20,8 +20,8 @@ The following tests passed:
 100% tests passed, 0 tests failed out of 1
 
 Label Time Summary:
-conformance    =   0.06 sec*proc (1 test)
-mlx            =   0.06 sec*proc (1 test)
-unit           =   0.06 sec*proc (1 test)
+conformance    =   0.07 sec*proc (1 test)
+mlx            =   0.07 sec*proc (1 test)
+unit           =   0.07 sec*proc (1 test)
 
-Total Test time (real) =   0.06 sec
+Total Test time (real) =   0.08 sec

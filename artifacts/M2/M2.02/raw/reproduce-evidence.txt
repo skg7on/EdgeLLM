@@ -1,14 +1,16 @@
 # M2.02 Task 7 evidence reproduction check
-# tested code revision: 2a3b1844dd5b1be4b8db7b381ab2c6278293cd08
-# CI-tested tree:       8b218bb5cff7077ebde1b120c10e080a909f8513
-# evidence revision:    f5b86f44faf9f647f8eb6f6888be80946fbdfce2
+# tested code revision: b0f48eda72e3d1e54f6610ed8c212c5577b737c5
+# CI-tested tree:       pending (Linux ARM64 CI must re-earn the rows)
+# evidence revision:    b0f48eda72e3d1e54f6610ed8c212c5577b737c5
+# The raw logs and this metadata are committed in the follow-up evidence commit;
+# hash the working-tree files after checking that commit out.
 
-$ git show f5b86f44faf9f647f8eb6f6888be80946fbdfce2:tests/integration/core_include_audit.cmake | shasum -a 256
+$ git show b0f48eda72e3d1e54f6610ed8c212c5577b737c5:tests/integration/core_include_audit.cmake | shasum -a 256
 02c110777d24af051690057b4bb573326bc940c8c30062ceb05006485beb09e3  -
 
-$ git show f5b86f44faf9f647f8eb6f6888be80946fbdfce2:artifacts/M2/M2.02/raw/core-audit.log | shasum -a 256
-6f534e6468363c13e5e44f0d6dd839e98353a08d466c047634527d8e2d4c7edd  -
+$ shasum -a 256 artifacts/M2/M2.02/raw/core-audit.log
+cc71d626dad5321335e47cdafa57a4395742ccd5593bcf5c5a73544139abd7c7  artifacts/M2/M2.02/raw/core-audit.log
 
 # Match against artifacts/M2/M2.02/gate-inputs.json
 inputs[tests/integration/core_include_audit.cmake].sha256 = 02c110777d24af051690057b4bb573326bc940c8c30062ceb05006485beb09e3  MATCH
-raw[artifacts/M2/M2.02/raw/core-audit.log].sha256          = 6f534e6468363c13e5e44f0d6dd839e98353a08d466c047634527d8e2d4c7edd  MATCH
+raw[artifacts/M2/M2.02/raw/core-audit.log].sha256          = cc71d626dad5321335e47cdafa57a4395742ccd5593bcf5c5a73544139abd7c7  MATCH
