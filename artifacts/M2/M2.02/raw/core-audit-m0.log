@@ -1,0 +1,29 @@
+UpdateCTestConfiguration  from :/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/DartConfiguration.tcl
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 48
+    Start 48: T-M0-01.core_audit
+
+48: Test command: /opt/homebrew/bin/cmake "-DCOMPILE_COMMANDS=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug/compile_commands.json" "-DEDGELLM_CLI=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug/edgellm" "-DEDGELLM_MLX=ON" "-DEDGELLM_MLX_INCLUDE_DIR=/opt/homebrew/opt/mlx/include" "-DEDGELLM_MLX_SMOKE=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug/edgellm-mlx-smoke" "-DAUDIT_WORK_DIR=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug/m001-audit" "-P" "/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/tests/integration/core_include_audit.cmake"
+48: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug
+48: Test timeout computed to be: 10000000
+48: -- core audit self-test: synthetic MLX include entry rejected
+48: -- core audit self-test: synthetic MLX link entry rejected
+48: -- core audit self-test: missing execution translation unit rejected
+48: -- core include and linkage audit passed (115 compile units)
+1/1 Test #48: T-M0-01.core_audit ...............   Passed    0.13 sec
+
+The following tests passed:
+	T-M0-01.core_audit
+
+100% tests passed, 0 tests failed out of 1
+
+Label Time Summary:
+unit    =   0.13 sec*proc (1 test)
+
+Total Test time (real) =   0.13 sec

@@ -1,0 +1,12 @@
+# Negative control: expected to fail
+# cmake -DCOMPILE_COMMANDS=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug/m202-audit/control-missing-execution-tu.json -DEDGELLM_MLX=OFF -DAUDIT_WORK_DIR=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/m202-negative-audit -P /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/tests/integration/core_include_audit.cmake
+-- core audit self-test: synthetic MLX include entry rejected
+-- core audit self-test: synthetic MLX link entry rejected
+-- core audit self-test: missing execution translation unit rejected
+CMake Error at tests/integration/core_include_audit.cmake:475 (message):
+  core include and linkage audit failed:
+
+  missing execution translation units: compile_commands.json has no
+
+
+# exit=1 (expected nonzero)

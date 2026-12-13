@@ -1,0 +1,6 @@
+[ 61%] Built target edgellm_core
+[ 66%] Built target edgellm_mock
+[ 80%] Built target edgellm_cpu_ref
+[ 86%] Built target edgellm_cpu_ref_registration
+[ 91%] Built target edgellm_builtins_portable
+[100%] Built target edgellm_cli

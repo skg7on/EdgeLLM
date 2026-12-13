@@ -1,0 +1,177 @@
+# M2.02 — Backend contract and registry
+
+Issue [#19](https://github.com/skg7on/EdgeLLM/issues/19). Owner A/B (runtime/backend).
+Evidence for Task 7 of the
+[M2.02 implementation plan](../../../docs/superpowers/plans/2026-12-13-m2-02-backend-registry.md).
+
+## Status
+
+**`INCOMPLETE`** — the macOS ARM64 rows are verified; the required Linux ARM64
+rows did not run because this session has no Linux host. The workflow step is
+updated but not pushed.
+
+- **Tested revision** `162a31eb6960c2973c9f2559d2bf1541cdf8e87a` (Tasks 1–6).
+  Task 7's audit, consumer, CI step and evidence are the changes recorded by the
+  evidence commit; the logs below were produced from that working tree.
+- **Host:** Apple M5, macOS 27.2.1 (26B131), arm64, Apple clang 21.0.0,
+  CMake 4.2.3, Ninja 1.13.2, MLX 0.30.5. See [raw/environment.txt](raw/environment.txt).
+- **CMake flags:** macOS presets use `EDGELLM_MLX=ON`, `EDGELLM_TESTS=ON`,
+  `EDGELLM_BUNDLE_MLX=ON`; the portable smoke build uses `EDGELLM_MLX=OFF`,
+  `EDGELLM_TESTS=OFF`.
+- **Inputs and digests:** [gate-inputs.json](gate-inputs.json)
+- **Gate:** [`gate.json`](gate.json) — decision `INCOMPLETE`.
+
+## Test inventory
+
+`ctest -N -R '^T-M2-02[.]'` lists nine cases on macOS; the first eight are
+portable, the ninth is Apple-only.
+
+| # | Case | Targets | Required |
+|---|---|---|---|
+| 1 | `T-M2-02.registry` | portable | yes |
+| 2 | `T-M2-02.abi_c11` | portable | yes |
+| 3 | `T-M2-02.handles` | portable | yes |
+| 4 | `T-M2-02.profiles` | portable | yes |
+| 5 | `T-M2-02.descriptors` | portable | yes |
+| 6 | `T-M2-02.cpu_ref` | portable | yes |
+| 7 | `T-M2-02.mock` | portable | yes |
+| 8 | `T-M2-02.core_audit` | portable | yes |
+| 9 | `T-M2-02.mlx_registration` | apple-m5 only | yes on Apple |
+
+`T-M0-01.core_audit` remains registered and passes with its original checks
+([raw/core-audit-m0.log](raw/core-audit-m0.log)).
+
+## Commands and results
+
+| Check | Command | Status | Evidence |
+|---|---|---|---|
+| Debug focused | `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-02[.]'` | `PASS` 9/9 | [raw/macos-arm64-debug-m2.02.log](raw/macos-arm64-debug-m2.02.log) |
+| Debug full suite | `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure` | `PASS` 64/64 | [raw/macos-arm64-debug-full-suite.log](raw/macos-arm64-debug-full-suite.log) |
+| Debug regression filter | `ctest … -R '^T-(M0-01[.]\|M0-06[.]\|M1-0[2346][.]\|M2-01[.])'` | `PASS` 25/25 | [raw/macos-arm64-debug-regression.log](raw/macos-arm64-debug-regression.log) |
+| Debug inventory | `ctest --preset macos-arm64-debug -N -R '^T-M2-02[.]'` | 9 cases | [raw/macos-arm64-debug-inventory.log](raw/macos-arm64-debug-inventory.log) |
+| Release focused | `ctest --preset macos-arm64-release --no-tests=error --output-on-failure -R '^T-M2-02[.]'` | `PASS` 9/9 | [raw/macos-arm64-release-m2.02.log](raw/macos-arm64-release-m2.02.log) |
+| Release inventory | `ctest --preset macos-arm64-release -N -R '^T-M2-02[.]'` | 9 cases | [raw/macos-arm64-release-inventory.log](raw/macos-arm64-release-inventory.log) |
+| MLX registration | `ctest … -V -R '^T-M2-02[.]mlx_registration$'` | `PASS` | [raw/macos-arm64-debug-mlx-registration.log](raw/macos-arm64-debug-mlx-registration.log) |
+| Portable build | `cmake -S . -B build/m202-portable -DEDGELLM_MLX=OFF -DEDGELLM_TESTS=OFF && cmake --build build/m202-portable` | `PASS` | [configure](raw/portable-mlx-off-tests-off-configure.log), [build](raw/portable-mlx-off-tests-off-build.log) |
+| Debug configure/build | `cmake --preset macos-arm64-debug … && cmake --build --preset macos-arm64-debug` | `PASS` | [configure](raw/configure-debug.log), [build](raw/build-debug.log) |
+
+### C11 compile invocation
+
+`T-M2-02.abi_c11` compiles the shared `tests/conformance/abi_c11.c` as strict
+C11 with the M2 table define, while `T-M0-01.abi_c11` keeps the original smoke:
+
+```text
+/usr/bin/clang -DEDGELLM_M2_ABI_TABLE=1 -I…/include -g -std=c11 -arch arm64 \
+  -mmacosx-version-min=26.0 -Wall -Wextra -Wpedantic -Werror -c \
+  tests/conformance/abi_c11.c
+```
+
+Full invocations are in [raw/c11-compile-command.txt](raw/c11-compile-command.txt).
+
+## Negotiation matrix
+
+The built-in portable composition is `mock` then `cpu_ref`; Apple appends `mlx`.
+`NegotiatedProfile::select` intersects device and model rows pairwise, requires
+equal categorical fields, ANDs feature bits and takes numeric minima. The matrix
+below is asserted by `tests/conformance/capabilities.cpp`; the observed result is
+the passing `T-M2-02.profiles` run.
+
+| Device rows | Model rows | Request (batch/query/context) | Observed |
+|---|---|---|---|
+| dense 4/32/128, F16, dense+snapshot | dense 1/8/64, F16 | 1/8/64 | selected index 0, `1/8/64`, F16, features reduced to dense |
+| same | same | 2/8/64 | `unsupported_capability` (model batch 1) |
+| same | same | 1/9/64 | `unsupported_capability` (model query 8) |
+| same | same | 1/8/65 | `unsupported_capability` (model context 64) |
+| dense F16 + paged BF16/16 | same two rows | dense/BF16 | `unsupported_capability` (no single row carries both) |
+| same | same | paged/BF16, page span 16 | selected paged row, span 16 |
+| dense 4/32/128 | exact batch 2, query 8 | 1/8/64 | `unsupported_capability` |
+| same | same | 2/7/64 | `unsupported_capability` |
+| same | same | 2/8/64 | selected exact `2/8` |
+| dense only | dense only | paged choice, then dense choice | selected index 1 with dense limits |
+| any | any | zero batch, dense page span, or missing dense bit | `invalid_argument` |
+| any | any | unsupported dtype/layout/mode/ragged/snapshot/sharing/device sampling | `unsupported_capability`, zero dispatches |
+
+Built-in rows observed through `registry.open`:
+
+| Backend | State/layout | Dtype | Batch | Query/context | Page span | Features |
+|---|---|---|---|---|---|---|
+| `mock` | dense/dense | F32 | 1 | 64/64 | 0 | dense |
+| `cpu_ref` | dense/dense | F32 | 1 | 64/64 | 0 | dense |
+| `mlx` device | dense/dense | F32, F16, BF16 | 1 | 16384/16384 | 0 | dense |
+| `mlx` tiny model | dense/dense | F32 | exact 1 | 64/64 | 0 | dense |
+
+`mlx` execution is rejected before allocation; registration, real device probe
+and model-specific caps are the verified behavior (Task 6 ruling).
+
+## Per-backend release counts
+
+`tests/conformance/builtin_execution.cpp` drives cpu_ref and mock through the
+same protocol and asserts at teardown that `live_sequences`,
+`live_reservations`, `live_plans`, `live_events` and `live_results` are all zero,
+with exactly one live model and device before the reverse release. The MLX
+registration test asserts no live handles after releasing the model and device.
+The passing `T-M2-02.cpu_ref`, `T-M2-02.mock` and `T-M2-02.mlx_registration`
+runs are the evidence ([raw/macos-arm64-debug-verbose-cases.log](raw/macos-arm64-debug-verbose-cases.log)).
+
+## Header and link audits
+
+`T-M2-02.core_audit` extends the original `T-M0-01.core_audit` script without
+removing any check:
+
+- The four execution translation units (`src/execution/{registry,cpp_adapter,capabilities,descriptors}.cpp`)
+  must appear in `compile_commands.json`; a missing entry is a failure.
+- A standalone `tests/conformance/backend_headers.cpp` includes only
+  `include/` (the portable/installed path), static-asserts ABI invariants and
+  links no first-party library. The audit locates its compile command and
+  requires the portable include path with no `src/` or `backends/` include.
+  `otool -L` on the consumer shows only `libc++` and `libSystem`; `nm -u` has
+  no MLX, Metal, Accelerate or Python symbol. `nm -u` of `libedgellm_core.a`
+  is likewise clean.
+- The portable CLI link is inspected with the same forbidden set (MLX, Metal,
+  Accelerate, Python).
+
+Result: `PASS` over 115 compile units
+([raw/core-audit.log](raw/core-audit.log), [raw/macos-arm64-release-core-audit.log](raw/macos-arm64-release-core-audit.log)).
+
+### Negative controls (expected failure)
+
+The audit failed closed before the clean case in three explicit runs:
+
+| Control | Synthetic input | Expected reason | Log |
+|---|---|---|---|
+| MLX include | core TU compiled with `-I/synthetic/mlx/include` | `core translation unit compiles against MLX` | [raw/audit-negative-mlx-include.log](raw/audit-negative-mlx-include.log) |
+| MLX link | core TU compiled with `-lmlx` | `core translation unit links MLX` | [raw/audit-negative-mlx-link.log](raw/audit-negative-mlx-link.log) |
+| Missing execution TU | `descriptors.cpp` omitted | `missing execution translation units` | [raw/audit-negative-missing-tu.log](raw/audit-negative-missing-tu.log) |
+
+Each run exits nonzero. The audit's inline self-test repeats the same three
+controls on every invocation and only then runs the clean case.
+
+## Linux ARM64 and CI
+
+[`.github/workflows/linux-arm64-ci.yml`](../../../.github/workflows/linux-arm64-ci.yml)
+now runs `ctest --preset <preset> -R '^T-M2-02[.]'` for
+`linux-arm64-{debug,release,asan,tsan}` and tees each log to
+`artifacts/ci/<preset>-m2.02.log`. No MLX registration is added on Linux.
+
+| Preset | Status | Reason |
+|---|---|---|
+| `linux-arm64-debug` | `NOT_RUN` | no Linux ARM64 host in this session; CI updated, push pending |
+| `linux-arm64-release` | `NOT_RUN` | same |
+| `linux-arm64-asan` | `NOT_RUN` | same |
+| `linux-arm64-tsan` | `NOT_RUN` | same |
+
+These are required rows under the gate catalog (`targets: portable`), so the
+package decision is `INCOMPLETE` rather than `PASS`.
+
+## Deviations and notes
+
+- The consumer is header-only. The audit verifies its compile command directly
+  instead of relying on a linked library, so the binary dependency list is
+  system-only; the portable CLI and `libedgellm_core.a` supply the real
+  link-closure and undefined-symbol evidence.
+- The M2.02 audit adds MLX/Metal/Accelerate/Python checks to the CLI inspection
+  in addition to the original `libmlx`/Python checks; the original checks still
+  run unchanged.
+- Two separate MLX negative controls (include and link) replace the single
+  "include/link" control named in the plan; both must fail.
+- No production ABI, backend or runtime file was modified for this task.

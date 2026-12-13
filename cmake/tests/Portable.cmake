@@ -229,8 +229,31 @@ if(EDGELLM_MLX)
 endif()
 add_test(NAME T-M0-01.core_audit
   COMMAND "${CMAKE_COMMAND}" ${_edgellm_audit_args}
+    "-DAUDIT_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/m001-audit"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/core_include_audit.cmake")
 set_tests_properties(T-M0-01.core_audit PROPERTIES LABELS unit)
+
+# A standalone consumer of the public backend headers. It includes only the
+# portable `include/` path and links no first-party library, so the M2.02 audit
+# can prove the headers compile and link against the system alone. The audit
+# also checks its compile command carries no private include directory.
+add_executable(edgellm_m2_backend_headers
+  tests/conformance/backend_headers.cpp)
+edgellm_configure_cxx(edgellm_m2_backend_headers PRIVATE)
+target_include_directories(edgellm_m2_backend_headers PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/include")
+
+add_test(NAME T-M2-02.core_audit
+  COMMAND "${CMAKE_COMMAND}" ${_edgellm_audit_args}
+    "-DPORTABLE_CONSUMER=$<TARGET_FILE:edgellm_m2_backend_headers>"
+    "-DPORTABLE_CORE=$<TARGET_FILE:edgellm_core>"
+    "-DPORTABLE_CONSUMER_SOURCE=tests/conformance/backend_headers.cpp"
+    "-DPORTABLE_INCLUDE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "-DAUDIT_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/m202-audit"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/core_include_audit.cmake")
+set_tests_properties(T-M2-02.core_audit PROPERTIES
+  LABELS "unit;conformance"
+  TIMEOUT 120)
 
 find_program(EDGELLM_CLANG_FORMAT NAMES clang-format)
 if(EDGELLM_CLANG_FORMAT)

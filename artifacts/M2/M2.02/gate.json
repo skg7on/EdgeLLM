@@ -1,0 +1,216 @@
+{
+  "schema": 1,
+  "work_package": "M2.02",
+  "status": "incomplete",
+  "decision": "INCOMPLETE",
+  "targets": [
+    "apple-m5",
+    "linux-arm64"
+  ],
+  "revision": "162a31eb6960c2973c9f2559d2bf1541cdf8e87a",
+  "revision_state": "Tasks 1-6; Task 7 audit/CI/docs changes are the evidence commit produced from this working tree",
+  "generated": "2026-12-13",
+  "pins": {
+    "catalog": "configs/gates/v0.1.json",
+    "issue": 19,
+    "plan": "docs/superpowers/plans/2026-12-13-m2-02-backend-registry.md",
+    "gate_inputs": "artifacts/M2/M2.02/gate-inputs.json",
+    "workflow": ".github/workflows/linux-arm64-ci.yml",
+    "linux_ci_run": "not triggered; push pending"
+  },
+  "rows": [
+    {
+      "id": "t-m2-02-registry",
+      "target": "apple-m5",
+      "required_for": "T-M2-02",
+      "required": true,
+      "status": "PASS",
+      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-m2.02.log",
+      "reason": "explicit registration rejects empty/duplicate IDs, wrong major/short tables and missing required slots; lookup returns owned values or typed errors"
+    },
+    {
+      "id": "t-m2-02-abi-c11",
+      "target": "apple-m5",
+      "required_for": "T-M2-02",
+      "required": true,
+      "status": "PASS",
+      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-m2.02.log",
+      "reason": "shared C11 ABI source compiles with -std=c11 -Wall -Wextra -Wpedantic -Werror and exercises the M2.02 table asserts and callbacks"
+    },
+    {
+      "id": "t-m2-02-handles",
+      "target": "apple-m5",
+      "required_for": "T-M2-02",
+      "required": true,
+      "status": "PASS",
+      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-m2.02.log",
+      "reason": "wrong kind, wrong owner, zero/forged/stale handles are rejected before dispatch; release travels through the allocating backend exactly once"
+    },
+    {
+      "id": "t-m2-02-profiles",
+      "target": "apple-m5",
+      "required_for": "T-M2-02",
+      "required": true,
+      "status": "PASS",
+      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-m2.02.log",
+      "reason": "pairwise intersection matrix passes: model ceilings, exact shapes, categorical mismatch, page span and feature subsets all fail closed; paged falls through only to an explicit dense choice"
+    },
+    {
+      "id": "t-m2-02-descriptors",
+      "target": "apple-m5",
+      "required_for": "T-M2-02",
+      "required": true,
+      "status": "PASS",
+      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-m2.02.log",
+      "reason": "overflow-safe range checks, nested headers, call status vs completion state, borrowed results and typed output validation pass"
+    },
+    {
+      "id": "t-m2-02-cpu-ref",
+      "target": "apple-m5",
+      "backend": "cpu_ref",
+      "required_for": "T-M2-02",
+      "required": true,
+      "status": "PASS",
+      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-m2.02.log",
+      "reason": "locked tiny-gqa prefill emits 173 at 8 tokens and decode emits 93 at 1; zero live runtime handles at teardown"
+    },
+    {
+      "id": "t-m2-02-mock",
+      "target": "apple-m5",
+      "backend": "mock",
+      "required_for": "T-M2-02",
+      "required": true,
+      "status": "PASS",
+      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-m2.02.log",
+      "reason": "same protocol as CPU with synthetic logits, no-emission, pending then terminal, terminal error and stable repeated polls; zero live runtime handles"
+    },
+    {
+      "id": "t-m2-02-core-audit",
+      "target": "apple-m5",
+      "required_for": "T-M2-02",
+      "required": true,
+      "status": "PASS",
+      "evidence": "artifacts/M2/M2.02/raw/core-audit.log",
+      "reason": "115 compile units; four execution TUs present; consumer deps only libc++/libSystem; core and consumer nm -u clean of MLX/Metal/Accelerate/Python; three negative controls rejected first"
+    },
+    {
+      "id": "t-m2-02-mlx-registration",
+      "target": "apple-m5",
+      "backend": "mlx",
+      "required_for": "T-M2-02",
+      "required": true,
+      "status": "PASS",
+      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-mlx-registration.log",
+      "reason": "Apple composition registers mlx; real device probe reports dense F32/F16/BF16 rows at 16K; tiny model row reports F32/64 exact batch 1; unsupported profiles reject and release leaves no live handles"
+    },
+    {
+      "id": "t-m2-02-inventory",
+      "target": "apple-m5",
+      "required_for": "T-M2-02",
+      "required": true,
+      "status": "PASS",
+      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-inventory.log",
+      "reason": "ctest -N lists all nine cases: eight portable plus Apple-only mlx_registration"
+    },
+    {
+      "id": "macos-debug-full-suite",
+      "target": "apple-m5",
+      "required_for": "portability",
+      "required": true,
+      "status": "PASS",
+      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-full-suite.log",
+      "reason": "64/64 tests pass, including T-M0-01.core_audit and T-M0-01.format"
+    },
+    {
+      "id": "macos-release-m2.02",
+      "target": "apple-m5",
+      "required_for": "T-M2-02",
+      "required": true,
+      "status": "PASS",
+      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-release-m2.02.log",
+      "reason": "9/9 T-M2-02 cases pass on the release preset, including the core audit self-test"
+    },
+    {
+      "id": "macos-debug-regression",
+      "target": "apple-m5",
+      "required_for": "T-M2-02",
+      "required": true,
+      "status": "PASS",
+      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-regression.log",
+      "reason": "25/25 tests pass for ^T-(M0-01[.]|M0-06[.]|M1-0[2346][.]|M2-01[.])"
+    },
+    {
+      "id": "core-audit-negative-controls",
+      "target": "apple-m5",
+      "required_for": "T-M2-02",
+      "required": true,
+      "status": "PASS",
+      "evidence": "artifacts/M2/M2.02/raw/audit-negative-mlx-include.log",
+      "reason": "synthetic MLX include, synthetic MLX link and missing execution TU each exit nonzero with the expected reason before the clean case; link and missing-TU logs sit beside the include log"
+    },
+    {
+      "id": "t-m0-01-core-audit-preserved",
+      "target": "apple-m5",
+      "required_for": "M0.01",
+      "required": true,
+      "status": "PASS",
+      "evidence": "artifacts/M2/M2.02/raw/core-audit-m0.log",
+      "reason": "the original T-M0-01.core_audit registration still runs and passes with its existing checks plus the new controls"
+    },
+    {
+      "id": "portable-mlx-off-tests-off-build",
+      "target": "portable",
+      "required_for": "portability",
+      "required": true,
+      "status": "PASS",
+      "evidence": "artifacts/M2/M2.02/raw/portable-mlx-off-tests-off-build.log",
+      "reason": "EDGELLM_MLX=OFF and EDGELLM_TESTS=OFF configure and build succeed; no MLX targets are generated"
+    },
+    {
+      "id": "mlx-execution",
+      "target": "apple-m5",
+      "backend": "mlx",
+      "required_for": "M2.03",
+      "required": false,
+      "status": "N/A",
+      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-mlx-registration.log",
+      "reason": "fenced MLX execution is excluded from M2.02 by the Task 6 ruling; every execution entry rejects before allocation and the fenced path belongs to M2.03"
+    },
+    {
+      "id": "linux-arm64-debug",
+      "target": "linux-arm64",
+      "required_for": "T-M2-02 (portable)",
+      "required": true,
+      "status": "NOT_RUN",
+      "evidence": "artifacts/M2/M2.02/README.md",
+      "reason": "no Linux ARM64 host in this session; CI updated, push pending"
+    },
+    {
+      "id": "linux-arm64-release",
+      "target": "linux-arm64",
+      "required_for": "T-M2-02 (portable)",
+      "required": true,
+      "status": "NOT_RUN",
+      "evidence": "artifacts/M2/M2.02/README.md",
+      "reason": "no Linux ARM64 host in this session; CI updated, push pending"
+    },
+    {
+      "id": "linux-arm64-asan",
+      "target": "linux-arm64",
+      "required_for": "T-M2-02 (portable)",
+      "required": true,
+      "status": "NOT_RUN",
+      "evidence": "artifacts/M2/M2.02/README.md",
+      "reason": "no Linux ARM64 host in this session; CI updated, push pending"
+    },
+    {
+      "id": "linux-arm64-tsan",
+      "target": "linux-arm64",
+      "required_for": "T-M2-02 (portable)",
+      "required": true,
+      "status": "NOT_RUN",
+      "evidence": "artifacts/M2/M2.02/README.md",
+      "reason": "no Linux ARM64 host in this session; CI updated, push pending"
+    }
+  ]
+}
