@@ -148,6 +148,67 @@ Result<ExecutionPlan> ExecutionPlan::from(const BackendSession &session,
   return ok(ExecutionPlan(intent, cursor, std::move(checked).value()));
 }
 
+Result<ExecutionPlan> ExecutionPlan::from_scripted(
+    StepIntent intent, Cursor cursor, std::uint32_t vocab_size,
+    std::uint32_t max_context, std::span<const TokenId> query) {
+  if (query.empty()) {
+    return fail<ExecutionPlan>(invalid("scripted query is empty"));
+  }
+  if (intent.query_count != query.size()) {
+    return fail<ExecutionPlan>(
+        invalid("scripted intent query count does not match the query"));
+  }
+  if (intent.prior_kv != cursor.committed_kv) {
+    return fail<ExecutionPlan>(
+        invalid("scripted prior kv does not match the committed cursor"));
+  }
+  if (cursor.committed_kv > cursor.history_len) {
+    return fail<ExecutionPlan>(
+        invalid("scripted committed kv exceeds the known history"));
+  }
+  if (auto supported = check_emission(intent.emit); !supported) {
+    return fail<ExecutionPlan>(supported.error());
+  }
+  const auto end =
+      detail::checked_add(static_cast<std::uint64_t>(intent.prior_kv),
+                          static_cast<std::uint64_t>(intent.query_count),
+                          "scripted plan: position window");
+  if (!end) {
+    return fail<ExecutionPlan>(invalid("scripted position window overflows"));
+  }
+  if (end.value() > max_context) {
+    return fail<ExecutionPlan>(
+        unsupported("scripted query does not fit the context"));
+  }
+  for (const TokenId token : query) {
+    if (token < 0 || static_cast<std::uint32_t>(token) >= vocab_size) {
+      return fail<ExecutionPlan>(
+          invalid("scripted query token is outside the vocabulary"));
+    }
+  }
+  std::vector<std::uint32_t> positions(query.size());
+  for (std::size_t index = 0; index < query.size(); ++index) {
+    positions[index] = intent.prior_kv + static_cast<std::uint32_t>(index);
+  }
+
+  ellm_batch_item item{};
+  item.request.slot = intent.key.slot;
+  item.request.generation = intent.key.generation;
+  item.epoch = intent.epoch;
+  item.prior_kv = intent.prior_kv;
+  item.query_count = intent.query_count;
+  item.emit_policy = to_abi_emit(intent.emit);
+  item.token_range = {0, query.size()};
+  item.position_range = {0, positions.size()};
+  item.sequence_state = ELLM_HANDLE_INVALID;
+
+  auto checked = CheckedBatch::from_scripted(item, query, positions);
+  if (!checked) {
+    return fail<ExecutionPlan>(checked.error());
+  }
+  return ok(ExecutionPlan(intent, cursor, std::move(checked).value()));
+}
+
 ExecutionPlan::ExecutionPlan(StepIntent intent, Cursor cursor,
                              CheckedBatch batch) noexcept
     : intent_(intent), cursor_(cursor), batch_(std::move(batch)) {}

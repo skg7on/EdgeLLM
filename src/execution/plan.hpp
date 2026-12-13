@@ -69,6 +69,14 @@ public:
   from(const BackendSession &session, StepIntent intent, Cursor cursor,
        ellm_handle source, std::span<const TokenId> query);
 
+  // Scripted source adapter: the engine has no backend profile to revalidate,
+  // so the caller supplies the negotiated vocabulary and context. The batch
+  // item names the invalid sequence handle, matching a scripted
+  // `SequenceState` with no device owner.
+  [[nodiscard]] static Result<ExecutionPlan>
+  from_scripted(StepIntent intent, Cursor cursor, std::uint32_t vocab_size,
+                std::uint32_t max_context, std::span<const TokenId> query);
+
   ExecutionPlan(ExecutionPlan &&) noexcept = default;
   ExecutionPlan &operator=(ExecutionPlan &&) noexcept = default;
   ExecutionPlan(const ExecutionPlan &) = delete;

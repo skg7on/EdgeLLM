@@ -346,6 +346,32 @@ Result<CheckedBatch> CheckedBatch::from(const BackendSession &session,
   return ok(std::move(checked));
 }
 
+Result<CheckedBatch>
+CheckedBatch::from_scripted(const ellm_batch_item &item,
+                            std::span<const std::int32_t> tokens,
+                            std::span<const std::uint32_t> positions) {
+  if (item.query_count == 0) {
+    return fail<CheckedBatch>(
+        Error(StatusCode::invalid_argument, "scripted batch: zero query"));
+  }
+  if (tokens.size() != item.query_count ||
+      positions.size() != item.query_count || item.token_range.offset != 0 ||
+      item.token_range.length != tokens.size() ||
+      item.position_range.offset != 0 ||
+      item.position_range.length != positions.size()) {
+    return fail<CheckedBatch>(
+        Error(StatusCode::invalid_argument, "scripted batch: range mismatch"));
+  }
+  CheckedBatch batch;
+  batch.model_ = ELLM_HANDLE_INVALID;
+  batch.layout_id_ = ELLM_LAYOUT_DENSE;
+  batch.mode_ = ELLM_STATE_MODE_DENSE;
+  batch.items_.push_back(item);
+  batch.tokens_.assign(tokens.begin(), tokens.end());
+  batch.positions_.assign(positions.begin(), positions.end());
+  return ok(std::move(batch));
+}
+
 ellm_batch_desc CheckedBatch::view() const noexcept {
   ellm_batch_desc desc{};
   desc.header.abi_version = ELLM_ABI_VERSION;
@@ -982,6 +1008,36 @@ Result<ExecutionResult>
 BackendSession::read_result(const ResultHandle &result,
                             const CheckedBatch &batch) const {
   return ExecutionResult::from(*this, result, batch);
+}
+
+Result<ExecutionResult>
+ExecutionResult::from_scripted(ellm_request_key request, std::uint64_t epoch,
+                               std::uint32_t processed_count,
+                               std::uint32_t state_disposition,
+                               std::uint32_t selection_mode, std::int32_t token,
+                               ellm_status operation_status) {
+  if (selection_mode != ELLM_SELECTION_NONE &&
+      selection_mode != ELLM_SELECTION_TOKEN) {
+    return fail<ExecutionResult>(
+        Error(StatusCode::invalid_argument,
+              "scripted result: unsupported selection"));
+  }
+  if (selection_mode == ELLM_SELECTION_NONE && token != -1) {
+    return fail<ExecutionResult>(
+        Error(StatusCode::invalid_argument,
+              "scripted result: token without a selection"));
+  }
+  ExecutionResult output;
+  Item item;
+  item.request = request;
+  item.epoch = epoch;
+  item.processed_count = processed_count;
+  item.state_disposition = state_disposition;
+  item.selection_mode = selection_mode;
+  item.token = token;
+  output.items_.push_back(item);
+  output.operation_status_ = operation_status;
+  return ok(std::move(output));
 }
 
 namespace detail {

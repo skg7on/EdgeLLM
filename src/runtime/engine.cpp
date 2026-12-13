@@ -503,7 +503,7 @@ struct EngineImpl {
 
   struct RequestState {
     // Scripted source path.
-    std::optional<Sequence> sequence;
+    std::optional<execution::SequenceState> scripted;
     // Device path.
     std::optional<execution::SequenceState> device;
     bool device_launched = false;
@@ -538,6 +538,7 @@ struct EngineImpl {
   std::uint64_t host_allowance = 0;
   bool cleanup_verified = false;
   std::uint64_t next_step_id = 1;
+  std::uint64_t next_scripted_event = 1;
 
   std::atomic<bool> shutdown_requested{false};
   std::atomic<bool> abort_drain{false};
@@ -667,7 +668,7 @@ std::optional<StepTicket> claim_runnable(EngineImpl &impl, std::size_t slot) {
     return std::nullopt;
   }
 
-  const Cursor &cursor = state.sequence->cursor();
+  const Cursor &cursor = state.scripted->cursor();
   std::uint32_t query_count = 0;
   if (cursor.committed_kv < cursor.prompt_len) {
     query_count = cursor.prompt_len - cursor.committed_kv;
@@ -702,84 +703,129 @@ void apply_result(EngineImpl &impl, const StepResult &result) {
   const RequestId id = control->id;
   EngineImpl::RequestState &state = impl.states[key.slot];
 
-  auto resolve = [&](ActionKind kind, EndReason reason) {
-    if (!impl.table->apply(key, Action{kind, ticket.epoch, reason}))
-      return false;
+  if (phase.value() != Phase::InFlight && phase.value() != Phase::Draining &&
+      !is_terminal(phase.value())) {
     impl.active_step.reset();
-    return true;
-  };
-  if (phase.value() == Phase::Draining) {
-    resolve(ActionKind::Fence, EndReason::max_tokens);
-    return;
-  }
-  if (phase.value() != Phase::InFlight)
-    return;
-
-  // Recheck controls at the publication decision through the same shared
-  // `ControlCommit` decision the device path uses. A matching completion
-  // still resolves the lease when shutdown or cancellation won the race.
-  auto control_wins = [&](EndReason reason, StatusCode status) {
-    impl.active_step.reset();
-    apply_owner_control(impl, key.slot, id, key, ticket.epoch, reason, status);
-  };
-  if (impl.wake->shutdown) {
-    control_wins(EndReason::shutdown, StatusCode::cancelled);
-    return;
-  }
-  if (control->cancel_requested.load(std::memory_order_acquire)) {
-    control_wins(EndReason::cancelled, StatusCode::cancelled);
-    return;
-  }
-  if (state.deadline <= impl.clock->now()) {
-    control_wins(EndReason::deadline, StatusCode::deadline_exceeded);
     return;
   }
 
-  auto fail_step = [&](StatusCode status) {
-    if (resolve(ActionKind::Error, EndReason::failed))
-      publish_terminal(impl, key.slot, id, EndReason::failed, status);
-  };
   const ScriptedFence reply = adapt_scripted_reply(result);
-  if (reply.error != StatusCode::ok) {
-    fail_step(reply.error);
-    return;
-  }
+  const Cursor cursor = state.scripted->cursor();
 
-  auto &sequence = *state.sequence;
+  // Construct the equivalent validated, already-sampled reply. These checks
+  // mirror what the shared decision will revalidate against the frozen batch.
+  auto fail_scripted = [&](StatusCode status) {
+    impl.active_step.reset();
+    if (impl.table->apply(
+            key, Action{ActionKind::Error, ticket.epoch, EndReason::failed})) {
+      publish_terminal(impl, key.slot, id, EndReason::failed, status);
+    }
+  };
   if (reply.processed_count != ticket.query_count ||
-      sequence.cursor().committed_kv != ticket.prior_kv) {
-    fail_step(StatusCode::internal_invariant);
+      cursor.committed_kv != ticket.prior_kv) {
+    fail_scripted(StatusCode::internal_invariant);
     return;
   }
-  auto prepared = sequence.prepare_commit(
-      CompletedStep{reply.processed_count, reply.has_token,
-                    reply.finished && !reply.has_token});
-  if (!prepared) {
-    fail_step(prepared.error().code());
+  std::vector<TokenId> tokens;
+  if (auto copied = state.scripted->sequence().copy_history(
+          ticket.prior_kv, ticket.query_count, tokens);
+      !copied) {
+    fail_scripted(copied.error().code());
+    return;
+  }
+  const execution::EmitPolicy emit = reply.has_token
+                                         ? execution::EmitPolicy::next_token
+                                         : execution::EmitPolicy::none;
+  const execution::StepIntent intent{ticket.key, ticket.epoch, ticket.prior_kv,
+                                     ticket.query_count, emit};
+  auto plan_result = execution::ExecutionPlan::from_scripted(
+      intent, cursor, impl.limits.vocab_size(), impl.limits.context(), tokens);
+  if (!plan_result) {
+    fail_scripted(plan_result.error().code());
+    return;
+  }
+  execution::ExecutionPlan plan = std::move(plan_result).value();
+
+  const ellm_status operation_status = reply.error == StatusCode::ok
+                                           ? ELLM_STATUS_OK
+                                           : to_abi_status(reply.error);
+  const std::uint32_t disposition = reply.error == StatusCode::ok
+                                        ? ELLM_STATE_REPLACED
+                                        : ELLM_STATE_PRESERVED;
+  const std::uint32_t selection =
+      reply.has_token ? ELLM_SELECTION_TOKEN : ELLM_SELECTION_NONE;
+  auto adapted = ExecutionResult::from_scripted(
+      ellm_request_key{ticket.key.slot, ticket.key.generation}, ticket.epoch,
+      reply.processed_count, disposition, selection, reply.token,
+      operation_status);
+  if (!adapted) {
+    fail_scripted(adapted.error().code());
     return;
   }
 
-  // Reserve space before publishing. A full mailbox discards the candidate
-  // and preserves both the cursor and the prefix already visible to readers.
-  auto &mailbox = *control->mailbox;
-  std::unique_lock<std::mutex> reader_lock(mailbox.mutex);
-  if (reply.has_token && !mailbox.mailbox.can_push()) {
-    if (!resolve(ActionKind::Overflow, EndReason::slow_reader))
-      return;
-    mailbox.mailbox.finish(TerminalEvent::slow_reader(id));
-  } else {
-    if (!resolve(reply.finished ? ActionKind::LastStep : ActionKind::Progress,
-                 reply.reason))
-      return;
-    const auto position = sequence.cursor().history_len;
-    std::move(prepared.value()).publish();
-    if (reply.has_token)
-      mailbox.mailbox.try_push(TokenEvent{id, reply.token, position});
-    if (reply.finished)
-      mailbox.mailbox.finish(terminal_for(id, reply.reason, StatusCode::ok));
+  // The scripted source has no backend event, so the engine creates the
+  // equivalent fenced identity for its own one-command stream. The event is
+  // engine-local and never crosses the backend ABI.
+  auto claimed = impl.commands->claim(key, ticket.epoch);
+  if (!claimed) {
+    fail_scripted(claimed.error().code());
+    return;
   }
+  execution::CommandLease lease = std::move(claimed).value();
+  const std::uint64_t event_value = impl.next_scripted_event++;
+  const execution::EventHandle scripted_event{event_value == 0 ? 1
+                                                               : event_value};
+  (void)lease.observe(execution::Observation{
+      execution::ObservationKind::Prepared, lease.serial(), ticket.epoch, {}});
+  (void)lease.observe(
+      execution::Observation{execution::ObservationKind::Accepted,
+                             lease.serial(), ticket.epoch, scripted_event});
+  (void)lease.observe(execution::Observation{execution::ObservationKind::Fence,
+                                             lease.serial(), ticket.epoch,
+                                             scripted_event});
+
+  execution::CommitContext context;
+  context.table = impl.table.get();
+  context.lease = &lease;
+  context.mailbox = &control->mailbox->mailbox;
+  context.id = id;
+  context.candidate = nullptr;
+  context.scripted = true;
+  context.shutdown = impl.wake->shutdown;
+  context.cancel_requested =
+      control->cancel_requested.load(std::memory_order_acquire);
+  context.deadline_expired = state.deadline <= impl.clock->now();
+  context.forced_terminal =
+      reply.finished ? std::optional<EndReason>(reply.reason) : std::nullopt;
+
+  // The same owner commit decision and mailbox publication ordering as the
+  // device path: hold the mailbox lock across the capacity check, the final
+  // reducer call and the noexcept publication, then unlock and notify.
+  MailboxControl &mailbox = *control->mailbox;
+  std::unique_lock<std::mutex> reader_lock(mailbox.mutex);
+  auto prepared = state.scripted->apply_completion(
+      plan, std::move(adapted).value(), context);
+  if (!prepared) {
+    reader_lock.unlock();
+    (void)lease.observe(
+        execution::Observation{execution::ObservationKind::AbortCompletion,
+                               lease.serial(), ticket.epoch, scripted_event});
+    fail_scripted(prepared.error().code());
+    return;
+  }
+  execution::PreparedPublication publication = std::move(prepared).value();
+  const execution::PublicationKind kind = publication.kind();
+  std::move(publication).publish();
   reader_lock.unlock();
   mailbox.cv.notify_all();
+
+  const bool committed = kind == execution::PublicationKind::Tokens ||
+                         kind == execution::PublicationKind::Overflow;
+  (void)lease.observe(execution::Observation{
+      committed ? execution::ObservationKind::Commit
+                : execution::ObservationKind::AbortCompletion,
+      lease.serial(), ticket.epoch, scripted_event});
+  impl.active_step.reset();
 }
 
 void drain_ingress(EngineImpl &impl) {
@@ -797,15 +843,39 @@ void drain_ingress(EngineImpl &impl) {
       state.device.reset();
       state.device_launched = false;
       state.deferred_closes.clear();
-    } else {
-      auto sequence = Sequence::from_prompt(std::move(accepted->prompt));
-      if (sequence) {
-        state.sequence = std::move(sequence.value());
-      }
     }
     state.max_new_tokens = accepted->max_new_tokens;
     state.deadline = accepted->deadline;
     set_control(impl, slot, accepted->control);
+    if (!impl.worker) {
+      // The scripted transport shares the owner commit decision: its retained
+      // history and cursor live in the same `SequenceState` the device path
+      // uses, with no device owner.
+      auto sequence = Sequence::from_prompt(std::move(accepted->prompt));
+      execution::SequenceSpec spec;
+      spec.id = accepted->id;
+      spec.sampling = accepted->sampling;
+      spec.seed = accepted->seed;
+      spec.eos = std::nullopt;
+      spec.output_cap = accepted->max_new_tokens;
+      spec.query_limit = impl.limits.max_prompt_tokens();
+      spec.negotiated_features =
+          ELLM_FEATURE_DENSE | ELLM_FEATURE_DEVICE_SAMPLING;
+      spec.vocab_size = impl.limits.vocab_size();
+      spec.scripted = true;
+      auto scripted =
+          sequence ? execution::SequenceState::from(std::move(sequence).value(),
+                                                    std::move(spec))
+                   : fail<execution::SequenceState>(sequence.error());
+      if (!scripted) {
+        (void)impl.table->apply(
+            accepted->key, Action{ActionKind::Cancel, 0, EndReason::cancelled});
+        publish_terminal(impl, slot, accepted->id, EndReason::failed,
+                         scripted.error().code());
+        continue;
+      }
+      state.scripted = std::move(scripted).value();
+    }
 
     if (accepted->max_new_tokens == 0) {
       (void)impl.table->apply(accepted->key, Action{ActionKind::ZeroOutput, 0,
@@ -1644,7 +1714,7 @@ std::optional<Deadline> next_deadline(EngineImpl &impl) {
   std::optional<Deadline> earliest;
   for (std::size_t slot = 0; slot < impl.states.size(); ++slot) {
     const EngineImpl::RequestState &state = impl.states[slot];
-    if ((!state.sequence && !state.device) ||
+    if ((!state.scripted && !state.device) ||
         state.deadline == Deadline::max()) {
       continue;
     }
@@ -1866,6 +1936,9 @@ EngineAccess::start(EngineLimits limits, std::shared_ptr<Clock> clock,
   impl.source = std::move(source);
   impl.ingress = std::move(ingress.value());
   impl.table = impl.ingress->table();
+  // The scripted transport shares the one-command serial stream used by the
+  // owner commit decision (it constructs an engine-local event identity).
+  impl.commands = std::make_unique<execution::CommandStream>();
   impl.states.resize(limits.slots());
   impl.controls.resize(limits.slots());
   impl.wake = std::make_shared<OwnerWake>();
@@ -1922,6 +1995,13 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   impl.query_limit = query_limit;
   impl.eos = eos;
   impl.host_allowance = host_sum.value();
+  // Initialize the owner wake state before any fallible construction step, so
+  // an engine that fails here is destroyed cleanly (its destructor calls
+  // request_shutdown, which needs `wake`) instead of dereferencing null.
+  impl.states.resize(limits.slots());
+  impl.controls.resize(limits.slots());
+  impl.wake = std::make_shared<OwnerWake>();
+  impl.wake_signal = std::make_shared<OwnerWakeSignal>(impl.wake);
   // Prepay the host metadata allowance once, before any query is copied, so
   // the byte bound is a real budget charge rather than a structural claim.
   // Physical estimates subtract it to avoid a double charge.
@@ -1930,10 +2010,6 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   if (auto charged = impl.budget->reserve(host_estimate); !charged) {
     return fail<std::unique_ptr<Engine>>(charged.error());
   }
-  impl.states.resize(limits.slots());
-  impl.controls.resize(limits.slots());
-  impl.wake = std::make_shared<OwnerWake>();
-  impl.wake_signal = std::make_shared<OwnerWakeSignal>(impl.wake);
   impl.clock->set_wake_signal(impl.wake_signal);
   impl.worker->set_wake_signal(impl.wake_signal);
   impl.ingress->set_wake_signal(impl.wake_signal);

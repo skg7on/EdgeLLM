@@ -37,6 +37,15 @@ public:
   static Result<CheckedBatch> from(const BackendSession &session,
                                    const ellm_batch_desc &batch);
 
+  // Scripted source adapter: the engine has no backend session, so it builds
+  // the equivalent dense batch from already validated values. Model and
+  // sequence handles are the invalid sentinel, matching a scripted
+  // `SequenceState` whose owner is absent.
+  [[nodiscard]] static Result<CheckedBatch>
+  from_scripted(const ellm_batch_item &item,
+                std::span<const std::int32_t> tokens,
+                std::span<const std::uint32_t> positions);
+
   CheckedBatch(CheckedBatch &&) noexcept = default;
   CheckedBatch &operator=(CheckedBatch &&) noexcept = default;
   CheckedBatch(const CheckedBatch &) = delete;
@@ -101,6 +110,15 @@ public:
   static Result<ExecutionResult> from(const BackendSession &session,
                                       const ResultHandle &result,
                                       const CheckedBatch &batch);
+
+  // Scripted source adapter: a already-sampled, already-fenced reply. It
+  // carries exactly the row an in-memory source produced; the shared commit
+  // decision validates identity, counts, selection and cursor against it.
+  [[nodiscard]] static Result<ExecutionResult>
+  from_scripted(ellm_request_key request, std::uint64_t epoch,
+                std::uint32_t processed_count, std::uint32_t state_disposition,
+                std::uint32_t selection_mode, std::int32_t token,
+                ellm_status operation_status);
 
   ExecutionResult(ExecutionResult &&) noexcept = default;
   ExecutionResult &operator=(ExecutionResult &&) noexcept = default;

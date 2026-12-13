@@ -102,7 +102,7 @@ Result<SequenceState> SequenceState::from(Sequence sequence,
   if (spec.vocab_size == 0) {
     return fail<SequenceState>(invalid("sequence state: zero vocabulary"));
   }
-  if (!spec.owner) {
+  if (!spec.owner && !spec.scripted) {
     return fail<SequenceState>(invalid("sequence state: no owner"));
   }
   if (spec.eos && (*spec.eos < 0 ||
@@ -283,7 +283,8 @@ SequenceState::apply_completion(ExecutionPlan &plan, ExecutionResult result,
     return fail<PreparedPublication>(
         invariant("commit: query does not describe known history"));
   }
-  if (context.candidate == nullptr || !*context.candidate) {
+  if (!context.scripted &&
+      (context.candidate == nullptr || !*context.candidate)) {
     return fail<PreparedPublication>(invalid("commit: no private destination"));
   }
 
@@ -472,9 +473,15 @@ SequenceState::apply_completion(ExecutionPlan &plan, ExecutionResult result,
     }
   }
 
+  if (context.forced_terminal) {
+    terminal = true;
+    reason = *context.forced_terminal;
+  }
+
   std::optional<Sequence::PreparedCommit> cursor_commit;
+  const bool commit_terminal = eos_hit || (terminal && !emitted);
   auto prepared = sequence_.prepare_commit(
-      CompletedStep{intent.query_count, emitted, eos_hit});
+      CompletedStep{intent.query_count, emitted, commit_terminal});
   if (!prepared) {
     return fail<PreparedPublication>(prepared.error());
   }
@@ -533,7 +540,9 @@ SequenceState::apply_completion(ExecutionPlan &plan, ExecutionResult result,
   publication.terminal_commit_ = std::move(terminal_commit);
   publication.install_rng_ = emits;
   publication.rng_ = staged;
-  publication.candidate_ = std::move(*context.candidate);
+  if (context.candidate != nullptr) {
+    publication.candidate_ = std::move(*context.candidate);
+  }
   if (emitted) {
     publication.history_token_ = token;
     publication.token_event_ = TokenEvent{id_, token, live.history_len};

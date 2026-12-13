@@ -924,6 +924,31 @@ void test_close_refusal_retries() {
   CHECK(eng.shutdown(10s).has_value());
 }
 
+// A host allowance larger than the application limit fails with a typed
+// error and a clean engine destruction, not a null-wake crash.
+void test_small_application_limit_fails_typed() {
+  BackendRegistry registry = builtins();
+  auto limits = edgellm::EngineLimits::from(test_limits());
+  CHECK(limits.has_value());
+  if (!limits) {
+    return;
+  }
+  auto config = BackendConfig::make(
+      std::move(registry), "mock", make_source(), dense_request(),
+      /*application_bytes=*/100, 16, std::nullopt);
+  CHECK(config.has_value());
+  if (!config) {
+    return;
+  }
+  auto engine = EngineAccess::start_backend(std::move(limits).value(),
+                                            std::make_shared<ManualClock>(),
+                                            std::move(config).value());
+  CHECK(!engine.has_value());
+  if (!engine) {
+    CHECK(engine.error().code() == StatusCode::resource_exhausted);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // T-M2-03.engine: shutdown behind a pending poll.
 // ---------------------------------------------------------------------------
@@ -1254,6 +1279,8 @@ int main(int argc, char **argv) {
         &test_duplicate_result_fails_closed);
     run("test_mailbox_overflow_terminal", &test_mailbox_overflow_terminal);
     run("test_close_refusal_retries", &test_close_refusal_retries);
+    run("test_small_application_limit_fails_typed",
+        &test_small_application_limit_fails_typed);
     run("test_shutdown_during_pending", &test_shutdown_during_pending);
   } else if (mode == "quarantine") {
     run("test_event_lost_after_write", &test_event_lost_after_write);

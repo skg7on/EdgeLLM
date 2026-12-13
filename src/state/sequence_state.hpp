@@ -56,8 +56,12 @@ struct SequenceSpec {
   std::uint32_t negotiated_features = 0;
   std::uint32_t vocab_size = 0;
   // The current opaque device destination. Owned by the state from `from`
-  // until a publication installs a successor.
+  // until a publication installs a successor. A scripted source has none.
   SequenceHandle owner;
+  // A scripted source is an in-memory, already-sampled transport with no
+  // backend session, plan or candidate. It shares the owner commit decision
+  // and publication ordering with the device path.
+  bool scripted = false;
 };
 
 namespace detail {
@@ -102,6 +106,10 @@ struct CommitContext {
   // A minted capability, never a boolean: only the scripted mock authority can
   // produce one, and replay is rejected without it.
   std::optional<RecoverableMockFault> recoverable_mock_fault;
+  // Scripted transport: there is no backend candidate, and the in-memory
+  // source may declare its own terminal independently of the output cap.
+  bool scripted = false;
+  std::optional<EndReason> forced_terminal;
 };
 
 enum class PublicationKind : std::uint8_t {
