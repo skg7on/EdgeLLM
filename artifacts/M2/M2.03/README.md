@@ -22,7 +22,7 @@ production behavior changed.
 
 - **Tested code revision (`revision`)** `6f88197b55b965c6d98aa44458085b06fee279fe`.
   This is the tree built and tested on both hosts. Its parent is `19e739a`.
-- **Evidence revision (`evidence_revision`)** `__EVIDENCE_REVISION__` — the
+- **Evidence revision (`evidence_revision`)** `588c92d4546d001be3b75195e71870694d61ebcb` — the
   commit whose tree adds the raw logs, traces and metadata. A later metadata
   commit pins this value; the raw files did not change between the evidence and
   pin commits, so every `raw[]` digest matches `evidence_revision`.

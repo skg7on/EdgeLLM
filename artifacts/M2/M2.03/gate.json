@@ -6,7 +6,7 @@
   "targets": ["apple-m5", "linux-arm64"],
   "revision": "6f88197b55b965c6d98aa44458085b06fee279fe",
   "code_revision": "6f88197b55b965c6d98aa44458085b06fee279fe",
-  "evidence_revision": "__EVIDENCE_REVISION__",
+  "evidence_revision": "588c92d4546d001be3b75195e71870694d61ebcb",
   "revision_state": "`revision` is the tree built and tested on both hosts; `code_revision` is the same tree because this task changed no production source. `evidence_revision` is the commit whose tree contains the raw logs and traces; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
   "generated": "2026-12-13T13:31:19Z",
   "reviewer": "independent task review pending",

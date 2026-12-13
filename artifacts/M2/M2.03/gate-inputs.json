@@ -3,7 +3,7 @@
   "work_package": "M2.03",
   "revision": "6f88197b55b965c6d98aa44458085b06fee279fe",
   "code_revision": "6f88197b55b965c6d98aa44458085b06fee279fe",
-  "evidence_revision": "__EVIDENCE_REVISION__",
+  "evidence_revision": "588c92d4546d001be3b75195e71870694d61ebcb",
   "revision_state": "`revision` is the tree built and tested on both hosts; `code_revision` is the same tree because this task changed no production source. `evidence_revision` is the commit whose tree contains the raw logs and traces; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
   "generated": "2026-12-13T13:31:19Z",
   "algorithm": "sha256",
@@ -360,11 +360,11 @@
   "metadata_files": [
     {
       "path": "artifacts/M2/M2.03/README.md",
-      "sha256": "4ef3a4f565135ec1365b621f6eda1328789b008829246d9427a86423d0c177da"
+      "sha256": "436d11f7eba7f7b0e08756062a4f6b8a02f87d8ceb420a104566576770d2df4d"
     },
     {
       "path": "artifacts/M2/M2.03/gate.json",
-      "sha256": "bd8f3f649a2dfdb9606ecba7c930681bcdf7943e052fd8df88ec9c081489f2d0"
+      "sha256": "c3c837f45f3d11a7f21677563b098304185e60b78df3bd14fe5c83990c3ab1c4"
     },
     {
       "path": "artifacts/M2/M2.03/parity.json",
