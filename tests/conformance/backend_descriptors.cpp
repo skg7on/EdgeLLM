@@ -2384,6 +2384,171 @@ void test_adoption_records_bounded() {
   CHECK(backend<0>().table.live_count() == 0);
 }
 
+// A successful read retires the event transfer, so sequential generation in
+// one long-lived session never accumulates to the 1024-record cap.
+void test_sequential_reads_release_transfers() {
+  reset_all();
+  backend<0>().device_rows = {dense_caps(2, 8, 64)};
+  backend<0>().model_rows = {make_row(dense_caps(2, 8, 64))};
+  backend<0>().result_script.selection_mode = ELLM_SELECTION_LOGITS;
+  backend<0>().result_script.rows = {make_result_row(
+      {3, 1}, 7, 2, ELLM_STATE_PRESERVED, {0, 2}, ELLM_HANDLE_INVALID, 2)};
+  backend<0>().result_script.logits = {0.5f, 0.25f};
+  with_session(
+      dense_request(2, 8, 64),
+      [&](BackendSession &session, const std::shared_ptr<BackendDomain> &domain,
+          ellm_handle sequence) {
+        BatchFixture batch = valid_dense_batch(session.model(), sequence);
+        auto checked = CheckedBatch::from(session, batch.desc);
+        CHECK(checked.has_value());
+        if (!checked) {
+          return;
+        }
+        for (int step = 0; step < 1101; ++step) {
+          const ellm_handle event_handle =
+              make_event({{CompletionState::ok, StatusCode::ok, 0}});
+          auto event = Event::adopt(domain, event_handle);
+          CHECK(event.has_value());
+          if (!event) {
+            return;
+          }
+          {
+            Event owner = std::move(event).value();
+            auto completion = session.poll(owner, 0);
+            CHECK(completion.has_value());
+            if (!completion) {
+              return;
+            }
+            auto adopted = session.adopt_result(owner, completion.value());
+            CHECK(adopted.has_value());
+            if (!adopted) {
+              return;
+            }
+            ResultHandle result = std::move(adopted).value();
+            backend<0>().results[result.get()].rows[0].selected_data =
+                result.get();
+            auto read = session.read_result(result, checked.value());
+            CHECK(read.has_value());
+            if (!read) {
+              return;
+            }
+            CHECK(result.close().has_value());
+          }
+        }
+      });
+  CHECK(backend<0>().table.live_count() == 0);
+}
+
+// A read result leaves the event table but remains re-readable inside the
+// recently-read window; a second adoption of it is rejected and an evicted
+// entry is no longer readable.
+void test_read_result_retirement() {
+  reset_all();
+  backend<0>().device_rows = {dense_caps(2, 8, 64)};
+  backend<0>().model_rows = {make_row(dense_caps(2, 8, 64))};
+  backend<0>().result_script.selection_mode = ELLM_SELECTION_LOGITS;
+  backend<0>().result_script.rows = {make_result_row(
+      {3, 1}, 7, 2, ELLM_STATE_PRESERVED, {0, 2}, ELLM_HANDLE_INVALID, 2)};
+  backend<0>().result_script.logits = {0.5f, 0.25f};
+  with_session(
+      dense_request(2, 8, 64),
+      [&](BackendSession &session, const std::shared_ptr<BackendDomain> &domain,
+          ellm_handle sequence) {
+        BatchFixture batch = valid_dense_batch(session.model(), sequence);
+        auto checked = CheckedBatch::from(session, batch.desc);
+        CHECK(checked.has_value());
+        if (!checked) {
+          return;
+        }
+
+        const ellm_handle event_handle =
+            make_event({{CompletionState::ok, StatusCode::ok, 0}});
+        auto event = Event::adopt(domain, event_handle);
+        CHECK(event.has_value());
+        if (!event) {
+          return;
+        }
+        Event owner = std::move(event).value();
+        auto completion = session.poll(owner, 0);
+        CHECK(completion.has_value());
+        if (!completion) {
+          return;
+        }
+        auto adopted = session.adopt_result(owner, completion.value());
+        CHECK(adopted.has_value());
+        if (!adopted) {
+          return;
+        }
+        ResultHandle first = std::move(adopted).value();
+        backend<0>().results[first.get()].rows[0].selected_data = first.get();
+
+        auto first_read = session.read_result(first, checked.value());
+        CHECK(first_read.has_value());
+        if (!first_read) {
+          return;
+        }
+        // A repeated read of the just-read result is still served.
+        auto repeated_read = session.read_result(first, checked.value());
+        CHECK(repeated_read.has_value());
+        if (repeated_read) {
+          CHECK(repeated_read.value().operation_status() == ELLM_STATUS_OK);
+        }
+
+        // Re-polling the event and adopting the same raw result is rejected:
+        // the result is spent even though its event record was retired.
+        auto repeated_poll = session.poll(owner, 0);
+        CHECK(repeated_poll.has_value());
+        if (repeated_poll) {
+          auto duplicate = session.adopt_result(owner, repeated_poll.value());
+          CHECK(!duplicate.has_value());
+          if (!duplicate) {
+            CHECK(duplicate.error().code() == StatusCode::invalid_argument);
+          }
+        }
+
+        // 64 newer reads evict the first result from the ring.
+        for (int step = 0; step < 64; ++step) {
+          auto newer = Event::adopt(
+              domain, make_event({{CompletionState::ok, StatusCode::ok, 0}}));
+          CHECK(newer.has_value());
+          if (!newer) {
+            return;
+          }
+          {
+            Event newer_owner = std::move(newer).value();
+            auto newer_completion = session.poll(newer_owner, 0);
+            CHECK(newer_completion.has_value());
+            if (!newer_completion) {
+              return;
+            }
+            auto newer_adopted =
+                session.adopt_result(newer_owner, newer_completion.value());
+            CHECK(newer_adopted.has_value());
+            if (!newer_adopted) {
+              return;
+            }
+            ResultHandle newer_result = std::move(newer_adopted).value();
+            backend<0>().results[newer_result.get()].rows[0].selected_data =
+                newer_result.get();
+            auto newer_read =
+                session.read_result(newer_result, checked.value());
+            CHECK(newer_read.has_value());
+            if (!newer_read) {
+              return;
+            }
+            CHECK(newer_result.close().has_value());
+          }
+        }
+
+        auto stale_read = session.read_result(first, checked.value());
+        CHECK(!stale_read.has_value());
+        if (!stale_read) {
+          CHECK(stale_read.error().code() == StatusCode::invalid_argument);
+        }
+      });
+  CHECK(backend<0>().table.live_count() == 0);
+}
+
 // A completion borrowed from one event may not be adopted through another,
 // even when both events are terminal.
 void test_cross_event_completion_rejected() {
@@ -2571,6 +2736,8 @@ int main() {
   test_result_huge_selected_count();
   test_result_error_does_not_emit_selection();
   test_adoption_records_bounded();
+  test_sequential_reads_release_transfers();
+  test_read_result_retirement();
   test_cross_event_completion_rejected();
   test_transfer_records_capped();
 

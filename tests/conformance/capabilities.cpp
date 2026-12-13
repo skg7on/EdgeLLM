@@ -1158,6 +1158,69 @@ void test_exact_shapes_enforced_after_negotiation() {
   CHECK(b.release_calls == 2);
 }
 
+// The negotiated exact batch count is enforced by the profile-level validator
+// and therefore by CheckedBatch::from, without dispatching any execution call.
+void test_exact_batch_enforced_after_negotiation() {
+  reset_all();
+  auto &b = backend<0>();
+  b.device_rows = {dense_caps(4, 32, 128)};
+  b.model_rows = {make_row(dense_caps(4, 32, 128), 2, 0)};
+  BackendRegistry registry = make_registry();
+  const ModelSource source = make_source();
+
+  {
+    auto opened = open_single(registry, source, dense_request(2, 8, 64));
+    CHECK(opened.has_value());
+    if (!opened) {
+      return;
+    }
+    BackendSession &session = opened.value();
+    CHECK(session.profile().actual.exact_batch == 2);
+
+    auto sequence = b.table.allocate(HandleKind::sequence, session.model());
+    CHECK(sequence.has_value());
+    if (!sequence) {
+      return;
+    }
+    const ellm_handle sequence_handle = sequence.value();
+
+    ellm_batch_item item{};
+    item.request.slot = 1;
+    item.request.generation = 1;
+    item.epoch = 1;
+    item.query_count = 8;
+    item.emit_policy = ELLM_EMIT_NEXT_TOKEN;
+    item.token_range = {0, 8};
+    item.position_range = {0, 8};
+    item.sequence_state = sequence_handle;
+    std::array<std::int32_t, 8> tokens{11, 12, 13, 14, 15, 16, 17, 18};
+    std::array<std::uint32_t, 8> positions{0, 1, 2, 3, 4, 5, 6, 7};
+    // One item fits every numeric maximum but not the negotiated exact batch.
+    auto batch = make_batch(session.model(), ELLM_STATE_MODE_DENSE,
+                            ELLM_LAYOUT_DENSE, &item, 1);
+    batch.tokens = tokens.data();
+    batch.token_count = tokens.size();
+    batch.positions = positions.data();
+    batch.position_count = positions.size();
+
+    auto profile = session.validate_batch(batch);
+    CHECK(!profile.has_value());
+    if (!profile) {
+      CHECK(profile.error().code() == StatusCode::unsupported_capability);
+    }
+    auto checked = CheckedBatch::from(session, batch);
+    CHECK(!checked.has_value());
+    if (!checked) {
+      CHECK(checked.error().code() == StatusCode::unsupported_capability);
+    }
+    CHECK(!b.execution_dispatched());
+
+    CHECK(b.table.release(sequence_handle).has_value());
+  }
+  CHECK(b.table.live_count() == 0);
+  CHECK(b.release_calls == 2);
+}
+
 void test_validate_batch_profile_level() {
   reset_all();
   auto &b = backend<0>();
@@ -1318,6 +1381,7 @@ int main() {
   test_categorical_fields_match_pairwise();
   test_exact_shapes();
   test_exact_shapes_enforced_after_negotiation();
+  test_exact_batch_enforced_after_negotiation();
   test_unsupported_capabilities_dispatch_nothing();
   test_page_span_must_match();
   test_paged_falls_through_to_explicit_dense_choice();

@@ -394,6 +394,9 @@ BackendSession &BackendSession::operator=(BackendSession &&other) noexcept {
     model_.swap(other.model_);
     std::swap(profile_, other.profile_);
     transfers_.swap(other.transfers_);
+    read_records_.swap(other.read_records_);
+    std::swap(read_head_, other.read_head_);
+    std::swap(read_size_, other.read_size_);
   }
   return *this;
 }

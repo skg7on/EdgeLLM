@@ -358,18 +358,29 @@ Result<ExecutionResult> ExecutionResult::from(const BackendSession &session,
     return fail<ExecutionResult>(valid.error());
   }
 
-  const BackendSession::TransferRecord *adoption = nullptr;
+  // An adopted-but-unread transfer supplies the status; a result already read
+  // supplies it from the recently-read ring until that entry is evicted.
+  ellm_status operation_status = ELLM_STATUS_OK;
+  bool known_transfer = false;
   for (const BackendSession::TransferRecord &record : session.transfers_) {
     if (record.adopted && record.result == result.get()) {
-      adoption = &record;
+      operation_status = record.operation_status;
+      known_transfer = true;
       break;
     }
   }
-  if (adoption == nullptr) {
+  if (!known_transfer) {
+    if (const BackendSession::ReadRecord *read =
+            session.find_read_record(result.get());
+        read != nullptr) {
+      operation_status = read->operation_status;
+      known_transfer = true;
+    }
+  }
+  if (!known_transfer) {
     return fail<ExecutionResult>(
         invalid("result was not adopted by this session"));
   }
-  const ellm_status operation_status = adoption->operation_status;
 
   const std::size_t capacity = batch.items().size();
   if (capacity == 0) {
@@ -730,6 +741,32 @@ BackendSession::find_transfer(ellm_handle event) noexcept {
   return nullptr;
 }
 
+const BackendSession::ReadRecord *
+BackendSession::find_read_record(ellm_handle result) const noexcept {
+  for (std::size_t index = 0; index < read_size_; ++index) {
+    if (read_records_[index].result == result) {
+      return &read_records_[index];
+    }
+  }
+  return nullptr;
+}
+
+void BackendSession::retire_transfer(ellm_handle result) const noexcept {
+  const auto found = std::find_if(transfers_.begin(), transfers_.end(),
+                                  [result](const TransferRecord &record) {
+                                    return record.result == result;
+                                  });
+  if (found == transfers_.end()) {
+    return;
+  }
+  read_records_[read_head_] = ReadRecord{result, found->operation_status};
+  read_head_ = (read_head_ + 1) % kMaxReadRecords;
+  if (read_size_ < kMaxReadRecords) {
+    ++read_size_;
+  }
+  transfers_.erase(found);
+}
+
 Result<ellm_completion>
 BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
   if (!domain_) {
@@ -860,6 +897,13 @@ BackendSession::adopt_result(Event &event,
         Error(StatusCode::internal_invariant, "bad completion"));
   }
 
+  // A raw result that has already been read is spent even though its event
+  // record was retired; a second adoption would mint a duplicate owner.
+  if (find_read_record(completion.result) != nullptr) {
+    return fail<ResultHandle>(
+        Error(StatusCode::invalid_argument, "already adopted"));
+  }
+
   // The completion must be the terminal OK value this event produced. A
   // completion from another event names a different raw result and is
   // rejected rather than becoming a second owner of that result.
@@ -893,7 +937,14 @@ BackendSession::adopt_result(Event &event,
 Result<ExecutionResult>
 BackendSession::read_result(const ResultHandle &result,
                             const CheckedBatch &batch) const {
-  return ExecutionResult::from(*this, result, batch);
+  auto output = ExecutionResult::from(*this, result, batch);
+  if (output) {
+    // Retire the event record only after a successful read, so sequential
+    // generation does not accumulate transfer state. A repeated read is
+    // served from the recently-read ring for its bounded lifetime.
+    retire_transfer(result.get());
+  }
+  return output;
 }
 
 } // namespace edgellm

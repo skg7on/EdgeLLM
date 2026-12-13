@@ -826,7 +826,6 @@ void run_mock_cases() {
     CHECK(checked.has_value());
     ellm_memory_estimate estimate{};
     init_output_header(estimate);
-    init_output_header(estimate);
     ellm_estimate_desc estimate_desc = make_desc<ellm_estimate_desc>();
     estimate_desc.model = session.model();
     estimate_desc.batch = &batch.desc;
@@ -897,7 +896,6 @@ void run_mock_cases() {
     CHECK(checked.has_value());
     ellm_memory_estimate estimate{};
     init_output_header(estimate);
-    init_output_header(estimate);
     ellm_estimate_desc estimate_desc = make_desc<ellm_estimate_desc>();
     estimate_desc.model = session.model();
     estimate_desc.batch = &batch.desc;
@@ -965,7 +963,6 @@ void run_mock_cases() {
     auto checked = CheckedBatch::from(session, batch.desc);
     CHECK(checked.has_value());
     ellm_memory_estimate estimate{};
-    init_output_header(estimate);
     init_output_header(estimate);
     ellm_estimate_desc estimate_desc = make_desc<ellm_estimate_desc>();
     estimate_desc.model = session.model();
