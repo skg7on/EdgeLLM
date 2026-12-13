@@ -50,6 +50,7 @@
 #include "execution/completion.hpp"
 #include "execution/descriptors.hpp"
 #include "execution/plan.hpp"
+#include "mock/fault.hpp"
 #include "runtime/queue.hpp"
 #include "runtime/request_table.hpp"
 #include "sampling/reference.hpp"
@@ -665,7 +666,8 @@ void test_prefill_decode_then_replay() {
     context.mailbox = &rig.mailbox;
     context.id = rig.id;
     context.candidate = &fault_step->candidate;
-    context.recoverable_mock_fault = true;
+    context.recoverable_mock_fault = edgellm::execution::detail::
+        ScriptedMockFaultAuthority::issue_mock_fault();
     auto decision = apply_completion(
         rig.state, fault_step->plan,
         wrap_rows(std::move(rows), ELLM_STATUS_IO_ERROR), context);
@@ -675,6 +677,10 @@ void test_prefill_decode_then_replay() {
     }
     PreparedPublication publication = std::move(decision).value();
     CHECK(publication.kind() == PublicationKind::Retry);
+    // The rewind is prepared, not applied: the live prefix is untouched until
+    // the noexcept publication, after the reducer accepted Retry.
+    CHECK(rig.state.cursor().committed_kv == 6);
+    CHECK(rig.state.cursor().history_len == 7);
     std::move(publication).publish();
     release_displaced(publication);
   }
@@ -687,6 +693,12 @@ void test_prefill_decode_then_replay() {
   CHECK(rewound.committed_kv == 0 && rewound.history_len == 7 && rewound.emitted == 2);
   // clang-format on
   CHECK(rig.state.replay_pending());
+  // A dispatcher polling in the retry window gets "no work", never an error.
+  auto blocked = rig.state.next_query();
+  CHECK(blocked.has_value());
+  if (blocked) {
+    CHECK(!blocked.value().has_value());
+  }
   CHECK(rig.table.phase_of(rig.key).value() == Phase::Preempted);
   CHECK(rig.table.outstanding_leases() == 0);
 
@@ -780,7 +792,8 @@ void test_prefill_decode_then_replay() {
     context.mailbox = &rig.mailbox;
     context.id = rig.id;
     context.candidate = &second->candidate;
-    context.recoverable_mock_fault = true;
+    context.recoverable_mock_fault = edgellm::execution::detail::
+        ScriptedMockFaultAuthority::issue_mock_fault();
     auto decision = apply_completion(
         rig.state, second->plan,
         wrap_rows(std::move(rows), ELLM_STATUS_IO_ERROR), context);
@@ -790,6 +803,8 @@ void test_prefill_decode_then_replay() {
     }
     PreparedPublication publication = std::move(decision).value();
     CHECK(publication.kind() == PublicationKind::Fatal);
+    // The failure path also defers the rewind to the noexcept publication.
+    CHECK(rig.state.cursor().committed_kv == 7);
     std::move(publication).publish();
     release_displaced(publication);
   }
@@ -1002,6 +1017,8 @@ void test_control_suppresses_publication() {
   }
   PreparedStep &step = *prepared;
   const LiveSnapshot captured = snapshot(rig.state);
+  // Record only the control decision: the dispatch above already happened.
+  rig.table.set_record_transitions_for_test(true);
   int releases = 0;
   auto candidate_result = create_sequence(rig.session);
   CHECK(candidate_result.has_value());
@@ -1044,6 +1061,17 @@ void test_control_suppresses_publication() {
   CHECK(rig.table.phase_of(rig.key).value() == Phase::Cancelled);
   CHECK(rig.table.terminal_count(rig.key).value() == 1);
   CHECK(rig.table.outstanding_leases() == 0);
+
+  // The control decision is exactly one fenced reducer transition, not a
+  // Cancel followed by a Fence.
+  const std::vector<edgellm::TransitionRecord> transitions =
+      rig.table.take_transitions_for_test();
+  CHECK(transitions.size() == 1);
+  if (transitions.size() == 1) {
+    CHECK(transitions[0].from == Phase::InFlight);
+    CHECK(transitions[0].action == ActionKind::ControlCommit);
+    CHECK(transitions[0].to == Phase::Cancelled);
+  }
 }
 
 void test_deadline_suppresses_publication() {
@@ -1322,7 +1350,8 @@ void test_fatal_loss_forbids_replay() {
   context.mailbox = &rig.mailbox;
   context.id = rig.id;
   context.candidate = &step.candidate;
-  context.recoverable_mock_fault = true;
+  context.recoverable_mock_fault = edgellm::execution::detail::
+      ScriptedMockFaultAuthority::issue_mock_fault();
 
   auto decision = apply_completion(
       rig.state, step.plan, wrap_rows(std::move(rows), ELLM_STATUS_DEVICE_LOST),

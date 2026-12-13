@@ -61,6 +61,12 @@ enum class ActionKind : std::uint8_t {
   // storage and replay through Replay/Admit. Terminal and control phases are
   // rejected, so a fatal or repeated failure cannot silently restart output.
   Retry,
+  // The owner's single fenced control decision after a completed command:
+  // InFlight -> Cancelled, publishing exactly one terminal with the reason in
+  // `Action::terminal_reason` and releasing exactly one device lease. One
+  // transition replaces the old Cancel-then-Fence pair, so the commit decision
+  // has no second fallible reducer call.
+  ControlCommit,
   Replay,
   Progress,
   LastStep,

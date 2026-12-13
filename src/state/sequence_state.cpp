@@ -128,6 +128,11 @@ Result<std::optional<StepQuery>> SequenceState::next_query() const {
   if (finished_ || sequence_.terminal() || output_cap_ == 0) {
     return ok(std::optional<StepQuery>{});
   }
+  if (replay_pending_) {
+    // The worker must rebuild the invalidated source first. A polling owner
+    // sees "no work" here, never an error.
+    return ok(std::optional<StepQuery>{});
+  }
   if (!owner_) {
     return fail<std::optional<StepQuery>>(
         invariant("sequence state: no live source"));
@@ -161,6 +166,11 @@ void PreparedPublication::publish() && noexcept {
   // matches the emitted count; both operate on preallocated storage.
   if (history_token_) {
     owner_->sequence_.append_generated(*history_token_);
+  }
+  // A prepared invalidation never coexists with a cursor commit; it rewinds
+  // only after the reducer accepted the retry/fatal transition.
+  if (invalidation_) {
+    std::move(*invalidation_).publish();
   }
   if (cursor_commit_) {
     std::move(*cursor_commit_).publish();
@@ -334,17 +344,16 @@ SequenceState::apply_completion(ExecutionPlan &plan, ExecutionResult result,
     control_won = true;
   }
   if (control_won) {
+    // One fenced transition publishes the terminal and releases the lease; the
+    // owner emits the matching terminal after this final fallible step.
     auto controlled =
-        context.table->apply(intent.key, Action{control, 0, control_reason});
+        context.table->apply(intent.key, Action{ActionKind::ControlCommit,
+                                                intent.epoch, control_reason});
     if (!controlled) {
       return fail<PreparedPublication>(controlled.error());
     }
-    auto fenced = context.table->apply(
-        intent.key, Action{ActionKind::Fence, intent.epoch, control_reason});
-    if (!fenced) {
-      return fail<PreparedPublication>(fenced.error());
-    }
-    return ok(prepare_suppressed(fenced.value(), control_for(id_, control)));
+    return ok(
+        prepare_suppressed(controlled.value(), control_for(id_, control)));
   }
 
   // 4. The fenced result must be one complete row for the frozen batch.
@@ -539,10 +548,22 @@ SequenceState::apply_completion(ExecutionPlan &plan, ExecutionResult result,
 Result<PreparedPublication> SequenceState::prepare_invalidation(
     const StepIntent &intent, CommitContext &context, std::uint32_t disposition,
     ellm_status status) {
-  const bool recoverable = context.recoverable_mock_fault &&
+  const bool recoverable = context.recoverable_mock_fault.has_value() &&
                            status == ELLM_STATUS_IO_ERROR &&
                            disposition == ELLM_STATE_INVALID && !replay_used_ &&
                            !finished_ && !sequence_.terminal();
+
+  // Capture the rewind without changing the live cursor. The reducer call
+  // below is then the only remaining fallible operation; a rejected
+  // transition cannot leave the prefix rewound.
+  std::optional<Sequence::PreparedInvalidation> invalidation;
+  if (!sequence_.terminal()) {
+    auto prepared = sequence_.prepare_invalidate_kv(0);
+    if (!prepared) {
+      return fail<PreparedPublication>(prepared.error());
+    }
+    invalidation = std::move(prepared).value();
+  }
 
   if (recoverable) {
     // Exactly one lease is released by the fenced Retry; the history, emitted
@@ -553,14 +574,12 @@ Result<PreparedPublication> SequenceState::prepare_invalidation(
     if (!retried) {
       return fail<PreparedPublication>(retried.error());
     }
-    if (auto rewound = sequence_.invalidate_kv(0); !rewound) {
-      return fail<PreparedPublication>(rewound.error());
-    }
     PreparedPublication publication;
     publication.owner_ = this;
     publication.mailbox_ = context.mailbox;
     publication.kind_ = PublicationKind::Retry;
     publication.effects_ = retried.value();
+    publication.invalidation_ = std::move(invalidation);
     publication.retire_owner_ = true;
     publication.replay_used_ = true;
     publication.replay_pending_ = true;
@@ -569,11 +588,6 @@ Result<PreparedPublication> SequenceState::prepare_invalidation(
 
   // A repeated, fatal or non-recoverable invalidation retires the source and
   // publishes exactly one failure terminal.
-  if (!sequence_.terminal()) {
-    if (auto rewound = sequence_.invalidate_kv(0); !rewound) {
-      return fail<PreparedPublication>(rewound.error());
-    }
-  }
   auto failed = context.table->apply(
       intent.key, Action{ActionKind::Error, intent.epoch, EndReason::failed});
   if (!failed) {
@@ -584,6 +598,7 @@ Result<PreparedPublication> SequenceState::prepare_invalidation(
   publication.mailbox_ = context.mailbox;
   publication.kind_ = PublicationKind::Fatal;
   publication.effects_ = failed.value();
+  publication.invalidation_ = std::move(invalidation);
   publication.retire_owner_ = true;
   publication.terminal_event_ = failed_for(id_, status);
   publication.mark_finished_ = true;

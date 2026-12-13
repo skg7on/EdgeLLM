@@ -116,6 +116,29 @@ public:
 
   Result<PreparedTerminal> prepare_terminal();
 
+  // A validated, deferred rewind of the committed prefix. Preparation checks
+  // the replay point without changing state; publish applies it with no
+  // fallible step. The owner captures this before its final reducer call so a
+  // failed transition can never leave the live cursor rewound.
+  class PreparedInvalidation {
+  public:
+    PreparedInvalidation(PreparedInvalidation &&) noexcept;
+    PreparedInvalidation &operator=(PreparedInvalidation &&) noexcept;
+    PreparedInvalidation(const PreparedInvalidation &) = delete;
+    PreparedInvalidation &operator=(const PreparedInvalidation &) = delete;
+
+    void publish() && noexcept;
+
+  private:
+    friend class Sequence;
+    PreparedInvalidation(Sequence *sequence, std::uint32_t replay_from);
+
+    Sequence *sequence_ = nullptr;
+    std::uint32_t replay_from_ = 0;
+  };
+
+  Result<PreparedInvalidation> prepare_invalidate_kv(std::uint32_t replay_from);
+
   // Advances the cursor from a completed step, validating the invariants. This
   // is prepare_commit followed by an immediate publish.
   Result<void> commit(const CompletedStep &step);

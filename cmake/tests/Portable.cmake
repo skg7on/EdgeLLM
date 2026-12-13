@@ -192,6 +192,9 @@ edgellm_add_fixture_test(edgellm_m1_sampler T-M1-06.sampler
 edgellm_add_fixture_test(edgellm_m2_transaction_commit T-M2-03.commit
   tests/unit/transaction_commit.cpp edgellm_builtins_portable
   "unit;conformance" 120)
+# The typed mock-fault capability is minted only from the mock-owned header.
+target_include_directories(edgellm_m2_transaction_commit PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
 
 # The M2.03 completion protocol runs a synchronous one-command transaction
 # script: lease retention across pending, timeout and controls, serial

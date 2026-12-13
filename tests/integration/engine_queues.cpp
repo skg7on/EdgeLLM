@@ -609,6 +609,8 @@ const char *action_name(edgellm::ActionKind action) {
     return "Preempt";
   case ActionKind::Retry:
     return "Retry";
+  case ActionKind::ControlCommit:
+    return "ControlCommit";
   case ActionKind::Replay:
     return "Replay";
   case ActionKind::Progress:

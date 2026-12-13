@@ -22,6 +22,7 @@ namespace {
 bool is_fenced(ActionKind kind) noexcept {
   switch (kind) {
   case ActionKind::Retry:
+  case ActionKind::ControlCommit:
   case ActionKind::Progress:
   case ActionKind::LastStep:
   case ActionKind::Error:
@@ -90,6 +91,8 @@ std::optional<Phase> next_phase(Phase from, ActionKind action) {
     return from == P::Runnable ? std::optional{P::Preempted} : std::nullopt;
   case A::Retry:
     return from == P::InFlight ? std::optional{P::Preempted} : std::nullopt;
+  case A::ControlCommit:
+    return from == P::InFlight ? std::optional{P::Cancelled} : std::nullopt;
   case A::Replay:
     return from == P::Preempted ? std::optional{P::Queued} : std::nullopt;
   case A::Progress:
@@ -201,6 +204,15 @@ Result<Effects> RequestTable::apply(RequestKey key, Action action) {
       --slot.device_leases;
     }
     effects = Effects{};
+    break;
+  case ActionKind::ControlCommit:
+    // One terminal outcome and one lease release from the single fenced
+    // transition; the owner publishes the matching terminal event.
+    if (slot.device_leases > 0) {
+      --slot.device_leases;
+    }
+    ++slot.terminal_count;
+    effects = Effects{EffectKind::PublishTerminal, 0, action.terminal_reason};
     break;
   case ActionKind::Progress:
     if (slot.device_leases > 0) {

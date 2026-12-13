@@ -59,6 +59,32 @@ struct SequenceSpec {
   SequenceHandle owner;
 };
 
+namespace detail {
+// Forward declaration only. The definition lives in the scripted mock's
+// private `backends/mock/fault.hpp`; core and engine code cannot call its
+// factory without deliberately including that mock-owned header.
+struct ScriptedMockFaultAuthority;
+} // namespace detail
+
+// Proof that the one recoverable fenced source fault came from the scripted
+// mock path. The token has a private constructor; only
+// `detail::ScriptedMockFaultAuthority` can mint one, so replay cannot be
+// requested by setting a plain boolean. Task 5 mints the token only when the
+// device backend is the scripted mock and the worker's fenced reply carries
+// ELLM_STATUS_IO_ERROR with ELLM_STATE_INVALID.
+class RecoverableMockFault {
+public:
+  RecoverableMockFault(RecoverableMockFault &&) noexcept = default;
+  RecoverableMockFault &operator=(RecoverableMockFault &&) noexcept = default;
+  RecoverableMockFault(const RecoverableMockFault &) = delete;
+  RecoverableMockFault &operator=(const RecoverableMockFault &) = delete;
+  ~RecoverableMockFault() = default;
+
+private:
+  friend struct detail::ScriptedMockFaultAuthority;
+  RecoverableMockFault() noexcept = default;
+};
+
 // Owner-only inputs to one publication decision. The owner builds this after
 // the worker returns the fenced plan; a device thread never sees it. It holds
 // pointers to owner-scoped objects only, and the candidate destination stays
@@ -72,9 +98,9 @@ struct CommitContext {
   bool shutdown = false;
   bool cancel_requested = false;
   bool deadline_expired = false;
-  // True only when the scripted mock's explicitly recoverable fenced fault is
-  // in effect. No other backend may trigger a replay.
-  bool recoverable_mock_fault = false;
+  // A minted capability, never a boolean: only the scripted mock authority can
+  // produce one, and replay is rejected without it.
+  std::optional<RecoverableMockFault> recoverable_mock_fault;
 };
 
 enum class PublicationKind : std::uint8_t {
@@ -124,6 +150,7 @@ private:
   Effects effects_{};
   std::optional<Sequence::PreparedCommit> cursor_commit_;
   std::optional<Sequence::PreparedTerminal> terminal_commit_;
+  std::optional<Sequence::PreparedInvalidation> invalidation_;
   std::optional<TokenEvent> token_event_;
   std::optional<TerminalEvent> terminal_event_;
   std::optional<TokenId> history_token_;
@@ -169,7 +196,9 @@ public:
 
   // The next legal query, or nullopt when no dispatch is allowed: the state is
   // finished, the output cap is reached, no new output is due, or the source
-  // must first be rebuilt on fresh storage. `query_count` is
+  // must first be rebuilt on fresh storage (`replay_pending()`). A pending
+  // replay is a normal "no work" answer, not an error; only a corrupt non-replay
+  // state without an owner fails. `query_count` is
   // min(history_len - committed_kv, query_limit) and the emission policy is
   // `next_token` only when the step reaches the known-history frontier.
   [[nodiscard]] Result<std::optional<StepQuery>> next_query() const;

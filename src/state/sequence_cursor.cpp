@@ -108,16 +108,55 @@ Result<void> Sequence::commit(const CompletedStep &step) {
   return ok();
 }
 
-Result<void> Sequence::invalidate_kv(std::uint32_t replay_from) {
+Sequence::PreparedInvalidation::PreparedInvalidation(Sequence *sequence,
+                                                     std::uint32_t replay_from)
+    : sequence_(sequence), replay_from_(replay_from) {}
+
+Sequence::PreparedInvalidation::PreparedInvalidation(
+    PreparedInvalidation &&other) noexcept
+    : sequence_(other.sequence_), replay_from_(other.replay_from_) {
+  other.sequence_ = nullptr;
+}
+
+Sequence::PreparedInvalidation &Sequence::PreparedInvalidation::operator=(
+    PreparedInvalidation &&other) noexcept {
+  if (this != &other) {
+    sequence_ = other.sequence_;
+    replay_from_ = other.replay_from_;
+    other.sequence_ = nullptr;
+  }
+  return *this;
+}
+
+void Sequence::PreparedInvalidation::publish() && noexcept {
+  if (sequence_ == nullptr) {
+    return;
+  }
+  sequence_->cursor_.committed_kv = replay_from_;
+  sequence_ = nullptr;
+}
+
+Result<Sequence::PreparedInvalidation>
+Sequence::prepare_invalidate_kv(std::uint32_t replay_from) {
   if (terminal_) {
-    return fail<void>(Error(StatusCode::invalid_argument,
-                            "sequence: cannot replay after terminal"));
+    return fail<PreparedInvalidation>(
+        Error(StatusCode::invalid_argument,
+              "sequence: cannot replay after terminal"));
   }
   if (replay_from > cursor_.committed_kv) {
-    return fail<void>(Error(StatusCode::invalid_argument,
-                            "sequence: replay point exceeds committed prefix"));
+    return fail<PreparedInvalidation>(
+        Error(StatusCode::invalid_argument,
+              "sequence: replay point exceeds committed prefix"));
   }
-  cursor_.committed_kv = replay_from;
+  return ok(PreparedInvalidation(this, replay_from));
+}
+
+Result<void> Sequence::invalidate_kv(std::uint32_t replay_from) {
+  auto prepared = prepare_invalidate_kv(replay_from);
+  if (!prepared) {
+    return prepared.error();
+  }
+  std::move(prepared.value()).publish();
   return ok();
 }
 
