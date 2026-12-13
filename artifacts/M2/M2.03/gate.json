@@ -7,18 +7,18 @@
     "apple-m5",
     "linux-arm64"
   ],
-  "revision": "bf592e085b2d3e32d4108e3bf2ad54cdf9fef482",
-  "code_revision": "bf592e085b2d3e32d4108e3bf2ad54cdf9fef482",
-  "evidence_revision": "c88b3536db9407ceb6af56bf175abe71022e724c",
+  "revision": "26534553a34eaa43fdc1191b468d846b31a47f44",
+  "code_revision": "26534553a34eaa43fdc1191b468d846b31a47f44",
+  "evidence_revision": "__EVIDENCE_REVISION__",
   "revision_state": "`revision` is the tree built and tested on both hosts; `code_revision` adds a dedicated retained-charge mutex (bf592e0) that synchronizes the residency seam with the scripted and device owner paths. `evidence_revision` is the commit whose tree contains the refreshed raw logs and traces; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
-  "generated": "2026-12-13T13:31:19Z",
+  "generated": "2026-12-13T14:06:00Z",
   "reviewer": "independent task review pending",
   "resolved_issues": [
     {
       "id": "tsan-residency-seam-race",
       "severity": "resolved-required-run-failure",
       "target": "linux-arm64",
-      "fix": "bf592e085b2d3e32d4108e3bf2ad54cdf9fef482",
+      "fix": "26534553a34eaa43fdc1191b468d846b31a47f44",
       "evidence": [
         "artifacts/M2/M2.03/raw/linux-arm64-tsan-predecessor.log",
         "artifacts/M2/M2.03/raw/linux-arm64-tsan-predecessor-repeat.log"

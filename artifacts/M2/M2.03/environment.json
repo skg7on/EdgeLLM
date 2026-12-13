@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "work_package": "M2.03",
-  "revision": "bf592e085b2d3e32d4108e3bf2ad54cdf9fef482",
+  "revision": "26534553a34eaa43fdc1191b468d846b31a47f44",
   "seed": 2,
-  "generated_utc": "2026-12-13T13:31:19Z",
+  "generated_utc": "2026-12-13T14:06:00Z",
   "presets": [
     "macos-arm64-debug",
     "macos-arm64-release",
@@ -13,8 +13,15 @@
     "linux-arm64-tsan"
   ],
   "cmake_flags": {
-    "macos": ["EDGELLM_MLX=ON", "EDGELLM_TESTS=ON", "EDGELLM_BUNDLE_MLX=ON"],
-    "linux": ["EDGELLM_MLX=OFF", "EDGELLM_TESTS=ON"]
+    "macos": [
+      "EDGELLM_MLX=ON",
+      "EDGELLM_TESTS=ON",
+      "EDGELLM_BUNDLE_MLX=ON"
+    ],
+    "linux": [
+      "EDGELLM_MLX=OFF",
+      "EDGELLM_TESTS=ON"
+    ]
   },
   "macos": {
     "host": "Apple M5 (Gangs-M5-MBP.local)",

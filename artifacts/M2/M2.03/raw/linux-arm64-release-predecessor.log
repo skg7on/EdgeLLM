@@ -99,7 +99,7 @@ test 22
 22: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-release
 22: Test timeout computed to be: 60
 22: engine_queues: pass
-13/17 Test #22: T-M2-01.queues ...................   Passed    0.61 sec
+13/17 Test #22: T-M2-01.queues ...................   Passed    0.54 sec
 test 23
       Start 23: T-M1-06.sampler
 
@@ -107,7 +107,7 @@ test 23
 23: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-release
 23: Test timeout computed to be: 60
 23: sampler: pass
-14/17 Test #23: T-M1-06.sampler ..................   Passed    0.01 sec
+14/17 Test #23: T-M1-06.sampler ..................   Passed    0.00 sec
 test 36
       Start 36: T-M2-02.core_audit
 
@@ -159,7 +159,7 @@ test 43
 43: test_rollup_requires_selected_route (__main__.RollupContract.test_rollup_requires_selected_route) ... ok
 43: 
 43: ----------------------------------------------------------------------
-43: Ran 21 tests in 0.010s
+43: Ran 21 tests in 0.011s
 43: 
 43: OK
 17/17 Test #43: T-M0-06.contract .................   Passed    0.04 sec
@@ -187,7 +187,7 @@ The following tests passed:
 
 Label Time Summary:
 conformance    =   0.12 sec*proc (13 tests)
-integration    =   0.61 sec*proc (1 test)
+integration    =   0.54 sec*proc (1 test)
 unit           =   0.13 sec*proc (14 tests)
 
-Total Test time (real) =   0.74 sec
+Total Test time (real) =   0.67 sec

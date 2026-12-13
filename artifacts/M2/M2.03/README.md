@@ -15,10 +15,10 @@ ThreadSanitizer warnings. The task added tracing, validation, audit inventory
 and evidence, plus one narrow production correctness fix for the race the TSan
 predecessor run exposed.
 
-- **Tested code revision (`revision`)** `bf592e085b2d3e32d4108e3bf2ad54cdf9fef482`.
+- **Tested code revision (`revision`)** `26534553a34eaa43fdc1191b468d846b31a47f44`.
   This is the tree built and tested on both hosts. It adds the residency-seam
   synchronization on top of `19e739a`.
-- **Evidence revision (`evidence_revision`)** `c88b3536db9407ceb6af56bf175abe71022e724c` — the
+- **Evidence revision (`evidence_revision`)** `__EVIDENCE_REVISION__` — the
   commit whose tree adds the refreshed raw logs, traces and metadata. A later
   metadata commit pins this value; the raw files did not change between the
   evidence and pin commits, so every `raw[]` digest matches `evidence_revision`.
@@ -72,6 +72,9 @@ case ([raw/macos-arm64-debug-inventory.log](raw/macos-arm64-debug-inventory.log)
 | Native fence verbose | `ctest --preset macos-arm64-debug -V -R '^T-M2-03[.]mlx_fence$'` | `PASS` | [raw/macos-arm64-debug-mlx-fence.log](raw/macos-arm64-debug-mlx-fence.log) |
 | Trace validator verbose | `ctest --preset macos-arm64-debug -V -R '^T-M2-03[.]trace$'` | `PASS` | [raw/macos-arm64-debug-trace.log](raw/macos-arm64-debug-trace.log) |
 | Core audit | `ctest --preset macos-arm64-debug -V -R '^T-M2-0[12][.]core_audit$'` | `PASS`, 128 compile units | [raw/core-audit-m2.log](raw/core-audit-m2.log), [raw/core-audit-m0.log](raw/core-audit-m0.log) |
+| Engine trace | `build/macos-arm64-debug/edgellm_m2_engine_transaction --trace artifacts/M2/M2.03/raw/mock.jsonl` | 64 observations | [raw/mock.jsonl](raw/mock.jsonl), [driver](raw/mock-trace-driver.log) |
+| Native trace + parity | `build/macos-arm64-debug/edgellm_m2_mlx_fence --trace artifacts/M2/M2.03/raw/mlx-fence.jsonl --parity artifacts/M2/M2.03/parity.json` | 10 observations | [raw/mlx-fence.jsonl](raw/mlx-fence.jsonl), [parity.json](parity.json) |
+| Emitted trace validation | `build/macos-arm64-debug/edgellm_m2_completion_protocol validate artifacts/M2/M2.03/raw/mock.jsonl artifacts/M2/M2.03/raw/mlx-fence.jsonl` | both accepted | [raw/trace-validate.log](raw/trace-validate.log) |
 
 ## Linux ARM64
 
@@ -109,12 +112,18 @@ filter. The existing M2.02 step still asserts exactly eight portable cases.
 `--trace <path>` on `edgellm_m2_engine_transaction` runs the complete engine and
 quarantine matrix; `--trace <path>` on `edgellm_m2_mlx_fence` runs the complete
 native matrix. Each writes bounded, monotonically sequenced JSONL with
-`serial, slot, generation, epoch, phase, cursor_before, cursor_after, leased,
-resident, pending, disposition, path, time_ns`, per-kind handle counts,
-submission/fence order and root counts. Prompt contents, token IDs and isolation
-keys are never written. The writer owns the serial, stamps the monotonic clock,
-refuses to exceed 65536 records and reports any short write, so the driver fails
-qualification on a dropped observation.
+`serial, instance, slot, generation, epoch, phase, cursor_before, cursor_after,
+leased, resident, pending, disposition, path, time_ns`, per-kind handle counts,
+submission/fence order and root counts. `instance` names the independent engine
+(or direct-destination test); `slot`/`generation` are the real `RequestKey`;
+`epoch` is the per-step dispatch epoch (mock) or plan epoch (native), so both
+traces use one definition. Prompt contents, token IDs and isolation keys are
+never written. The writer owns the serial, stamps the monotonic clock, refuses
+to exceed 65536 records and reports any short write. The validator detects a
+non-contiguous sequence (a lost earlier/middle observation) from the record
+stream; a post-hoc truncated tail is not detectable from the records alone,
+which is why the writer's short-write/bound checks and the driver's `ok()` /
+count also gate qualification.
 
 - `raw/mock.jsonl` — 64 observations from the engine/quarantine matrix. Serials
   are contiguous; no terminal is duplicated, no live record is released and no
@@ -135,20 +144,22 @@ CHECK(accepts(fenced_abort) && accepts(verified_teardown));
 ```
 
 **RED** — with the incomplete checker (validator stubbed to accept), the four
-corrupted replay prefixes and the dropped-observation case were all accepted:
+corrupted replay prefixes and the lost-observation case were all accepted:
 seven failures ([raw/trace-validator-red.log](raw/trace-validator-red.log)).
 
 **GREEN** — with the real validator, early release, duplicate terminal, lost
-quarantine charge, missing V root and a dropped observation are rejected, while
-a fenced abort and a verified teardown are accepted
+quarantine charge, missing V root and a lost earlier observation are rejected,
+while a fenced abort, a verified teardown and a suppression are accepted
 ([raw/trace-validator-green.log](raw/trace-validator-green.log)). The controls
-run in release builds too (`macos-arm64-release` focused run).
+run in release builds too (`macos-arm64-release` focused run), and both emitted
+traces pass the same validator
+([raw/trace-validate.log](raw/trace-validate.log)).
 
-The synthetic replay prefixes prove the validator; the driver JSONL is a
-boundary observation stream checked for contiguity and bounds. The driver
-records are not re-interpreted as a full transaction log because a post-terminal
-snapshot and an MLX event-release snapshot are accurate observations with no
-live lease.
+The synthetic prefixes prove the validator. In the driver traces, terminal
+phases release the engine lease (the mock pre-terminal snapshots show the held
+lease and charge), and an MLX destination observation holds no engine command
+lease, so `leased` is 0 there; the validator's live-lease rule applies only to
+the mock's live-phase snapshots.
 
 ## Transition fault matrix
 

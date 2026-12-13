@@ -287,6 +287,10 @@
       ],
       "max_kv_abs_error": 0.007571697235107422,
       "max_logits_abs_error": 0.037212371826171875,
+      "per_layer_max_kv_abs_error": [
+        4.76837158203125e-06,
+        0.007571697235107422
+      ],
       "prior_kv": 0,
       "published": true,
       "q_len": 8
@@ -589,6 +593,10 @@
       ],
       "max_kv_abs_error": 0.026559829711914062,
       "max_logits_abs_error": 0.037212371826171875,
+      "per_layer_max_kv_abs_error": [
+        5.7220458984375e-06,
+        0.026559829711914062
+      ],
       "plan_epoch": 2,
       "prior_kv": 0,
       "published": true,
@@ -868,6 +876,10 @@
       ],
       "max_kv_abs_error": 0.026559829711914062,
       "max_logits_abs_error": 0.0015392303466796875,
+      "per_layer_max_kv_abs_error": [
+        5.7220458984375e-06,
+        0.026559829711914062
+      ],
       "plan_epoch": 3,
       "prior_kv": 8,
       "published": true,
@@ -885,6 +897,10 @@
       "layers": 2,
       "max_kv_abs_error": 0.026559829711914062,
       "max_logits_abs_error": 0.0,
+      "per_layer_max_kv_abs_error": [
+        4.76837158203125e-06,
+        0.026559829711914062
+      ],
       "plan_epoch": 2,
       "prior_kv": 0,
       "published": true,
@@ -902,6 +918,10 @@
       "layers": 2,
       "max_kv_abs_error": 0.026559829711914062,
       "max_logits_abs_error": 0.0,
+      "per_layer_max_kv_abs_error": [
+        5.7220458984375e-06,
+        0.026559829711914062
+      ],
       "plan_epoch": 3,
       "prior_kv": 3,
       "published": true,
@@ -1181,6 +1201,10 @@
       ],
       "max_kv_abs_error": 0.026559829711914062,
       "max_logits_abs_error": 0.037212371826171875,
+      "per_layer_max_kv_abs_error": [
+        5.7220458984375e-06,
+        0.026559829711914062
+      ],
       "plan_epoch": 4,
       "prior_kv": 6,
       "published": true,
@@ -1460,6 +1484,10 @@
       ],
       "max_kv_abs_error": 0.026559829711914062,
       "max_logits_abs_error": 0.0015392303466796875,
+      "per_layer_max_kv_abs_error": [
+        5.7220458984375e-06,
+        0.026559829711914062
+      ],
       "plan_epoch": 5,
       "prior_kv": 8,
       "published": true,
@@ -1485,7 +1513,7 @@
   "test": "T-M2-03.mlx_fence",
   "tolerance": "abs(actual-reference) <= 0.05 + 0.05*abs(reference); exact greedy argmax",
   "work_package": "M2.03",
-  "revision": "bf592e085b2d3e32d4108e3bf2ad54cdf9fef482",
+  "revision": "26534553a34eaa43fdc1191b468d846b31a47f44",
   "trace": "artifacts/M2/M2.03/raw/mlx-fence.jsonl",
   "driver_log": "artifacts/M2/M2.03/raw/mlx-trace-driver.log",
   "fixture": {

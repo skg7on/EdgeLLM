@@ -1,12 +1,12 @@
 === repeat 1: ctest --preset linux-arm64-tsan -V -R ^T-M2-01[.]queues$ ===
-1/1 Test #22: T-M2-01.queues ...................   Passed    0.73 sec
+1/1 Test #22: T-M2-01.queues ...................   Passed    0.51 sec
 The following tests passed:
 100% tests passed, 0 tests failed out of 1
 === repeat 2: ctest --preset linux-arm64-tsan -V -R ^T-M2-01[.]queues$ ===
-1/1 Test #22: T-M2-01.queues ...................   Passed    0.54 sec
+1/1 Test #22: T-M2-01.queues ...................   Passed    0.55 sec
 The following tests passed:
 100% tests passed, 0 tests failed out of 1
 === repeat 3: ctest --preset linux-arm64-tsan -V -R ^T-M2-01[.]queues$ ===
-1/1 Test #22: T-M2-01.queues ...................   Passed    0.79 sec
+1/1 Test #22: T-M2-01.queues ...................   Passed    0.51 sec
 The following tests passed:
 100% tests passed, 0 tests failed out of 1
