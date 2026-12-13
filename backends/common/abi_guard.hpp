@@ -31,13 +31,22 @@ inline constexpr std::uint32_t kKnownFeatureMask =
     ELLM_FEATURE_DENSE | ELLM_FEATURE_PAGED | ELLM_FEATURE_OPAQUE |
     ELLM_FEATURE_RAGGED_BATCH | ELLM_FEATURE_SNAPSHOT |
     ELLM_FEATURE_DEVICE_SAMPLING | ELLM_FEATURE_PREFIX_SHARING |
-    ELLM_FEATURE_COPY | ELLM_FEATURE_ROLLBACK;
+    ELLM_FEATURE_COPY | ELLM_FEATURE_ROLLBACK | ELLM_FEATURE_TRANSACTION;
 
 // Feature bits that require a matching optional dispatch entry. A caps row may
 // advertise one of these only when the validated table provides it.
 inline constexpr std::uint32_t kOptionalFeatureMask =
     ELLM_FEATURE_SNAPSHOT | ELLM_FEATURE_PREFIX_SHARING | ELLM_FEATURE_COPY |
     ELLM_FEATURE_ROLLBACK | ELLM_FEATURE_DEVICE_SAMPLING;
+
+// Features that extend an existing operation instead of adding a slot. They
+// still require the dispatch table to advertise the bit before a profile row
+// or a caller may rely on them.
+inline constexpr std::uint32_t kTransactionFeatureMask =
+    ELLM_FEATURE_TRANSACTION;
+
+inline constexpr std::uint32_t kTableBackedFeatureMask =
+    kOptionalFeatureMask | kTransactionFeatureMask;
 
 // Maps an arbitrary status value onto the documented ABI enum. A value a
 // backend invents (for example a vendor SDK code leaking through) becomes an

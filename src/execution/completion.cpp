@@ -17,6 +17,8 @@
 #include <limits>
 #include <utility>
 
+#include <common/abi_guard.hpp>
+
 namespace edgellm::execution {
 namespace detail {
 
@@ -482,6 +484,85 @@ void CommandLease::release_lease() noexcept {
 Result<Phase> CommandLease::duplicate() {
   ++duplicate_count_;
   return ok(phase_);
+}
+
+SubmitOutcome submit_transaction(std::shared_ptr<BackendDomain> domain,
+                                 ellm_handle plan,
+                                 ellm_handle candidate) noexcept {
+  if (!domain) {
+    return Unproven{};
+  }
+  const ellm_backend_api &api = domain->api();
+  // Never build the extension against a table that cannot interpret it.
+  if (api.submit == nullptr ||
+      (api.provided_features & ELLM_FEATURE_TRANSACTION) == 0) {
+    return Unproven{};
+  }
+
+  ellm_tx_submit_desc desc{};
+  desc.base.header.abi_version = ELLM_ABI_VERSION;
+  desc.base.header.struct_size =
+      static_cast<std::uint32_t>(sizeof(ellm_tx_submit_desc));
+  desc.base.plan = plan;
+  ellm_handle raw_event = ELLM_HANDLE_INVALID;
+  desc.base.event_out = &raw_event;
+  desc.tag = ELLM_TX_SUBMIT;
+  desc.reserved = 0;
+  desc.candidate = candidate;
+  std::uint32_t outcome = ELLM_TX_UNPROVEN;
+  desc.outcome_out = &outcome;
+
+  const ellm_status status = guard_thunk([&]() -> ellm_status {
+    return api.submit(reinterpret_cast<const ellm_submit_desc *>(&desc));
+  });
+
+  const bool zero_event = raw_event == ELLM_HANDLE_INVALID;
+  const bool no_work = outcome == ELLM_TX_NO_WORK && zero_event;
+
+  switch (status) {
+  case ELLM_STATUS_OK:
+    break;
+  case ELLM_STATUS_UNSUPPORTED_CAPABILITY:
+  case ELLM_STATUS_INVALID_ARGUMENT:
+  case ELLM_STATUS_RESOURCE_EXHAUSTED:
+  case ELLM_STATUS_BACKPRESSURE:
+  case ELLM_STATUS_IO_ERROR:
+  case ELLM_STATUS_CANCELLED:
+  case ELLM_STATUS_DEADLINE_EXCEEDED:
+  case ELLM_STATUS_ABI_MISMATCH:
+    // A documented pre-transfer failure may roll back only with the explicit
+    // no-work proof and a zero event. Anything else may have transferred.
+    return no_work ? SubmitOutcome{RejectedNoWork{}}
+                   : SubmitOutcome{Unproven{}};
+  default:
+    // internal_invariant, device loss and invented statuses are ambiguous: an
+    // exception or a partial call may already have transferred the write.
+    return Unproven{};
+  }
+
+  if (outcome == ELLM_TX_NO_WORK) {
+    return zero_event ? SubmitOutcome{RejectedNoWork{}}
+                      : SubmitOutcome{Unproven{}};
+  }
+  if (outcome != ELLM_TX_ACCEPTED) {
+    return Unproven{};
+  }
+  if (zero_event) {
+    // Accepted work without an event leaves the physical command unprovable.
+    return Unproven{};
+  }
+  // Validate the raw handle before adopt: adopt releases a same-owner handle of
+  // a known kind when its own validation fails, which would destroy a foreign
+  // record instead of reporting it.
+  if (ellm_handle_kind(raw_event) != ELLM_HANDLE_EVENT ||
+      ellm_handle_owner(raw_event) != domain->owner()) {
+    return Unproven{};
+  }
+  auto adopted = edgellm::EventHandle::adopt(std::move(domain), raw_event);
+  if (!adopted) {
+    return Unproven{};
+  }
+  return SubmitOutcome{AcceptedEvent(std::move(adopted).value())};
 }
 
 } // namespace edgellm::execution

@@ -126,6 +126,17 @@ struct TestBackend {
   std::unordered_map<std::uint64_t, std::uint32_t> result_release_counts;
   ResultScript result_script;
   ellm_status call_status = ELLM_STATUS_OK;
+  // Adversarial envelope modes. `terminal_on_pending` writes terminal bytes
+  // but returns a pending/timeout call status; the others write a
+  // self-contradictory terminal envelope on an OK call.
+  enum class EnvelopeSpoof {
+    none,
+    terminal_on_pending,
+    pending_with_result,
+    error_with_result,
+    ok_with_positive_status,
+  };
+  EnvelopeSpoof envelope_spoof = EnvelopeSpoof::none;
 
   std::uint32_t open_calls = 0;
   std::uint32_t probe_calls = 0;
@@ -163,6 +174,7 @@ template <std::size_t I> void reset() {
   b.result_release_counts.clear();
   b.result_script = ResultScript{};
   b.call_status = ELLM_STATUS_OK;
+  b.envelope_spoof = TestBackend::EnvelopeSpoof::none;
   b.open_calls = 0;
   b.probe_calls = 0;
   b.load_calls = 0;
@@ -299,7 +311,9 @@ ellm_status poll_thunk(const ellm_poll_desc *desc) noexcept {
     if (auto valid = b.table.validate(desc->event, HandleKind::event); !valid) {
       return edgellm::to_abi_status(valid.error().code());
     }
-    if (b.call_status != ELLM_STATUS_OK) {
+    const bool spoof_terminal =
+        b.envelope_spoof == TestBackend::EnvelopeSpoof::terminal_on_pending;
+    if (b.call_status != ELLM_STATUS_OK && !spoof_terminal) {
       // A failed call leaves the caller's completion untouched.
       return b.call_status;
     }
@@ -326,19 +340,40 @@ ellm_status poll_thunk(const ellm_poll_desc *desc) noexcept {
       desc->completion_out->operation_status =
           edgellm::to_abi_status(step.operation_status);
       desc->completion_out->result = raw;
-      return ELLM_STATUS_OK;
+      if (b.envelope_spoof == TestBackend::EnvelopeSpoof::pending_with_result) {
+        desc->completion_out->completion_state = ELLM_COMPLETION_PENDING;
+        desc->completion_out->operation_status = ELLM_STATUS_OK;
+        desc->completion_out->result = ellm_handle{1};
+      } else if (b.envelope_spoof ==
+                 TestBackend::EnvelopeSpoof::error_with_result) {
+        desc->completion_out->completion_state = ELLM_COMPLETION_ERROR;
+        desc->completion_out->result = raw;
+      } else if (b.envelope_spoof ==
+                 TestBackend::EnvelopeSpoof::ok_with_positive_status) {
+        desc->completion_out->operation_status = ELLM_STATUS_PENDING;
+      }
+      // A pending/timeout call status may not prove this terminal envelope.
+      return spoof_terminal ? b.call_status : ELLM_STATUS_OK;
     }
     if (step.state == CompletionState::error) {
       desc->completion_out->completion_state = ELLM_COMPLETION_ERROR;
       desc->completion_out->operation_status =
           edgellm::to_abi_status(step.operation_status);
       desc->completion_out->result = ELLM_HANDLE_INVALID;
-      return ELLM_STATUS_OK;
+      if (b.envelope_spoof == TestBackend::EnvelopeSpoof::error_with_result) {
+        desc->completion_out->result = b.event_result.count(desc->event) != 0
+                                           ? b.event_result[desc->event]
+                                           : (ellm_handle{1});
+      }
+      return spoof_terminal ? b.call_status : ELLM_STATUS_OK;
     }
     desc->completion_out->completion_state = ELLM_COMPLETION_PENDING;
     desc->completion_out->operation_status = ELLM_STATUS_OK;
     desc->completion_out->result = ELLM_HANDLE_INVALID;
-    return ELLM_STATUS_OK;
+    if (b.envelope_spoof == TestBackend::EnvelopeSpoof::pending_with_result) {
+      desc->completion_out->result = ellm_handle{1};
+    }
+    return spoof_terminal ? b.call_status : ELLM_STATUS_OK;
   });
 }
 
@@ -2289,6 +2324,114 @@ void test_poll_call_status() {
   CHECK(backend<0>().table.live_count() == 0);
 }
 
+// A pending or timeout call status is authoritative: terminal-looking bytes in
+// the completion record grant no proof, cannot be adopted and are replaced by a
+// normal pending envelope. The same event still proves terminal on a later OK
+// call.
+void test_pending_call_grants_no_terminal_proof() {
+  reset_all();
+  backend<0>().device_rows = {dense_caps(2, 8, 64)};
+  backend<0>().model_rows = {make_row(dense_caps(2, 8, 64))};
+  with_session(
+      dense_request(2, 8, 64),
+      [&](BackendSession &session, const std::shared_ptr<BackendDomain> &domain,
+          ellm_handle) {
+        auto event = EventHandle::adopt(
+            domain, make_event({{CompletionState::ok, StatusCode::ok, 0}}));
+        CHECK(event.has_value());
+        if (!event) {
+          return;
+        }
+        EventHandle owner = std::move(event).value();
+
+        backend<0>().call_status = ELLM_STATUS_PENDING;
+        backend<0>().envelope_spoof =
+            TestBackend::EnvelopeSpoof::terminal_on_pending;
+        auto spoofed = session.poll(owner, 0);
+        CHECK(spoofed.has_value());
+        if (spoofed) {
+          CHECK(spoofed.value().completion_state == ELLM_COMPLETION_PENDING);
+          CHECK(spoofed.value().result == ELLM_HANDLE_INVALID);
+          auto adopted = session.adopt_result(owner, spoofed.value());
+          CHECK(!adopted.has_value());
+          if (!adopted) {
+            CHECK(adopted.error().code() == StatusCode::invalid_argument);
+          }
+        }
+
+        backend<0>().call_status = ELLM_STATUS_TIMEOUT;
+        backend<0>().envelope_spoof =
+            TestBackend::EnvelopeSpoof::terminal_on_pending;
+        auto timed_out = session.poll(owner, 0);
+        CHECK(timed_out.has_value());
+        if (timed_out) {
+          CHECK(timed_out.value().completion_state == ELLM_COMPLETION_PENDING);
+          CHECK(timed_out.value().result == ELLM_HANDLE_INVALID);
+        }
+
+        backend<0>().call_status = ELLM_STATUS_OK;
+        backend<0>().envelope_spoof = TestBackend::EnvelopeSpoof::none;
+        auto terminal = session.poll(owner, 0);
+        CHECK(terminal.has_value());
+        if (terminal) {
+          CHECK(terminal.value().completion_state == ELLM_COMPLETION_OK);
+          CHECK(terminal.value().result != ELLM_HANDLE_INVALID);
+          auto adopted = session.adopt_result(owner, terminal.value());
+          CHECK(adopted.has_value());
+          if (adopted) {
+            ResultHandle result = std::move(adopted).value();
+            CHECK(result.close().has_value());
+          }
+        }
+        CHECK(owner.close().has_value());
+      });
+  CHECK(backend<0>().table.live_count() == 0);
+}
+
+// A terminal envelope that contradicts itself is rejected before any result is
+// adopted: pending with a result, an error with a result, and a completed OK
+// with a nonterminal operation status.
+void test_contradictory_envelopes_rejected() {
+  const TestBackend::EnvelopeSpoof spoofs[] = {
+      TestBackend::EnvelopeSpoof::pending_with_result,
+      TestBackend::EnvelopeSpoof::error_with_result,
+      TestBackend::EnvelopeSpoof::ok_with_positive_status};
+  for (const TestBackend::EnvelopeSpoof spoof : spoofs) {
+    reset_all();
+    backend<0>().device_rows = {dense_caps(2, 8, 64)};
+    backend<0>().model_rows = {make_row(dense_caps(2, 8, 64))};
+    with_session(
+        dense_request(2, 8, 64),
+        [&](BackendSession &session,
+            const std::shared_ptr<BackendDomain> &domain, ellm_handle) {
+          const ellm_handle event_handle =
+              make_event({{CompletionState::ok, StatusCode::ok, 0}});
+          auto event = EventHandle::adopt(domain, event_handle);
+          CHECK(event.has_value());
+          if (!event) {
+            return;
+          }
+          EventHandle owner = std::move(event).value();
+          backend<0>().envelope_spoof = spoof;
+          auto polled = session.poll(owner, 0);
+          CHECK(!polled.has_value());
+          if (!polled) {
+            CHECK(polled.error().code() == StatusCode::internal_invariant);
+          }
+          backend<0>().envelope_spoof = TestBackend::EnvelopeSpoof::none;
+          // The adversarial OK envelope allocated a real result before it was
+          // rejected; release it so the event can close.
+          const auto raw = backend<0>().event_result.find(event_handle);
+          if (raw != backend<0>().event_result.end() &&
+              raw->second != ELLM_HANDLE_INVALID) {
+            CHECK(domain->release(raw->second, HandleKind::result).has_value());
+          }
+          CHECK(owner.close().has_value());
+        });
+    CHECK(backend<0>().table.live_count() == 0);
+  }
+}
+
 void test_result_inflated_item_capacity() {
   reset_all();
   backend<0>().device_rows = {dense_caps(2, 8, 64)};
@@ -2917,6 +3060,8 @@ int main() {
   test_poll_pending_then_ok();
   test_poll_pending_then_error();
   test_poll_call_status();
+  test_pending_call_grants_no_terminal_proof();
+  test_contradictory_envelopes_rejected();
   test_read_result_requires_adoption();
 
   if (failures != 0) {

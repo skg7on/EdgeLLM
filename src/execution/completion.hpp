@@ -18,7 +18,10 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <utility>
+#include <variant>
 
+#include <edgellm/backend/cpp_adapter.hpp>
 #include <edgellm/types.hpp>
 
 #include "runtime/request_table.hpp"
@@ -78,6 +81,51 @@ struct Observation {
   std::uint64_t epoch = 0;
   EventHandle event{};
 };
+
+// The proven outcome of one transactional submit.
+//
+// `RejectedNoWork` is legal only when the backend returned a documented
+// pre-transfer failure, wrote `ELLM_TX_NO_WORK`, and left the event output
+// zero. `AcceptedEvent` owns the validated owning event handle and is the only
+// outcome that proves a physical command exists. `Unproven` covers a raised
+// exception after a possible transfer, a malformed or foreign handle, a
+// missing proof, conflicting fields or any outcome the caller cannot classify;
+// it never authorizes rollback.
+struct RejectedNoWork {};
+
+class AcceptedEvent {
+public:
+  AcceptedEvent() noexcept = default;
+  explicit AcceptedEvent(edgellm::EventHandle event) noexcept
+      : event_(std::move(event)) {}
+  AcceptedEvent(AcceptedEvent &&) noexcept = default;
+  AcceptedEvent &operator=(AcceptedEvent &&) noexcept = default;
+  AcceptedEvent(const AcceptedEvent &) = delete;
+  AcceptedEvent &operator=(const AcceptedEvent &) = delete;
+  ~AcceptedEvent() = default;
+
+  [[nodiscard]] edgellm::EventHandle &event() noexcept { return event_; }
+  [[nodiscard]] const edgellm::EventHandle &event() const noexcept {
+    return event_;
+  }
+
+private:
+  edgellm::EventHandle event_;
+};
+
+struct Unproven {};
+
+using SubmitOutcome = std::variant<RejectedNoWork, AcceptedEvent, Unproven>;
+
+// Submits one prepared plan through the negotiable ELLM_FEATURE_TRANSACTION
+// extension into an empty candidate sequence. The source sequence named by the
+// plan is never mutated. The raw event handle is validated for kind and owner
+// before `OwnedHandle::adopt`, because adopt releases a same-owner handle of a
+// known kind when validation fails. The function never throws; every ambiguous
+// path becomes `Unproven`.
+[[nodiscard]] SubmitOutcome
+submit_transaction(std::shared_ptr<BackendDomain> domain, ellm_handle plan,
+                   ellm_handle candidate) noexcept;
 
 namespace detail {
 struct StreamState;

@@ -773,6 +773,18 @@ BackendSession::poll(EventHandle &event, std::uint64_t timeout_ns) noexcept {
     return fail<void>(Error(StatusCode::internal_invariant, "transfer record"));
   };
 
+  // A later pending or timeout call must not revoke an established terminal
+  // record; doing so would clear the raw result binding of an adopted result.
+  const auto record_pending = [&]() -> Result<void> {
+    const detail::TransferStore::Record *existing =
+        transfers_->find_event(event.get());
+    if (existing != nullptr &&
+        existing->completion_state != ELLM_COMPLETION_PENDING) {
+      return ok();
+    }
+    return record(ELLM_COMPLETION_PENDING, ELLM_STATUS_OK, ELLM_HANDLE_INVALID);
+  };
+
   ellm_completion completion{};
   completion.header.abi_version = ELLM_ABI_VERSION;
   completion.header.struct_size =
@@ -787,13 +799,32 @@ BackendSession::poll(EventHandle &event, std::uint64_t timeout_ns) noexcept {
 
   const ellm_status status =
       guard_thunk([&]() -> ellm_status { return domain_->api().poll(&desc); });
-  switch (status) {
-  case ELLM_STATUS_OK:
-  case ELLM_STATUS_PENDING:
-  case ELLM_STATUS_TIMEOUT:
-    break;
-  default:
-    return fail<ellm_completion>(Error(to_status_code(status), "poll failed"));
+
+  // The poll call status is authoritative. A pending or timeout call grants no
+  // terminal proof even if the backend left terminal-looking bytes in the
+  // completion record, so normalize the envelope to pending before it can be
+  // read as a result. Only an OK call may report a completed state.
+  if (status != ELLM_STATUS_OK) {
+    switch (status) {
+    case ELLM_STATUS_PENDING:
+    case ELLM_STATUS_TIMEOUT:
+      break;
+    default:
+      // A proven call failure is not a completion error: report it as a typed
+      // error without recording or adopting anything.
+      return fail<ellm_completion>(
+          Error(to_status_code(status), "poll failed"));
+    }
+    completion.header.abi_version = ELLM_ABI_VERSION;
+    completion.header.struct_size =
+        static_cast<std::uint32_t>(sizeof(ellm_completion));
+    completion.completion_state = ELLM_COMPLETION_PENDING;
+    completion.operation_status = ELLM_STATUS_OK;
+    completion.result = ELLM_HANDLE_INVALID;
+    if (auto recorded = record_pending(); !recorded) {
+      return fail<ellm_completion>(recorded.error());
+    }
+    return ok(completion);
   }
 
   if (ellm_check_header(&completion.header,
@@ -802,18 +833,33 @@ BackendSession::poll(EventHandle &event, std::uint64_t timeout_ns) noexcept {
     return fail<ellm_completion>(
         Error(StatusCode::internal_invariant, "completion hdr"));
   }
+  if (normalize_status(completion.operation_status) !=
+      completion.operation_status) {
+    return fail<ellm_completion>(
+        Error(StatusCode::internal_invariant, "bad completion"));
+  }
 
   switch (completion.completion_state) {
   case ELLM_COMPLETION_PENDING:
-    // Pending grants no result and no release; every other field is ignored.
-    // It still binds this event to the polling progress.
-    if (auto recorded = record(ELLM_COMPLETION_PENDING, ELLM_STATUS_OK,
-                               ELLM_HANDLE_INVALID);
-        !recorded) {
+    // A pending envelope must not smuggle a result. The operation status is
+    // not meaningful until a completed state and is ignored here.
+    if (completion.result != ELLM_HANDLE_INVALID) {
+      return fail<ellm_completion>(
+          Error(StatusCode::internal_invariant, "pending with a result"));
+    }
+    // Pending grants no result and no release; it still binds this event to the
+    // polling progress without revoking a terminal record.
+    if (auto recorded = record_pending(); !recorded) {
       return fail<ellm_completion>(recorded.error());
     }
     return ok(completion);
   case ELLM_COMPLETION_OK:
+    if (completion.operation_status > ELLM_STATUS_OK) {
+      // A completion is terminal; a positive notification status contradicts
+      // the completed state.
+      return fail<ellm_completion>(Error(StatusCode::internal_invariant,
+                                         "ok with a nonterminal status"));
+    }
     if (completion.result == ELLM_HANDLE_INVALID) {
       return fail<ellm_completion>(
           Error(StatusCode::internal_invariant, "missing result"));
@@ -823,13 +869,10 @@ BackendSession::poll(EventHandle &event, std::uint64_t timeout_ns) noexcept {
       return fail<ellm_completion>(
           Error(StatusCode::internal_invariant, "result scope"));
     }
-    if (normalize_status(completion.operation_status) !=
-        completion.operation_status) {
-      return fail<ellm_completion>(
-          Error(StatusCode::internal_invariant, "bad completion"));
-    }
     // Bind the raw result to the event that produced it. Replacing this
-    // event's prior record keeps repeated terminal polls stable.
+    // event's prior record keeps repeated terminal polls stable. A negative
+    // operation status may still carry a state disposition; the result is
+    // adopted and read so the owner can decide.
     if (auto recorded = record(ELLM_COMPLETION_OK, completion.operation_status,
                                completion.result);
         !recorded) {
@@ -837,12 +880,16 @@ BackendSession::poll(EventHandle &event, std::uint64_t timeout_ns) noexcept {
     }
     return ok(completion);
   case ELLM_COMPLETION_ERROR:
-    if (normalize_status(completion.operation_status) !=
-        completion.operation_status) {
-      return fail<ellm_completion>(
-          Error(StatusCode::internal_invariant, "bad completion"));
+    if (completion.operation_status > ELLM_STATUS_OK) {
+      return fail<ellm_completion>(Error(StatusCode::internal_invariant,
+                                         "error with a nonterminal status"));
     }
-    // A completed error may carry no result; nothing is adopted.
+    // A completed error carries no result; nothing is adopted. A nonzero
+    // result handle is contradictory.
+    if (completion.result != ELLM_HANDLE_INVALID) {
+      return fail<ellm_completion>(
+          Error(StatusCode::internal_invariant, "error with a result"));
+    }
     if (auto recorded =
             record(ELLM_COMPLETION_ERROR, completion.operation_status,
                    ELLM_HANDLE_INVALID);

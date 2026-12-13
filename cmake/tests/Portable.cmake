@@ -198,6 +198,21 @@ set_tests_properties(T-M2-03.protocol PROPERTIES
   LABELS "fault;unit"
   TIMEOUT 60)
 
+# The private-destination and submit-proof scripts run against both registered
+# portable tables. The source must never advance, invalid destinations must be
+# rejected before dispatch and only a proven no-work rejection may roll back.
+add_executable(edgellm_m2_submission tests/fault/submission.cpp)
+edgellm_configure_cxx(edgellm_m2_submission PRIVATE)
+target_link_libraries(edgellm_m2_submission PRIVATE edgellm_builtins_portable)
+target_include_directories(edgellm_m2_submission PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_compile_definitions(edgellm_m2_submission PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME T-M2-03.submission COMMAND edgellm_m2_submission)
+set_tests_properties(T-M2-03.submission PROPERTIES
+  LABELS "fault;conformance"
+  TIMEOUT 120)
+
 edgellm_add_fixture_test(edgellm_m1_tokenizer T-M1-06.tokenizer
   tests/golden/tokenizer.cpp edgellm_core "golden;unit" 60)
 edgellm_use_json(edgellm_m1_tokenizer)

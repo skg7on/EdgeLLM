@@ -80,6 +80,10 @@ struct PlanState {
   std::uint64_t epoch = 0;
   std::vector<std::int32_t> tokens;
   std::vector<std::uint32_t> positions;
+  // At most one accepted submission per plan, and a back-pointer so verified
+  // teardown can still find the event when the caller lost its handle.
+  bool submitted = false;
+  ellm_handle event = ELLM_HANDLE_INVALID;
 };
 
 struct ResultState {
@@ -220,7 +224,7 @@ validate_dense_batch(DeviceState &state, ellm_handle model,
   caps.max_query = kMaxPositions;
   caps.max_context = kMaxPositions;
   caps.page_span = 0;
-  caps.feature_flags = ELLM_FEATURE_DENSE;
+  caps.feature_flags = ELLM_FEATURE_DENSE | ELLM_FEATURE_TRANSACTION;
   caps.device_memory_limit = 0;
   return caps;
 }
@@ -403,10 +407,16 @@ ellm_status estimate_thunk(const ellm_estimate_desc *desc) noexcept {
     if (batch_status != ELLM_STATUS_OK) {
       return batch_status;
     }
-    const std::uint64_t query = desc->batch->items[0].query_count;
+    const ellm_batch_item &item = desc->batch->items[0];
+    const std::uint64_t query = item.query_count;
+    // The private destination holds the full replacement prefix, not just the
+    // new tokens: the source prefix stays resident while the candidate grows.
+    const std::uint64_t kv_tokens =
+        static_cast<std::uint64_t>(item.prior_kv) + query;
     const std::uint64_t kv_bytes = static_cast<std::uint64_t>(kLayers) *
-                                   kKvHeads * kHeadDim * query * 2u *
+                                   kKvHeads * kHeadDim * kv_tokens * 2u *
                                    sizeof(float);
+    // Temporary forward buffers plus the selected output row.
     const std::uint64_t temporary =
         static_cast<std::uint64_t>(kVocabSize) * sizeof(float) +
         query * kHidden * sizeof(float);
@@ -526,51 +536,92 @@ ellm_status prepare_thunk(const ellm_prepare_desc *desc) noexcept {
 
 ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
   return backend::guarded_thunk(desc, [&]() -> ellm_status {
-    if (desc->event_out == nullptr) {
+    const backend::TxRecordStatus tx_status = backend::tx_submit_status(desc);
+    if (tx_status == backend::TxRecordStatus::invalid) {
       return ELLM_STATUS_INVALID_ARGUMENT;
+    }
+    if (tx_status == backend::TxRecordStatus::absent) {
+      // An unextended submit may not publish into the live source; a private
+      // destination is mandatory.
+      return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
+    }
+    const ellm_tx_submit_desc &tx = *backend::tx_submit_of(desc);
+    // Default the outcome before any work can be transferred.
+    *tx.outcome_out = ELLM_TX_UNPROVEN;
+
+    const auto reject_no_work = [&](ellm_status status) {
+      *tx.outcome_out = ELLM_TX_NO_WORK;
+      return status;
+    };
+
+    if (desc->event_out == nullptr) {
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
     }
     const auto state = find_device(ellm_handle_owner(desc->plan));
     if (!state) {
-      return ELLM_STATUS_INVALID_ARGUMENT;
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
     }
     if (auto valid = state->table.validate(desc->plan, HandleKind::plan);
         !valid) {
-      return abi_status(valid.error());
+      return reject_no_work(abi_status(valid.error()));
     }
     Slot &plan_slot = slot_of(*state, desc->plan);
     if (!plan_slot.plan) {
-      return ELLM_STATUS_INVALID_ARGUMENT;
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
     }
     PlanState &plan = *plan_slot.plan;
+    if (plan.submitted) {
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+    }
     // The reservation is a direct dependency of the plan; revalidate its
     // identity and liveness before dispatch.
     if (auto valid = state->table.validate(plan.reservation,
                                            HandleKind::reservation, plan.model);
         !valid) {
-      return abi_status(valid.error());
+      return reject_no_work(abi_status(valid.error()));
     }
     if (!slot_of(*state, plan.reservation).reservation) {
-      return ELLM_STATUS_INVALID_ARGUMENT;
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
     }
+    // Both sequence generations are validated: the plan's source and the empty
+    // private destination.
     if (auto valid = state->table.validate(plan.sequence, HandleKind::sequence,
                                            plan.model);
         !valid) {
-      return abi_status(valid.error());
+      return reject_no_work(abi_status(valid.error()));
     }
     Slot &sequence_slot = slot_of(*state, plan.sequence);
     if (!sequence_slot.sequence) {
-      return ELLM_STATUS_INVALID_ARGUMENT;
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
     }
     SequenceState &sequence = *sequence_slot.sequence;
     if (plan.item.prior_kv != sequence.prior_kv) {
-      return ELLM_STATUS_INVALID_ARGUMENT;
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+    }
+    if (tx.candidate == ELLM_HANDLE_INVALID || tx.candidate == plan.sequence) {
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+    }
+    if (auto valid = state->table.validate(tx.candidate, HandleKind::sequence,
+                                           plan.model);
+        !valid) {
+      return reject_no_work(abi_status(valid.error()));
+    }
+    Slot &candidate_slot = slot_of(*state, tx.candidate);
+    if (!candidate_slot.sequence) {
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+    }
+    SequenceState &candidate = *candidate_slot.sequence;
+    // The destination must be empty: a nonempty destination would alias an
+    // existing prefix and the write range would no longer be private.
+    if (candidate.prior_kv != 0) {
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
     }
     if (plan.item.emit_policy != ELLM_EMIT_NONE &&
         plan.item.emit_policy != ELLM_EMIT_NEXT_TOKEN) {
-      return ELLM_STATUS_INVALID_ARGUMENT;
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
     }
     if (plan.tokens.empty()) {
-      return ELLM_STATUS_INVALID_ARGUMENT;
+      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
     }
     bool terminal_error = false;
     for (const std::int32_t token : plan.tokens) {
@@ -580,7 +631,11 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
       }
     }
 
-    auto event_handle = state->table.allocate(HandleKind::event, desc->plan);
+    // The destination is pinned through the event as a second parent, so neither
+    // the empty candidate nor its new state can be released while the command
+    // is outstanding.
+    auto event_handle =
+        state->table.allocate(HandleKind::event, desc->plan, tx.candidate);
     if (!event_handle) {
       return abi_status(event_handle.error());
     }
@@ -597,7 +652,8 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
         row.request = plan.item.request;
         row.epoch = plan.epoch;
         row.processed_count = plan.item.query_count;
-        row.state_disposition = ELLM_STATE_PRESERVED;
+        // The candidate holds the new prefix; the source stays unchanged.
+        row.state_disposition = ELLM_STATE_REPLACED;
         if (emit) {
           row.selected.offset = 0;
           row.selected.length = kVocabSize;
@@ -646,11 +702,14 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
       throw;
     }
 
-    // A successful step advances the sequence cursor. A terminal error does
-    // not; it produces no result and no state change.
+    // Stage the new prefix in the private destination only. A terminal error
+    // leaves both sequences untouched.
     if (!terminal_error) {
-      sequence.prior_kv += plan.item.query_count;
+      candidate.prior_kv = plan.item.prior_kv + plan.item.query_count;
     }
+    plan.submitted = true;
+    plan.event = event_handle.value();
+    *tx.outcome_out = ELLM_TX_ACCEPTED;
     *desc->event_out = event_handle.value();
     return ELLM_STATUS_OK;
   });
@@ -856,6 +915,10 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
 
 ellm_status drain_thunk(const ellm_drain_desc *desc) noexcept {
   return backend::guarded_thunk(desc, [&]() -> ellm_status {
+    const backend::TxRecordStatus tx_status = backend::tx_teardown_status(desc);
+    if (tx_status == backend::TxRecordStatus::invalid) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
     const auto state = find_device(ellm_handle_owner(desc->device));
     if (!state) {
       return ELLM_STATUS_INVALID_ARGUMENT;
@@ -863,6 +926,12 @@ ellm_status drain_thunk(const ellm_drain_desc *desc) noexcept {
     if (auto valid = state->table.validate(desc->device, HandleKind::device);
         !valid) {
       return abi_status(valid.error());
+    }
+    if (tx_status == backend::TxRecordStatus::present) {
+      // This backend has no quarantined context to destroy. An explicit
+      // teardown request reports that destruction is not proven; an ordinary
+      // drain stays nondestructive.
+      *backend::tx_teardown_of(desc)->destroyed_out = 0;
     }
     return ELLM_STATUS_OK;
   });
@@ -872,7 +941,7 @@ ellm_status drain_thunk(const ellm_drain_desc *desc) noexcept {
   ellm_backend_api api{};
   api.header.abi_version = ELLM_ABI_VERSION;
   api.header.struct_size = static_cast<std::uint32_t>(sizeof(ellm_backend_api));
-  api.provided_features = 0;
+  api.provided_features = ELLM_FEATURE_TRANSACTION;
   api.open_device = &open_device_thunk;
   api.probe = &probe_thunk;
   api.load_model = &load_model_thunk;

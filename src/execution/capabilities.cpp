@@ -542,14 +542,16 @@ BackendRegistry::open(std::string_view id, const ModelSource &source,
         Error(StatusCode::unsupported_capability, "device has no profiles"));
   }
 
-  // A row may only promise an optional operation the validated table provides.
-  // This check runs before the model is loaded and before any profile is
-  // exposed, so a lying device row costs nothing downstream.
-  const std::uint32_t provided_optional =
-      api.provided_features & kOptionalFeatureMask;
+  // A row may only promise an operation the validated table provides. This
+  // covers the optional slots and the slot-less transaction extension. The
+  // check runs before the model is loaded and before any profile is exposed,
+  // so a lying device row costs nothing downstream.
+  const std::uint32_t provided_operations =
+      api.provided_features & kTableBackedFeatureMask;
   for (std::size_t index = 0; index < device_rows.value().size(); ++index) {
     const std::uint32_t unprovided = device_rows.value()[index].feature_flags &
-                                     kOptionalFeatureMask & ~provided_optional;
+                                     kTableBackedFeatureMask &
+                                     ~provided_operations;
     if (unprovided != 0) {
       return fail<BackendSession>(unprovided_optional(index, "device"));
     }
@@ -599,8 +601,8 @@ BackendRegistry::open(std::string_view id, const ModelSource &source,
   }
   for (std::size_t index = 0; index < model_rows.value().size(); ++index) {
     const std::uint32_t unprovided =
-        model_rows.value()[index].caps.feature_flags & kOptionalFeatureMask &
-        ~provided_optional;
+        model_rows.value()[index].caps.feature_flags & kTableBackedFeatureMask &
+        ~provided_operations;
     if (unprovided != 0) {
       return fail<BackendSession>(unprovided_optional(index, "model"));
     }
