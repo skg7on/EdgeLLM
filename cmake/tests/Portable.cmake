@@ -170,6 +170,18 @@ edgellm_add_fixture_test(edgellm_m2_queues T-M2-01.queues
 edgellm_add_fixture_test(edgellm_m1_sampler T-M1-06.sampler
   tests/unit/sampler.cpp edgellm_core unit 60)
 
+# The M2.03 completion protocol runs a synchronous one-command transaction
+# script: lease retention across pending, timeout and controls, serial
+# identity, quarantine and verified teardown.
+add_executable(edgellm_m2_completion_protocol
+  tests/fault/completion_protocol.cpp)
+edgellm_configure_cxx(edgellm_m2_completion_protocol PRIVATE)
+target_link_libraries(edgellm_m2_completion_protocol PRIVATE edgellm_core)
+add_test(NAME T-M2-03.protocol COMMAND edgellm_m2_completion_protocol)
+set_tests_properties(T-M2-03.protocol PROPERTIES
+  LABELS "fault;unit"
+  TIMEOUT 60)
+
 edgellm_add_fixture_test(edgellm_m1_tokenizer T-M1-06.tokenizer
   tests/golden/tokenizer.cpp edgellm_core "golden;unit" 60)
 edgellm_use_json(edgellm_m1_tokenizer)
