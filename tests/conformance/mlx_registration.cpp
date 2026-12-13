@@ -97,6 +97,78 @@ void test_composition() {
   }
 }
 
+// A profile the loaded tiny checkpoint cannot satisfy must fail closed during
+// registry.open negotiation, before any session or execution handle exists.
+void test_unsupported_profile_rejection() {
+  BackendRegistry registry;
+  CHECK(edgellm::register_builtins(registry).has_value());
+  const ModelSource source = make_source();
+
+  // batch = 2 exceeds the device envelope (max_batch 1) and the model's
+  // exact_batch 1.
+  {
+    ProfileRequest too_wide = dense_request();
+    too_wide.batch = 2;
+    const std::array<ProfileRequest, 1> choices{too_wide};
+    auto opened =
+        registry.open("mlx", source, std::span<const ProfileRequest>(choices));
+    CHECK(!opened.has_value());
+    if (!opened) {
+      CHECK(opened.error().code() == StatusCode::unsupported_capability);
+    }
+  }
+
+  // context = 128 fits the device envelope but not the model's 64-position
+  // row, so the intersection is unsatisfiable.
+  {
+    ProfileRequest too_long = dense_request();
+    too_long.context = 128;
+    const std::array<ProfileRequest, 1> choices{too_long};
+    auto opened =
+        registry.open("mlx", source, std::span<const ProfileRequest>(choices));
+    CHECK(!opened.has_value());
+    if (!opened) {
+      CHECK(opened.error().code() == StatusCode::unsupported_capability);
+    }
+  }
+
+  // Negotiation fails before any session is returned, so no execution entry
+  // can have been dispatched or allocated. A following valid open confirms the
+  // backend is still usable and reports only its own device/model with zero
+  // runtime handles.
+  const std::array<ProfileRequest, 1> choices{dense_request()};
+  auto opened =
+      registry.open("mlx", source, std::span<const ProfileRequest>(choices));
+  CHECK(opened.has_value());
+  if (!opened) {
+    return;
+  }
+  BackendSession session = std::move(opened).value();
+  const ellm_backend_api &api = session.domain().api();
+  ellm_telemetry telemetry{};
+  ellm_telemetry_desc telemetry_desc = make_desc<ellm_telemetry_desc>();
+  telemetry_desc.device = session.device();
+  telemetry_desc.telemetry_out = &telemetry;
+  CHECK(api.telemetry(&telemetry_desc) == ELLM_STATUS_OK);
+  CHECK(telemetry.live_devices == 1);
+  CHECK(telemetry.live_models == 1);
+  CHECK(telemetry.live_sequences == 0);
+  CHECK(telemetry.live_reservations == 0);
+  CHECK(telemetry.live_plans == 0);
+  CHECK(telemetry.live_events == 0);
+  CHECK(telemetry.live_results == 0);
+
+  auto domain_result =
+      BackendDomain::create(session.domain().api(), session.domain().owner());
+  CHECK(domain_result.has_value());
+  if (!domain_result) {
+    return;
+  }
+  std::shared_ptr<BackendDomain> domain = std::move(domain_result).value();
+  CHECK(domain->release(session.model(), HandleKind::model).has_value());
+  CHECK(domain->release(session.device(), HandleKind::device).has_value());
+}
+
 void test_registration_and_rejection() {
   BackendRegistry registry;
   CHECK(edgellm::register_builtins(registry).has_value());
@@ -270,6 +342,7 @@ void test_registration_and_rejection() {
 
 int main() {
   test_composition();
+  test_unsupported_profile_rejection();
   test_registration_and_rejection();
   if (failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", failures);
