@@ -866,7 +866,9 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
     try {
       event->event.emplace(std::move(prepared).value(), spec.num_hidden_layers,
                            spec.num_key_value_heads, spec.head_dim,
-                           plan.item.prior_kv, query, plan.tokens);
+                           plan.item.prior_kv, query, plan.tokens,
+                           plan.item.request.slot, plan.item.request.generation,
+                           plan.epoch);
     } catch (...) {
       (void)state->table.release(result_handle.value());
       (void)state->table.release(event_handle.value());

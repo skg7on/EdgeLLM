@@ -361,6 +361,9 @@ Result<RequestHandle> Ingress::accept(RequestSpec spec) {
   auto control = std::make_shared<RequestControl>();
   control->id = id.value();
   control->key = key.value();
+  if (auto epoch = table_->epoch_of(key.value()); epoch) {
+    control->epoch = epoch.value();
+  }
   control->table = table_;
   control->mailbox = std::make_shared<MailboxControl>(limits_.mailbox_tokens());
   control->wake = wake_signal_;
@@ -526,6 +529,10 @@ struct EngineImpl {
   std::optional<StepTicket> active_step;
   std::vector<std::shared_ptr<RequestControl>> controls;
   std::mutex controls_mutex;
+  // Guards every `retained_charge` read and write, including the
+  // RequestState reset in recycle_terminals. Leaf lock: never take an
+  // ingress, table, budget or control lock while holding it.
+  std::mutex charge_mutex;
 
   // Device transaction state. `worker` is null on the scripted path.
   std::unique_ptr<execution::DeviceWorker> worker;
@@ -958,6 +965,9 @@ void recycle_terminals(EngineImpl &impl) {
     auto recycled = impl.table->try_recycle(control->key);
     if (recycled && recycled.value()) {
       impl.controls[slot].reset();
+      // The reset clears `retained_charge`; hold the charge lock so a
+      // concurrent residency() scan never observes a half-cleared optional.
+      std::lock_guard<std::mutex> charge_lock(impl.charge_mutex);
       impl.states[slot] = EngineImpl::RequestState{};
     }
   }
@@ -1075,9 +1085,16 @@ void retire_draining(EngineImpl &impl) {
     (void)impl.table->apply(control->key, Action{ActionKind::TeardownVerified,
                                                  0, EndReason::failed});
     EngineImpl::RequestState &state = impl.states[slot];
-    if (state.retained_charge) {
-      impl.budget->release(*state.retained_charge);
-      state.retained_charge.reset();
+    std::optional<MemoryEstimate> released;
+    {
+      std::lock_guard<std::mutex> lock(impl.charge_mutex);
+      if (state.retained_charge) {
+        released = std::move(state.retained_charge);
+        state.retained_charge.reset();
+      }
+    }
+    if (released) {
+      impl.budget->release(*released);
     }
   }
 }
@@ -1132,9 +1149,18 @@ void close_if_terminal(EngineImpl &impl, std::size_t slot) {
   retry_deferred_closes(impl, slot);
   // The physical prefix is gone once every close was acknowledged; only then
   // is its resident charge returned. A refused close keeps the charge.
-  if (state.retained_charge && state.deferred_closes.empty()) {
-    impl.budget->release(*state.retained_charge);
-    state.retained_charge.reset();
+  if (state.deferred_closes.empty()) {
+    std::optional<MemoryEstimate> released;
+    {
+      std::lock_guard<std::mutex> lock(impl.charge_mutex);
+      if (state.retained_charge) {
+        released = std::move(state.retained_charge);
+        state.retained_charge.reset();
+      }
+    }
+    if (released) {
+      impl.budget->release(*released);
+    }
   }
 }
 
@@ -1419,10 +1445,16 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     }
     // The physical write may exist. Keep the resident charge, close the engine
     // and never let the worker submit another command.
-    if (state.retained_charge) {
-      impl.budget->release(*state.retained_charge);
+    const std::optional<MemoryEstimate> committed = reservation.commit();
+    std::optional<MemoryEstimate> previous;
+    {
+      std::lock_guard<std::mutex> lock(impl.charge_mutex);
+      previous = std::move(state.retained_charge);
+      state.retained_charge = committed;
     }
-    state.retained_charge = reservation.commit();
+    if (previous) {
+      impl.budget->release(*previous);
+    }
     enter_quarantine(impl, fenced.status == StatusCode::device_lost
                                ? StatusCode::device_lost
                                : StatusCode::internal_invariant);
@@ -1542,10 +1574,16 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     (void)lease.observe(
         execution::Observation{execution::ObservationKind::Commit,
                                lease.serial(), ticket.epoch, fenced.event});
-    if (state.retained_charge) {
-      impl.budget->release(*state.retained_charge);
+    const std::optional<MemoryEstimate> committed = reservation.commit();
+    std::optional<MemoryEstimate> previous;
+    {
+      std::lock_guard<std::mutex> lock(impl.charge_mutex);
+      previous = std::move(state.retained_charge);
+      state.retained_charge = committed;
     }
-    state.retained_charge = reservation.commit();
+    if (previous) {
+      impl.budget->release(*previous);
+    }
   } else {
     (void)lease.observe(
         execution::Observation{execution::ObservationKind::AbortCompletion,
@@ -2028,14 +2066,14 @@ EngineAccess::Residency EngineAccess::residency(Engine &engine) {
   residency.outstanding_leases = engine.impl_->table->outstanding_leases();
   residency.queued_count = engine.impl_->ingress->queued_count();
   residency.queued_bytes = engine.impl_->ingress->queued_bytes();
-  // `states` is owner-only. The owner mutates it (including releasing a
-  // terminal's retained charge in recycle_terminals) while holding the owner
-  // mutex, so the seam snapshots it under the same mutex to establish the
-  // happens-before edge. The ingress and table accessors above run first and
-  // are never nested inside this lock: submit takes ingress before waking the
-  // owner, so taking ingress under the owner lock could invert that order.
-  if (engine.impl_->wake) {
-    std::lock_guard<std::mutex> lock(engine.impl_->wake->mutex);
+  // `retained_charge` is the only owner-mutated state this seam reads. Every
+  // write to it (publish commit, close/teardown release, quarantine retain and
+  // the RequestState reset in recycle_terminals) holds `charge_mutex`, so the
+  // scan is synchronized on both the scripted and device owner paths. The
+  // ingress and table accessors above run first and are never nested inside
+  // this lock, keeping it a leaf.
+  {
+    std::lock_guard<std::mutex> lock(engine.impl_->charge_mutex);
     for (const auto &state : engine.impl_->states) {
       if (state.retained_charge) {
         residency.retained_bytes += state.retained_charge->extra_resident_bytes;
@@ -2043,6 +2081,18 @@ EngineAccess::Residency EngineAccess::residency(Engine &engine) {
     }
   }
   return residency;
+}
+
+EngineAccess::RequestTraceIdentity
+EngineAccess::request_trace_identity(const RequestHandle &handle) {
+  RequestTraceIdentity identity;
+  if (!handle.control_) {
+    return identity;
+  }
+  identity.slot = handle.control_->key.slot;
+  identity.generation = handle.control_->key.generation;
+  identity.epoch = handle.control_->epoch;
+  return identity;
 }
 
 EngineAccess::Diagnostics EngineAccess::diagnostics(Engine &engine) {

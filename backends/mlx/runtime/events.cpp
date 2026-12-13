@@ -103,13 +103,18 @@ FenceTestControls &fence_test_controls() noexcept {
 DenseEvent::DenseEvent(MlxStep step, std::uint32_t layers,
                        std::uint32_t kv_heads, std::uint32_t head_dim,
                        std::uint32_t prior_kv, std::uint32_t q_len,
-                       std::vector<TokenId> tokens)
+                       std::vector<TokenId> tokens, std::uint32_t request_slot,
+                       std::uint32_t request_generation,
+                       std::uint64_t plan_epoch)
     : step_(std::move(step)) {
   observation_.layers = layers;
   observation_.kv_heads = kv_heads;
   observation_.head_dim = head_dim;
   observation_.prior_kv = prior_kv;
   observation_.q_len = q_len;
+  observation_.request_slot = request_slot;
+  observation_.request_generation = request_generation;
+  observation_.plan_epoch = plan_epoch;
   observation_.tokens = std::move(tokens);
   observation_.expected_k = step_.k_roots.size();
   observation_.expected_v = step_.v_roots.size();

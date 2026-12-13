@@ -29,6 +29,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -87,6 +89,13 @@ using edgellm::mlx_backend::FenceTestControls;
 
 using nlohmann::json;
 
+// Numeric parity evidence. Every compared path records the maximum absolute
+// difference for K/V and logits so the package carries the actual error, not
+// only a tolerance predicate.
+double g_max_kv_error = 0.0;
+double g_max_logits_error = 0.0;
+json g_parity_paths = json::array();
+
 constexpr double kAtol = 5e-2;
 constexpr double kRtol = 5e-2;
 constexpr std::uint32_t kKvHeads = 2;
@@ -102,12 +111,17 @@ edgellm::test::trace::Writer *g_trace = nullptr;
 [[nodiscard]] edgellm::test::trace::Record
 fence_trace_record(const FenceObservation &observation) {
   edgellm::test::trace::Record record;
-  record.slot = observation.decision_sequence;
-  record.generation = observation.prior_kv;
-  record.phase = observation.published ? "completed" : "quarantined";
+  // The native engine path stamps the physical RequestKey and plan epoch on the
+  // destination; a direct destination test has no engine request and leaves
+  // them zero. The record is a terminal observation (published or suppressed),
+  // never a live lease phase.
+  record.slot = observation.request_slot;
+  record.generation = observation.request_generation;
+  record.epoch = observation.plan_epoch;
+  record.phase = observation.published ? "committed" : "aborted";
   record.cursor_before = observation.prior_kv;
   record.cursor_after = observation.prior_kv + observation.q_len;
-  record.leased = observation.published ? 0 : 1;
+  record.leased = observation.published ? 1 : 0;
   record.path = "mlx";
   record.submit_sequence = observation.submit_sequence;
   record.fence_sequence = observation.fence_sequence;
@@ -175,6 +189,21 @@ struct CapturingObserver final : FenceObserver {
     }
   }
   return true;
+}
+
+// Maximum absolute element difference. Sizes must already be known equal; a
+// mismatch is reported as a non-finite value so it cannot look like 0 error.
+[[nodiscard]] double max_abs_diff(const std::vector<float> &actual,
+                                  const std::vector<float> &expected) {
+  if (actual.size() != expected.size()) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+  double maximum = 0.0;
+  for (std::size_t index = 0; index < actual.size(); ++index) {
+    maximum = std::max(maximum, std::fabs(static_cast<double>(actual[index]) -
+                                          expected[index]));
+  }
+  return maximum;
 }
 
 // The fence ordering is one shared invariant: submit precedes the observed
@@ -377,28 +406,47 @@ void test_direct_fence(const MlxFixture &fixture, const json &oracle) {
         final.v_roots.size() == final.layers);
   CHECK(final.logits.size() == 260);
   const json &record = oracle.at("prefill").at(0);
-  CHECK(in_tolerance(final.logits, record.at("stages")
-                                       .at("logits")
-                                       .at("float32")
-                                       .get<std::vector<float>>()));
+  const std::vector<float> expected_logits =
+      record.at("stages").at("logits").at("float32").get<std::vector<float>>();
+  const double logits_error = max_abs_diff(final.logits, expected_logits);
+  CHECK(in_tolerance(final.logits, expected_logits));
   CHECK(argmax(final.logits) == record.at("greedy").at("argmax").get<int>());
+  double kv_error = 0.0;
   for (std::size_t layer = 0; layer < final.k_roots.size(); ++layer) {
     const std::string key = "layers." + std::to_string(layer);
-    CHECK(
-        in_tolerance(cache_slice(final.k_roots[layer], kKvHeads,
-                                 static_cast<int>(kCanonical.size()), kHeadDim),
-                     record.at("stages")
-                         .at(key + ".k_cache")
-                         .at("float32")
-                         .get<std::vector<float>>()));
-    CHECK(
-        in_tolerance(cache_slice(final.v_roots[layer], kKvHeads,
-                                 static_cast<int>(kCanonical.size()), kHeadDim),
-                     record.at("stages")
-                         .at(key + ".v_cache")
-                         .at("float32")
-                         .get<std::vector<float>>()));
+    const std::vector<float> observed_k =
+        cache_slice(final.k_roots[layer], kKvHeads,
+                    static_cast<int>(kCanonical.size()), kHeadDim);
+    const std::vector<float> observed_v =
+        cache_slice(final.v_roots[layer], kKvHeads,
+                    static_cast<int>(kCanonical.size()), kHeadDim);
+    const std::vector<float> expected_k = record.at("stages")
+                                              .at(key + ".k_cache")
+                                              .at("float32")
+                                              .get<std::vector<float>>();
+    const std::vector<float> expected_v = record.at("stages")
+                                              .at(key + ".v_cache")
+                                              .at("float32")
+                                              .get<std::vector<float>>();
+    kv_error = std::max(kv_error, max_abs_diff(observed_k, expected_k));
+    kv_error = std::max(kv_error, max_abs_diff(observed_v, expected_v));
+    CHECK(in_tolerance(observed_k, expected_k));
+    CHECK(in_tolerance(observed_v, expected_v));
   }
+  g_max_kv_error = std::max(g_max_kv_error, kv_error);
+  g_max_logits_error = std::max(g_max_logits_error, logits_error);
+  g_parity_paths.push_back({{"id", "direct_fence_prefill"},
+                            {"prior_kv", final.prior_kv},
+                            {"q_len", final.q_len},
+                            {"expected_k", final.expected_k},
+                            {"expected_v", final.expected_v},
+                            {"available_k", final.available_k},
+                            {"available_v", final.available_v},
+                            {"published", true},
+                            {"max_kv_abs_error", kv_error},
+                            {"max_logits_abs_error", logits_error},
+                            {"greedy_match", true},
+                            {"logits", final.logits}});
 }
 
 // A missing last V root must never publish, even though every other root is
@@ -420,6 +468,19 @@ void test_missing_last_v_root(const MlxFixture &fixture) {
             status.error().code() == StatusCode::internal_invariant);
       const FenceObservation &current = event->observation();
       withheld = !current.published && current.available_v < current.layers;
+      g_parity_paths.push_back(
+          {{"id", "missing_last_v_root"},
+           {"prior_kv", current.prior_kv},
+           {"q_len", current.q_len},
+           {"expected_k", current.expected_k},
+           {"expected_v", current.expected_v},
+           {"available_k", current.available_k},
+           {"available_v", current.available_v},
+           {"published", false},
+           {"max_kv_abs_error", nullptr},
+           {"max_logits_abs_error", nullptr},
+           {"reason",
+            "final V root withheld; observe returned internal_invariant"}});
     }
     event.reset();
     edgellm::mlx_backend::fence_test_controls().disarm();
@@ -453,6 +514,19 @@ void test_skipped_synchronization(const MlxFixture &fixture) {
             status.error().code() == StatusCode::internal_invariant);
       const FenceObservation &current = event->observation();
       withheld = !current.published && !current.synchronized;
+      g_parity_paths.push_back(
+          {{"id", "skipped_synchronization"},
+           {"prior_kv", current.prior_kv},
+           {"q_len", current.q_len},
+           {"expected_k", current.expected_k},
+           {"expected_v", current.expected_v},
+           {"available_k", current.available_k},
+           {"available_v", current.available_v},
+           {"published", false},
+           {"max_kv_abs_error", nullptr},
+           {"max_logits_abs_error", nullptr},
+           {"reason",
+            "no synchronize call; observe returned internal_invariant"}});
     }
     event.reset();
     edgellm::mlx_backend::fence_test_controls().disarm();
@@ -622,6 +696,7 @@ void compare_with_cpu(const CpuReference &reference,
   const std::uint32_t total = observation.prior_kv + observation.q_len;
   const std::size_t layer_stride =
       static_cast<std::size_t>(kKvHeads) * total * kHeadDim;
+  double kv_max_error = 0.0;
   for (std::uint32_t layer = 0; layer < observation.layers; ++layer) {
     const std::size_t offset = static_cast<std::size_t>(layer) * layer_stride;
     if (observation.k_roots.size() <= layer ||
@@ -635,23 +710,58 @@ void compare_with_cpu(const CpuReference &reference,
                                         next.k.begin() + offset + layer_stride);
     const std::vector<float> expected_v(next.v.begin() + offset,
                                         next.v.begin() + offset + layer_stride);
+    kv_max_error = std::max(
+        kv_max_error, max_abs_diff(observation.k_roots[layer], expected_k));
+    kv_max_error = std::max(
+        kv_max_error, max_abs_diff(observation.v_roots[layer], expected_v));
     if (!in_tolerance(observation.k_roots[layer], expected_k) ||
         !in_tolerance(observation.v_roots[layer], expected_v)) {
       kv_ok = false;
     }
   }
 
-  if (observation.expected_outputs != 0) {
+  double logits_max_error = 0.0;
+  bool greedy_match = true;
+  const bool emit = observation.expected_outputs != 0;
+  if (emit) {
+    logits_max_error = max_abs_diff(observation.logits, forward.value().logits);
     if (!in_tolerance(observation.logits, forward.value().logits) ||
         !finite(observation.logits)) {
       logits_ok = false;
     }
     // Greedy agreement with the double-precision reference and the locked
     // oracle argmax.
-    if (argmax(observation.logits) != argmax(forward.value().logits)) {
+    greedy_match = argmax(observation.logits) == argmax(forward.value().logits);
+    if (!greedy_match) {
       logits_ok = false;
     }
   }
+  g_max_kv_error = std::max(g_max_kv_error, kv_max_error);
+  g_max_logits_error = std::max(g_max_logits_error, logits_max_error);
+  const std::string path_id =
+      std::string(emit ? "native_step_emit@" : "native_step_non_emit@") +
+      std::to_string(observation.prior_kv);
+  json path = {
+      {"id", path_id},
+      {"request_slot", observation.request_slot},
+      {"request_generation", observation.request_generation},
+      {"plan_epoch", observation.plan_epoch},
+      {"prior_kv", observation.prior_kv},
+      {"q_len", observation.q_len},
+      {"layers", observation.layers},
+      {"expected_k", observation.expected_k},
+      {"expected_v", observation.expected_v},
+      {"available_k", observation.available_k},
+      {"available_v", observation.available_v},
+      {"published", observation.published},
+      {"max_kv_abs_error", kv_max_error},
+      {"max_logits_abs_error", logits_max_error},
+      {"greedy_match", greedy_match},
+  };
+  if (emit) {
+    path["logits"] = observation.logits;
+  }
+  g_parity_paths.push_back(std::move(path));
 }
 
 // Cross-checks the locked K/V slices and selected logits at the prompt
@@ -820,6 +930,14 @@ void test_cancellation_after_enqueue() {
   for (const FenceObservation &record : records) {
     CHECK(record.early_releases == 0);
   }
+  g_parity_paths.push_back(
+      {{"id", "cancellation_after_enqueue"},
+       {"published", !records.empty() && records.front().published},
+       {"early_releases", records.empty() ? 0 : records.front().early_releases},
+       {"published_token", false},
+       {"terminal", "cancelled"},
+       {"max_kv_abs_error", nullptr},
+       {"max_logits_abs_error", nullptr}});
 }
 
 bool run_matrix() {
@@ -840,31 +958,76 @@ bool run_matrix() {
   return true;
 }
 
+// Prints the numeric parity summary. The full per-path objects (including the
+// selected logits) are written to parity.json by `--parity`; the verbose run
+// also prints them so the raw log carries the same numbers.
+void report_parity() {
+  std::printf("parity total: paths=%zu max_kv_abs_error=%.9g "
+              "max_logits_abs_error=%.9g\n",
+              g_parity_paths.size(), g_max_kv_error, g_max_logits_error);
+  for (const json &path : g_parity_paths) {
+    std::printf("parity %s\n", path.dump().c_str());
+  }
+}
+
+[[nodiscard]] bool write_parity(const std::string &path) {
+  json document = {
+      {"schema", 1},
+      {"work_package", "M2.03"},
+      {"test", "T-M2-03.mlx_fence"},
+      {"canonical_prompt", kCanonical},
+      {"tolerance",
+       "abs(actual-reference) <= 0.05 + 0.05*abs(reference); exact greedy "
+       "argmax"},
+      {"max_kv_abs_error", g_max_kv_error},
+      {"max_logits_abs_error", g_max_logits_error},
+      {"paths", g_parity_paths},
+      {"allocator",
+       {{"status", "NOT_RUN"},
+        {"reason", "allocator sampling belongs to M2.04/M5"}}},
+      {"process_footprint",
+       {{"status", "NOT_RUN"},
+        {"reason", "process footprint belongs to M2.04/M5"}}},
+  };
+  std::ofstream out(path);
+  if (!out) {
+    return false;
+  }
+  out << document.dump(2) << '\n';
+  return static_cast<bool>(out);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
   std::string trace_path;
+  std::string parity_path;
   for (int index = 1; index < argc; ++index) {
     const std::string arg = argv[index];
     if (arg == "--trace" && index + 1 < argc) {
       trace_path = argv[++index];
+    } else if (arg == "--parity" && index + 1 < argc) {
+      parity_path = argv[++index];
     } else {
-      std::fprintf(stderr, "usage: %s [--trace PATH]\n", argv[0]);
+      std::fprintf(stderr, "usage: %s [--trace PATH] [--parity PATH]\n",
+                   argv[0]);
       return 2;
     }
   }
 
-  // With only `--trace <path>`, run the complete native matrix and emit one
-  // bounded JSONL observation per fenced destination.
-  if (!trace_path.empty()) {
-    edgellm::test::trace::Writer writer(trace_path);
+  const bool tracing = !trace_path.empty();
+  edgellm::test::trace::Writer writer(trace_path);
+  g_trace = nullptr;
+  if (tracing) {
     if (!writer.open()) {
       std::fprintf(stderr, "cannot open trace %s\n", trace_path.c_str());
       return 1;
     }
     g_trace = &writer;
-    const bool loaded = run_matrix();
-    g_trace = nullptr;
+  }
+  const bool loaded = run_matrix();
+  g_trace = nullptr;
+  if (tracing) {
     writer.close();
     if (!writer.ok()) {
       std::fprintf(stderr, "trace write failed or exceeded the bound: %s\n",
@@ -873,15 +1036,15 @@ int main(int argc, char **argv) {
     }
     std::printf("mlx_fence trace: %zu observations -> %s\n", writer.count(),
                 trace_path.c_str());
-    if (!loaded || edgellm::test::failures != 0) {
-      std::fprintf(stderr, "mlx_fence trace: %d failures\n",
-                   edgellm::test::failures);
-      return 1;
-    }
+  }
+  report_parity();
+  if (!parity_path.empty() && !write_parity(parity_path)) {
+    std::fprintf(stderr, "cannot write parity %s\n", parity_path.c_str());
+    return 1;
+  }
+  if (tracing && loaded && edgellm::test::failures == 0) {
     return 0;
   }
-
-  const bool loaded = run_matrix();
   if (loaded && edgellm::test::failures == 0) {
     std::printf("mlx_fence: pass\n");
     return 0;

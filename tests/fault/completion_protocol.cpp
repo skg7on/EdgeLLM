@@ -627,17 +627,49 @@ void test_trace_negative_controls() {
             .reason.find("missing value root") != std::string::npos);
 }
 
+// A suppression is expected to lack roots and must still be accepted: the
+// fence withheld publication rather than claiming an unavailable root.
+std::vector<TraceRecord> suppressed_value_root_trace() {
+  std::vector<TraceRecord> records = sequenced({
+      phase_record(1, "submitted", 1, 1),
+      phase_record(1, "aborted", 0, 0),
+  });
+  records[1].disposition = "suppressed:missing_value_root";
+  records[1].expected_k = 2;
+  records[1].available_k = 2;
+  records[1].expected_v = 2;
+  records[1].available_v = 1;
+  return records;
+}
+
 // The writer must fail qualification when an observation is dropped or the
-// record bound is exceeded, even if every record it did write is valid.
+// record bound is exceeded, even if every record it did write is valid. The
+// evidence is read back from the emitted file, so the serial check runs on the
+// persisted bytes rather than on the in-memory producer.
 void test_trace_writer_bounds(const std::string &path) {
-  TraceWriter dropped(path + ".dropped", 16);
-  CHECK(dropped.open());
-  dropped.observe(phase_record(1, "prepared", 0, 1));
-  dropped.observe(phase_record(1, "submitted", 1, 1));
-  // The middle observation is intentionally skipped by advancing the writer's
-  // private serial through a fresh bounded writer, then appending the tail.
-  CHECK(dropped.close());
-  CHECK(dropped.count() == 2);
+  const std::string written = path + ".written";
+  TraceWriter writer(written, 16);
+  CHECK(writer.open());
+  writer.observe(phase_record(1, "prepared", 0, 1));
+  writer.observe(phase_record(1, "submitted", 1, 1));
+  CHECK(writer.close());
+  CHECK(writer.count() == 2);
+
+  bool read_ok = false;
+  std::vector<TraceRecord> persisted =
+      edgellm::test::trace::read_jsonl(written, read_ok);
+  CHECK(read_ok && persisted.size() == 2);
+  CHECK(accepts(persisted));
+  if (persisted.size() == 2) {
+    CHECK(persisted[0].serial == 1 && persisted[1].serial == 2);
+  }
+  // Simulate a dropped middle observation: the surviving tail keeps serial 2
+  // at index 0, so the validator must reject the non-contiguous sequence.
+  std::vector<TraceRecord> dropped = persisted;
+  if (dropped.size() == 2) {
+    dropped.erase(dropped.begin());
+  }
+  CHECK(!accepts(dropped));
 
   TraceWriter bounded(path + ".bounded", 1);
   CHECK(bounded.open());
@@ -646,8 +678,26 @@ void test_trace_writer_bounds(const std::string &path) {
   bounded.close();
   CHECK(!bounded.ok());
 
-  std::remove((path + ".dropped").c_str());
+  std::remove(written.c_str());
   std::remove((path + ".bounded").c_str());
+}
+
+// Reads and validates one emitted JSONL trace. Used by the evidence capture to
+// prove both the engine and native traces satisfy the project validator.
+void test_trace_validate_file(const std::string &path) {
+  bool read_ok = false;
+  const std::vector<TraceRecord> records =
+      edgellm::test::trace::read_jsonl(path, read_ok);
+  const edgellm::test::trace::Verdict verdict =
+      edgellm::test::trace::validate(records);
+  CHECK(read_ok);
+  CHECK(verdict.ok);
+  std::printf("trace %s: %s (%zu records)\n", path.c_str(),
+              verdict.ok && read_ok ? "accepted" : "REJECTED", records.size());
+  if (!verdict.ok) {
+    std::fprintf(stderr, "trace %s rejected at record %zu: %s\n", path.c_str(),
+                 verdict.record_index, verdict.reason.c_str());
+  }
 }
 
 } // namespace
@@ -657,6 +707,7 @@ int main(int argc, char **argv) {
   if (mode == "trace") {
     test_trace_negative_controls();
     test_trace_writer_bounds("m203-trace-control");
+    CHECK(accepts(suppressed_value_root_trace()));
     if (failures != 0) {
       std::fprintf(stderr, "completion_protocol trace: %d failures\n",
                    failures);
@@ -665,8 +716,23 @@ int main(int argc, char **argv) {
     std::printf("completion_protocol trace: pass\n");
     return 0;
   }
+  if (mode == "validate") {
+    if (argc < 3) {
+      std::fprintf(stderr, "usage: %s validate <trace.jsonl> [...]\n", argv[0]);
+      return 2;
+    }
+    for (int index = 2; index < argc; ++index) {
+      test_trace_validate_file(argv[index]);
+    }
+    if (failures != 0) {
+      std::fprintf(stderr, "completion_protocol validate: %d failures\n",
+                   failures);
+      return 1;
+    }
+    return 0;
+  }
   if (!mode.empty()) {
-    std::fprintf(stderr, "usage: %s [trace]\n", argv[0]);
+    std::fprintf(stderr, "usage: %s [trace|validate <path> ...]\n", argv[0]);
     return 2;
   }
 

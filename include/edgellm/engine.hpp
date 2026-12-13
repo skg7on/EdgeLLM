@@ -132,6 +132,7 @@ public:
 private:
   friend class Engine;
   friend class Ingress;
+  friend class EngineAccess;
 
   RequestId id_ = 0;
   std::shared_ptr<struct RequestControl> control_;

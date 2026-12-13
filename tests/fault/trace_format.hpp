@@ -27,12 +27,16 @@
 
 #pragma once
 
+#include <array>
+#include <cctype>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -43,7 +47,12 @@ inline constexpr std::size_t kMaxRecords = 1U << 16;
 struct Record {
   // Monotonic observation serial assigned by the writer; 1-based and contiguous.
   std::uint64_t serial = 0;
-  // Command identity. `generation` distinguishes steps of one request.
+  // Engine instance. The mock driver aggregates the whole matrix (many
+  // independent engines) into one file, so the physical slot alone is not
+  // unique; `instance` names the engine whose table assigned it.
+  std::uint64_t instance = 0;
+  // Command identity. `slot`/`generation` are the real RequestKey;
+  // `generation` advances when a slot is reused.
   std::uint64_t slot = 0;
   std::uint64_t generation = 0;
   std::uint64_t epoch = 0;
@@ -52,7 +61,9 @@ struct Record {
   std::string phase;
   std::uint64_t cursor_before = 0;
   std::uint64_t cursor_after = 0;
-  // Charge and retention accounting.
+  // Charge and retention accounting. `pending` is the engine driver's queued
+  // request count (a pending-admission gauge), not pending reservation bytes;
+  // reservation bytes are reported by the M2.04 ledger.
   std::uint32_t leased = 0;
   std::uint64_t resident = 0;
   std::uint64_t pending = 0;
@@ -114,7 +125,7 @@ inline bool is_terminal_phase(const std::string &phase) noexcept {
 //  - a submission precedes its fence, which precedes the owner decision.
 inline Verdict validate(std::span<const Record> records) {
   Verdict verdict;
-  std::vector<std::uint64_t> terminal_slots;
+  std::vector<std::array<std::uint64_t, 3>> terminal_commands;
   for (std::size_t index = 0; index < records.size(); ++index) {
     const Record &record = records[index];
     const auto fail = [&](std::string reason) {
@@ -138,12 +149,18 @@ inline Verdict validate(std::span<const Record> records) {
         record.available_k > record.expected_k) {
       return fail("root availability exceeds the expected root count");
     }
-    if (record.expected_v != 0 && record.available_v < record.expected_v) {
+    // A suppression is expected to lack roots: it proves the fence withheld
+    // publication. A record that claims availability but omits a root is the
+    // failure the missing-V control exercises.
+    const bool suppression = record.disposition.rfind("suppressed", 0) == 0;
+    if (record.expected_v != 0 && record.available_v < record.expected_v &&
+        !suppression) {
       return fail("missing value root: available_v " +
                   std::to_string(record.available_v) + " of " +
                   std::to_string(record.expected_v));
     }
-    if (record.expected_k != 0 && record.available_k < record.expected_k) {
+    if (record.expected_k != 0 && record.available_k < record.expected_k &&
+        !suppression) {
       return fail("missing key root: available_k " +
                   std::to_string(record.available_k) + " of " +
                   std::to_string(record.expected_k));
@@ -161,13 +178,18 @@ inline Verdict validate(std::span<const Record> records) {
                   std::to_string(record.terminal_count) + " terminals");
     }
     if (record.terminal_count == 1 && detail::is_terminal_phase(record.phase)) {
-      for (const std::uint64_t slot : terminal_slots) {
-        if (slot == record.slot) {
-          return fail("duplicate terminal: slot " + std::to_string(slot) +
+      const std::array<std::uint64_t, 3> command{record.instance, record.slot,
+                                                 record.generation};
+      for (const auto &seen : terminal_commands) {
+        if (seen == command) {
+          return fail("duplicate terminal: instance " +
+                      std::to_string(record.instance) + " slot " +
+                      std::to_string(record.slot) + " generation " +
+                      std::to_string(record.generation) +
                       " reached a second terminal");
         }
       }
-      terminal_slots.push_back(record.slot);
+      terminal_commands.push_back(command);
     }
   }
   verdict.ok = true;
@@ -176,6 +198,157 @@ inline Verdict validate(std::span<const Record> records) {
 
 inline bool accepts(std::span<const Record> records) {
   return validate(records).ok;
+}
+
+namespace detail {
+
+inline std::optional<std::string_view> json_string(std::string_view line,
+                                                   std::string_view key) {
+  const std::string needle = "\"" + std::string(key) + "\":\"";
+  const auto pos = line.find(needle);
+  if (pos == std::string_view::npos) {
+    return std::nullopt;
+  }
+  const auto begin = pos + needle.size();
+  const auto end = line.find('"', begin);
+  if (end == std::string_view::npos) {
+    return std::nullopt;
+  }
+  return line.substr(begin, end - begin);
+}
+
+inline std::optional<std::uint64_t> json_u64(std::string_view line,
+                                             std::string_view key) {
+  const std::string needle = "\"" + std::string(key) + "\":";
+  const auto pos = line.find(needle);
+  if (pos == std::string_view::npos) {
+    return std::nullopt;
+  }
+  std::size_t begin = pos + needle.size();
+  std::size_t end = begin;
+  while (end < line.size() &&
+         std::isdigit(static_cast<unsigned char>(line[end])) != 0) {
+    ++end;
+  }
+  if (end == begin) {
+    return std::nullopt;
+  }
+  std::uint64_t value = 0;
+  for (std::size_t index = begin; index < end; ++index) {
+    value = value * 10 + static_cast<std::uint64_t>(line[index] - '0');
+  }
+  return value;
+}
+
+} // namespace detail
+
+// Parses one writer-emitted JSONL line. Returns nullopt when any required field
+// is absent or malformed, so read_jsonl can report a dropped/truncated record.
+inline std::optional<Record> parse_line(std::string_view line) {
+  auto serial = detail::json_u64(line, "serial");
+  auto instance = detail::json_u64(line, "instance");
+  auto slot = detail::json_u64(line, "slot");
+  auto generation = detail::json_u64(line, "generation");
+  auto epoch = detail::json_u64(line, "epoch");
+  auto phase = detail::json_string(line, "phase");
+  auto disposition = detail::json_string(line, "disposition");
+  auto path = detail::json_string(line, "path");
+  if (!serial || !instance || !slot || !generation || !epoch || !phase ||
+      !disposition || !path) {
+    return std::nullopt;
+  }
+  Record record;
+  record.serial = *serial;
+  record.instance = *instance;
+  record.slot = *slot;
+  record.generation = *generation;
+  record.epoch = *epoch;
+  record.phase = std::string(*phase);
+  record.disposition = std::string(*disposition);
+  record.path = std::string(*path);
+  const std::pair<const char *, std::uint64_t *> numbers[] = {
+      {"cursor_before", &record.cursor_before},
+      {"cursor_after", &record.cursor_after},
+      {"leased", nullptr},
+      {"resident", &record.resident},
+      {"pending", &record.pending},
+      {"time_ns", &record.time_ns},
+      {"live_plans", nullptr},
+      {"live_events", nullptr},
+      {"live_results", nullptr},
+      {"live_reservations", nullptr},
+      {"live_sequences", nullptr},
+      {"submit_sequence", &record.submit_sequence},
+      {"fence_sequence", &record.fence_sequence},
+      {"decision_sequence", &record.decision_sequence},
+      {"expected_k", nullptr},
+      {"expected_v", nullptr},
+      {"available_k", nullptr},
+      {"available_v", nullptr},
+      {"terminal_count", nullptr},
+  };
+  for (const auto &[key, target] : numbers) {
+    const auto value = detail::json_u64(line, key);
+    if (!value) {
+      return std::nullopt;
+    }
+    if (target != nullptr) {
+      *target = *value;
+    } else if (std::string_view(key) == "leased") {
+      record.leased = static_cast<std::uint32_t>(*value);
+    } else if (std::string_view(key) == "live_plans") {
+      record.live_plans = static_cast<std::uint32_t>(*value);
+    } else if (std::string_view(key) == "live_events") {
+      record.live_events = static_cast<std::uint32_t>(*value);
+    } else if (std::string_view(key) == "live_results") {
+      record.live_results = static_cast<std::uint32_t>(*value);
+    } else if (std::string_view(key) == "live_reservations") {
+      record.live_reservations = static_cast<std::uint32_t>(*value);
+    } else if (std::string_view(key) == "live_sequences") {
+      record.live_sequences = static_cast<std::uint32_t>(*value);
+    } else if (std::string_view(key) == "expected_k") {
+      record.expected_k = static_cast<std::uint32_t>(*value);
+    } else if (std::string_view(key) == "expected_v") {
+      record.expected_v = static_cast<std::uint32_t>(*value);
+    } else if (std::string_view(key) == "available_k") {
+      record.available_k = static_cast<std::uint32_t>(*value);
+    } else if (std::string_view(key) == "available_v") {
+      record.available_v = static_cast<std::uint32_t>(*value);
+    } else if (std::string_view(key) == "terminal_count") {
+      record.terminal_count = static_cast<std::uint32_t>(*value);
+    }
+  }
+  return record;
+}
+
+// Reads a whole JSONL file. `ok` is false on an unreadable file or any malformed
+// line, so a dropped or truncated observation cannot be silently ignored.
+inline std::vector<Record> read_jsonl(const std::string &path, bool &ok) {
+  std::vector<Record> records;
+  std::ifstream input(path);
+  ok = input.is_open();
+  if (!ok) {
+    return records;
+  }
+  std::string line;
+  while (std::getline(input, line)) {
+    if (!line.empty() && line.back() == '\r') {
+      line.pop_back();
+    }
+    if (line.empty()) {
+      continue;
+    }
+    auto record = parse_line(line);
+    if (!record) {
+      ok = false;
+      return records;
+    }
+    records.push_back(std::move(*record));
+  }
+  if (input.bad()) {
+    ok = false;
+  }
+  return records;
 }
 
 // Append-only JSONL writer. It owns the monotonically increasing observation
@@ -239,6 +412,7 @@ private:
     std::string out;
     out.reserve(512);
     out += "{\"serial\":" + std::to_string(record.serial);
+    out += ",\"instance\":" + std::to_string(record.instance);
     out += ",\"slot\":" + std::to_string(record.slot);
     out += ",\"generation\":" + std::to_string(record.generation);
     out += ",\"epoch\":" + std::to_string(record.epoch);

@@ -41,6 +41,13 @@ struct FenceObservation {
   std::uint64_t fence_sequence = 0;
   std::uint64_t decision_sequence = 0;
 
+  // Physical plan identity of the step that produced this destination. A
+  // direct destination test with no engine request leaves these zero; the
+  // native engine path stamps the real RequestKey and plan epoch.
+  std::uint32_t request_slot = 0;
+  std::uint32_t request_generation = 0;
+  std::uint64_t plan_epoch = 0;
+
   StatusCode enqueue_status = StatusCode::ok;
   StatusCode synchronize_status = StatusCode::ok;
   StatusCode observe_status = StatusCode::ok;
@@ -137,7 +144,10 @@ class DenseEvent {
 public:
   DenseEvent(MlxStep step, std::uint32_t layers, std::uint32_t kv_heads,
              std::uint32_t head_dim, std::uint32_t prior_kv,
-             std::uint32_t q_len, std::vector<TokenId> tokens);
+             std::uint32_t q_len, std::vector<TokenId> tokens,
+             std::uint32_t request_slot = 0,
+             std::uint32_t request_generation = 0,
+             std::uint64_t plan_epoch = 0);
   DenseEvent(const DenseEvent &) = delete;
   DenseEvent &operator=(const DenseEvent &) = delete;
   DenseEvent(DenseEvent &&) = delete;
