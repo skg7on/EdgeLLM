@@ -15,6 +15,7 @@
 #include "execution/descriptors.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -34,6 +35,12 @@ namespace {
 // A backend that ignores `capacity` writes into the padding and is caught
 // without ever touching memory outside the allocation.
 constexpr std::size_t kCanarySlots = 8;
+
+// Defensive ceiling for one selection buffer. The profile carries no
+// vocabulary size, so a backend could otherwise name a uint32 count that
+// drives a multi-gigabyte allocation. Real vocabularies are orders of
+// magnitude smaller; a larger count is treated as a resource failure.
+constexpr std::uint32_t kMaxSelectedElements = 1u << 24;
 
 constexpr std::uint32_t kFloatCanaryBits = 0x7fc00001u; // quiet NaN payload
 constexpr std::int32_t kTokenCanary = 0x5a5a5a5a;
@@ -409,7 +416,10 @@ Result<ExecutionResult> ExecutionResult::from(const BackendSession &session,
       ELLM_STATUS_OK) {
     return fail<ExecutionResult>(invariant("result descriptor header"));
   }
-  if (desc.item_count > desc.item_capacity) {
+  // `item_capacity` is written by the backend, so it cannot bound the count
+  // by itself: a response could inflate both fields together. The locally
+  // known caller buffer size is the only trustworthy bound.
+  if (desc.item_count > capacity) {
     return fail<ExecutionResult>(
         invariant("result row count exceeds capacity"));
   }
@@ -423,8 +433,12 @@ Result<ExecutionResult> ExecutionResult::from(const BackendSession &session,
   }
 
   std::vector<Item> items;
+  std::vector<bool> matched;
+  std::vector<std::size_t> row_item;
   try {
     items.resize(capacity);
+    matched.assign(capacity, false);
+    row_item.assign(static_cast<std::size_t>(desc.item_count), capacity);
   } catch (const std::bad_alloc &) {
     return fail<ExecutionResult>(
         Error(StatusCode::resource_exhausted, "result item allocation"));
@@ -432,9 +446,6 @@ Result<ExecutionResult> ExecutionResult::from(const BackendSession &session,
     return fail<ExecutionResult>(
         Error(StatusCode::resource_exhausted, "result item allocation"));
   }
-  std::vector<bool> matched(capacity, false);
-  std::vector<std::size_t> row_item(static_cast<std::size_t>(desc.item_count),
-                                    capacity);
   const std::span<const ellm_batch_item> batch_items = batch.items();
 
   for (std::uint64_t row_index = 0; row_index < desc.item_count; ++row_index) {
@@ -486,12 +497,21 @@ Result<ExecutionResult> ExecutionResult::from(const BackendSession &session,
     item.epoch = row.epoch;
     item.processed_count = row.processed_count;
     item.state_disposition = row.state_disposition;
-    item.selection_mode = desc.selection_mode;
     row_item[static_cast<std::size_t>(row_index)] = match;
   }
 
   if (desc.item_count != capacity) {
     return fail<ExecutionResult>(invariant("result is missing rows"));
+  }
+
+  // Selections are copied only for a successful operation. An operation error
+  // preserves the rows' disposition and processed counts but emits nothing:
+  // every item keeps the default NONE selection with no logits or token.
+  if (operation_status != ELLM_STATUS_OK) {
+    ExecutionResult output;
+    output.items_ = std::move(items);
+    output.operation_status_ = operation_status;
+    return ok(std::move(output));
   }
 
   // Selections are validated and copied row by row, after the row schema is
@@ -527,13 +547,22 @@ Result<ExecutionResult> ExecutionResult::from(const BackendSession &session,
       if (row.selected.length != row.selected_count || row.selected_count < 1) {
         return fail<ExecutionResult>(invariant("invalid logits selection"));
       }
-      if (auto fit = ensure_allocatable<float>(
-              static_cast<std::uint64_t>(row.selected_count) + kCanarySlots);
-          !fit) {
-        return fail<ExecutionResult>(fit.error());
+      if (row.selected_count > kMaxSelectedElements) {
+        return fail<ExecutionResult>(
+            Error(StatusCode::resource_exhausted,
+                  "logits selection exceeds the element ceiling"));
       }
-      std::vector<float> buffer(row.selected_count + kCanarySlots,
-                                std::bit_cast<float>(kFloatCanaryBits));
+      std::vector<float> buffer;
+      try {
+        buffer.assign(row.selected_count + kCanarySlots,
+                      std::bit_cast<float>(kFloatCanaryBits));
+      } catch (const std::bad_alloc &) {
+        return fail<ExecutionResult>(
+            Error(StatusCode::resource_exhausted, "logits buffer allocation"));
+      } catch (const std::length_error &) {
+        return fail<ExecutionResult>(
+            Error(StatusCode::resource_exhausted, "logits buffer allocation"));
+      }
       ellm_read_selection_desc selection{};
       selection.header.abi_version = ELLM_ABI_VERSION;
       selection.header.struct_size =
@@ -581,7 +610,8 @@ Result<ExecutionResult> ExecutionResult::from(const BackendSession &session,
       if (row.selected.length != 1 || row.selected_count != 1) {
         return fail<ExecutionResult>(invariant("invalid token selection"));
       }
-      std::vector<std::int32_t> buffer(1 + kCanarySlots, kTokenCanary);
+      std::array<std::int32_t, 1 + kCanarySlots> buffer{};
+      buffer.fill(kTokenCanary);
       ellm_read_selection_desc selection{};
       selection.header.abi_version = ELLM_ABI_VERSION;
       selection.header.struct_size =
@@ -749,6 +779,11 @@ BackendSession::adopt_result(Event &event,
   auto adopted = ResultHandle::adopt(domain_, completion.result);
   if (!adopted) {
     return fail<ResultHandle>(adopted.error());
+  }
+  // FIFO eviction bounds the record. The vector has already reached its cap,
+  // so this erase keeps the following push_back from reallocating.
+  if (adoptions_.size() >= kMaxAdoptionRecords) {
+    adoptions_.erase(adoptions_.begin());
   }
   try {
     adoptions_.push_back(AdoptionRecord{event.get(), completion.result,

@@ -79,7 +79,7 @@ using edgellm::StatusCode;
 using edgellm::backend::HandleTable;
 using edgellm::backend::OwnerIdAllocator;
 
-constexpr std::size_t kSlots = 32;
+constexpr std::size_t kSlots = 256;
 constexpr std::uint64_t kNoOverride = std::numeric_limits<std::uint64_t>::max();
 
 static_assert(!std::is_copy_constructible_v<CheckedBatch>);
@@ -107,6 +107,8 @@ struct ResultScript {
   std::int32_t token = -1;
   bool corrupt_header = false;
   std::uint64_t item_count_override = kNoOverride;
+  // Zero means "leave the caller's capacity in place".
+  std::uint32_t item_capacity_override = 0;
   std::uint64_t row_scribble = 0;
   std::uint64_t written_override = kNoOverride;
   std::uint64_t selection_scribble = 0;
@@ -364,21 +366,26 @@ ellm_status read_result_thunk(const ellm_read_result_desc *desc) noexcept {
       out->header.struct_size =
           static_cast<std::uint32_t>(sizeof(ellm_result_desc));
     }
+    // The writes are bounded by the capacity the caller offered, before any
+    // malformed override is published back to the caller.
+    const std::uint64_t offered = out->item_capacity;
     out->selection_mode = script.selection_mode;
     out->item_count = script.item_count_override != kNoOverride
                           ? script.item_count_override
                           : script.rows.size();
     if (out->items != nullptr) {
-      const std::uint64_t capacity = out->item_capacity;
       const std::uint64_t writable =
-          std::min<std::uint64_t>(script.rows.size(), capacity);
+          std::min<std::uint64_t>(script.rows.size(), offered);
       for (std::uint64_t index = 0; index < writable; ++index) {
         out->items[index] = script.rows[static_cast<std::size_t>(index)];
       }
       // A buggy backend that scribbles into the core's padding.
       for (std::uint64_t index = 0; index < script.row_scribble; ++index) {
-        out->items[capacity + index] = ellm_result_item{};
+        out->items[offered + index] = ellm_result_item{};
       }
+    }
+    if (script.item_capacity_override != 0) {
+      out->item_capacity = script.item_capacity_override;
     }
     return ELLM_STATUS_OK;
   });
@@ -2066,6 +2073,221 @@ void test_poll_call_status() {
   CHECK(backend<0>().table.live_count() == 0);
 }
 
+void test_result_inflated_item_capacity() {
+  reset_all();
+  backend<0>().device_rows = {dense_caps(2, 8, 64)};
+  backend<0>().model_rows = {make_row(dense_caps(2, 8, 64))};
+  backend<0>().result_script.rows = {
+      make_result_row({3, 1}, 7, 2, ELLM_STATE_PRESERVED)};
+  // The backend claims a huge row count and inflates the matching capacity.
+  // The caller's locally known buffer (one row) is the only real bound.
+  backend<0>().result_script.item_count_override = 1000000ULL;
+  backend<0>().result_script.item_capacity_override = 1000000u;
+  with_session(
+      dense_request(2, 8, 64),
+      [&](BackendSession &session, const std::shared_ptr<BackendDomain> &domain,
+          ellm_handle sequence) {
+        BatchFixture batch = valid_dense_batch(session.model(), sequence);
+        auto checked = CheckedBatch::from(session, batch.desc);
+        CHECK(checked.has_value());
+        if (!checked) {
+          return;
+        }
+        const ellm_handle event_handle =
+            make_event({{CompletionState::ok, StatusCode::ok, 0}});
+        auto event = Event::adopt(domain, event_handle);
+        CHECK(event.has_value());
+        if (!event) {
+          return;
+        }
+        Event owner = std::move(event).value();
+        ellm_completion completion{};
+        if (!poll_terminal(session, owner, completion)) {
+          return;
+        }
+        auto adopted = session.adopt_result(owner, completion);
+        CHECK(adopted.has_value());
+        if (!adopted) {
+          return;
+        }
+        ResultHandle result = std::move(adopted).value();
+
+        auto output = session.read_result(result, checked.value());
+        CHECK(!output.has_value());
+        if (!output) {
+          CHECK(output.error().code() == StatusCode::internal_invariant);
+        }
+      });
+  CHECK(backend<0>().table.live_count() == 0);
+}
+
+void test_result_huge_selected_count() {
+  reset_all();
+  backend<0>().device_rows = {dense_caps(2, 8, 64)};
+  backend<0>().model_rows = {make_row(dense_caps(2, 8, 64))};
+  backend<0>().result_script.selection_mode = ELLM_SELECTION_LOGITS;
+  backend<0>().result_script.rows = {
+      make_result_row({3, 1}, 7, 2, ELLM_STATE_PRESERVED, {0, 0xffffffffULL},
+                      ELLM_HANDLE_INVALID, 0xffffffffu)};
+  with_session(
+      dense_request(2, 8, 64),
+      [&](BackendSession &session, const std::shared_ptr<BackendDomain> &domain,
+          ellm_handle sequence) {
+        BatchFixture batch = valid_dense_batch(session.model(), sequence);
+        auto checked = CheckedBatch::from(session, batch.desc);
+        CHECK(checked.has_value());
+        if (!checked) {
+          return;
+        }
+        const ellm_handle event_handle =
+            make_event({{CompletionState::ok, StatusCode::ok, 0}});
+        auto event = Event::adopt(domain, event_handle);
+        CHECK(event.has_value());
+        if (!event) {
+          return;
+        }
+        Event owner = std::move(event).value();
+        ellm_completion completion{};
+        if (!poll_terminal(session, owner, completion)) {
+          return;
+        }
+        auto adopted = session.adopt_result(owner, completion);
+        CHECK(adopted.has_value());
+        if (!adopted) {
+          return;
+        }
+        ResultHandle result = std::move(adopted).value();
+        backend<0>().results[result.get()].rows[0].selected_data = result.get();
+
+        auto output = session.read_result(result, checked.value());
+        CHECK(!output.has_value());
+        if (!output) {
+          CHECK(output.error().code() == StatusCode::resource_exhausted);
+        }
+        // The ceiling is enforced before any selection dispatch.
+        CHECK(backend<0>().read_selection_calls == 0);
+      });
+  CHECK(backend<0>().table.live_count() == 0);
+}
+
+void test_result_error_does_not_emit_selection() {
+  reset_all();
+  backend<0>().device_rows = {dense_caps(2, 8, 64)};
+  backend<0>().model_rows = {make_row(dense_caps(2, 8, 64))};
+  backend<0>().result_script.selection_mode = ELLM_SELECTION_LOGITS;
+  backend<0>().result_script.logits = {0.5f};
+  backend<0>().result_script.rows = {make_result_row(
+      {3, 1}, 7, 1, ELLM_STATE_INVALID, {0, 1}, ELLM_HANDLE_INVALID, 1)};
+  with_session(
+      dense_request(2, 8, 64),
+      [&](BackendSession &session, const std::shared_ptr<BackendDomain> &domain,
+          ellm_handle sequence) {
+        BatchFixture batch = valid_dense_batch(session.model(), sequence);
+        auto checked = CheckedBatch::from(session, batch.desc);
+        CHECK(checked.has_value());
+        if (!checked) {
+          return;
+        }
+        const ellm_handle event_handle =
+            make_event({{CompletionState::ok, StatusCode::device_lost, 0}});
+        auto event = Event::adopt(domain, event_handle);
+        CHECK(event.has_value());
+        if (!event) {
+          return;
+        }
+        Event owner = std::move(event).value();
+        ellm_completion completion{};
+        if (!poll_terminal(session, owner, completion)) {
+          return;
+        }
+        auto adopted = session.adopt_result(owner, completion);
+        CHECK(adopted.has_value());
+        if (!adopted) {
+          return;
+        }
+        ResultHandle result = std::move(adopted).value();
+
+        auto output = session.read_result(result, checked.value());
+        CHECK(output.has_value());
+        if (!output) {
+          return;
+        }
+        CHECK(output.value().operation_status() == ELLM_STATUS_DEVICE_LOST);
+        const ExecutionResult::Item &item = output.value().items()[0];
+        CHECK(item.processed_count == 1);
+        CHECK(item.state_disposition == ELLM_STATE_INVALID);
+        CHECK(item.selection_mode == ELLM_SELECTION_NONE);
+        CHECK(item.logits.empty());
+        CHECK(item.token == -1);
+        // No selection was read despite the descriptor advertising LOGITS.
+        CHECK(backend<0>().read_selection_calls == 0);
+      });
+  CHECK(backend<0>().table.live_count() == 0);
+}
+
+void test_adoption_records_bounded() {
+  reset_all();
+  backend<0>().device_rows = {dense_caps(2, 8, 64)};
+  backend<0>().model_rows = {make_row(dense_caps(2, 8, 64))};
+  backend<0>().result_script.rows = {
+      make_result_row({3, 1}, 7, 2, ELLM_STATE_PRESERVED)};
+  with_session(
+      dense_request(2, 8, 64),
+      [&](BackendSession &session, const std::shared_ptr<BackendDomain> &domain,
+          ellm_handle) {
+        constexpr std::size_t kEvents = 66; // exceeds the 64-record bound
+        std::vector<Event> events;
+        std::vector<ResultHandle> results;
+        events.reserve(kEvents);
+        results.reserve(kEvents);
+        for (std::size_t index = 0; index < kEvents; ++index) {
+          const ellm_handle event_handle =
+              make_event({{CompletionState::ok, StatusCode::ok, 0}});
+          auto event = Event::adopt(domain, event_handle);
+          CHECK(event.has_value());
+          if (!event) {
+            return;
+          }
+          events.push_back(std::move(event).value());
+          auto completion = session.poll(events.back(), 0);
+          CHECK(completion.has_value());
+          if (!completion) {
+            return;
+          }
+          auto adopted =
+              session.adopt_result(events.back(), completion.value());
+          CHECK(adopted.has_value());
+          if (!adopted) {
+            return;
+          }
+          results.push_back(std::move(adopted).value());
+        }
+
+        // The newest event is still recorded: a second adoption is rejected.
+        auto newest_completion = session.poll(events.back(), 0);
+        CHECK(newest_completion.has_value());
+        if (newest_completion) {
+          auto duplicate =
+              session.adopt_result(events.back(), newest_completion.value());
+          CHECK(!duplicate.has_value());
+          if (!duplicate) {
+            CHECK(duplicate.error().code() == StatusCode::invalid_argument);
+          }
+        }
+
+        // The oldest record was evicted, so duplicate detection is gone. Release
+        // the second owner inside its own scope before the vectors unwind.
+        auto oldest_completion = session.poll(events.front(), 0);
+        CHECK(oldest_completion.has_value());
+        if (oldest_completion) {
+          auto readopted =
+              session.adopt_result(events.front(), oldest_completion.value());
+          CHECK(readopted.has_value());
+        }
+      });
+  CHECK(backend<0>().table.live_count() == 0);
+}
+
 void test_read_result_requires_adoption() {
   reset_all();
   backend<0>().device_rows = {dense_caps(2, 8, 64)};
@@ -2132,6 +2354,10 @@ int main() {
   test_result_foreign_selection_handle();
   test_result_selection_canary_and_written();
   test_result_missing_rows_and_processed_count();
+  test_result_inflated_item_capacity();
+  test_result_huge_selected_count();
+  test_result_error_does_not_emit_selection();
+  test_adoption_records_bounded();
 
   test_poll_repeated_terminal();
   test_poll_pending_then_ok();

@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -136,6 +137,13 @@ public:
 private:
   friend class BackendRegistry;
   friend class ExecutionResult;
+
+  // Bounded record of the raw result borrowed by each adopted event. FIFO
+  // eviction keeps a long-lived session from growing without limit. An
+  // evicted event loses duplicate-adoption detection, and an evicted result
+  // can no longer be read through this session; 64 in-flight results is well
+  // above the batch-1..8 envelope.
+  static constexpr std::size_t kMaxAdoptionRecords = 64;
 
   struct AdoptionRecord {
     ellm_handle event = ELLM_HANDLE_INVALID;
