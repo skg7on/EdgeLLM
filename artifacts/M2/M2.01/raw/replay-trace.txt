@@ -1,0 +1,2 @@
+replay-a|tok 1 50 2|term 1 1|term 2 4|term 3 0|res 3 3 0 0|final 0 0 0 0
+replay-b|tok 1 50 2|term 1 1|term 2 4|term 3 0|res 3 3 0 0|final 0 0 0 0

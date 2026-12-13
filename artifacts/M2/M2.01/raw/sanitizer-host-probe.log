@@ -1,0 +1,6 @@
+Sanitizers are NOT_RUN locally: the Apple Clang 21 runtimes fault on a trivial program on this macOS host.
+probe: int main(){return 0;} built with -fsanitize=address,undefined -> timeout 10s
+asan_probe_exit=124
+probe: std::thread program built with -fsanitize=thread -> segfault
+tsan_probe_exit=139
+Linux ARM64 debug/release/ASan/TSan are delegated to .github/workflows/linux-arm64-ci.yml.

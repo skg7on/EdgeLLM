@@ -1,0 +1,44 @@
+revision=1ffd4c3718517db9e7b30907569632b889e4b312
+stress: 20 consecutive runs of each M2.01 binary (macos-arm64-debug, arm64)
+queues run 1 pass
+queues run 2 pass
+queues run 3 pass
+queues run 4 pass
+queues run 5 pass
+queues run 6 pass
+queues run 7 pass
+queues run 8 pass
+queues run 9 pass
+queues run 10 pass
+queues run 11 pass
+queues run 12 pass
+queues run 13 pass
+queues run 14 pass
+queues run 15 pass
+queues run 16 pass
+queues run 17 pass
+queues run 18 pass
+queues run 19 pass
+queues run 20 pass
+queues_failures=0
+lifecycle run 1 pass
+lifecycle run 2 pass
+lifecycle run 3 pass
+lifecycle run 4 pass
+lifecycle run 5 pass
+lifecycle run 6 pass
+lifecycle run 7 pass
+lifecycle run 8 pass
+lifecycle run 9 pass
+lifecycle run 10 pass
+lifecycle run 11 pass
+lifecycle run 12 pass
+lifecycle run 13 pass
+lifecycle run 14 pass
+lifecycle run 15 pass
+lifecycle run 16 pass
+lifecycle run 17 pass
+lifecycle run 18 pass
+lifecycle run 19 pass
+lifecycle run 20 pass
+lifecycle_failures=0

@@ -45,14 +45,20 @@
 
 **Interfaces** — Use the public API from RFC §3. `Engine::submit(RequestSpec) -> Result<RequestHandle>` accepts owned input IDs, generation/sampling limits, isolation domain and monotonic deadline for the loaded model. `poll(RequestHandle&, std::chrono::milliseconds) -> Result<Event>` yields a token or terminal event. `void cancel(RequestId) noexcept` signals the request identified by `RequestHandle::id()`. `shutdown(std::chrono::milliseconds) -> Result<void>` reports the drain outcome. The move-only handle owns client lifetime and a bounded mailbox. A poll timeout is distinguishable from a request deadline.
 
-- [ ] Register T-M2-01. With one token slot and full ingress, queue a token, cancel twice and advance virtual time. Drain the pending token then assert `terminal_count(id) == 1 && outstanding_cancel_nodes() <= slot_count`. Race submit/cancel and include a consumer blocked in poll during shutdown.
-- [ ] Red — run `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-01'`. Expect a failing lifecycle assertion from a minimal API seam before terminal capacity is reserved.
-- [ ] Implement count/byte-limited admission under the ingress mutex. Check size arithmetic and reserve the request mailbox/ID atomically with enqueue. Return backpressure without exposing an accepted ID on failure. Wake one owner `std::jthread`. Release ingress lock before backend calls.
-- [ ] Implement Queued → Runnable → InFlight, InFlight → Draining on cancellation, and Runnable → Preempted → Queued for replay. Use Finished, Cancelled or Failed for terminal outcomes. Table-test every state/event pair, including duplicate terminal, deadline in each live state, max-new=0 and disconnected client. Start with an injectable manual clock. Reject unsupported transitions explicitly.
-- [ ] Bind an out-of-band cancellation flag and a terminal slot to each accepted request. On output overflow terminate the slow request visibly without waiting for a reader. Wake pollers on terminal/shutdown. Dropping the handle detaches the reader and signals cancel. Reclaim its client mailbox when references drain while keeping submitted device leases alive. Repeated cancellation and cancellation after termination are harmless.
-- [ ] Advance generation only when all old leases/mailbox references are resolved. At wrap retire that slot. Reject external-ID exhaustion before wrap. Inject a near-wrap allocator and a stale ID to prove the replacement request is untouched.
-- [ ] Green — rerun `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-01'`. Expect each accepted request to reach one terminal event after drain, bounded queue bytes/count and identical virtual-time replay.
-- [ ] Commit the public contract and lifecycle tests together. Attach transition matrix, queue watermarks and seeded race trace.
+- [x] Register T-M2-01. With one token slot and full ingress, queue a token, cancel twice and advance virtual time. Drain the pending token then assert `terminal_count(id) == 1 && outstanding_cancel_nodes() <= slot_count`. Race submit/cancel and include a consumer blocked in poll during shutdown.
+- [x] Red — run `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-01'`. Expect a failing lifecycle assertion from a minimal API seam before terminal capacity is reserved.
+- [x] Implement count/byte-limited admission under the ingress mutex. Check size arithmetic and reserve the request mailbox/ID atomically with enqueue. Return backpressure without exposing an accepted ID on failure. Wake one owner `std::jthread`. Release ingress lock before backend calls.
+- [x] Implement Queued → Runnable → InFlight, InFlight → Draining on cancellation, and Runnable → Preempted → Queued for replay. Use Finished, Cancelled or Failed for terminal outcomes. Table-test every state/event pair, including duplicate terminal, deadline in each live state, max-new=0 and disconnected client. Start with an injectable manual clock. Reject unsupported transitions explicitly.
+- [x] Bind an out-of-band cancellation flag and a terminal slot to each accepted request. On output overflow terminate the slow request visibly without waiting for a reader. Wake pollers on terminal/shutdown. Dropping the handle detaches the reader and signals cancel. Reclaim its client mailbox when references drain while keeping submitted device leases alive. Repeated cancellation and cancellation after termination are harmless.
+- [x] Advance generation only when all old leases/mailbox references are resolved. At wrap retire that slot. Reject external-ID exhaustion before wrap. Inject a near-wrap allocator and a stale ID to prove the replacement request is untouched.
+- [x] Green — rerun `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-01'`. Expect each accepted request to reach one terminal event after drain, bounded queue bytes/count and identical virtual-time replay.
+- [x] Commit the public contract and lifecycle tests together. Attach transition matrix, queue watermarks and seeded race trace.
+
+**Result (2026-12-13)** — `PASS` at `1ffd4c3`; see
+[`artifacts/M2/M2.01/`](../../../artifacts/M2/M2.01/README.md). The #18 acceptance
+review defects (idle-owner last-slot leak, delayed completion unread until
+shutdown) are closed, with red probes at `e1a9ea5` and Linux ARM64
+debug/release/ASan/TSan evidence from CI run 49047295380.
 
 ### M2.02 — Backend contract and registry
 

@@ -1,0 +1,9 @@
+FAIL line 706: wait_for_residency( eng, [](const EngineAccess::Residency &r) { return r.live_slots == 0; }, std::chrono::milliseconds(300))
+FAIL line 709: replacement.has_value()
+FAIL line 771: wait_for_residency( eng, [](const EngineAccess::Residency &r) { return r.live_slots == 0; }, std::chrono::milliseconds(300))
+FAIL line 774: replacement.has_value()
+FAIL line 882: event.has_value()
+FAIL line 892: again.error().code() == StatusCode::invalid_argument
+FAIL line 916: event.has_value()
+FAIL line 961: wait_for_residency( eng, [](const EngineAccess::Residency &r) { return r.outstanding_leases == 0; }, std::chrono::milliseconds(300))
+engine_queues: 8 failures

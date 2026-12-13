@@ -1,0 +1,13 @@
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-01-owner-wakeups/build/macos-arm64-release
+    Start 32: T-M2-01.lifecycle
+1/2 Test #32: T-M2-01.lifecycle ................   Passed    0.44 sec
+    Start 33: T-M2-01.queues
+2/2 Test #33: T-M2-01.queues ...................   Passed    5.70 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Label Time Summary:
+integration    =   5.70 sec*proc (1 test)
+unit           =   0.44 sec*proc (1 test)
+
+Total Test time (real) =   6.14 sec

@@ -1,0 +1,113 @@
+from,action,to,note
+Queued,Admit,Runnable,
+Queued,ZeroOutput,Finished,
+Queued,Dispatch,rejected,invalid transition (internal_invariant)
+Queued,Preempt,rejected,invalid transition (internal_invariant)
+Queued,Replay,rejected,invalid transition (internal_invariant)
+Queued,Progress,rejected,invalid transition (internal_invariant)
+Queued,LastStep,rejected,invalid transition (internal_invariant)
+Queued,Error,rejected,invalid transition (internal_invariant)
+Queued,Overflow,rejected,invalid transition (internal_invariant)
+Queued,Fence,rejected,invalid transition (internal_invariant)
+Queued,Cancel,Cancelled,
+Queued,Detach,Cancelled,
+Queued,Shutdown,Cancelled,
+Queued,Deadline,Cancelled,
+Runnable,Admit,rejected,invalid transition (internal_invariant)
+Runnable,ZeroOutput,rejected,invalid transition (internal_invariant)
+Runnable,Dispatch,InFlight,
+Runnable,Preempt,Preempted,
+Runnable,Replay,rejected,invalid transition (internal_invariant)
+Runnable,Progress,rejected,invalid transition (internal_invariant)
+Runnable,LastStep,rejected,invalid transition (internal_invariant)
+Runnable,Error,rejected,invalid transition (internal_invariant)
+Runnable,Overflow,rejected,invalid transition (internal_invariant)
+Runnable,Fence,rejected,invalid transition (internal_invariant)
+Runnable,Cancel,Cancelled,
+Runnable,Detach,Cancelled,
+Runnable,Shutdown,Cancelled,
+Runnable,Deadline,Cancelled,
+InFlight,Admit,rejected,invalid transition (internal_invariant)
+InFlight,ZeroOutput,rejected,invalid transition (internal_invariant)
+InFlight,Dispatch,rejected,invalid transition (internal_invariant)
+InFlight,Preempt,rejected,invalid transition (internal_invariant)
+InFlight,Replay,rejected,invalid transition (internal_invariant)
+InFlight,Progress,Runnable,
+InFlight,LastStep,Finished,
+InFlight,Error,Failed,
+InFlight,Overflow,Cancelled,
+InFlight,Fence,rejected,invalid transition (internal_invariant)
+InFlight,Cancel,Draining,
+InFlight,Detach,Draining,
+InFlight,Shutdown,Draining,
+InFlight,Deadline,Draining,
+Draining,Admit,rejected,invalid transition (internal_invariant)
+Draining,ZeroOutput,rejected,invalid transition (internal_invariant)
+Draining,Dispatch,rejected,invalid transition (internal_invariant)
+Draining,Preempt,rejected,invalid transition (internal_invariant)
+Draining,Replay,rejected,invalid transition (internal_invariant)
+Draining,Progress,Draining,no-op on terminal or Draining
+Draining,LastStep,Draining,no-op on terminal or Draining
+Draining,Error,Draining,no-op on terminal or Draining
+Draining,Overflow,Draining,no-op on terminal or Draining
+Draining,Fence,Cancelled,
+Draining,Cancel,Draining,no-op on terminal or Draining
+Draining,Detach,Draining,no-op on terminal or Draining
+Draining,Shutdown,Draining,no-op on terminal or Draining
+Draining,Deadline,Draining,no-op on terminal or Draining
+Preempted,Admit,rejected,invalid transition (internal_invariant)
+Preempted,ZeroOutput,rejected,invalid transition (internal_invariant)
+Preempted,Dispatch,rejected,invalid transition (internal_invariant)
+Preempted,Preempt,rejected,invalid transition (internal_invariant)
+Preempted,Replay,Queued,
+Preempted,Progress,rejected,invalid transition (internal_invariant)
+Preempted,LastStep,rejected,invalid transition (internal_invariant)
+Preempted,Error,rejected,invalid transition (internal_invariant)
+Preempted,Overflow,rejected,invalid transition (internal_invariant)
+Preempted,Fence,rejected,invalid transition (internal_invariant)
+Preempted,Cancel,Cancelled,
+Preempted,Detach,Cancelled,
+Preempted,Shutdown,Cancelled,
+Preempted,Deadline,Cancelled,
+Finished,Admit,rejected,invalid transition (internal_invariant)
+Finished,ZeroOutput,rejected,invalid transition (internal_invariant)
+Finished,Dispatch,rejected,invalid transition (internal_invariant)
+Finished,Preempt,rejected,invalid transition (internal_invariant)
+Finished,Replay,rejected,invalid transition (internal_invariant)
+Finished,Progress,Finished,no-op on terminal or Draining
+Finished,LastStep,Finished,no-op on terminal or Draining
+Finished,Error,Finished,no-op on terminal or Draining
+Finished,Overflow,Finished,no-op on terminal or Draining
+Finished,Fence,Finished,no-op on terminal or Draining
+Finished,Cancel,Finished,no-op on terminal or Draining
+Finished,Detach,Finished,no-op on terminal or Draining
+Finished,Shutdown,Finished,no-op on terminal or Draining
+Finished,Deadline,Finished,no-op on terminal or Draining
+Cancelled,Admit,rejected,invalid transition (internal_invariant)
+Cancelled,ZeroOutput,rejected,invalid transition (internal_invariant)
+Cancelled,Dispatch,rejected,invalid transition (internal_invariant)
+Cancelled,Preempt,rejected,invalid transition (internal_invariant)
+Cancelled,Replay,rejected,invalid transition (internal_invariant)
+Cancelled,Progress,Cancelled,no-op on terminal or Draining
+Cancelled,LastStep,Cancelled,no-op on terminal or Draining
+Cancelled,Error,Cancelled,no-op on terminal or Draining
+Cancelled,Overflow,Cancelled,no-op on terminal or Draining
+Cancelled,Fence,Cancelled,no-op on terminal or Draining
+Cancelled,Cancel,Cancelled,no-op on terminal or Draining
+Cancelled,Detach,Cancelled,no-op on terminal or Draining
+Cancelled,Shutdown,Cancelled,no-op on terminal or Draining
+Cancelled,Deadline,Cancelled,no-op on terminal or Draining
+Failed,Admit,rejected,invalid transition (internal_invariant)
+Failed,ZeroOutput,rejected,invalid transition (internal_invariant)
+Failed,Dispatch,rejected,invalid transition (internal_invariant)
+Failed,Preempt,rejected,invalid transition (internal_invariant)
+Failed,Replay,rejected,invalid transition (internal_invariant)
+Failed,Progress,Failed,no-op on terminal or Draining
+Failed,LastStep,Failed,no-op on terminal or Draining
+Failed,Error,Failed,no-op on terminal or Draining
+Failed,Overflow,Failed,no-op on terminal or Draining
+Failed,Fence,Failed,no-op on terminal or Draining
+Failed,Cancel,Failed,no-op on terminal or Draining
+Failed,Detach,Failed,no-op on terminal or Draining
+Failed,Shutdown,Failed,no-op on terminal or Draining
+Failed,Deadline,Failed,no-op on terminal or Draining

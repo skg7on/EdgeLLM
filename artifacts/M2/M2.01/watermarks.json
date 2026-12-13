@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "work_package": "M2.01",
+  "scenario": "tests/integration/engine_queues.cpp::test_saturated_channels_single_terminal",
+  "target": "apple-m5",
+  "source": "raw/watermark-line.txt",
+  "limits": {
+    "slots": 3,
+    "ingress_count": 2,
+    "ingress_bytes": 12,
+    "mailbox_tokens": 1,
+    "max_prompt_tokens": 8,
+    "max_prompt_bytes": 64,
+    "max_new_tokens": 8,
+    "context": 16,
+    "vocab_size": 256,
+    "seed": 1
+  },
+  "observed": {
+    "queued_count_peak": 2,
+    "queued_bytes_peak": 12,
+    "outstanding_leases_peak": 3,
+    "accepted": 3,
+    "terminals_per_accepted_id": 1,
+    "rejected_without_id": 1,
+    "rejected_status": "backpressure",
+    "fifo": "queued token precedes its single cancelled terminal",
+    "blocked_shutdown_poller": "woke with shutdown terminal before the fence"
+  },
+  "caps_respected": true
+}

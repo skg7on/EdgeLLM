@@ -1,0 +1,5 @@
+host=27.2.1 arm64 27.2.0
+cmake=cmake version 4.2.3
+compiler=Homebrew clang version 20.1.8
+ninja=1.13.2
+presets=macos-arm64-debug macos-arm64-release

@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "work_package": "M2.01",
+  "clock": "ManualClock (atomic, wake-signalled)",
+  "step_source": "ReleasableStepSource (publish, unlock, signal)",
+  "script": "tests/integration/engine_queues.cpp::run_replay_script",
+  "normalization": "event kind, id, token/position or terminal reason; then residency counts",
+  "runs": [
+    {
+      "id": "a",
+      "trace": [
+        "tok 1 50 2",
+        "term 1 1",
+        "term 2 4",
+        "term 3 0",
+        "res 3 3 0 0",
+        "final 0 0 0 0"
+      ]
+    },
+    {
+      "id": "b",
+      "trace": [
+        "tok 1 50 2",
+        "term 1 1",
+        "term 2 4",
+        "term 3 0",
+        "res 3 3 0 0",
+        "final 0 0 0 0"
+      ]
+    }
+  ],
+  "identical": true,
+  "source": "raw/replay-trace.txt"
+}
