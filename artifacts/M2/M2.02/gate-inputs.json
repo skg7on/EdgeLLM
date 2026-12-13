@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "work_package": "M2.02",
-  "revision": "162a31eb6960c2973c9f2559d2bf1541cdf8e87a",
-  "evidence_revision": "fd2a7bac575000759d3ce893090f03ff290a3851",
-  "revision_state": "`revision` is the tested Tasks 1-6 code; `evidence_revision` is the commit whose tree contains the refreshed audit script and raw logs. Check out `evidence_revision` to reproduce the script and logs; this follow-up metadata commit carries the revision pair.",
+  "revision": "6f305d29b45d6acffd33894813243ca68cc541c8",
+  "evidence_revision": "6f305d29b45d6acffd33894813243ca68cc541c8",
+  "revision_state": "`revision` is the tested Tasks 1-6 code plus the final fix wave; `evidence_revision` is the same commit, whose tree contains the refreshed Mac raw logs generated after those fixes. Check out `evidence_revision` to reproduce the logs; this follow-up metadata commit carries the revision pair.",
   "reproduction": {
-    "tested_code": "git checkout 162a31eb6960c2973c9f2559d2bf1541cdf8e87a",
-    "evidence": "git checkout fd2a7bac575000759d3ce893090f03ff290a3851",
+    "tested_code": "git checkout 6f305d29b45d6acffd33894813243ca68cc541c8",
+    "evidence": "git checkout 6f305d29b45d6acffd33894813243ca68cc541c8",
     "note": "check out evidence_revision, then run the commands below; raw/reproduce-evidence.txt records the script and core-audit-log hashes"
   },
-  "generated": "2026-12-13T03:51:13Z",
+  "generated": "2026-12-13T04:03:58Z",
   "algorithm": "sha256",
   "targets": [
     "apple-m5",
@@ -103,18 +103,18 @@
   "raw": [
     {
       "path": "artifacts/M2/M2.02/raw/audit-negative-missing-tu.log",
-      "sha256": "a1c08a2ecf17c1fff9fff2ece533c4b3e1441ef28ba3756be3349f36fd1b4bbb",
-      "bytes": 1224
+      "sha256": "2655b85a91b2e8d76dc083d2f4cadcfb6c36397e3870aa438c8f30c81e515589",
+      "bytes": 1223
     },
     {
       "path": "artifacts/M2/M2.02/raw/audit-negative-mlx-include.log",
-      "sha256": "9aa33baadc54beb5bfb6c4acd94302f31cd034aa06edbe0942fea4c834d5a9a0",
-      "bytes": 1348
+      "sha256": "9343f29f1875df728b75b751678f2e5b5c4a41c5eadac7fdc2e5990cc76ecc60",
+      "bytes": 1347
     },
     {
       "path": "artifacts/M2/M2.02/raw/audit-negative-mlx-link.log",
-      "sha256": "b34b8a8bc98fdf48686672fe8d2128dd5c9c560ae24d3663838131e80cdf81b4",
-      "bytes": 1272
+      "sha256": "d07dbb34467060c982a518c1e15f16cd89a0394d25359f8e21267c3ddec95de6",
+      "bytes": 1271
     },
     {
       "path": "artifacts/M2/M2.02/raw/build-debug.log",
@@ -123,8 +123,8 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/build-release.log",
-      "sha256": "831c6874a5d3adc109fc427931bcc8494d39d67a3aa4784b817fa29b1859c88c",
-      "bytes": 164
+      "sha256": "8c35b1682f73592d30612d7b0fabdb384fcfff35cb5a076cb48b85b1368aa794",
+      "bytes": 22
     },
     {
       "path": "artifacts/M2/M2.02/raw/c11-compile-command.txt",
@@ -133,12 +133,12 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/configure-debug.log",
-      "sha256": "3cecf5dddd21f00f2c0906a7a133ad181e7a4676877570d53641ab08d953b256",
+      "sha256": "9ae7dfdfc9790f51a7abdeb5423ba1d6c89705fed0bf664671973977bef6a6c9",
       "bytes": 357
     },
     {
       "path": "artifacts/M2/M2.02/raw/configure-release.log",
-      "sha256": "e8667b52cbce7abd8dd5a115b684480c6c5e046a775b3564c9f73fc17e6d6a0b",
+      "sha256": "c53b10852ca8512520a1dfed2ddc768e230d9a8c2156fc97ec225fed9e22c60e",
       "bytes": 359
     },
     {
@@ -148,7 +148,7 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/core-audit.log",
-      "sha256": "4b1a4ebce85b2ca2eee305e356031f6224669e823c69cd46e895587ad5c74454",
+      "sha256": "6f534e6468363c13e5e44f0d6dd839e98353a08d466c047634527d8e2d4c7edd",
       "bytes": 2787
     },
     {
@@ -163,12 +163,12 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/environment.txt",
-      "sha256": "c58d7488138b9daa1e57cf0e907184007b171d4780b06cced061eb12bf855185",
-      "bytes": 744
+      "sha256": "0dfc5293deef8bebb80ba6f5528b944ae15509eaf360bb9c4509845c42ca6443",
+      "bytes": 830
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-full-suite.log",
-      "sha256": "0a5239e4a023d3ca08c82ae6eadf83d06c2245f3012ed9b39b425c5249e533dd",
+      "sha256": "c6ee2a657cdc1e1def86a0ce14e166857c7da45fe7ddf3dd328d36ea068c4386",
       "bytes": 7746
     },
     {
@@ -178,27 +178,27 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-m2.02.log",
-      "sha256": "aed35a7f1d6bfbe947761c3ca52a3ceead6015734e01d7d8bdaae985be9c320e",
+      "sha256": "16ce2616bc8066a7d1ec45e4315fb558c2855c9054c37d6d2f19fbc14b41359d",
       "bytes": 1269
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-mlx-registration.log",
-      "sha256": "47d1659134622d4f9849866d4ff0bcb0ad48bb41e6eb3cb1b19c8000b9184e66",
+      "sha256": "faed32f1286c2cbd988aee64c366a8a37daa065661eae710c63c280614b100fa",
       "bytes": 1195
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-regression.log",
-      "sha256": "3d8883a130ddb5b3fa7e386e0a1a5ededfdaa5119ce0b9f179d23e9a86b47bf8",
+      "sha256": "0202e60252b7aaccc38176c8f6f1503ae83020610a03147713d09ba83b700900",
       "bytes": 3098
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-verbose-cases.log",
-      "sha256": "9fe69b165c5bc4f05f9f11b24e6ee3425cb628b5e0ff32e27c174fd3c3ce09e4",
+      "sha256": "19ff142fe3a65157189c01e100fbc1d4939537cad3b09996a01ca7b277bcaccb",
       "bytes": 2571
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-release-core-audit.log",
-      "sha256": "e52e6bc1e5bddbdaa27fda503c348b23757e2b2170fd41c20ecbe9c8db200e01",
+      "sha256": "200216f464dff83e96d66c98141432d8f6b954f1587f8c5e70486fe070d7499b",
       "bytes": 2803
     },
     {
@@ -208,13 +208,13 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-release-m2.02.log",
-      "sha256": "ac2ef50e2c736ac040f54bc226c7ff8eacb9abeedfbfa91b460d00d225e949df",
+      "sha256": "4c42568958e4d0fa521e00b08b4c8aa5bf639996e3b6cbb46b1ab1538122715c",
       "bytes": 1271
     },
     {
       "path": "artifacts/M2/M2.02/raw/portable-mlx-off-tests-off-build.log",
-      "sha256": "4313e7142527942d8a297fa2c8fcebfab01f1aa963425a89d8964cf44860b2cb",
-      "bytes": 229
+      "sha256": "ef0c79447021233a3a493271704cee52734662e5089bf58affa462f5e47dc8e9",
+      "bytes": 1221
     },
     {
       "path": "artifacts/M2/M2.02/raw/portable-mlx-off-tests-off-configure.log",
@@ -223,7 +223,7 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/reproduce-evidence.txt",
-      "sha256": "9fe74df6280c074d1147409fce042179e60175a4d9abba13014056be71498e1f",
+      "sha256": "c3678a4e9173e6e74b11cb3efba9a29747074d404296657b040c35df8eeea36c",
       "bytes": 846
     }
   ]

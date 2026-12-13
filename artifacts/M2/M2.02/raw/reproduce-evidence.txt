@@ -1,13 +1,13 @@
 # M2.02 Task 7 evidence reproduction check
-# tested code revision: 162a31eb6960c2973c9f2559d2bf1541cdf8e87a
-# evidence revision:    fd2a7bac575000759d3ce893090f03ff290a3851
+# tested code revision: 6f305d29b45d6acffd33894813243ca68cc541c8
+# evidence revision:    6f305d29b45d6acffd33894813243ca68cc541c8
 
-$ git show fd2a7bac575000759d3ce893090f03ff290a3851:tests/integration/core_include_audit.cmake | shasum -a 256
+$ git show 6f305d29b45d6acffd33894813243ca68cc541c8:tests/integration/core_include_audit.cmake | shasum -a 256
 02c110777d24af051690057b4bb573326bc940c8c30062ceb05006485beb09e3  -
 
-$ git show fd2a7bac575000759d3ce893090f03ff290a3851:artifacts/M2/M2.02/raw/core-audit.log | shasum -a 256
-4b1a4ebce85b2ca2eee305e356031f6224669e823c69cd46e895587ad5c74454  -
+$ git show 6f305d29b45d6acffd33894813243ca68cc541c8:artifacts/M2/M2.02/raw/core-audit.log | shasum -a 256
+6f534e6468363c13e5e44f0d6dd839e98353a08d466c047634527d8e2d4c7edd  -
 
 # Match against artifacts/M2/M2.02/gate-inputs.json
 inputs[tests/integration/core_include_audit.cmake].sha256 = 02c110777d24af051690057b4bb573326bc940c8c30062ceb05006485beb09e3  MATCH
-raw[artifacts/M2/M2.02/raw/core-audit.log].sha256          = 4b1a4ebce85b2ca2eee305e356031f6224669e823c69cd46e895587ad5c74454  MATCH
+raw[artifacts/M2/M2.02/raw/core-audit.log].sha256          = 6f534e6468363c13e5e44f0d6dd839e98353a08d466c047634527d8e2d4c7edd  MATCH

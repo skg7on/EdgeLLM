@@ -10,12 +10,12 @@ Evidence for Task 7 of the
 rows did not run because this session has no Linux host. The workflow step is
 updated but not pushed.
 
-- **Tested code revision** `162a31eb6960c2973c9f2559d2bf1541cdf8e87a`
-  (Tasks 1–6).
-- **Evidence revision** `fd2a7bac575000759d3ce893090f03ff290a3851` — the
-  commit whose tree contains the refreshed audit script, consumer, CI step and
-  raw logs. Check out that revision to reproduce the script and logs; this
-  follow-up metadata commit carries the revision pair.
+- **Tested code revision** `6f305d29b45d6acffd33894813243ca68cc541c8`
+  (Tasks 1–6 plus the final fix wave).
+- **Evidence revision** `6f305d29b45d6acffd33894813243ca68cc541c8` — the same
+  commit, whose tree contains the refreshed Mac raw logs generated after the
+  fix wave. Check out that revision to reproduce the logs; this follow-up
+  metadata commit carries the revision pair.
 - **Reproduction pair:** `revision` is the tested code; `evidence_revision` is
   the tree that produced the logs ([gate-inputs.json](gate-inputs.json)).
   [raw/reproduce-evidence.txt](raw/reproduce-evidence.txt) records
@@ -191,4 +191,7 @@ package decision is `INCOMPLETE` rather than `PASS`.
   run unchanged.
 - Two separate MLX negative controls (include and link) replace the single
   "include/link" control named in the plan; both must fail.
-- No production ABI, backend or runtime file was modified for this task.
+- The final fix wave modified core execution and shared backend headers
+  (exception-guarded release, device unwind on a failed open, size-gated
+  optional dispatch slots, shared feature mask and short noexcept error
+  contexts). No public ABI enum, descriptor layout or handle encoding changed.
