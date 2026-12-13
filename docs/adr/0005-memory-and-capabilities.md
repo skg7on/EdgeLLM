@@ -126,6 +126,32 @@ allocator counters and native Metal measurements live in the backend. The
 backend reports facts and estimates; it does not decide admission. The core
 does not read vendor pointers or count device bytes itself.
 
+### 7. M2.02 profile selection
+
+M2.02 implements section 4 as a pure intersection of two row sets. `probe`
+returns device `ellm_model_caps` ceilings; `model_caps` returns
+`ellm_profile_row` rows (caps plus an optional fixed shape). `select` validates
+caller requests and every backend row, then pairs one device row with one model
+row. Categorical fields (`state_mode`, `layout_id`, `dtype`, `page_span`) must
+match exactly, numeric ceilings become pairwise minima, feature bits are
+intersected, and `device_memory_limit` is the nonzero minimum (0 means
+unspecified; two zeros stay 0). Exact batch/query constraints come from the
+model row and must equal the request when nonzero. A choice that fits no pair
+is `unsupported_capability`; only then is the next caller-supplied choice on
+the same backend and model tried. A malformed choice is `invalid_argument`; an
+inconsistent backend row is `internal_invariant`. Nothing is clamped, rows from
+different pairs are never mixed, and an I/O, probe or device failure is never
+retried on another backend.
+
+`BackendRegistry::open` runs lookup -> open ordinal 0 -> probe -> load with
+sized model-source views -> model caps -> selection. The owner of the opened
+device handle scopes a `BackendDomain`, so the core never includes the
+backend-only handle table. Every failure unwinds the model before the device
+through the allocating backend. The move-only `BackendSession` revalidates a
+batch's model identity, mode/layout, batch/query ceilings and cursor
+(`prior_kv + query_count <= max_context`) before any estimate, reservation or
+prepare; full descriptor validation remains M2.03.
+
 ## Consequences
 
 - M2.04 implements the ledger and reservation reconciliation.
@@ -141,3 +167,6 @@ does not read vendor pointers or count device bytes itself.
 - `artifacts/M0/M0.05/capability-matrix.json`, `gate.json`
 - `docs/adr/0003-physical-kv.md`
 - `include/edgellm/backend/abi.h` (`ELLM_FEATURE_*`, `ellm_model_caps`)
+- M2.02 negotiation: `include/edgellm/backend/capabilities.hpp`,
+  `src/execution/capabilities.cpp`, `include/edgellm/backend/registry.hpp`,
+  `tests/conformance/capabilities.cpp` (`T-M2-02.profiles`)

@@ -21,6 +21,7 @@ add_library(edgellm_core STATIC
   src/runtime/engine.cpp
   src/execution/registry.cpp
   src/execution/cpp_adapter.cpp
+  src/execution/capabilities.cpp
   src/model/json.cpp
   src/model/sha256.cpp
   src/model/canonical_json.cpp
@@ -39,6 +40,10 @@ target_include_directories(edgellm_core PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>"
   "$<INSTALL_INTERFACE:include>")
+# Private: the core guards backend thunks through the shared ABI helper.
+# Handle-table headers stay backend-only.
+target_include_directories(edgellm_core PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
 edgellm_use_json(edgellm_core)
 target_link_libraries(edgellm_core PUBLIC Threads::Threads)
 

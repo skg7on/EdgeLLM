@@ -20,6 +20,7 @@
 #include <vector>
 
 #include <edgellm/backend/abi.h>
+#include <edgellm/backend/capabilities.hpp>
 #include <edgellm/types.hpp>
 
 namespace edgellm {
@@ -47,6 +48,15 @@ public:
   // embedded NUL is rejected with `invalid_argument`; an unknown nonempty ID
   // returns `unsupported_capability`. There is no fallback to another backend.
   [[nodiscard]] Result<BackendDescriptor> find(std::string_view id) const;
+
+  // Selects the named backend, opens ordinal 0, probes the device, loads the
+  // model from `source`, negotiates against `choices` and returns a move-only
+  // session. The sequence is lookup -> open -> probe -> load -> model caps ->
+  // selection. Every failure unwinds acquired handles in reverse through the
+  // allocating backend; there is no cross-backend retry and no row mixing.
+  [[nodiscard]] Result<BackendSession>
+  open(std::string_view id, const ModelSource &source,
+       std::span<const ProfileRequest> choices) const;
 
   [[nodiscard]] std::span<const BackendDescriptor> all() const noexcept {
     return backends_;
