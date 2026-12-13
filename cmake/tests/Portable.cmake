@@ -89,6 +89,15 @@ edgellm_add_fixture_test(edgellm_m1_local_budget T-M1-02.budget
 edgellm_add_fixture_test(edgellm_m1_sequence_cursor T-M1-05.cursor
   tests/unit/sequence_cursor.cpp edgellm_core unit 60)
 
+# edgellm_mock publicly links edgellm_core, which owns the registry itself.
+add_executable(edgellm_m2_registry tests/conformance/registry.cpp)
+edgellm_configure_cxx(edgellm_m2_registry PRIVATE)
+target_link_libraries(edgellm_m2_registry PRIVATE edgellm_mock)
+add_test(NAME T-M2-02.registry COMMAND edgellm_m2_registry)
+set_tests_properties(T-M2-02.registry PROPERTIES
+  LABELS "conformance;unit"
+  TIMEOUT 60)
+
 edgellm_add_fixture_test(edgellm_m2_lifecycle T-M2-01.lifecycle
   tests/unit/request_lifecycle.cpp edgellm_core unit 60)
 edgellm_use_json(edgellm_m2_lifecycle)

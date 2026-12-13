@@ -14,36 +14,36 @@
 
 #pragma once
 
-#include <algorithm>
-#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
+#include <edgellm/types.hpp>
+
 namespace edgellm {
 
-// Minimal built-in backend registration surface for the M0.01 bootstrap.
-// M2 replaces this with the typed backend ABI and explicit registrar.
+// A built-in backend identity. The descriptor owns its strings, so a value
+// returned by lookup stays valid after the source registry, or the temporary
+// that produced the ID, goes away.
 struct BackendDescriptor {
-  std::string_view id;
-  std::string_view device;
+  std::string id;
+  std::string device;
 };
 
+// Explicit, case-sensitive built-in backend registry. IDs are unique. An
+// invalid or duplicate descriptor is rejected and leaves the registry
+// unchanged, so the first entry always wins.
 class BackendRegistry {
 public:
-  void add(BackendDescriptor descriptor) { backends_.push_back(descriptor); }
+  // Registers `descriptor`. An empty ID, an embedded NUL, or an ID already
+  // present (case-sensitive) is rejected with `invalid_argument`.
+  Result<void> add(BackendDescriptor descriptor);
 
-  [[nodiscard]] std::optional<BackendDescriptor>
-  find(std::string_view id) const {
-    const auto it =
-        std::ranges::find_if(backends_, [id](const BackendDescriptor &entry) {
-          return entry.id == id;
-        });
-    if (it == backends_.end()) {
-      return std::nullopt;
-    }
-    return *it;
-  }
+  // Returns an owned copy of the entry for `id`. An empty ID or one with an
+  // embedded NUL is rejected with `invalid_argument`; an unknown nonempty ID
+  // returns `unsupported_capability`. There is no fallback to another backend.
+  [[nodiscard]] Result<BackendDescriptor> find(std::string_view id) const;
 
   [[nodiscard]] std::span<const BackendDescriptor> all() const noexcept {
     return backends_;
@@ -55,6 +55,6 @@ private:
 
 // Registers the deterministic mock backend. Registration is explicit so
 // static initialization order never decides which backends exist.
-void register_mock(BackendRegistry &registry);
+Result<void> register_mock(BackendRegistry &registry);
 
 } // namespace edgellm

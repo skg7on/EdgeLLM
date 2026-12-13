@@ -19,6 +19,7 @@ add_library(edgellm_core STATIC
   src/runtime/queue.cpp
   src/runtime/request_table.cpp
   src/runtime/engine.cpp
+  src/execution/registry.cpp
   src/model/json.cpp
   src/model/sha256.cpp
   src/model/canonical_json.cpp

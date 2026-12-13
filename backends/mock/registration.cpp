@@ -16,8 +16,8 @@
 
 namespace edgellm {
 
-void register_mock(BackendRegistry &registry) {
-  registry.add(BackendDescriptor{.id = "mock", .device = "cpu"});
+Result<void> register_mock(BackendRegistry &registry) {
+  return registry.add(BackendDescriptor{.id = "mock", .device = "cpu"});
 }
 
 } // namespace edgellm
