@@ -208,6 +208,15 @@ set_tests_properties(T-M2-03.protocol PROPERTIES
   LABELS "fault;unit"
   TIMEOUT 60)
 
+# The independent trace validator. It runs as a separate case on the same
+# binary and proves the checker rejects early release, duplicate terminals,
+# lost quarantine charge, missing value roots and dropped observations while
+# accepting a fenced abort and a verified teardown.
+add_test(NAME T-M2-03.trace COMMAND edgellm_m2_completion_protocol trace)
+set_tests_properties(T-M2-03.trace PROPERTIES
+  LABELS "fault;unit"
+  TIMEOUT 60)
+
 # The private-destination and submit-proof scripts run against both registered
 # portable tables. The source must never advance, invalid destinations must be
 # rejected before dispatch and only a proven no-work rejection may roll back.
@@ -233,7 +242,8 @@ edgellm_configure_cxx(edgellm_m2_engine_transaction PRIVATE)
 target_link_libraries(edgellm_m2_engine_transaction PRIVATE
   edgellm_builtins_portable)
 target_include_directories(edgellm_m2_engine_transaction PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/fault")
 target_compile_definitions(edgellm_m2_engine_transaction PRIVATE
   EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 

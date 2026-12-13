@@ -60,6 +60,7 @@
 #include "runtime/executor.hpp"
 #include "state/local_budget.hpp"
 #include "test_support.hpp"
+#include "trace_format.hpp"
 #include "weights/loader.hpp"
 #include "weights/manifest.hpp"
 
@@ -92,6 +93,41 @@ constexpr std::uint32_t kKvHeads = 2;
 constexpr std::uint32_t kHeadDim = 8;
 const std::vector<TokenId> kCanonical{256, 259, 104, 101, 108, 108, 111, 257};
 
+// Installed only by the `--trace` qualification mode.
+edgellm::test::trace::Writer *g_trace = nullptr;
+
+// Maps one fenced destination observation to the bounded trace schema. Only
+// ordering, root availability and publication/suppression are recorded; the
+// host K/V and logits copies stay out of the trace.
+[[nodiscard]] edgellm::test::trace::Record
+fence_trace_record(const FenceObservation &observation) {
+  edgellm::test::trace::Record record;
+  record.slot = observation.decision_sequence;
+  record.generation = observation.prior_kv;
+  record.phase = observation.published ? "completed" : "quarantined";
+  record.cursor_before = observation.prior_kv;
+  record.cursor_after = observation.prior_kv + observation.q_len;
+  record.leased = observation.published ? 0 : 1;
+  record.path = "mlx";
+  record.submit_sequence = observation.submit_sequence;
+  record.fence_sequence = observation.fence_sequence;
+  record.decision_sequence = observation.decision_sequence;
+  record.expected_k = static_cast<std::uint32_t>(observation.expected_k);
+  record.expected_v = static_cast<std::uint32_t>(observation.expected_v);
+  record.available_k = static_cast<std::uint32_t>(observation.available_k);
+  record.available_v = static_cast<std::uint32_t>(observation.available_v);
+  if (observation.published) {
+    record.disposition = "published";
+  } else if (!observation.synchronized) {
+    record.disposition = "suppressed:skipped_synchronization";
+  } else if (observation.available_v < observation.expected_v) {
+    record.disposition = "suppressed:missing_value_root";
+  } else {
+    record.disposition = "suppressed";
+  }
+  return record;
+}
+
 struct CapturingObserver final : FenceObserver {
   std::mutex mutex;
   std::vector<FenceObservation> observations;
@@ -101,6 +137,12 @@ struct CapturingObserver final : FenceObserver {
     try {
       observations.push_back(observation);
     } catch (...) {
+    }
+    if (g_trace != nullptr) {
+      try {
+        g_trace->observe(fence_trace_record(observation));
+      } catch (...) {
+      }
     }
   }
 
@@ -780,16 +822,14 @@ void test_cancellation_after_enqueue() {
   }
 }
 
-} // namespace
-
-int main() {
+bool run_matrix() {
   const auto mlx_fixture = load_mlx_model();
   const auto reference = load_cpu_reference();
   const auto oracle = load_oracle();
   CHECK(mlx_fixture.has_value() && reference.has_value() && oracle.has_value());
   if (!mlx_fixture || !reference || !oracle) {
     std::fprintf(stderr, "mlx_fence: fixture load failed\n");
-    return 1;
+    return false;
   }
 
   test_direct_fence(*mlx_fixture, *oracle);
@@ -797,8 +837,52 @@ int main() {
   test_skipped_synchronization(*mlx_fixture);
   test_native_fence_and_parity(*reference, *oracle);
   test_cancellation_after_enqueue();
+  return true;
+}
 
-  if (edgellm::test::failures == 0) {
+} // namespace
+
+int main(int argc, char **argv) {
+  std::string trace_path;
+  for (int index = 1; index < argc; ++index) {
+    const std::string arg = argv[index];
+    if (arg == "--trace" && index + 1 < argc) {
+      trace_path = argv[++index];
+    } else {
+      std::fprintf(stderr, "usage: %s [--trace PATH]\n", argv[0]);
+      return 2;
+    }
+  }
+
+  // With only `--trace <path>`, run the complete native matrix and emit one
+  // bounded JSONL observation per fenced destination.
+  if (!trace_path.empty()) {
+    edgellm::test::trace::Writer writer(trace_path);
+    if (!writer.open()) {
+      std::fprintf(stderr, "cannot open trace %s\n", trace_path.c_str());
+      return 1;
+    }
+    g_trace = &writer;
+    const bool loaded = run_matrix();
+    g_trace = nullptr;
+    writer.close();
+    if (!writer.ok()) {
+      std::fprintf(stderr, "trace write failed or exceeded the bound: %s\n",
+                   trace_path.c_str());
+      return 1;
+    }
+    std::printf("mlx_fence trace: %zu observations -> %s\n", writer.count(),
+                trace_path.c_str());
+    if (!loaded || edgellm::test::failures != 0) {
+      std::fprintf(stderr, "mlx_fence trace: %d failures\n",
+                   edgellm::test::failures);
+      return 1;
+    }
+    return 0;
+  }
+
+  const bool loaded = run_matrix();
+  if (loaded && edgellm::test::failures == 0) {
     std::printf("mlx_fence: pass\n");
     return 0;
   }

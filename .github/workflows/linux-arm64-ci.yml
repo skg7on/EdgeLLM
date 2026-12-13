@@ -96,6 +96,44 @@ jobs:
               2>&1 | tee "artifacts/ci/${preset}-m2.02.log"
           done
 
+      - name: Run T-M2-03 completion, transaction and trace cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=$'T-M2-03.commit\nT-M2-03.engine\nT-M2-03.plan\nT-M2-03.protocol\nT-M2-03.quarantine\nT-M2-03.submission\nT-M2-03.trace'
+          for preset in \
+            linux-arm64-debug \
+            linux-arm64-release \
+            linux-arm64-asan \
+            linux-arm64-tsan; do
+            ctest --preset "$preset" -N -R '^T-M2-03[.]' \
+              2>&1 | tee "artifacts/ci/${preset}-m2.03-inventory.log"
+            observed=$(ctest --preset "$preset" -N -R '^T-M2-03[.]' \
+              | sed -n 's/^ *Test *#[0-9]*: \(T-M2-03[^ ]*\).*/\1/p' | sort)
+            count=$(printf '%s\n' "$observed" | sed '/^$/d' | wc -l)
+            if [ "$count" -ne 7 ]; then
+              echo "expected 7 portable T-M2-03 cases on $preset, found $count" >&2
+              exit 1
+            fi
+            if [ "$observed" != "$expected" ]; then
+              echo "unexpected T-M2-03 inventory on $preset" >&2
+              printf 'expected:\n%s\nobserved:\n%s\n' "$expected" "$observed" >&2
+              exit 1
+            fi
+            if printf '%s\n' "$observed" | grep -q 'mlx'; then
+              echo "an MLX case is registered on Linux $preset" >&2
+              exit 1
+            fi
+            ctest --preset "$preset" --no-tests=error --output-on-failure -V \
+              -R '^T-M2-03[.]' \
+              2>&1 | tee "artifacts/ci/${preset}-m2.03.log"
+            if ! grep -q '100% tests passed, 0 tests failed out of 7' \
+              "artifacts/ci/${preset}-m2.03.log"; then
+              echo "a T-M2-03 case was missing or skipped on $preset" >&2
+              exit 1
+            fi
+          done
+
       - name: Repeat debug preset with cached inputs
         shell: bash
         run: |

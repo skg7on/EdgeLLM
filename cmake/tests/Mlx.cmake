@@ -112,6 +112,8 @@ edgellm_use_json(edgellm_m2_mlx_fence)
 target_link_libraries(edgellm_m2_mlx_fence PRIVATE
   edgellm_builtins_apple
   edgellm_cpu_ref)
+target_include_directories(edgellm_m2_mlx_fence PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/fault")
 add_test(NAME T-M2-03.mlx_fence COMMAND edgellm_m2_mlx_fence)
 set_tests_properties(T-M2-03.mlx_fence PROPERTIES
   LABELS "integration;mlx"

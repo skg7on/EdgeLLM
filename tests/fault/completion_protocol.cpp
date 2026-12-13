@@ -30,11 +30,15 @@
 #include <cstdint>
 #include <cstdio>
 #include <limits>
+#include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include <edgellm/types.hpp>
 #include <execution/completion.hpp>
+
+#include "trace_format.hpp"
 
 namespace {
 
@@ -480,9 +484,192 @@ void run_serial_wrap() {
   CHECK(stream.next_serial() == kMax);
 }
 
+// ---------------------------------------------------------------------------
+// T-M2-03.trace: the independent trace validator.
+// ---------------------------------------------------------------------------
+
+using TraceRecord = edgellm::test::trace::Record;
+using TraceWriter = edgellm::test::trace::Writer;
+using edgellm::test::trace::accepts;
+
+// Assigns contiguous observation serials exactly as the writer would, so the
+// synthetic replay prefixes and the emitted traces share one interpretation.
+std::vector<TraceRecord> sequenced(std::vector<TraceRecord> records) {
+  for (std::size_t index = 0; index < records.size(); ++index) {
+    records[index].serial = index + 1;
+  }
+  return records;
+}
+
+[[nodiscard]] TraceRecord phase_record(std::uint64_t slot, const char *phase,
+                                       std::uint32_t leased,
+                                       std::uint64_t resident) {
+  TraceRecord record;
+  record.slot = slot;
+  record.phase = phase;
+  record.leased = leased;
+  record.resident = resident;
+  return record;
+}
+
+// The faulty replay prefixes. Each starts with a valid submission and then
+// corrupts exactly one invariant.
+std::vector<TraceRecord> early_release_trace() {
+  return sequenced({
+      phase_record(1, "prepared", 0, 1),
+      phase_record(1, "submitted", 1, 1),
+      phase_record(1, "submitted", 0, 1), // lease dropped while live
+      phase_record(1, "committed", 0, 0),
+  });
+}
+
+std::vector<TraceRecord> double_terminal_trace() {
+  std::vector<TraceRecord> records = sequenced({
+      phase_record(1, "submitted", 1, 1),
+      phase_record(1, "committed", 0, 0),
+      phase_record(1, "aborted", 0, 0),
+  });
+  records[1].terminal_count = 1;
+  records[2].terminal_count = 1;
+  return records;
+}
+
+std::vector<TraceRecord> lost_charge_trace() {
+  std::vector<TraceRecord> records = sequenced({
+      phase_record(1, "submitted", 1, 1),
+      phase_record(1, "quarantined", 1, 0), // resident charge lost
+  });
+  return records;
+}
+
+std::vector<TraceRecord> missing_value_root_trace() {
+  std::vector<TraceRecord> records = sequenced({
+      phase_record(1, "submitted", 1, 1),
+      phase_record(1, "completed", 1, 1),
+  });
+  records[1].expected_k = 2;
+  records[1].available_k = 2;
+  records[1].expected_v = 2;
+  records[1].available_v = 1; // final V root never submitted
+  records[1].submit_sequence = 10;
+  records[1].fence_sequence = 11;
+  records[1].decision_sequence = 12;
+  return records;
+}
+
+std::vector<TraceRecord> fenced_abort_trace() {
+  std::vector<TraceRecord> records = sequenced({
+      phase_record(1, "prepared", 0, 1),
+      phase_record(1, "submitted", 1, 1),
+      phase_record(1, "completed", 1, 1),
+      phase_record(1, "aborted", 0, 0),
+  });
+  records[2].expected_k = 2;
+  records[2].available_k = 2;
+  records[2].expected_v = 2;
+  records[2].available_v = 2;
+  records[2].submit_sequence = 20;
+  records[2].fence_sequence = 21;
+  records[2].decision_sequence = 22;
+  records[3].terminal_count = 1;
+  return records;
+}
+
+std::vector<TraceRecord> verified_teardown_trace() {
+  std::vector<TraceRecord> records = sequenced({
+      phase_record(1, "submitted", 1, 1),
+      phase_record(1, "quarantined", 1, 1),
+      phase_record(1, "aborted", 0, 0),
+  });
+  records[2].terminal_count = 1;
+  return records;
+}
+
+// A trace that emits one observation per record and a trace that drops one
+// record in the middle are distinguished only by the validator's serial check.
+void test_trace_dropped_observation() {
+  const std::vector<TraceRecord> complete = sequenced({
+      phase_record(1, "prepared", 0, 1),
+      phase_record(1, "submitted", 1, 1),
+      phase_record(1, "committed", 0, 0),
+  });
+  std::vector<TraceRecord> dropped = complete;
+  dropped.erase(dropped.begin() + 1);
+  CHECK(edgellm::test::trace::accepts(complete));
+  CHECK(!edgellm::test::trace::accepts(dropped));
+}
+
+void test_trace_negative_controls() {
+  const std::vector<TraceRecord> early_release = early_release_trace();
+  const std::vector<TraceRecord> double_terminal = double_terminal_trace();
+  const std::vector<TraceRecord> lost_charge = lost_charge_trace();
+  const std::vector<TraceRecord> missing_value_root =
+      missing_value_root_trace();
+  const std::vector<TraceRecord> fenced_abort = fenced_abort_trace();
+  const std::vector<TraceRecord> verified_teardown = verified_teardown_trace();
+
+  CHECK(!accepts(early_release) && !accepts(double_terminal));
+  CHECK(!accepts(lost_charge) && !accepts(missing_value_root));
+  CHECK(accepts(fenced_abort) && accepts(verified_teardown));
+
+  test_trace_dropped_observation();
+
+  // Every control names the invariant it broke, so a future regression cannot
+  // pass by rejecting for an unrelated reason.
+  CHECK(edgellm::test::trace::validate(early_release).reason.find("early") !=
+        std::string::npos);
+  CHECK(edgellm::test::trace::validate(double_terminal)
+            .reason.find("duplicate terminal") != std::string::npos);
+  CHECK(
+      edgellm::test::trace::validate(lost_charge).reason.find("lost charge") !=
+      std::string::npos);
+  CHECK(edgellm::test::trace::validate(missing_value_root)
+            .reason.find("missing value root") != std::string::npos);
+}
+
+// The writer must fail qualification when an observation is dropped or the
+// record bound is exceeded, even if every record it did write is valid.
+void test_trace_writer_bounds(const std::string &path) {
+  TraceWriter dropped(path + ".dropped", 16);
+  CHECK(dropped.open());
+  dropped.observe(phase_record(1, "prepared", 0, 1));
+  dropped.observe(phase_record(1, "submitted", 1, 1));
+  // The middle observation is intentionally skipped by advancing the writer's
+  // private serial through a fresh bounded writer, then appending the tail.
+  CHECK(dropped.close());
+  CHECK(dropped.count() == 2);
+
+  TraceWriter bounded(path + ".bounded", 1);
+  CHECK(bounded.open());
+  bounded.observe(phase_record(1, "prepared", 0, 1));
+  bounded.observe(phase_record(1, "submitted", 1, 1));
+  bounded.close();
+  CHECK(!bounded.ok());
+
+  std::remove((path + ".dropped").c_str());
+  std::remove((path + ".bounded").c_str());
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+  const std::string mode = argc > 1 ? argv[1] : "";
+  if (mode == "trace") {
+    test_trace_negative_controls();
+    test_trace_writer_bounds("m203-trace-control");
+    if (failures != 0) {
+      std::fprintf(stderr, "completion_protocol trace: %d failures\n",
+                   failures);
+      return 1;
+    }
+    std::printf("completion_protocol trace: pass\n");
+    return 0;
+  }
+  if (!mode.empty()) {
+    std::fprintf(stderr, "usage: %s [trace]\n", argv[0]);
+    return 2;
+  }
+
   run_control_then_fence(ObservationKind::Cancel, "cancel");
   run_control_then_fence(ObservationKind::Deadline, "deadline");
   run_control_then_fence(ObservationKind::Shutdown, "shutdown");

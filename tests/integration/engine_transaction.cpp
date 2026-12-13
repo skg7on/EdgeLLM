@@ -49,10 +49,82 @@
 #include "execution/device_worker.hpp"
 #include "runtime/engine_internal.hpp"
 #include "runtime/event_loop.hpp"
+#include "trace_format.hpp"
 
 namespace {
 
 int failures = 0;
+
+// Bounded JSONL observation sink. Null during the ordinary registered runs;
+// installed only by the `--trace` qualification mode.
+edgellm::test::trace::Writer *g_trace = nullptr;
+
+void trace_observe(edgellm::test::trace::Record record) {
+  if (g_trace != nullptr) {
+    g_trace->observe(std::move(record));
+  }
+}
+
+// Builds one observation from the owner-visible state. Handle counts are left
+// to the explicitly fenced `backend_telemetry` snapshots because a busy worker
+// must never be probed while a barrier holds it.
+//
+// `sample_charge` is false for observations taken immediately after a poll: the
+// owner may still be releasing the terminal charge, and the residency seam is
+// an unsynchronized test read. Charge is sampled only at the quiescent pause,
+// clean and quarantine boundaries, where the owner is not mutating it.
+edgellm::test::trace::Record
+make_trace_record(edgellm::Engine &engine, std::uint64_t slot,
+                  std::uint64_t generation, const char *phase,
+                  std::uint64_t cursor_before, std::uint64_t cursor_after,
+                  const char *disposition, std::uint32_t terminal_count = 0,
+                  bool sample_charge = true) {
+  edgellm::test::trace::Record record;
+  record.slot = slot;
+  record.generation = generation;
+  record.phase = phase;
+  record.cursor_before = cursor_before;
+  record.cursor_after = cursor_after;
+  record.disposition = disposition;
+  record.path = "mock";
+  record.terminal_count = terminal_count;
+  if (sample_charge) {
+    const edgellm::EngineAccess::Residency residency =
+        edgellm::EngineAccess::residency(engine);
+    record.leased = residency.outstanding_leases;
+    record.resident = residency.retained_bytes;
+    record.pending = residency.queued_count;
+  }
+  return record;
+}
+
+const char *end_reason_name(edgellm::EndReason reason) noexcept {
+  switch (reason) {
+  case edgellm::EndReason::max_tokens:
+    return "max_tokens";
+  case edgellm::EndReason::eos:
+    return "eos";
+  case edgellm::EndReason::stop:
+    return "stop";
+  case edgellm::EndReason::cancelled:
+    return "cancelled";
+  case edgellm::EndReason::deadline:
+    return "deadline";
+  case edgellm::EndReason::slow_reader:
+    return "slow_reader";
+  case edgellm::EndReason::shutdown:
+    return "shutdown";
+  case edgellm::EndReason::failed:
+    return "failed";
+  }
+  return "unknown";
+}
+
+bool commits_on_terminal(edgellm::EndReason reason) noexcept {
+  return reason == edgellm::EndReason::max_tokens ||
+         reason == edgellm::EndReason::eos ||
+         reason == edgellm::EndReason::stop;
+}
 
 void check(bool condition, const char *expression, int line) {
   if (!condition) {
@@ -540,9 +612,21 @@ bool wait_for(const std::function<bool()> &predicate,
     return false;
   }
   const ellm_telemetry telemetry = backend_telemetry(engine);
-  return telemetry.live_plans == 0 && telemetry.live_events == 0 &&
-         telemetry.live_results == 0 && telemetry.live_reservations == 0 &&
-         telemetry.live_sequences == 0;
+  const bool clean = telemetry.live_plans == 0 && telemetry.live_events == 0 &&
+                     telemetry.live_results == 0 &&
+                     telemetry.live_reservations == 0 &&
+                     telemetry.live_sequences == 0;
+  if (g_trace != nullptr) {
+    edgellm::test::trace::Record record = make_trace_record(
+        engine, 0, 0, "aborted", 0, 0, clean ? "clean" : "dirty");
+    record.live_plans = telemetry.live_plans;
+    record.live_events = telemetry.live_events;
+    record.live_results = telemetry.live_results;
+    record.live_reservations = telemetry.live_reservations;
+    record.live_sequences = telemetry.live_sequences;
+    trace_observe(std::move(record));
+  }
+  return clean;
 }
 
 [[nodiscard]] bool poll_terminal(Engine &engine, RequestHandle &handle,
@@ -553,7 +637,15 @@ bool wait_for(const std::function<bool()> &predicate,
     return false;
   }
   const TerminalEvent *terminal = std::get_if<TerminalEvent>(&event.value());
-  return terminal != nullptr && terminal->reason() == reason;
+  if (terminal == nullptr) {
+    return false;
+  }
+  const bool committed = commits_on_terminal(terminal->reason());
+  trace_observe(make_trace_record(engine, handle.id(), 0,
+                                  committed ? "committed" : "aborted", 0, 0,
+                                  end_reason_name(terminal->reason()), 1,
+                                  /*sample_charge=*/false));
+  return terminal->reason() == reason;
 }
 
 [[nodiscard]] std::optional<TokenId>
@@ -567,6 +659,10 @@ poll_token(Engine &engine, RequestHandle &handle,
   if (token == nullptr) {
     return std::nullopt;
   }
+  const std::uint64_t position = token->position;
+  trace_observe(make_trace_record(engine, handle.id(), position, "committed",
+                                  position == 0 ? 0 : position - 1, position,
+                                  "token", 0, /*sample_charge=*/false));
   return token->token;
 }
 
@@ -636,6 +732,8 @@ void test_pause_before_transfer() {
     return;
   }
   CHECK(rig.barrier->wait_entered(MockBarrier::submit_before, 5s));
+  trace_observe(make_trace_record(eng, handle.value().id(), 0, "submitted", 0,
+                                  0, "pause:submit_before"));
   CHECK(EngineAccess::residency(eng).outstanding_leases == 1);
   rig.barrier->release(MockBarrier::submit_before);
   CHECK(poll_token(eng, handle.value()).has_value());
@@ -653,6 +751,8 @@ void test_pause_after_acceptance() {
     return;
   }
   CHECK(rig.barrier->wait_entered(MockBarrier::submit_after, 5s));
+  trace_observe(make_trace_record(eng, handle.value().id(), 0, "submitted", 0,
+                                  0, "pause:submit_after"));
   CHECK(EngineAccess::residency(eng).outstanding_leases == 1);
   rig.barrier->release(MockBarrier::submit_after);
   CHECK(poll_token(eng, handle.value()).has_value());
@@ -670,6 +770,8 @@ void test_pause_during_poll() {
     return;
   }
   CHECK(rig.barrier->wait_entered(MockBarrier::poll, 5s));
+  trace_observe(make_trace_record(eng, handle.value().id(), 0, "submitted", 0,
+                                  0, "pause:poll"));
   CHECK(EngineAccess::residency(eng).outstanding_leases == 1);
   rig.barrier->release(MockBarrier::poll);
   CHECK(poll_token(eng, handle.value()).has_value());
@@ -687,6 +789,8 @@ void test_pause_after_fence() {
     return;
   }
   CHECK(rig.barrier->wait_entered(MockBarrier::after_fence, 5s));
+  trace_observe(make_trace_record(eng, handle.value().id(), 0, "completed", 0,
+                                  0, "pause:after_fence"));
   // The fence is observed but no publication happened yet.
   CHECK(EngineAccess::residency(eng).outstanding_leases == 1);
   rig.barrier->release(MockBarrier::after_fence);
@@ -705,6 +809,8 @@ void test_pause_before_retire() {
     return;
   }
   CHECK(rig.barrier->wait_entered(MockBarrier::before_retire, 5s));
+  trace_observe(make_trace_record(eng, handle.value().id(), 0, "committed", 0,
+                                  0, "pause:before_retire"));
   // The token is visible while the physical command is still pinned for the
   // owner's retire acknowledgment.
   CHECK(poll_token(eng, handle.value()).has_value());
@@ -724,6 +830,8 @@ void test_pause_at_estimate() {
     return;
   }
   CHECK(rig.barrier->wait_entered(MockBarrier::estimate, 5s));
+  trace_observe(make_trace_record(eng, handle.value().id(), 0, "prepared", 0, 0,
+                                  "pause:estimate"));
   CHECK(rig.barrier->submit_calls.load() == 0);
   rig.barrier->release(MockBarrier::estimate);
   CHECK(poll_token(eng, handle.value()).has_value());
@@ -1013,6 +1121,8 @@ void finish_quarantine(Engine &eng, MockBarrier &barrier) {
   CHECK(eng.shutdown(10s).has_value());
   CHECK(EngineAccess::residency(eng).outstanding_leases == 0);
   CHECK(EngineAccess::residency(eng).retained_bytes == 0);
+  trace_observe(
+      make_trace_record(eng, 0, 0, "aborted", 0, 0, "verified_teardown"));
 }
 
 void check_ambiguous_quarantine(Engine &eng, MockBarrier &barrier) {
@@ -1022,6 +1132,7 @@ void check_ambiguous_quarantine(Engine &eng, MockBarrier &barrier) {
   // Both sequences stay live: the source owned by the request and the private
   // destination the worker wrote.
   const ellm_telemetry telemetry = backend_telemetry(eng);
+  trace_observe(make_trace_record(eng, 0, 0, "quarantined", 0, 0, "ambiguous"));
   CHECK(telemetry.live_sequences == 2);
   auto rejected = eng.submit(make_spec({4}, 1));
   CHECK(!rejected.has_value());
@@ -1049,6 +1160,8 @@ void test_event_lost_after_write() {
   CHECK(
       wait_for([&] { return EngineAccess::diagnostics(eng).quarantined; }, 5s));
   (void)EngineAccess::wait_owner_idle(eng, 5s);
+  trace_observe(make_trace_record(eng, live.value().id(), 0, "quarantined", 0,
+                                  0, "event_lost"));
 
   auto rejected = eng.submit(make_spec({4}, 1));
   const bool new_submit_accepted = rejected.has_value();
@@ -1249,56 +1362,102 @@ void test_sample_failure_no_publication() {
   CHECK(eng.shutdown(10s).has_value());
 }
 
+void run_engine_matrix() {
+  const auto run = [](const char *, void (*fn)()) { fn(); };
+  test_real_backend_steps("mock", 258, 259, /*wrap=*/true);
+  test_real_backend_steps("cpu_ref", 173, 93, /*wrap=*/false);
+  run("test_pause_before_transfer", &test_pause_before_transfer);
+  run("test_pause_after_acceptance", &test_pause_after_acceptance);
+  run("test_pause_during_poll", &test_pause_during_poll);
+  run("test_pause_after_fence", &test_pause_after_fence);
+  run("test_pause_before_retire", &test_pause_before_retire);
+  run("test_pause_at_estimate", &test_pause_at_estimate);
+  run("test_control_bound_to_its_request", &test_control_bound_to_its_request);
+  run("test_reserve_failure_resolves_stream",
+      &test_reserve_failure_resolves_stream);
+  run("test_estimate_failure_is_pre_submit",
+      &test_estimate_failure_is_pre_submit);
+  run("test_explicit_rejection_rolls_back",
+      &test_explicit_rejection_rolls_back);
+  run("test_wrong_epoch_payload_fails_closed",
+      &test_wrong_epoch_payload_fails_closed);
+  run("test_stale_generation_payload_fails_closed",
+      &test_stale_generation_payload_fails_closed);
+  run("test_duplicate_result_fails_closed",
+      &test_duplicate_result_fails_closed);
+  run("test_mailbox_overflow_terminal", &test_mailbox_overflow_terminal);
+  run("test_close_refusal_retries", &test_close_refusal_retries);
+  run("test_small_application_limit_fails_typed",
+      &test_small_application_limit_fails_typed);
+  run("test_shutdown_during_pending", &test_shutdown_during_pending);
+}
+
+void run_quarantine_matrix() {
+  const auto run = [](const char *, void (*fn)()) { fn(); };
+  run("test_event_lost_after_write", &test_event_lost_after_write);
+  run("test_exception_after_acceptance_quarantines",
+      &test_exception_after_acceptance_quarantines);
+  run("test_foreign_event_quarantines", &test_foreign_event_quarantines);
+  run("test_stale_event_from_prior_generation",
+      &test_stale_event_from_prior_generation);
+  run("test_device_loss_quarantines", &test_device_loss_quarantines);
+  run("test_completed_error_without_result",
+      &test_completed_error_without_result);
+  run("test_partial_write_fails_closed", &test_partial_write_fails_closed);
+  run("test_invalid_source_fails_closed", &test_invalid_source_fails_closed);
+  run("test_read_failure_no_publication", &test_read_failure_no_publication);
+  run("test_sample_failure_no_publication",
+      &test_sample_failure_no_publication);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
-  const std::string mode = argc > 1 ? argv[1] : "";
-  const auto run = [](const char *, void (*fn)()) { fn(); };
+  std::string mode;
+  std::string trace_path;
+  for (int index = 1; index < argc; ++index) {
+    const std::string arg = argv[index];
+    if (arg == "--trace" && index + 1 < argc) {
+      trace_path = argv[++index];
+    } else {
+      mode = arg;
+    }
+  }
+
+  // With only `--trace <path>`, run the complete engine and quarantine matrix
+  // and emit one bounded JSONL observation per owner-visible boundary.
+  if (!trace_path.empty()) {
+    edgellm::test::trace::Writer writer(trace_path);
+    if (!writer.open()) {
+      std::fprintf(stderr, "cannot open trace %s\n", trace_path.c_str());
+      return 1;
+    }
+    g_trace = &writer;
+    run_engine_matrix();
+    run_quarantine_matrix();
+    g_trace = nullptr;
+    writer.close();
+    if (!writer.ok()) {
+      std::fprintf(stderr, "trace write failed or exceeded the bound: %s\n",
+                   trace_path.c_str());
+      return 1;
+    }
+    std::printf("engine_transaction trace: %zu observations -> %s\n",
+                writer.count(), trace_path.c_str());
+    if (failures != 0) {
+      std::fprintf(stderr, "engine_transaction trace: %d failures\n", failures);
+      return 1;
+    }
+    return 0;
+  }
+
   if (mode == "engine") {
-    test_real_backend_steps("mock", 258, 259, /*wrap=*/true);
-    test_real_backend_steps("cpu_ref", 173, 93, /*wrap=*/false);
-    run("test_pause_before_transfer", &test_pause_before_transfer);
-    run("test_pause_after_acceptance", &test_pause_after_acceptance);
-    run("test_pause_during_poll", &test_pause_during_poll);
-    run("test_pause_after_fence", &test_pause_after_fence);
-    run("test_pause_before_retire", &test_pause_before_retire);
-    run("test_pause_at_estimate", &test_pause_at_estimate);
-    run("test_control_bound_to_its_request",
-        &test_control_bound_to_its_request);
-    run("test_reserve_failure_resolves_stream",
-        &test_reserve_failure_resolves_stream);
-    run("test_estimate_failure_is_pre_submit",
-        &test_estimate_failure_is_pre_submit);
-    run("test_explicit_rejection_rolls_back",
-        &test_explicit_rejection_rolls_back);
-    run("test_wrong_epoch_payload_fails_closed",
-        &test_wrong_epoch_payload_fails_closed);
-    run("test_stale_generation_payload_fails_closed",
-        &test_stale_generation_payload_fails_closed);
-    run("test_duplicate_result_fails_closed",
-        &test_duplicate_result_fails_closed);
-    run("test_mailbox_overflow_terminal", &test_mailbox_overflow_terminal);
-    run("test_close_refusal_retries", &test_close_refusal_retries);
-    run("test_small_application_limit_fails_typed",
-        &test_small_application_limit_fails_typed);
-    run("test_shutdown_during_pending", &test_shutdown_during_pending);
+    run_engine_matrix();
   } else if (mode == "quarantine") {
-    run("test_event_lost_after_write", &test_event_lost_after_write);
-    run("test_exception_after_acceptance_quarantines",
-        &test_exception_after_acceptance_quarantines);
-    run("test_foreign_event_quarantines", &test_foreign_event_quarantines);
-    run("test_stale_event_from_prior_generation",
-        &test_stale_event_from_prior_generation);
-    run("test_device_loss_quarantines", &test_device_loss_quarantines);
-    run("test_completed_error_without_result",
-        &test_completed_error_without_result);
-    run("test_partial_write_fails_closed", &test_partial_write_fails_closed);
-    run("test_invalid_source_fails_closed", &test_invalid_source_fails_closed);
-    run("test_read_failure_no_publication", &test_read_failure_no_publication);
-    run("test_sample_failure_no_publication",
-        &test_sample_failure_no_publication);
+    run_quarantine_matrix();
   } else {
-    std::fprintf(stderr, "usage: %s <engine|quarantine>\n", argv[0]);
+    std::fprintf(stderr, "usage: %s <engine|quarantine|--trace PATH>\n",
+                 argv[0]);
     return 2;
   }
   if (failures == 0) {
