@@ -106,6 +106,16 @@ set_tests_properties(T-M2-02.registry PROPERTIES
   LABELS "conformance;unit"
   TIMEOUT 60)
 
+add_executable(edgellm_m2_handles tests/conformance/backend_handles.cpp)
+edgellm_configure_cxx(edgellm_m2_handles PRIVATE)
+target_link_libraries(edgellm_m2_handles PRIVATE edgellm_core)
+target_include_directories(edgellm_m2_handles PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+add_test(NAME T-M2-02.handles COMMAND edgellm_m2_handles)
+set_tests_properties(T-M2-02.handles PROPERTIES
+  LABELS "conformance;unit"
+  TIMEOUT 60)
+
 edgellm_add_fixture_test(edgellm_m2_lifecycle T-M2-01.lifecycle
   tests/unit/request_lifecycle.cpp edgellm_core unit 60)
 edgellm_use_json(edgellm_m2_lifecycle)
