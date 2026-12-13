@@ -279,11 +279,6 @@
       "path": "artifacts/M2/M2.02/raw/portable-mlx-off-tests-off-configure.log",
       "sha256": "7542c7847229114861500b98b29f1e0e0a0863c948bdf15303e7b0b9a686f340",
       "bytes": 239
-    },
-    {
-      "path": "artifacts/M2/M2.02/raw/reproduce-evidence.txt",
-      "sha256": "bcffb14077309720b31dbd5b1281b914a40bb112170911b3f221a5e574f39a57",
-      "bytes": 917
     }
   ],
   "code_revision": "978ffee8a1a7c4ea04e36e41984573294dc0462b",
@@ -338,15 +333,16 @@
   },
   "review_fixes": {
     "round_1": "b0f48eda72e3d1e54f6610ed8c212c5577b737c5 closes PR #89 ABI and ownership defects",
-    "round_2": "209de221a7f464f7bcabeadadb906a2df7a8cd15 releases transfer records after read; reads retire into a bounded recently-read ring",
+    "round_2": "209de221a7f464f7bcabeadadb906a2df7a8cd15 retired transfer records after a read; superseded in round 3 by lifetime-tied transfer state",
+    "round_3": "978ffee8a1a7c4ea04e36e41984573294dc0462b bounds MLX telemetry output, ties transfer state to handle lifetime (reclaiming no-result errors and results closed without a read), and bounds profile-row vocabulary for logits and token validation",
     "horizon": "the full cross-milestone transfer-record ownership horizon remains with M2.03/M3"
   },
   "metadata_files": [
     {
       "path": "artifacts/M2/M2.02/raw/reproduce-evidence.txt",
-      "sha256": "ee7a5172a476087320394496777cfb02681262de145e957e0c158c0bfc156286",
-      "bytes": 911,
-      "note": "metadata-commit file; updated in the pin commit and not part of the evidence_revision raw snapshot"
+      "sha256": "bcffb14077309720b31dbd5b1281b914a40bb112170911b3f221a5e574f39a57",
+      "bytes": 917,
+      "note": "metadata-commit file; kept out of raw[] because it is revised by the metadata commit and does not belong to the evidence_revision raw snapshot"
     }
   ]
 }

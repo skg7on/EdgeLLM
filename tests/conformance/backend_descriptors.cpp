@@ -2500,8 +2500,10 @@ void test_adoption_records_bounded() {
   CHECK(backend<0>().table.live_count() == 0);
 }
 
-// A successful read retires the event transfer, so sequential generation in
-// one long-lived session never accumulates to the 1024-record cap.
+// Transfer state is tied to handle lifetime: the release observers reclaim an
+// event's record once both its event and result handles are closed, so
+// sequential generation in one long-lived session never accumulates to the
+// 1024-record cap.
 void test_sequential_reads_release_transfers() {
   reset_all();
   backend<0>().device_rows = {dense_caps(2, 8, 64)};

@@ -224,7 +224,8 @@
   "code_revision": "978ffee8a1a7c4ea04e36e41984573294dc0462b",
   "review_fixes": {
     "round_1": "b0f48eda72e3d1e54f6610ed8c212c5577b737c5 closes PR #89 ABI and ownership defects",
-    "round_2": "209de221a7f464f7bcabeadadb906a2df7a8cd15 releases transfer records after read; reads retire into a bounded recently-read ring",
+    "round_2": "209de221a7f464f7bcabeadadb906a2df7a8cd15 retired transfer records after a read; superseded in round 3 by lifetime-tied transfer state",
+    "round_3": "978ffee8a1a7c4ea04e36e41984573294dc0462b bounds MLX telemetry output, ties transfer state to handle lifetime (reclaiming no-result errors and results closed without a read), and bounds profile-row vocabulary for logits and token validation",
     "horizon": "the full cross-milestone transfer-record ownership horizon remains with M2.03/M3"
   }
 }

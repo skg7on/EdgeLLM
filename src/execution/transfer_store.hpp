@@ -147,10 +147,6 @@ public:
     }
   }
 
-  [[nodiscard]] std::size_t live_count() const noexcept {
-    return records_.size();
-  }
-
 private:
   std::vector<Record> records_;
 };
