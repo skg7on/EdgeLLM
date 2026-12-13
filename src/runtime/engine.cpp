@@ -687,8 +687,10 @@ std::optional<StepTicket> claim_runnable(EngineImpl &impl, std::size_t slot) {
       key, Action{ActionKind::Dispatch, 0, EndReason::max_tokens});
   if (!dispatch)
     return std::nullopt;
-  return StepTicket{key, dispatch.value().epoch, cursor.committed_kv,
-                    query_count, 0};
+  const StepTicket ticket{key, dispatch.value().epoch, cursor.committed_kv,
+                          query_count, 0};
+  control->dispatch_epoch.store(ticket.epoch, std::memory_order_release);
+  return ticket;
 }
 
 void apply_result(EngineImpl &impl, const StepResult &result) {
@@ -1686,6 +1688,7 @@ bool run_turn_device(EngineImpl &impl) {
       StepTicket ticket{control->key, dispatch.value().epoch,
                         state.device->cursor().committed_kv,
                         query.value()->query_count, 0};
+      control->dispatch_epoch.store(ticket.epoch, std::memory_order_release);
       run_device_step(impl, slot, ticket, std::move(*query.value()));
       did = true;
       break;
@@ -2091,7 +2094,13 @@ EngineAccess::request_trace_identity(const RequestHandle &handle) {
   }
   identity.slot = handle.control_->key.slot;
   identity.generation = handle.control_->key.generation;
-  identity.epoch = handle.control_->epoch;
+  // Per-step dispatch epoch once a command is claimed; before the first
+  // dispatch the admission epoch is the only epoch that exists.
+  identity.epoch =
+      handle.control_->dispatch_epoch.load(std::memory_order_acquire);
+  if (identity.epoch == 0) {
+    identity.epoch = handle.control_->epoch;
+  }
   return identity;
 }
 

@@ -663,13 +663,16 @@ void test_trace_writer_bounds(const std::string &path) {
   if (persisted.size() == 2) {
     CHECK(persisted[0].serial == 1 && persisted[1].serial == 2);
   }
-  // Simulate a dropped middle observation: the surviving tail keeps serial 2
-  // at index 0, so the validator must reject the non-contiguous sequence.
-  std::vector<TraceRecord> dropped = persisted;
-  if (dropped.size() == 2) {
-    dropped.erase(dropped.begin());
+  // Simulate a lost earlier observation: the surviving second record keeps
+  // serial 2 at index 0, so the validator rejects the non-contiguous sequence.
+  // A post-hoc truncated tail (serials 1..N-1) is not detectable from the
+  // record stream alone; the writer's short-write and bound checks cover a
+  // dropped write.
+  std::vector<TraceRecord> lost_head = persisted;
+  if (lost_head.size() == 2) {
+    lost_head.erase(lost_head.begin());
   }
-  CHECK(!accepts(dropped));
+  CHECK(!accepts(lost_head));
 
   TraceWriter bounded(path + ".bounded", 1);
   CHECK(bounded.open());

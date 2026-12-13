@@ -51,8 +51,10 @@ struct Record {
   // independent engines) into one file, so the physical slot alone is not
   // unique; `instance` names the engine whose table assigned it.
   std::uint64_t instance = 0;
-  // Command identity. `slot`/`generation` are the real RequestKey;
-  // `generation` advances when a slot is reused.
+  // Command identity. `slot`/`generation` are the real RequestKey and
+  // `generation` advances when a slot is reused. `epoch` is the per-step
+  // dispatch/plan epoch (the admission epoch before the first dispatch), the
+  // same meaning the native MLX observation carries.
   std::uint64_t slot = 0;
   std::uint64_t generation = 0;
   std::uint64_t epoch = 0;
@@ -125,7 +127,7 @@ inline bool is_terminal_phase(const std::string &phase) noexcept {
 //  - a submission precedes its fence, which precedes the owner decision.
 inline Verdict validate(std::span<const Record> records) {
   Verdict verdict;
-  std::vector<std::array<std::uint64_t, 3>> terminal_commands;
+  std::vector<std::array<std::uint64_t, 4>> terminal_commands;
   for (std::size_t index = 0; index < records.size(); ++index) {
     const Record &record = records[index];
     const auto fail = [&](std::string reason) {
@@ -178,14 +180,15 @@ inline Verdict validate(std::span<const Record> records) {
                   std::to_string(record.terminal_count) + " terminals");
     }
     if (record.terminal_count == 1 && detail::is_terminal_phase(record.phase)) {
-      const std::array<std::uint64_t, 3> command{record.instance, record.slot,
-                                                 record.generation};
+      const std::array<std::uint64_t, 4> command{
+          record.instance, record.slot, record.generation, record.epoch};
       for (const auto &seen : terminal_commands) {
         if (seen == command) {
           return fail("duplicate terminal: instance " +
                       std::to_string(record.instance) + " slot " +
                       std::to_string(record.slot) + " generation " +
-                      std::to_string(record.generation) +
+                      std::to_string(record.generation) + " epoch " +
+                      std::to_string(record.epoch) +
                       " reached a second terminal");
         }
       }

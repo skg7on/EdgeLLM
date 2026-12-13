@@ -662,10 +662,14 @@ bool wait_for(const std::function<bool()> &predicate,
 [[nodiscard]] bool poll_terminal(Engine &engine, RequestHandle &handle,
                                  EndReason reason,
                                  std::chrono::milliseconds timeout = 5s) {
-  // Capture the live identity and the pre-publication charge before the poll
-  // hands the terminal to the client.
-  const TraceIdentity identity = identity_for(handle);
-  const Residency snapshot = EngineAccess::residency(engine);
+  // Capture the dispatch identity and the pre-publication charge before the
+  // poll hands the terminal to the client. A disabled sink pays neither.
+  TraceIdentity identity;
+  Residency snapshot;
+  if (g_trace != nullptr) {
+    identity = identity_for(handle);
+    snapshot = EngineAccess::residency(engine);
+  }
   auto event = engine.poll(handle, timeout);
   if (!event) {
     return false;
@@ -683,8 +687,12 @@ bool wait_for(const std::function<bool()> &predicate,
 [[nodiscard]] std::optional<TokenId>
 poll_token(Engine &engine, RequestHandle &handle,
            std::chrono::milliseconds timeout = 5s) {
-  const TraceIdentity identity = identity_for(handle);
-  const Residency snapshot = EngineAccess::residency(engine);
+  TraceIdentity identity;
+  Residency snapshot;
+  if (g_trace != nullptr) {
+    identity = identity_for(handle);
+    snapshot = EngineAccess::residency(engine);
+  }
   auto event = engine.poll(handle, timeout);
   if (!event) {
     return std::nullopt;

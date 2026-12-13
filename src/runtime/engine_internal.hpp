@@ -117,6 +117,10 @@ struct RequestControl {
   // The epoch the table assigned at admission. Retained with the control so a
   // client handle can still name its physical plan after the slot is recycled.
   std::uint64_t epoch = 0;
+  // The per-step dispatch epoch of the command currently claimed for this
+  // request (0 before the first dispatch). The owner stores it with release
+  // ordering; the test-only trace seam reads it with acquire ordering.
+  std::atomic<std::uint64_t> dispatch_epoch{0};
   std::atomic<bool> cancel_requested{false};
   std::shared_ptr<RequestTable> table;
   std::shared_ptr<MailboxControl> mailbox;
@@ -217,9 +221,12 @@ public:
 
   static Residency residency(Engine &engine);
 
-  // Test-only observation: the physical slot, generation and epoch bound to a
-  // client handle at admission. Stable for the handle lifetime, so a trace can
-  // name the real RequestKey even after the slot is recycled.
+  // Test-only observation: the physical slot, generation and per-step dispatch
+  // epoch bound to a client handle. The slot/generation are the admitted
+  // RequestKey and `epoch` is the ticket epoch of the currently claimed step
+  // (the admission epoch before the first dispatch). Stable for the handle
+  // lifetime, so a trace can name the real plan even after the slot is
+  // recycled, and matches the MLX observation's plan epoch semantics.
   struct RequestTraceIdentity {
     std::uint64_t slot = 0;
     std::uint64_t generation = 0;

@@ -25,6 +25,7 @@
 // controls (missing last V root, skipped synchronization) are exercised.
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -96,6 +97,21 @@ double g_max_kv_error = 0.0;
 double g_max_logits_error = 0.0;
 json g_parity_paths = json::array();
 
+// Independent engine/event instance. The matrix runs several engines (and the
+// direct destination tests have no engine); a fresh instance per test keeps the
+// physical slot 0 from colliding in the trace.
+std::atomic<std::uint64_t> g_active_instance{0};
+std::atomic<std::uint64_t> g_next_instance{1};
+
+void begin_instance() {
+  g_active_instance.store(g_next_instance.fetch_add(1),
+                          std::memory_order_release);
+}
+
+[[nodiscard]] std::uint64_t active_instance() {
+  return g_active_instance.load(std::memory_order_acquire);
+}
+
 constexpr double kAtol = 5e-2;
 constexpr double kRtol = 5e-2;
 constexpr std::uint32_t kKvHeads = 2;
@@ -115,13 +131,18 @@ fence_trace_record(const FenceObservation &observation) {
   // destination; a direct destination test has no engine request and leaves
   // them zero. The record is a terminal observation (published or suppressed),
   // never a live lease phase.
+  record.instance = active_instance();
   record.slot = observation.request_slot;
   record.generation = observation.request_generation;
   record.epoch = observation.plan_epoch;
+  // One fenced destination is the terminal of one command.
   record.phase = observation.published ? "committed" : "aborted";
+  record.terminal_count = 1;
   record.cursor_before = observation.prior_kv;
   record.cursor_after = observation.prior_kv + observation.q_len;
-  record.leased = observation.published ? 1 : 0;
+  // The destination observation holds no engine command lease; the engine
+  // lease timeline is recorded by the mock driver.
+  record.leased = 0;
   record.path = "mlx";
   record.submit_sequence = observation.submit_sequence;
   record.fence_sequence = observation.fence_sequence;
@@ -368,6 +389,7 @@ make_event(const edgellm::mlx_backend::MlxModel &model,
 }
 
 void test_direct_fence(const MlxFixture &fixture, const json &oracle) {
+  begin_instance();
   CapturingObserver observer;
   edgellm::mlx_backend::set_fence_observer_for_test(&observer);
   {
@@ -412,6 +434,8 @@ void test_direct_fence(const MlxFixture &fixture, const json &oracle) {
   CHECK(in_tolerance(final.logits, expected_logits));
   CHECK(argmax(final.logits) == record.at("greedy").at("argmax").get<int>());
   double kv_error = 0.0;
+  std::vector<double> per_layer_max;
+  per_layer_max.reserve(final.k_roots.size());
   for (std::size_t layer = 0; layer < final.k_roots.size(); ++layer) {
     const std::string key = "layers." + std::to_string(layer);
     const std::vector<float> observed_k =
@@ -428,8 +452,10 @@ void test_direct_fence(const MlxFixture &fixture, const json &oracle) {
                                               .at(key + ".v_cache")
                                               .at("float32")
                                               .get<std::vector<float>>();
-    kv_error = std::max(kv_error, max_abs_diff(observed_k, expected_k));
-    kv_error = std::max(kv_error, max_abs_diff(observed_v, expected_v));
+    const double layer_max = std::max(max_abs_diff(observed_k, expected_k),
+                                      max_abs_diff(observed_v, expected_v));
+    per_layer_max.push_back(layer_max);
+    kv_error = std::max(kv_error, layer_max);
     CHECK(in_tolerance(observed_k, expected_k));
     CHECK(in_tolerance(observed_v, expected_v));
   }
@@ -444,6 +470,7 @@ void test_direct_fence(const MlxFixture &fixture, const json &oracle) {
                             {"available_v", final.available_v},
                             {"published", true},
                             {"max_kv_abs_error", kv_error},
+                            {"per_layer_max_kv_abs_error", per_layer_max},
                             {"max_logits_abs_error", logits_error},
                             {"greedy_match", true},
                             {"logits", final.logits}});
@@ -452,6 +479,7 @@ void test_direct_fence(const MlxFixture &fixture, const json &oracle) {
 // A missing last V root must never publish, even though every other root is
 // available on fast hardware.
 void test_missing_last_v_root(const MlxFixture &fixture) {
+  begin_instance();
   CapturingObserver observer;
   edgellm::mlx_backend::set_fence_observer_for_test(&observer);
   bool withheld = true;
@@ -498,6 +526,7 @@ void test_missing_last_v_root(const MlxFixture &fixture) {
 // Availability without a synchronization is not a fence; the control must
 // withhold success even when an immediate availability check would be true.
 void test_skipped_synchronization(const MlxFixture &fixture) {
+  begin_instance();
   CapturingObserver observer;
   edgellm::mlx_backend::set_fence_observer_for_test(&observer);
   bool withheld = true;
@@ -624,6 +653,7 @@ struct EngineRun {
 
 [[nodiscard]] EngineRun run_fenced_engine(std::uint32_t query_limit,
                                           std::uint32_t max_new_tokens) {
+  begin_instance();
   EngineRun run;
   CapturingObserver observer;
   edgellm::mlx_backend::set_fence_observer_for_test(&observer);
@@ -697,6 +727,8 @@ void compare_with_cpu(const CpuReference &reference,
   const std::size_t layer_stride =
       static_cast<std::size_t>(kKvHeads) * total * kHeadDim;
   double kv_max_error = 0.0;
+  std::vector<double> per_layer_max;
+  per_layer_max.reserve(observation.layers);
   for (std::uint32_t layer = 0; layer < observation.layers; ++layer) {
     const std::size_t offset = static_cast<std::size_t>(layer) * layer_stride;
     if (observation.k_roots.size() <= layer ||
@@ -710,10 +742,11 @@ void compare_with_cpu(const CpuReference &reference,
                                         next.k.begin() + offset + layer_stride);
     const std::vector<float> expected_v(next.v.begin() + offset,
                                         next.v.begin() + offset + layer_stride);
-    kv_max_error = std::max(
-        kv_max_error, max_abs_diff(observation.k_roots[layer], expected_k));
-    kv_max_error = std::max(
-        kv_max_error, max_abs_diff(observation.v_roots[layer], expected_v));
+    const double layer_max =
+        std::max(max_abs_diff(observation.k_roots[layer], expected_k),
+                 max_abs_diff(observation.v_roots[layer], expected_v));
+    per_layer_max.push_back(layer_max);
+    kv_max_error = std::max(kv_max_error, layer_max);
     if (!in_tolerance(observation.k_roots[layer], expected_k) ||
         !in_tolerance(observation.v_roots[layer], expected_v)) {
       kv_ok = false;
@@ -755,6 +788,7 @@ void compare_with_cpu(const CpuReference &reference,
       {"available_v", observation.available_v},
       {"published", observation.published},
       {"max_kv_abs_error", kv_max_error},
+      {"per_layer_max_kv_abs_error", per_layer_max},
       {"max_logits_abs_error", logits_max_error},
       {"greedy_match", greedy_match},
   };
@@ -883,6 +917,7 @@ void test_native_fence_and_parity(const CpuReference &reference,
 // Cancellation at a controlled post-enqueue barrier must drain without
 // publishing a token.
 void test_cancellation_after_enqueue() {
+  begin_instance();
   CapturingObserver observer;
   edgellm::mlx_backend::set_fence_observer_for_test(&observer);
   auto engine = start_mlx_engine(8);
