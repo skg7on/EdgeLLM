@@ -1513,7 +1513,7 @@
   "test": "T-M2-03.mlx_fence",
   "tolerance": "abs(actual-reference) <= 0.05 + 0.05*abs(reference); exact greedy argmax",
   "work_package": "M2.03",
-  "revision": "26534553a34eaa43fdc1191b468d846b31a47f44",
+  "revision": "1d124f3e0b367edcf0a329f76f80beaad3e2a8fc",
   "trace": "artifacts/M2/M2.03/raw/mlx-fence.jsonl",
   "driver_log": "artifacts/M2/M2.03/raw/mlx-trace-driver.log",
   "fixture": {

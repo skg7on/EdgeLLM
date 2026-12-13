@@ -7,18 +7,18 @@
     "apple-m5",
     "linux-arm64"
   ],
-  "revision": "26534553a34eaa43fdc1191b468d846b31a47f44",
-  "code_revision": "26534553a34eaa43fdc1191b468d846b31a47f44",
-  "evidence_revision": "38370afbe893b4290071f5fcabe1a5bacccde411",
-  "revision_state": "`revision` is the tree built and tested on both hosts; `code_revision` adds a dedicated retained-charge mutex (bf592e0) that synchronizes the residency seam with the scripted and device owner paths. `evidence_revision` is the commit whose tree contains the refreshed raw logs and traces; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
-  "generated": "2026-12-13T14:06:00Z",
+  "revision": "1d124f3e0b367edcf0a329f76f80beaad3e2a8fc",
+  "code_revision": "1d124f3e0b367edcf0a329f76f80beaad3e2a8fc",
+  "evidence_revision": "__EVIDENCE_REVISION__",
+  "revision_state": "`revision` is the tree built and tested on both hosts; `code_revision` adds the retained-charge mutex (bf592e0) and the per-step producing epoch/KV range recorded on the request control (2653455), both synchronized with the scripted and device owner paths. `evidence_revision` is the commit whose tree contains the refreshed raw logs and traces; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
+  "generated": "2026-12-13T14:14:10Z",
   "reviewer": "independent task review pending",
   "resolved_issues": [
     {
       "id": "tsan-residency-seam-race",
       "severity": "resolved-required-run-failure",
       "target": "linux-arm64",
-      "fix": "26534553a34eaa43fdc1191b468d846b31a47f44",
+      "fix": "1d124f3e0b367edcf0a329f76f80beaad3e2a8fc",
       "evidence": [
         "artifacts/M2/M2.03/raw/linux-arm64-tsan-predecessor.log",
         "artifacts/M2/M2.03/raw/linux-arm64-tsan-predecessor-repeat.log"

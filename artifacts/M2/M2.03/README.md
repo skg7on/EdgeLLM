@@ -15,19 +15,22 @@ ThreadSanitizer warnings. The task added tracing, validation, audit inventory
 and evidence, plus one narrow production correctness fix for the race the TSan
 predecessor run exposed.
 
-- **Tested code revision (`revision`)** `26534553a34eaa43fdc1191b468d846b31a47f44`.
+- **Tested code revision (`revision`)** `1d124f3e0b367edcf0a329f76f80beaad3e2a8fc`.
   This is the tree built and tested on both hosts. It adds the residency-seam
   synchronization on top of `19e739a`.
-- **Evidence revision (`evidence_revision`)** `38370afbe893b4290071f5fcabe1a5bacccde411` — the
+- **Evidence revision (`evidence_revision`)** `__EVIDENCE_REVISION__` — the
   commit whose tree adds the refreshed raw logs, traces and metadata. A later
   metadata commit pins this value; the raw files did not change between the
   evidence and pin commits, so every `raw[]` digest matches `evidence_revision`.
-- **Production code** `19e739a` (Tasks 1–6) plus `bf592e0`: a dedicated leaf
-  `charge_mutex` is held by every `retained_charge` read/write (publish commit,
-  close/teardown release, quarantine retain and the `RequestState` reset) and by
-  the `EngineAccess::residency` scan, covering the scripted and device owner
-  paths. It closes the unsynchronized read the TSan `T-M2-01.queues` case
-  exposed. No semantic lifecycle behavior changed.
+- **Production code** `19e739a` (Tasks 1–6) plus `bf592e0` and `2653455`:
+  `bf592e0` adds a dedicated leaf `charge_mutex` held by every
+  `retained_charge` read/write (publish commit, close/teardown release,
+  quarantine retain and the `RequestState` reset) and by the
+  `EngineAccess::residency` scan, covering the scripted and device owner
+  paths. `2653455` records the claimed dispatch epoch/KV range and the epoch/KV
+  range of the step that produced the last published token/terminal on the
+  request control, exposed only through the test trace seam. Neither changes
+  lifecycle semantics.
 - **Mac host:** Apple M5, macOS 27.2.1 (26B131), arm64, Apple clang 21.0.0,
   CMake 4.2.3, Ninja 1.13.2, MLX 0.30.5, Metal available. See
   [raw/environment.txt](raw/environment.txt).
@@ -116,9 +119,15 @@ native matrix. Each writes bounded, monotonically sequenced JSONL with
 leased, resident, pending, disposition, path, time_ns`, per-kind handle counts,
 submission/fence order and root counts. `instance` names the independent engine
 (or direct-destination test); `slot`/`generation` are the real `RequestKey`;
-`epoch` is the per-step dispatch epoch (mock) or plan epoch (native), so both
-traces use one definition. Prompt contents, token IDs and isolation keys are
-never written. The writer owns the serial, stamps the monotonic clock, refuses
+`epoch` is the per-step plan/dispatch epoch that produced the observation (the
+current dispatch epoch for control/pre-dispatch rows, never the admission
+epoch for a produced output), so both traces use one definition.
+`cursor_before`/`cursor_after` are the KV commit range of that step: the mock
+driver records the producing step's `prior_kv` -> `prior_kv + query_count`
+(the claimed dispatch range for control rows) and the native driver records
+`prior_kv` -> `prior_kv + q_len`. Both are the request's committed-KV range,
+not the emitted token position. Prompt contents, token IDs and isolation keys
+are never written. The writer owns the serial, stamps the monotonic clock, refuses
 to exceed 65536 records and reports any short write. The validator detects a
 non-contiguous sequence (a lost earlier/middle observation) from the record
 stream; a post-hoc truncated tail is not detectable from the records alone,

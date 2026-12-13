@@ -99,7 +99,7 @@ test 22
 22: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-release
 22: Test timeout computed to be: 60
 22: engine_queues: pass
-13/17 Test #22: T-M2-01.queues ...................   Passed    0.54 sec
+13/17 Test #22: T-M2-01.queues ...................   Passed    0.50 sec
 test 23
       Start 23: T-M1-06.sampler
 
@@ -107,7 +107,7 @@ test 23
 23: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-release
 23: Test timeout computed to be: 60
 23: sampler: pass
-14/17 Test #23: T-M1-06.sampler ..................   Passed    0.00 sec
+14/17 Test #23: T-M1-06.sampler ..................   Passed    0.01 sec
 test 36
       Start 36: T-M2-02.core_audit
 
@@ -121,7 +121,7 @@ test 36
 36: -- core audit self-test: synthetic Python dependency rejected
 36: -- core audit self-test: synthetic accelerator symbol rejected
 36: -- core include and linkage audit passed (68 compile units)
-15/17 Test #36: T-M2-02.core_audit ...............   Passed    0.05 sec
+15/17 Test #36: T-M2-02.core_audit ...............   Passed    0.06 sec
 test 42
       Start 42: T-M0-06.catalog
 
@@ -186,8 +186,8 @@ The following tests passed:
 100% tests passed, 0 tests failed out of 17
 
 Label Time Summary:
-conformance    =   0.12 sec*proc (13 tests)
-integration    =   0.54 sec*proc (1 test)
-unit           =   0.13 sec*proc (14 tests)
+conformance    =   0.13 sec*proc (13 tests)
+integration    =   0.50 sec*proc (1 test)
+unit           =   0.14 sec*proc (14 tests)
 
-Total Test time (real) =   0.67 sec
+Total Test time (real) =   0.65 sec
