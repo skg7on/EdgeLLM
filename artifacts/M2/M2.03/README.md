@@ -18,7 +18,7 @@ predecessor run exposed.
 - **Tested code revision (`revision`)** `acb07d7daffb06ce5b395beed6a8df0dea4b0fe0`.
   This is the tree built and tested on both hosts. It adds the residency-seam
   synchronization on top of `19e739a`.
-- **Evidence revision (`evidence_revision`)** `__EVIDENCE_REVISION__` — the
+- **Evidence revision (`evidence_revision`)** `d47ed9ba51bfc2226167e9f95f6bf7b33e542a67` — the
   commit whose tree adds the refreshed raw logs, traces and metadata. A later
   metadata commit pins this value; the raw files did not change between the
   evidence and pin commits, so every `raw[]` digest matches `evidence_revision`.
