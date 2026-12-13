@@ -1,5 +1,5 @@
 date: 2026-12-13T04:11:53Z
-revision: 60c82e69161565971c899c2d4bb4f5c1d773cf3f (parent) + M2.02 libstdc++ fix wave working tree; code+logs commit SHA pinned in gate-inputs.json
+revision: 2a3b1844dd5b1be4b8db7b381ab2c6278293cd08 (code+logs commit; pinned as revision/evidence_revision in gate-inputs.json)
 branch: feat/m2-02-backend-registry
 --- uname ---
 Darwin Gangs-M5-MBP.local 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:48:06 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T8142 arm64

@@ -10,17 +10,18 @@ Evidence for Task 7 of the
 rows did not run because this session has no Linux host. The workflow step is
 updated but not pushed.
 
-- **Tested code revision** `6f305d29b45d6acffd33894813243ca68cc541c8`
-  (Tasks 1–6 plus the final fix wave).
-- **Evidence revision** `6f305d29b45d6acffd33894813243ca68cc541c8` — the same
-  commit, whose tree contains the refreshed Mac raw logs generated after the
-  fix wave. Check out that revision to reproduce the logs; this follow-up
-  metadata commit carries the revision pair.
+- **Tested code revision** `2a3b1844dd5b1be4b8db7b381ab2c6278293cd08`
+  (Tasks 1–6 plus the final and libstdc++ fix waves).
+- **Evidence revision** `2a3b1844dd5b1be4b8db7b381ab2c6278293cd08` — the same
+  commit, whose tree contains the refreshed Mac raw logs and
+  `reproduce-evidence.txt` generated after the fixes. Check out that revision
+  to reproduce the logs; this follow-up metadata commit pins the revision pair
+  and updates `raw/environment.txt`.
 - **Reproduction pair:** `revision` is the tested code; `evidence_revision` is
   the tree that produced the logs ([gate-inputs.json](gate-inputs.json)).
-  [raw/reproduce-evidence.txt](raw/reproduce-evidence.txt) records
-  `git show <evidence_revision>:<path>` hashes for the audit script and core
-  audit log and confirms they match `gate-inputs.json`.
+  [raw/reproduce-evidence.txt](raw/reproduce-evidence.txt) is present in that
+  tree and records `git show HEAD:<path>` hashes for the audit script and core
+  audit log, confirming they match `gate-inputs.json`.
 - **Host:** Apple M5, macOS 27.2.1 (26B131), arm64, Apple clang 21.0.0,
   CMake 4.2.3, Ninja 1.13.2, MLX 0.30.5. See [raw/environment.txt](raw/environment.txt).
 - **CMake flags:** macOS presets use `EDGELLM_MLX=ON`, `EDGELLM_TESTS=ON`,
@@ -194,4 +195,7 @@ package decision is `INCOMPLETE` rather than `PASS`.
 - The final fix wave modified core execution and shared backend headers
   (exception-guarded release, device unwind on a failed open, size-gated
   optional dispatch slots, shared feature mask and short noexcept error
-  contexts). No public ABI enum, descriptor layout or handle encoding changed.
+  contexts). The libstdc++ follow-up added `<cstdint>` to
+  `backends/common/abi_guard.hpp` and shortened the remaining long `noexcept`
+  error contexts in `BackendSession::poll`/`adopt_result`. No public ABI enum,
+  descriptor layout or handle encoding changed.

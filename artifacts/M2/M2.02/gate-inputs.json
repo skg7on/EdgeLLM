@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "work_package": "M2.02",
-  "revision": "6f305d29b45d6acffd33894813243ca68cc541c8",
-  "evidence_revision": "6f305d29b45d6acffd33894813243ca68cc541c8",
-  "revision_state": "`revision` is the tested Tasks 1-6 code plus the final fix wave; `evidence_revision` is the same commit, whose tree contains the refreshed Mac raw logs generated after those fixes. Check out `evidence_revision` to reproduce the logs; this follow-up metadata commit carries the revision pair.",
+  "revision": "2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
+  "evidence_revision": "2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
+  "revision_state": "`revision` is the tested Tasks 1-6 code plus the final and libstdc++ fix waves; `evidence_revision` is the same commit, whose tree contains the refreshed Mac raw logs and reproduce-evidence.txt generated after those fixes. Check out `evidence_revision` to reproduce the logs; this follow-up metadata commit pins the revision pair and updates environment.txt.",
   "reproduction": {
-    "tested_code": "git checkout 6f305d29b45d6acffd33894813243ca68cc541c8",
-    "evidence": "git checkout 6f305d29b45d6acffd33894813243ca68cc541c8",
-    "note": "check out evidence_revision, then run the commands below; raw/reproduce-evidence.txt records the script and core-audit-log hashes"
+    "tested_code": "git checkout 2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
+    "evidence": "git checkout 2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
+    "note": "check out evidence_revision, then run the commands below; raw/reproduce-evidence.txt (present in that tree) records the script and core-audit-log hashes via HEAD"
   },
-  "generated": "2026-12-13T04:03:58Z",
+  "generated": "2026-12-13T04:12:27Z",
   "algorithm": "sha256",
   "targets": [
     "apple-m5",
@@ -123,8 +123,8 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/build-release.log",
-      "sha256": "8c35b1682f73592d30612d7b0fabdb384fcfff35cb5a076cb48b85b1368aa794",
-      "bytes": 22
+      "sha256": "b8bacd09bddcff60abba8509d7103890efee9a84fa92d664cef47b9ba4270d45",
+      "bytes": 3481
     },
     {
       "path": "artifacts/M2/M2.02/raw/c11-compile-command.txt",
@@ -143,7 +143,7 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/core-audit-m0.log",
-      "sha256": "0b70c1c9b1317eace262b0e73caa67f50193ad473cb0dec1f93bd783875a3626",
+      "sha256": "5fa474e11cce792820d268170aad259c3a9fd7e21e10f075b5f64bdb77186af6",
       "bytes": 2249
     },
     {
@@ -163,12 +163,12 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/environment.txt",
-      "sha256": "0dfc5293deef8bebb80ba6f5528b944ae15509eaf360bb9c4509845c42ca6443",
-      "bytes": 830
+      "sha256": "99a5e5a356902da9a837cbdef6c36f0ec8681c7ff5c72d6318430360094c8811",
+      "bytes": 821
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-full-suite.log",
-      "sha256": "c6ee2a657cdc1e1def86a0ce14e166857c7da45fe7ddf3dd328d36ea068c4386",
+      "sha256": "a749204def7673b5eaea1e16f0d1d2bf55ad016f62e83a5bb19016d14590a8d3",
       "bytes": 7746
     },
     {
@@ -178,22 +178,22 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-m2.02.log",
-      "sha256": "16ce2616bc8066a7d1ec45e4315fb558c2855c9054c37d6d2f19fbc14b41359d",
+      "sha256": "f98e0ef13dc08d3aa926ff72ff60cfbeba52dd3aa9a17e18ad911cf550f5b78d",
       "bytes": 1269
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-mlx-registration.log",
-      "sha256": "faed32f1286c2cbd988aee64c366a8a37daa065661eae710c63c280614b100fa",
+      "sha256": "15b024e974350bb1f9aef91fbcf2598f9f806e25d922030ffbf14be9d91d4828",
       "bytes": 1195
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-regression.log",
-      "sha256": "0202e60252b7aaccc38176c8f6f1503ae83020610a03147713d09ba83b700900",
+      "sha256": "386002d15407ac17cfca11f79b9f4567832ab24bf6ecbd82feea512bc655e13a",
       "bytes": 3098
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-verbose-cases.log",
-      "sha256": "19ff142fe3a65157189c01e100fbc1d4939537cad3b09996a01ca7b277bcaccb",
+      "sha256": "34d7cc919e0fe96d087f99ff075e50485e5cadd10cdd84f555d7791556e17e09",
       "bytes": 2571
     },
     {
@@ -208,23 +208,23 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-release-m2.02.log",
-      "sha256": "4c42568958e4d0fa521e00b08b4c8aa5bf639996e3b6cbb46b1ab1538122715c",
+      "sha256": "3d47fcf1f899a8354dda76ad549d2cb6e4ff4c80731ac2b8ace4e56474172213",
       "bytes": 1271
     },
     {
       "path": "artifacts/M2/M2.02/raw/portable-mlx-off-tests-off-build.log",
-      "sha256": "ef0c79447021233a3a493271704cee52734662e5089bf58affa462f5e47dc8e9",
-      "bytes": 1221
+      "sha256": "60fc45c96336109bf4c34d9db4ee4fee468c14f593e7cc77c82831bfed19d111",
+      "bytes": 980
     },
     {
       "path": "artifacts/M2/M2.02/raw/portable-mlx-off-tests-off-configure.log",
-      "sha256": "7542c7847229114861500b98b29f1e0e0a0863c948bdf15303e7b0b9a686f340",
+      "sha256": "f5d38e823ca5c7b9c8640548e7ffc12cc4c4299abda015155219148ba58b1f59",
       "bytes": 239
     },
     {
       "path": "artifacts/M2/M2.02/raw/reproduce-evidence.txt",
-      "sha256": "c3678a4e9173e6e74b11cb3efba9a29747074d404296657b040c35df8eeea36c",
-      "bytes": 846
+      "sha256": "2808f00556b70a3d0cc68906c054bff6d6f80ef8859f61285fce3cbdd1b936e0",
+      "bytes": 968
     }
   ]
 }

@@ -7,8 +7,8 @@
     "apple-m5",
     "linux-arm64"
   ],
-  "revision": "6f305d29b45d6acffd33894813243ca68cc541c8",
-  "revision_state": "`revision` is the tested Tasks 1-6 code plus the final fix wave; `evidence_revision` is the same commit, whose tree contains the refreshed Mac raw logs generated after those fixes. Check out `evidence_revision` to reproduce the logs; this follow-up metadata commit carries the revision pair.",
+  "revision": "2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
+  "revision_state": "`revision` is the tested Tasks 1-6 code plus the final and libstdc++ fix waves; `evidence_revision` is the same commit, whose tree contains the refreshed Mac raw logs and reproduce-evidence.txt generated after those fixes. Check out `evidence_revision` to reproduce the logs; this follow-up metadata commit pins the revision pair and updates environment.txt.",
   "generated": "2026-12-13",
   "pins": {
     "catalog": "configs/gates/v0.1.json",
@@ -218,10 +218,10 @@
       "reason": "no Linux ARM64 host in this session; CI updated, push pending"
     }
   ],
-  "evidence_revision": "6f305d29b45d6acffd33894813243ca68cc541c8",
+  "evidence_revision": "2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
   "reproduction": {
-    "tested_code": "git checkout 6f305d29b45d6acffd33894813243ca68cc541c8",
-    "evidence": "git checkout 6f305d29b45d6acffd33894813243ca68cc541c8",
-    "note": "check out evidence_revision, then run the commands below; raw/reproduce-evidence.txt records the script and core-audit-log hashes"
+    "tested_code": "git checkout 2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
+    "evidence": "git checkout 2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
+    "note": "check out evidence_revision, then run the commands below; raw/reproduce-evidence.txt (present in that tree) records the script and core-audit-log hashes via HEAD"
   }
 }
