@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "execution/descriptors.hpp"
+#include "execution/transfer_store.hpp"
 
 #include <algorithm>
 #include <array>
@@ -350,6 +351,7 @@ Result<ExecutionResult> ExecutionResult::from(const BackendSession &session,
                                               const CheckedBatch &batch) {
   const BackendDomain &domain = session.domain();
   const ellm_model_caps &caps = session.profile().actual.caps;
+  const std::uint32_t vocab_size = session.profile().actual.vocab_size;
 
   if (result.get() == ELLM_HANDLE_INVALID) {
     return fail<ExecutionResult>(invalid("result handle is zero"));
@@ -358,29 +360,18 @@ Result<ExecutionResult> ExecutionResult::from(const BackendSession &session,
     return fail<ExecutionResult>(valid.error());
   }
 
-  // An adopted-but-unread transfer supplies the status; a result already read
-  // supplies it from the recently-read ring until that entry is evicted.
-  ellm_status operation_status = ELLM_STATUS_OK;
-  bool known_transfer = false;
-  for (const BackendSession::TransferRecord &record : session.transfers_) {
-    if (record.adopted && record.result == result.get()) {
-      operation_status = record.operation_status;
-      known_transfer = true;
-      break;
-    }
-  }
-  if (!known_transfer) {
-    if (const BackendSession::ReadRecord *read =
-            session.find_read_record(result.get());
-        read != nullptr) {
-      operation_status = read->operation_status;
-      known_transfer = true;
-    }
-  }
-  if (!known_transfer) {
+  // The lifetime-tied binding carries the operation status for as long as the
+  // result handle is live, so a repeated read after any number of later reads
+  // still reports the recorded status.
+  const detail::TransferStore::Record *binding =
+      session.transfers_ != nullptr
+          ? session.transfers_->find_adopted_result(result.get())
+          : nullptr;
+  if (binding == nullptr) {
     return fail<ExecutionResult>(
         invalid("result was not adopted by this session"));
   }
+  const ellm_status operation_status = binding->operation_status;
 
   const std::size_t capacity = batch.items().size();
   if (capacity == 0) {
@@ -597,6 +588,12 @@ Result<ExecutionResult> ExecutionResult::from(const BackendSession &session,
             Error(StatusCode::resource_exhausted,
                   "logits selection exceeds the element ceiling"));
       }
+      // An emitting step must publish one full vocabulary row. A truncated or
+      // oversized row would silently change the sampled token.
+      if (row.selected_count != vocab_size) {
+        return fail<ExecutionResult>(
+            invariant("logits width is not the model vocabulary"));
+      }
       std::vector<float> buffer;
       try {
         buffer.assign(row.selected_count + kCanarySlots,
@@ -687,8 +684,10 @@ Result<ExecutionResult> ExecutionResult::from(const BackendSession &session,
               invariant("token selection canary overwritten"));
         }
       }
-      if (buffer[0] < 0) {
-        return fail<ExecutionResult>(invariant("token selection is negative"));
+      if (buffer[0] < 0 ||
+          static_cast<std::uint32_t>(buffer[0]) >= vocab_size) {
+        return fail<ExecutionResult>(
+            invariant("token selection is outside the model vocabulary"));
       }
       item.token = buffer[0];
       item.selection_mode = ELLM_SELECTION_TOKEN;
@@ -704,72 +703,9 @@ Result<ExecutionResult> ExecutionResult::from(const BackendSession &session,
   return ok(std::move(output));
 }
 
-Result<void> BackendSession::record_transfer(ellm_handle event,
-                                             std::uint32_t completion_state,
-                                             ellm_status operation_status,
-                                             ellm_handle result) noexcept {
-  for (TransferRecord &record : transfers_) {
-    if (record.event == event) {
-      record.completion_state = completion_state;
-      record.operation_status = operation_status;
-      record.result = result;
-      return ok();
-    }
-  }
-  if (transfers_.size() >= kMaxTransferRecords) {
-    return fail<void>(
-        Error(StatusCode::resource_exhausted, "transfer table full"));
-  }
-  try {
-    transfers_.push_back(TransferRecord{event, result, completion_state,
-                                        operation_status, false});
-  } catch (const std::bad_alloc &) {
-    return fail<void>(Error(StatusCode::resource_exhausted, "transfer record"));
-  } catch (...) {
-    return fail<void>(Error(StatusCode::internal_invariant, "transfer record"));
-  }
-  return ok();
-}
-
-BackendSession::TransferRecord *
-BackendSession::find_transfer(ellm_handle event) noexcept {
-  for (TransferRecord &record : transfers_) {
-    if (record.event == event) {
-      return &record;
-    }
-  }
-  return nullptr;
-}
-
-const BackendSession::ReadRecord *
-BackendSession::find_read_record(ellm_handle result) const noexcept {
-  for (std::size_t index = 0; index < read_size_; ++index) {
-    if (read_records_[index].result == result) {
-      return &read_records_[index];
-    }
-  }
-  return nullptr;
-}
-
-void BackendSession::retire_transfer(ellm_handle result) const noexcept {
-  const auto found = std::find_if(transfers_.begin(), transfers_.end(),
-                                  [result](const TransferRecord &record) {
-                                    return record.result == result;
-                                  });
-  if (found == transfers_.end()) {
-    return;
-  }
-  read_records_[read_head_] = ReadRecord{result, found->operation_status};
-  read_head_ = (read_head_ + 1) % kMaxReadRecords;
-  if (read_size_ < kMaxReadRecords) {
-    ++read_size_;
-  }
-  transfers_.erase(found);
-}
-
 Result<ellm_completion>
 BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
-  if (!domain_) {
+  if (!domain_ || !transfers_) {
     return fail<ellm_completion>(
         Error(StatusCode::internal_invariant, "session moved"));
   }
@@ -784,6 +720,38 @@ BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
     return fail<ellm_completion>(
         Error(StatusCode::internal_invariant, "poll is absent"));
   }
+
+  // Bind the event's lifetime to the transfer store once. The observer marks
+  // the binding released only after a real close.
+  if (!event.has_release_observer()) {
+    try {
+      auto observer = std::make_shared<detail::TransferObserver>(
+          transfers_, event.get(), detail::TransferObserver::Kind::event);
+      event.set_release_observer(std::move(observer));
+    } catch (const std::bad_alloc &) {
+      return fail<ellm_completion>(
+          Error(StatusCode::resource_exhausted, "event observer"));
+    } catch (...) {
+      return fail<ellm_completion>(
+          Error(StatusCode::internal_invariant, "event observer"));
+    }
+  }
+
+  const auto record = [&](std::uint32_t state, ellm_status operation_status,
+                          ellm_handle result) -> Result<void> {
+    switch (transfers_->upsert(event.get(), state, operation_status, result)) {
+    case detail::TransferStore::Upsert::updated:
+    case detail::TransferStore::Upsert::inserted:
+      return ok();
+    case detail::TransferStore::Upsert::full:
+      return fail<void>(
+          Error(StatusCode::resource_exhausted, "transfer table full"));
+    case detail::TransferStore::Upsert::no_memory:
+      return fail<void>(
+          Error(StatusCode::resource_exhausted, "transfer record"));
+    }
+    return fail<void>(Error(StatusCode::internal_invariant, "transfer record"));
+  };
 
   ellm_completion completion{};
   completion.header.abi_version = ELLM_ABI_VERSION;
@@ -819,8 +787,8 @@ BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
   case ELLM_COMPLETION_PENDING:
     // Pending grants no result and no release; every other field is ignored.
     // It still binds this event to the polling progress.
-    if (auto recorded = record_transfer(event.get(), ELLM_COMPLETION_PENDING,
-                                        ELLM_STATUS_OK, ELLM_HANDLE_INVALID);
+    if (auto recorded = record(ELLM_COMPLETION_PENDING, ELLM_STATUS_OK,
+                               ELLM_HANDLE_INVALID);
         !recorded) {
       return fail<ellm_completion>(recorded.error());
     }
@@ -842,9 +810,8 @@ BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
     }
     // Bind the raw result to the event that produced it. Replacing this
     // event's prior record keeps repeated terminal polls stable.
-    if (auto recorded =
-            record_transfer(event.get(), ELLM_COMPLETION_OK,
-                            completion.operation_status, completion.result);
+    if (auto recorded = record(ELLM_COMPLETION_OK, completion.operation_status,
+                               completion.result);
         !recorded) {
       return fail<ellm_completion>(recorded.error());
     }
@@ -857,8 +824,8 @@ BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
     }
     // A completed error may carry no result; nothing is adopted.
     if (auto recorded =
-            record_transfer(event.get(), ELLM_COMPLETION_ERROR,
-                            completion.operation_status, ELLM_HANDLE_INVALID);
+            record(ELLM_COMPLETION_ERROR, completion.operation_status,
+                   ELLM_HANDLE_INVALID);
         !recorded) {
       return fail<ellm_completion>(recorded.error());
     }
@@ -872,7 +839,7 @@ BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
 Result<ResultHandle>
 BackendSession::adopt_result(Event &event,
                              const ellm_completion &completion) noexcept {
-  if (!domain_) {
+  if (!domain_ || !transfers_) {
     return fail<ResultHandle>(
         Error(StatusCode::internal_invariant, "session moved"));
   }
@@ -897,17 +864,12 @@ BackendSession::adopt_result(Event &event,
         Error(StatusCode::internal_invariant, "bad completion"));
   }
 
-  // A raw result that has already been read is spent even though its event
-  // record was retired; a second adoption would mint a duplicate owner.
-  if (find_read_record(completion.result) != nullptr) {
-    return fail<ResultHandle>(
-        Error(StatusCode::invalid_argument, "already adopted"));
-  }
-
-  // The completion must be the terminal OK value this event produced. A
-  // completion from another event names a different raw result and is
-  // rejected rather than becoming a second owner of that result.
-  TransferRecord *record = find_transfer(event.get());
+  // The completion must be the terminal OK value this event produced. The
+  // record persists for the event's and result's lifetime, so a second
+  // adoption is rejected no matter how many later results were read. A
+  // completion from another event names a different raw result and is also
+  // rejected rather than becoming a second owner.
+  detail::TransferStore::Record *record = transfers_->find_event(event.get());
   if (record == nullptr) {
     return fail<ResultHandle>(
         Error(StatusCode::invalid_argument,
@@ -926,10 +888,25 @@ BackendSession::adopt_result(Event &event,
         Error(StatusCode::invalid_argument, "already adopted"));
   }
 
+  // Allocate the observer before taking ownership, so a failure cannot leave
+  // an owner whose release would never be observed.
+  std::shared_ptr<HandleReleaseObserver> observer;
+  try {
+    observer = std::make_shared<detail::TransferObserver>(
+        transfers_, completion.result, detail::TransferObserver::Kind::result);
+  } catch (const std::bad_alloc &) {
+    return fail<ResultHandle>(
+        Error(StatusCode::resource_exhausted, "result observer"));
+  } catch (...) {
+    return fail<ResultHandle>(
+        Error(StatusCode::internal_invariant, "result observer"));
+  }
+
   auto adopted = ResultHandle::adopt(domain_, completion.result);
   if (!adopted) {
     return fail<ResultHandle>(adopted.error());
   }
+  adopted.value().set_release_observer(std::move(observer));
   record->adopted = true;
   return ok(std::move(adopted).value());
 }
@@ -937,14 +914,7 @@ BackendSession::adopt_result(Event &event,
 Result<ExecutionResult>
 BackendSession::read_result(const ResultHandle &result,
                             const CheckedBatch &batch) const {
-  auto output = ExecutionResult::from(*this, result, batch);
-  if (output) {
-    // Retire the event record only after a successful read, so sequential
-    // generation does not accumulate transfer state. A repeated read is
-    // served from the recently-read ring for its bounded lifetime.
-    retire_transfer(result.get());
-  }
-  return output;
+  return ExecutionResult::from(*this, result, batch);
 }
 
 } // namespace edgellm

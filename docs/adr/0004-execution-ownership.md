@@ -125,7 +125,10 @@ optional slot. The trailing `snapshot`, `share`, `copy`, `rollback` and
 `device_sampling` slots are optional: they are present only when the table's
 `header.struct_size` covers them and the matching feature bit is advertised.
 The table reuses the M0.06 `estimate`, `prepare`, `submit`, `poll` and
-`release` descriptors unchanged.
+`release` descriptors unchanged. The 1.1 draft extends `ellm_profile_row` with
+two trailing words, `vocab_size` and `reserved`; `vocab_size` must be positive
+and names the model vocabulary a result selection is validated against later.
+The `ellm_model_caps` layout is unchanged.
 
 `BackendDescriptor` owns a validated copy of the table. Registration rejects a
 wrong major version, a prefix shorter than the required size, a missing

@@ -136,7 +136,10 @@ row. Categorical fields (`state_mode`, `layout_id`, `dtype`, `page_span`) must
 match exactly, numeric ceilings become pairwise minima, feature bits are
 intersected, and `device_memory_limit` is the nonzero minimum (0 means
 unspecified; two zeros stay 0). Exact batch/query constraints come from the
-model row and must equal the request when nonzero. A choice that fits no pair
+model row and must equal the request when nonzero. The model row also carries a
+positive `vocab_size`; the merged profile keeps it, and result validation
+requires one full vocabulary logits row or a sampled token inside that range.
+A choice that fits no pair
 is `unsupported_capability`; only then is the next caller-supplied choice on
 the same backend and model tried. A malformed choice is `invalid_argument`; an
 inconsistent backend row is `internal_invariant`. Nothing is clamped, rows from

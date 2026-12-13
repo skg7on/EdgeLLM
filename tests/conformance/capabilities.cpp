@@ -383,13 +383,16 @@ ellm_model_caps make_caps(std::uint32_t mode, std::uint32_t layout,
 
 ellm_profile_row make_row(const ellm_model_caps &caps,
                           std::uint32_t exact_batch = 0,
-                          std::uint32_t exact_query = 0) {
+                          std::uint32_t exact_query = 0,
+                          std::uint32_t vocab_size = 260) {
   ellm_profile_row row{};
   row.header.abi_version = ELLM_ABI_VERSION;
   row.header.struct_size = static_cast<std::uint32_t>(sizeof(ellm_profile_row));
   row.caps = caps;
   row.exact_batch = exact_batch;
   row.exact_query = exact_query;
+  row.vocab_size = vocab_size;
+  row.reserved = 0;
   return row;
 }
 
@@ -848,6 +851,21 @@ void test_inconsistent_rows_fail_invariant() {
   // The same applies to a device row.
   b.device_rows = {dense_caps(0, 32, 128)};
   b.model_rows = {make_row(dense_caps(1, 8, 64))};
+  selected = select_one(b, dense_request(1, 1, 64));
+  CHECK(!selected.has_value());
+  if (!selected) {
+    CHECK(selected.error().code() == StatusCode::internal_invariant);
+  }
+  opened = open_single(registry, source, dense_request(1, 1, 64));
+  CHECK(!opened.has_value());
+  if (!opened) {
+    CHECK(opened.error().code() == StatusCode::internal_invariant);
+  }
+  CHECK(b.table.live_count() == 0);
+
+  // A model row must name a positive vocabulary.
+  b.device_rows = {dense_caps(4, 32, 128)};
+  b.model_rows = {make_row(dense_caps(1, 8, 64), 0, 0, 0)};
   selected = select_one(b, dense_request(1, 1, 64));
   CHECK(!selected.has_value());
   if (!selected) {

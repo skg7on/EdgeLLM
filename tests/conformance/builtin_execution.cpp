@@ -1036,6 +1036,118 @@ void run_mock_cases() {
   CHECK(domain->release(session.device(), HandleKind::device).has_value());
 }
 
+// A terminal error carries no result, so only the event release can reclaim
+// its transfer record. More than 1024 sequential errors must not exhaust the
+// session, and a successful step must still run afterwards.
+void run_transfer_reclamation() {
+  BackendRegistry registry;
+  CHECK(edgellm::register_builtins(registry).has_value());
+  const ModelSource source = make_source();
+  const std::array<ProfileRequest, 1> choices{dense_request()};
+  auto opened =
+      registry.open("mock", source, std::span<const ProfileRequest>(choices));
+  CHECK(opened.has_value());
+  if (!opened) {
+    return;
+  }
+  BackendSession session = std::move(opened).value();
+  const std::shared_ptr<BackendDomain> domain = domain_of(session);
+  const ellm_backend_api &api = session.domain().api();
+
+  const std::int32_t bad_token = 300; // outside the 260-token vocabulary
+  const std::uint32_t zero_position = 0;
+  for (int step = 0; step < 1025; ++step) {
+    const ellm_handle sequence = create_sequence(session, session.model());
+    CHECK(sequence != ELLM_HANDLE_INVALID);
+    if (sequence == ELLM_HANDLE_INVALID) {
+      return;
+    }
+    BatchFixture batch = make_batch(
+        session.model(), sequence, static_cast<std::uint64_t>(step + 1), 0,
+        std::span<const std::int32_t>(&bad_token, 1),
+        std::span<const std::uint32_t>(&zero_position, 1));
+
+    ellm_memory_estimate estimate{};
+    init_output_header(estimate);
+    ellm_estimate_desc estimate_desc = make_desc<ellm_estimate_desc>();
+    estimate_desc.model = session.model();
+    estimate_desc.batch = &batch.desc;
+    estimate_desc.estimate_out = &estimate;
+    CHECK(api.estimate(&estimate_desc) == ELLM_STATUS_OK);
+
+    ellm_handle reservation = ELLM_HANDLE_INVALID;
+    ellm_reserve_desc reserve = make_desc<ellm_reserve_desc>();
+    reserve.model = session.model();
+    reserve.batch = &batch.desc;
+    reserve.estimate = &estimate;
+    reserve.reservation_out = &reservation;
+    CHECK(api.reserve(&reserve) == ELLM_STATUS_OK);
+
+    ellm_handle plan = ELLM_HANDLE_INVALID;
+    ellm_prepare_desc prepare = make_desc<ellm_prepare_desc>();
+    prepare.model = session.model();
+    prepare.reservation = reservation;
+    prepare.batch = &batch.desc;
+    prepare.epoch = static_cast<std::uint64_t>(step + 1);
+    prepare.plan_out = &plan;
+    CHECK(api.prepare(&prepare) == ELLM_STATUS_OK);
+
+    ellm_handle raw_event = ELLM_HANDLE_INVALID;
+    ellm_submit_desc submit = make_desc<ellm_submit_desc>();
+    submit.plan = plan;
+    submit.event_out = &raw_event;
+    CHECK(api.submit(&submit) == ELLM_STATUS_OK);
+
+    auto event = Event::adopt(domain, raw_event);
+    CHECK(event.has_value());
+    if (!event) {
+      return;
+    }
+    {
+      Event owner = std::move(event).value();
+      ellm_completion completion{};
+      bool terminal = false;
+      for (int attempt = 0; attempt < 8; ++attempt) {
+        auto polled = session.poll(owner, 0);
+        CHECK(polled.has_value());
+        if (!polled) {
+          return;
+        }
+        completion = polled.value();
+        if (completion.completion_state != ELLM_COMPLETION_PENDING) {
+          terminal = true;
+          break;
+        }
+      }
+      CHECK(terminal);
+      CHECK(completion.completion_state == ELLM_COMPLETION_ERROR);
+      auto adopted = session.adopt_result(owner, completion);
+      CHECK(!adopted.has_value());
+    }
+
+    CHECK(domain->release(plan, HandleKind::plan).has_value());
+    CHECK(domain->release(reservation, HandleKind::reservation).has_value());
+    CHECK(domain->release(sequence, HandleKind::sequence).has_value());
+  }
+
+  // A successful step proves the transfer table was reclaimed, not exhausted.
+  const ellm_handle sequence = create_sequence(session, session.model());
+  CHECK(sequence != ELLM_HANDLE_INVALID);
+  if (sequence == ELLM_HANDLE_INVALID) {
+    return;
+  }
+  const std::int32_t decode = 258;
+  StepResult valid = execute_step(
+      session, sequence, 2000, 0, std::span<const std::int32_t>(&decode, 1),
+      std::span<const std::uint32_t>(&zero_position, 1));
+  CHECK(valid.ok);
+  CHECK(valid.processed == 1);
+  CHECK(domain->release(sequence, HandleKind::sequence).has_value());
+  expect_zero_runtime_handles(query_telemetry(session));
+  CHECK(domain->release(session.model(), HandleKind::model).has_value());
+  CHECK(domain->release(session.device(), HandleKind::device).has_value());
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1054,6 +1166,7 @@ int main(int argc, char **argv) {
   run_failure_injection(expected);
   if (expected.synthetic) {
     run_mock_cases();
+    run_transfer_reclamation();
   }
 
   if (failures != 0) {

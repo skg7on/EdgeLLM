@@ -172,6 +172,8 @@ void erase_device(std::uint32_t owner) {
   row.caps = make_caps(model_dtype(spec), context);
   row.exact_batch = kMaxBatch;
   row.exact_query = 0;
+  row.vocab_size = spec.vocab_size;
+  row.reserved = 0;
   return row;
 }
 
@@ -538,10 +540,18 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
       return abi_status(valid.error());
     }
     ellm_telemetry &out = *desc->telemetry_out;
-    out = ellm_telemetry{};
-    out.header.abi_version = ELLM_ABI_VERSION;
-    out.header.struct_size = static_cast<std::uint32_t>(sizeof(ellm_telemetry));
+    if (ellm_check_header(&out.header,
+                          static_cast<std::uint32_t>(sizeof(ellm_telemetry))) !=
+        ELLM_STATUS_OK) {
+      return ELLM_STATUS_ABI_MISMATCH;
+    }
     out.live_devices = 1;
+    out.live_models = 0;
+    out.live_sequences = 0;
+    out.live_reservations = 0;
+    out.live_plans = 0;
+    out.live_events = 0;
+    out.live_results = 0;
     for (const Slot &slot : state->slots) {
       out.live_models += slot.model ? 1u : 0u;
       out.live_sequences += slot.sequence ? 1u : 0u;

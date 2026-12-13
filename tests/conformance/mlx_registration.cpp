@@ -61,6 +61,11 @@ template <typename Desc> Desc make_desc() {
   return desc;
 }
 
+template <typename T> void init_output_header(T &value) {
+  value.header.abi_version = ELLM_ABI_VERSION;
+  value.header.struct_size = static_cast<std::uint32_t>(sizeof(T));
+}
+
 [[nodiscard]] ProfileRequest dense_request() {
   ProfileRequest request;
   request.state_mode = ELLM_STATE_MODE_DENSE;
@@ -146,6 +151,7 @@ void test_unsupported_profile_rejection() {
   BackendSession session = std::move(opened).value();
   const ellm_backend_api &api = session.domain().api();
   ellm_telemetry telemetry{};
+  init_output_header(telemetry);
   ellm_telemetry_desc telemetry_desc = make_desc<ellm_telemetry_desc>();
   telemetry_desc.device = session.device();
   telemetry_desc.telemetry_out = &telemetry;
@@ -247,6 +253,8 @@ void test_registration_and_rejection() {
     CHECK(row.caps.max_batch == 1);
     CHECK(row.caps.dtype == ELLM_DTYPE_F32);
     CHECK(row.exact_batch == 1);
+    CHECK(row.vocab_size > 0);
+    CHECK(row.reserved == 0);
   }
 
   // Execution is unavailable: estimate, reserve and prepare reject before any
@@ -311,6 +319,7 @@ void test_registration_and_rejection() {
   }
 
   ellm_telemetry telemetry{};
+  init_output_header(telemetry);
   ellm_telemetry_desc telemetry_desc = make_desc<ellm_telemetry_desc>();
   telemetry_desc.device = session.device();
   telemetry_desc.telemetry_out = &telemetry;
@@ -322,6 +331,38 @@ void test_registration_and_rejection() {
   CHECK(telemetry.live_plans == 0);
   CHECK(telemetry.live_events == 0);
   CHECK(telemetry.live_results == 0);
+
+  // A short or wrong-major output is rejected before any write; the caller's
+  // header and trailing sentinels survive unchanged.
+  {
+    const std::uint64_t sentinel = 98765;
+    const std::uint32_t short_size =
+        static_cast<std::uint32_t>(sizeof(ellm_header));
+    const std::uint32_t wrong_major = (std::uint32_t{2} << 16) | 1u;
+    ellm_telemetry guarded{};
+    guarded.header.abi_version = ELLM_ABI_VERSION;
+    guarded.header.struct_size = short_size;
+    guarded.live_devices = sentinel;
+    guarded.live_models = sentinel + 1;
+    guarded.resident_bytes = sentinel + 2;
+    ellm_telemetry_desc desc = make_desc<ellm_telemetry_desc>();
+    desc.device = session.device();
+    desc.telemetry_out = &guarded;
+
+    CHECK(api.telemetry(&desc) == ELLM_STATUS_ABI_MISMATCH);
+    CHECK(guarded.live_devices == sentinel);
+    CHECK(guarded.live_models == sentinel + 1);
+    CHECK(guarded.resident_bytes == sentinel + 2);
+    CHECK(guarded.header.abi_version == ELLM_ABI_VERSION);
+    CHECK(guarded.header.struct_size == short_size);
+
+    guarded.header.abi_version = wrong_major;
+    guarded.header.struct_size =
+        static_cast<std::uint32_t>(sizeof(ellm_telemetry));
+    CHECK(api.telemetry(&desc) == ELLM_STATUS_ABI_MISMATCH);
+    CHECK(guarded.live_devices == sentinel);
+    CHECK(guarded.header.abi_version == wrong_major);
+  }
 
   auto domain_result =
       BackendDomain::create(session.domain().api(), session.domain().owner());

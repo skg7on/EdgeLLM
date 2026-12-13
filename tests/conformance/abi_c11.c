@@ -47,7 +47,7 @@ _Static_assert((uint32_t)ELLM_FEATURE_COPY == (1u << 7), "copy feature bit");
 _Static_assert((uint32_t)ELLM_FEATURE_ROLLBACK == (1u << 8),
                "rollback feature bit");
 
-_Static_assert(sizeof(ellm_profile_row) == 64, "ellm_profile_row layout");
+_Static_assert(sizeof(ellm_profile_row) == 72, "ellm_profile_row layout");
 _Static_assert(sizeof(ellm_open_device_desc) == 24,
                "ellm_open_device_desc layout");
 _Static_assert(sizeof(ellm_probe_desc) == 40, "ellm_probe_desc layout");
@@ -83,6 +83,10 @@ _Static_assert(offsetof(ellm_profile_row, exact_batch) == 56,
                "exact batch offset");
 _Static_assert(offsetof(ellm_profile_row, exact_query) == 60,
                "exact query offset");
+_Static_assert(offsetof(ellm_profile_row, vocab_size) == 64,
+               "vocab size offset");
+_Static_assert(offsetof(ellm_profile_row, reserved) == 68,
+               "profile row reserved offset");
 _Static_assert(offsetof(ellm_backend_api, header) == 0,
                "table header must be first");
 _Static_assert(offsetof(ellm_backend_api, provided_features) == 8,

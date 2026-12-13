@@ -14,7 +14,6 @@
 
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -31,6 +30,10 @@ namespace edgellm {
 class BackendRegistry;
 class CheckedBatch;
 class ExecutionResult;
+
+namespace detail {
+class TransferStore;
+} // namespace detail
 
 // Owns the manifest and fixture paths a backend reads through the sized C
 // views of `ellm_model_source`. The views returned by `to_abi()` point into
@@ -133,9 +136,8 @@ public:
   adopt_result(Event &event, const ellm_completion &completion) noexcept;
 
   // Reads and validates the adopted result against the batch it executed. The
-  // caller keeps the `ResultHandle` owner alive through the read. A successful
-  // read retires the event's transfer record; re-reading within the bounded
-  // recently-read window still reports the recorded status.
+  // caller keeps the `ResultHandle` owner alive through the read. Repeated
+  // reads report the same status while the binding is live.
   [[nodiscard]] Result<ExecutionResult>
   read_result(const ResultHandle &result, const CheckedBatch &batch) const;
 
@@ -143,53 +145,18 @@ private:
   friend class BackendRegistry;
   friend class ExecutionResult;
 
-  // Transfer state is retained for the event's in-flight lifetime: a terminal
-  // poll binds the raw result to the event that produced it, and adoption
-  // marks that binding spent. A successful read retires the event record into
-  // a small recently-read ring so sequential generation does not accumulate.
-  // A full transfer table fails closed instead of evicting a live event's
-  // state, so a duplicate owner can never be minted.
-  static constexpr std::size_t kMaxTransferRecords = 1024;
-  static constexpr std::size_t kMaxReadRecords = 64;
-
-  struct TransferRecord {
-    ellm_handle event = ELLM_HANDLE_INVALID;
-    ellm_handle result = ELLM_HANDLE_INVALID;
-    std::uint32_t completion_state = ELLM_COMPLETION_PENDING;
-    ellm_status operation_status = ELLM_STATUS_OK;
-    bool adopted = false;
-  };
-
-  struct ReadRecord {
-    ellm_handle result = ELLM_HANDLE_INVALID;
-    ellm_status operation_status = ELLM_STATUS_OK;
-  };
-
+  // Lifetime-tied transfer state shared with the release observers attached to
+  // event and result handles. It is reclaimed when both handles are released
+  // (or, for a no-result record, when the event is released).
   BackendSession(std::shared_ptr<BackendDomain> domain, Device device,
-                 Model model, NegotiatedProfile profile) noexcept;
-
-  // Inserts or replaces the event's terminal binding. A full table fails
-  // closed; an existing event's record is always updated in place.
-  [[nodiscard]] Result<void> record_transfer(ellm_handle event,
-                                             std::uint32_t completion_state,
-                                             ellm_status operation_status,
-                                             ellm_handle result) noexcept;
-  [[nodiscard]] TransferRecord *find_transfer(ellm_handle event) noexcept;
-  [[nodiscard]] const ReadRecord *
-  find_read_record(ellm_handle result) const noexcept;
-  // Moves an adopted transfer into the recently-read ring and erases it from
-  // the event table. Re-reading within the ring lifetime still reports the
-  // recorded operation status.
-  void retire_transfer(ellm_handle result) const noexcept;
+                 Model model, NegotiatedProfile profile,
+                 std::shared_ptr<detail::TransferStore> transfers) noexcept;
 
   std::shared_ptr<BackendDomain> domain_;
   Device device_;
   Model model_;
   NegotiatedProfile profile_;
-  mutable std::vector<TransferRecord> transfers_;
-  mutable std::array<ReadRecord, kMaxReadRecords> read_records_{};
-  mutable std::size_t read_head_ = 0;
-  mutable std::size_t read_size_ = 0;
+  std::shared_ptr<detail::TransferStore> transfers_;
 };
 
 } // namespace edgellm

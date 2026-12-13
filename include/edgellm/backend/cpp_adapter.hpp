@@ -95,6 +95,18 @@ private:
   std::uint32_t owner_ = 0;
 };
 
+// Notified exactly once after an owned handle is actually released (or its
+// record is cleared because it can no longer be released). A refused close
+// (live children) fires nothing. Implementations must not throw.
+class HandleReleaseObserver {
+public:
+  HandleReleaseObserver() = default;
+  HandleReleaseObserver(const HandleReleaseObserver &) = delete;
+  HandleReleaseObserver &operator=(const HandleReleaseObserver &) = delete;
+  virtual ~HandleReleaseObserver() = default;
+  virtual void released() noexcept = 0;
+};
+
 // A move-only owner of one backend handle. Copying is forbidden: two owners
 // would double-release. Moving empties the source, and move assignment closes
 // the previous ownership exactly once before taking the source. Destruction
@@ -106,13 +118,15 @@ public:
 
   OwnedHandle(OwnedHandle &&other) noexcept
       : handle_(std::exchange(other.handle_, ELLM_HANDLE_INVALID)),
-        domain_(std::move(other.domain_)) {}
+        domain_(std::move(other.domain_)),
+        observer_(std::move(other.observer_)) {}
 
   OwnedHandle &operator=(OwnedHandle &&other) noexcept {
     if (this != &other) {
       (void)close();
       handle_ = std::exchange(other.handle_, ELLM_HANDLE_INVALID);
       domain_ = std::move(other.domain_);
+      observer_ = std::move(other.observer_);
     }
     return *this;
   }
@@ -156,6 +170,18 @@ public:
   void swap(OwnedHandle &other) noexcept {
     std::swap(handle_, other.handle_);
     domain_.swap(other.domain_);
+    observer_.swap(other.observer_);
+  }
+
+  [[nodiscard]] bool has_release_observer() const noexcept {
+    return observer_ != nullptr;
+  }
+
+  // Replaces the observer. It fires at most once, when this owner's handle is
+  // released or cleared.
+  void set_release_observer(
+      std::shared_ptr<HandleReleaseObserver> observer) noexcept {
+    observer_ = std::move(observer);
   }
 
   friend void swap(OwnedHandle &left, OwnedHandle &right) noexcept {
@@ -172,6 +198,7 @@ public:
     }
     if (!domain_) {
       handle_ = ELLM_HANDLE_INVALID;
+      notify_release();
       return ok();
     }
     auto released = domain_->release(handle_, K);
@@ -179,11 +206,13 @@ public:
       if (released.error().code() == StatusCode::invalid_argument) {
         handle_ = ELLM_HANDLE_INVALID;
         domain_.reset();
+        notify_release();
       }
       return released;
     }
     handle_ = ELLM_HANDLE_INVALID;
     domain_.reset();
+    notify_release();
     return ok();
   }
 
@@ -192,8 +221,17 @@ private:
               ellm_handle handle) noexcept
       : handle_(handle), domain_(std::move(domain)) {}
 
+  void notify_release() noexcept {
+    if (observer_) {
+      const std::shared_ptr<HandleReleaseObserver> observer =
+          std::move(observer_);
+      observer->released();
+    }
+  }
+
   ellm_handle handle_ = ELLM_HANDLE_INVALID;
   std::shared_ptr<BackendDomain> domain_;
+  std::shared_ptr<HandleReleaseObserver> observer_;
 };
 
 using Device = OwnedHandle<HandleKind::device>;

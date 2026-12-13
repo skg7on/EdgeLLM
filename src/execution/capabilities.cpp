@@ -21,6 +21,8 @@
 #include <utility>
 #include <vector>
 
+#include "execution/transfer_store.hpp"
+
 #include <common/abi_guard.hpp>
 #include <edgellm/backend/registry.hpp>
 
@@ -164,7 +166,8 @@ effective_memory_limit(std::uint64_t device, std::uint64_t model) noexcept {
 
 // Merges one compatible device/model pair. Categorical fields are equal, so
 // either side may supply them; numeric ceilings are pairwise minima and
-// features are intersected. Exact-shape constraints come from the model only.
+// features are intersected. Exact-shape constraints and the vocabulary size
+// come from the model row only.
 [[nodiscard]] ellm_profile_row merge_pair(const ellm_model_caps &device,
                                           const ellm_profile_row &model) {
   ellm_profile_row merged{};
@@ -187,6 +190,8 @@ effective_memory_limit(std::uint64_t device, std::uint64_t model) noexcept {
       device.device_memory_limit, model.caps.device_memory_limit);
   merged.exact_batch = model.exact_batch;
   merged.exact_query = model.exact_query;
+  merged.vocab_size = model.vocab_size;
+  merged.reserved = 0;
   return merged;
 }
 
@@ -341,6 +346,9 @@ NegotiatedProfile::select(std::span<const ellm_model_caps> device,
     if (row.exact_query != 0 && row.exact_query > row.caps.max_query) {
       return fail<NegotiatedProfile>(invalid_backend_row(index, "exact query"));
     }
+    if (row.vocab_size == 0) {
+      return fail<NegotiatedProfile>(invalid_backend_row(index, "vocab size"));
+    }
   }
 
   if (device.empty() || model.empty()) {
@@ -375,11 +383,13 @@ NegotiatedProfile::select(std::span<const ellm_model_caps> device,
       Error(StatusCode::unsupported_capability, "no compatible profile"));
 }
 
-BackendSession::BackendSession(std::shared_ptr<BackendDomain> domain,
-                               Device device, Model model,
-                               NegotiatedProfile profile) noexcept
+BackendSession::BackendSession(
+    std::shared_ptr<BackendDomain> domain, Device device, Model model,
+    NegotiatedProfile profile,
+    std::shared_ptr<detail::TransferStore> transfers) noexcept
     : domain_(std::move(domain)), device_(std::move(device)),
-      model_(std::move(model)), profile_(profile) {}
+      model_(std::move(model)), profile_(profile),
+      transfers_(std::move(transfers)) {}
 
 BackendSession::BackendSession(BackendSession &&) noexcept = default;
 
@@ -394,9 +404,6 @@ BackendSession &BackendSession::operator=(BackendSession &&other) noexcept {
     model_.swap(other.model_);
     std::swap(profile_, other.profile_);
     transfers_.swap(other.transfers_);
-    read_records_.swap(other.read_records_);
-    std::swap(read_head_, other.read_head_);
-    std::swap(read_size_, other.read_size_);
   }
   return *this;
 }
@@ -606,8 +613,17 @@ BackendRegistry::open(std::string_view id, const ModelSource &source,
     return fail<BackendSession>(profile.error());
   }
 
+  std::shared_ptr<detail::TransferStore> transfers;
+  try {
+    transfers = std::make_shared<detail::TransferStore>();
+  } catch (const std::bad_alloc &) {
+    return fail<BackendSession>(
+        Error(StatusCode::resource_exhausted, "transfer store"));
+  }
+
   return ok(BackendSession(std::move(domain), std::move(device),
-                           std::move(model), std::move(profile).value()));
+                           std::move(model), std::move(profile).value(),
+                           std::move(transfers)));
 }
 
 } // namespace edgellm

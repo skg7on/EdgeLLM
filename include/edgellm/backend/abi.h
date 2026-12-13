@@ -366,12 +366,17 @@ typedef struct ellm_mock_event_script {
 
 // One selectable execution profile. `caps` carries its own header and must be
 // validated too. `exact_batch`/`exact_query` pin a fixed shape; zero means
-// "any value up to the caps ceiling".
+// "any value up to the caps ceiling". `vocab_size` is the model vocabulary the
+// backend will emit for this row and must be positive; a result selection is
+// validated against it. These two trailing fields are the 1.1 draft extension
+// before the M6 freeze.
 typedef struct ellm_profile_row {
   ellm_header header;
   ellm_model_caps caps;
   uint32_t exact_batch;
   uint32_t exact_query;
+  uint32_t vocab_size;
+  uint32_t reserved;
 } ellm_profile_row;
 
 typedef struct ellm_open_device_desc {

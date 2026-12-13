@@ -79,7 +79,7 @@ using edgellm::StatusCode;
 using edgellm::backend::HandleTable;
 using edgellm::backend::OwnerIdAllocator;
 
-constexpr std::size_t kSlots = 256;
+constexpr std::size_t kSlots = 2300;
 constexpr std::uint64_t kNoOverride = std::numeric_limits<std::uint64_t>::max();
 
 static_assert(!std::is_copy_constructible_v<CheckedBatch>);
@@ -123,6 +123,7 @@ struct TestBackend {
   std::unordered_map<std::uint64_t, std::unique_ptr<EventScript>> scripts;
   std::unordered_map<std::uint64_t, std::uint64_t> event_result;
   std::unordered_map<std::uint64_t, ResultScript> results;
+  std::unordered_map<std::uint64_t, std::uint32_t> result_release_counts;
   ResultScript result_script;
   ellm_status call_status = ELLM_STATUS_OK;
 
@@ -159,6 +160,7 @@ template <std::size_t I> void reset() {
   b.scripts.clear();
   b.event_result.clear();
   b.results.clear();
+  b.result_release_counts.clear();
   b.result_script = ResultScript{};
   b.call_status = ELLM_STATUS_OK;
   b.open_calls = 0;
@@ -461,6 +463,9 @@ ellm_status release_thunk(const ellm_release_desc *desc) noexcept {
     if (!released) {
       return edgellm::to_abi_status(released.error().code());
     }
+    if (desc->kind == ELLM_HANDLE_RESULT) {
+      ++b.result_release_counts[desc->handle];
+    }
     return ELLM_STATUS_OK;
   });
 }
@@ -537,11 +542,18 @@ ellm_model_caps paged_caps(std::uint32_t batch, std::uint32_t query,
                    context, page_span, ELLM_FEATURE_PAGED);
 }
 
-ellm_profile_row make_row(const ellm_model_caps &caps) {
+ellm_profile_row make_row(const ellm_model_caps &caps,
+                          std::uint32_t exact_batch = 0,
+                          std::uint32_t exact_query = 0,
+                          std::uint32_t vocab_size = 260) {
   ellm_profile_row row{};
   row.header.abi_version = ELLM_ABI_VERSION;
   row.header.struct_size = static_cast<std::uint32_t>(sizeof(ellm_profile_row));
   row.caps = caps;
+  row.exact_batch = exact_batch;
+  row.exact_query = exact_query;
+  row.vocab_size = vocab_size;
+  row.reserved = 0;
   return row;
 }
 
@@ -1351,10 +1363,114 @@ void test_result_unexpected_none_emission_output() {
   CHECK(backend<0>().table.live_count() == 0);
 }
 
+// A NEXT_TOKEN logits row must be exactly one full model vocabulary wide, and
+// a sampled token must lie inside that vocabulary.
+void test_result_vocab_shape() {
+  reset_all();
+  backend<0>().device_rows = {
+      dense_caps(2, 8, 64, ELLM_FEATURE_DENSE | ELLM_FEATURE_DEVICE_SAMPLING)};
+  backend<0>().model_rows = {make_row(
+      dense_caps(2, 8, 64, ELLM_FEATURE_DENSE | ELLM_FEATURE_DEVICE_SAMPLING),
+      0, 0, 260)};
+  with_session(
+      dense_request(2, 8, 64,
+                    ELLM_FEATURE_DENSE | ELLM_FEATURE_DEVICE_SAMPLING),
+      [&](BackendSession &session, const std::shared_ptr<BackendDomain> &domain,
+          ellm_handle sequence) {
+        BatchFixture batch = valid_dense_batch(session.model(), sequence);
+        auto checked = CheckedBatch::from(session, batch.desc);
+        CHECK(checked.has_value());
+        if (!checked) {
+          return;
+        }
+        const auto run_logits = [&](std::uint32_t width, bool expect_ok) {
+          backend<0>().result_script = ResultScript{};
+          backend<0>().result_script.selection_mode = ELLM_SELECTION_LOGITS;
+          backend<0>().result_script.logits.assign(width, 0.5f);
+          backend<0>().result_script.rows = {
+              make_result_row({3, 1}, 7, 2, ELLM_STATE_PRESERVED, {0, width},
+                              ELLM_HANDLE_INVALID, width)};
+          auto event = Event::adopt(
+              domain, make_event({{CompletionState::ok, StatusCode::ok, 0}}));
+          CHECK(event.has_value());
+          if (!event) {
+            return;
+          }
+          Event owner = std::move(event).value();
+          auto completion = session.poll(owner, 0);
+          CHECK(completion.has_value());
+          if (!completion) {
+            return;
+          }
+          auto adopted = session.adopt_result(owner, completion.value());
+          CHECK(adopted.has_value());
+          if (!adopted) {
+            return;
+          }
+          ResultHandle result = std::move(adopted).value();
+          backend<0>().results[result.get()].rows[0].selected_data =
+              result.get();
+          auto output = session.read_result(result, checked.value());
+          CHECK(output.has_value() == expect_ok);
+          if (!expect_ok && !output) {
+            CHECK(output.error().code() == StatusCode::internal_invariant);
+          }
+          CHECK(result.close().has_value());
+          CHECK(owner.close().has_value());
+        };
+        run_logits(1, false);
+        run_logits(259, false);
+        run_logits(260, true);
+        run_logits(261, false);
+
+        const auto run_token = [&](std::int32_t token, bool expect_ok) {
+          backend<0>().result_script = ResultScript{};
+          backend<0>().result_script.selection_mode = ELLM_SELECTION_TOKEN;
+          backend<0>().result_script.token = token;
+          backend<0>().result_script.rows = {
+              make_result_row({3, 1}, 7, 2, ELLM_STATE_PRESERVED, {0, 1},
+                              ELLM_HANDLE_INVALID, 1)};
+          auto event = Event::adopt(
+              domain, make_event({{CompletionState::ok, StatusCode::ok, 0}}));
+          CHECK(event.has_value());
+          if (!event) {
+            return;
+          }
+          Event owner = std::move(event).value();
+          auto completion = session.poll(owner, 0);
+          CHECK(completion.has_value());
+          if (!completion) {
+            return;
+          }
+          auto adopted = session.adopt_result(owner, completion.value());
+          CHECK(adopted.has_value());
+          if (!adopted) {
+            return;
+          }
+          ResultHandle result = std::move(adopted).value();
+          backend<0>().results[result.get()].rows[0].selected_data =
+              result.get();
+          auto output = session.read_result(result, checked.value());
+          CHECK(output.has_value() == expect_ok);
+          if (expect_ok && output) {
+            CHECK(output.value().items()[0].token == token);
+          }
+          if (!expect_ok && !output) {
+            CHECK(output.error().code() == StatusCode::internal_invariant);
+          }
+          CHECK(result.close().has_value());
+          CHECK(owner.close().has_value());
+        };
+        run_token(259, true);
+        run_token(260, false);
+      });
+  CHECK(backend<0>().table.live_count() == 0);
+}
+
 void test_result_logits_selection() {
   reset_all();
   backend<0>().device_rows = {dense_caps(2, 8, 64)};
-  backend<0>().model_rows = {make_row(dense_caps(2, 8, 64))};
+  backend<0>().model_rows = {make_row(dense_caps(2, 8, 64), 0, 0, 2)};
   backend<0>().result_script.selection_mode = ELLM_SELECTION_LOGITS;
   backend<0>().result_script.rows = {make_result_row(
       {3, 1}, 7, 2, ELLM_STATE_PRESERVED, {0, 2}, ELLM_HANDLE_INVALID, 2)};
@@ -1895,7 +2011,7 @@ void test_result_foreign_selection_handle() {
 void test_result_selection_canary_and_written() {
   reset_all();
   backend<0>().device_rows = {dense_caps(2, 8, 64)};
-  backend<0>().model_rows = {make_row(dense_caps(2, 8, 64))};
+  backend<0>().model_rows = {make_row(dense_caps(2, 8, 64), 0, 0, 2)};
   backend<0>().result_script.selection_mode = ELLM_SELECTION_LOGITS;
   backend<0>().result_script.logits = {0.5f, 0.25f};
   backend<0>().result_script.selection_scribble = 1;
@@ -2389,7 +2505,7 @@ void test_adoption_records_bounded() {
 void test_sequential_reads_release_transfers() {
   reset_all();
   backend<0>().device_rows = {dense_caps(2, 8, 64)};
-  backend<0>().model_rows = {make_row(dense_caps(2, 8, 64))};
+  backend<0>().model_rows = {make_row(dense_caps(2, 8, 64), 0, 0, 2)};
   backend<0>().result_script.selection_mode = ELLM_SELECTION_LOGITS;
   backend<0>().result_script.rows = {make_result_row(
       {3, 1}, 7, 2, ELLM_STATE_PRESERVED, {0, 2}, ELLM_HANDLE_INVALID, 2)};
@@ -2439,13 +2555,13 @@ void test_sequential_reads_release_transfers() {
   CHECK(backend<0>().table.live_count() == 0);
 }
 
-// A read result leaves the event table but remains re-readable inside the
-// recently-read window; a second adoption of it is rejected and an evicted
-// entry is no longer readable.
-void test_read_result_retirement() {
+// A spent adoption is tied to the live event and result, not to a fixed
+// history window. Keeping event 1 and its owner live while completing and
+// releasing 64 later results must still reject a second adoption of result 1.
+void test_live_result_cannot_be_readopted() {
   reset_all();
   backend<0>().device_rows = {dense_caps(2, 8, 64)};
-  backend<0>().model_rows = {make_row(dense_caps(2, 8, 64))};
+  backend<0>().model_rows = {make_row(dense_caps(2, 8, 64), 0, 0, 2)};
   backend<0>().result_script.selection_mode = ELLM_SELECTION_LOGITS;
   backend<0>().result_script.rows = {make_result_row(
       {3, 1}, 7, 2, ELLM_STATE_PRESERVED, {0, 2}, ELLM_HANDLE_INVALID, 2)};
@@ -2461,52 +2577,33 @@ void test_read_result_retirement() {
           return;
         }
 
-        const ellm_handle event_handle =
-            make_event({{CompletionState::ok, StatusCode::ok, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = Event::adopt(
+            domain, make_event({{CompletionState::ok, StatusCode::ok, 0}}));
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
-        auto completion = session.poll(owner, 0);
+        Event first_event = std::move(event).value();
+        auto completion = session.poll(first_event, 0);
         CHECK(completion.has_value());
         if (!completion) {
           return;
         }
-        auto adopted = session.adopt_result(owner, completion.value());
+        auto adopted = session.adopt_result(first_event, completion.value());
         CHECK(adopted.has_value());
         if (!adopted) {
           return;
         }
         ResultHandle first = std::move(adopted).value();
         backend<0>().results[first.get()].rows[0].selected_data = first.get();
-
-        auto first_read = session.read_result(first, checked.value());
-        CHECK(first_read.has_value());
-        if (!first_read) {
+        auto read = session.read_result(first, checked.value());
+        CHECK(read.has_value());
+        if (!read) {
           return;
         }
-        // A repeated read of the just-read result is still served.
-        auto repeated_read = session.read_result(first, checked.value());
-        CHECK(repeated_read.has_value());
-        if (repeated_read) {
-          CHECK(repeated_read.value().operation_status() == ELLM_STATUS_OK);
-        }
+        const ellm_handle first_raw = first.get();
+        CHECK(backend<0>().result_release_counts[first_raw] == 0);
 
-        // Re-polling the event and adopting the same raw result is rejected:
-        // the result is spent even though its event record was retired.
-        auto repeated_poll = session.poll(owner, 0);
-        CHECK(repeated_poll.has_value());
-        if (repeated_poll) {
-          auto duplicate = session.adopt_result(owner, repeated_poll.value());
-          CHECK(!duplicate.has_value());
-          if (!duplicate) {
-            CHECK(duplicate.error().code() == StatusCode::invalid_argument);
-          }
-        }
-
-        // 64 newer reads evict the first result from the ring.
         for (int step = 0; step < 64; ++step) {
           auto newer = Event::adopt(
               domain, make_event({{CompletionState::ok, StatusCode::ok, 0}}));
@@ -2515,14 +2612,14 @@ void test_read_result_retirement() {
             return;
           }
           {
-            Event newer_owner = std::move(newer).value();
-            auto newer_completion = session.poll(newer_owner, 0);
+            Event newer_event = std::move(newer).value();
+            auto newer_completion = session.poll(newer_event, 0);
             CHECK(newer_completion.has_value());
             if (!newer_completion) {
               return;
             }
             auto newer_adopted =
-                session.adopt_result(newer_owner, newer_completion.value());
+                session.adopt_result(newer_event, newer_completion.value());
             CHECK(newer_adopted.has_value());
             if (!newer_adopted) {
               return;
@@ -2540,10 +2637,79 @@ void test_read_result_retirement() {
           }
         }
 
-        auto stale_read = session.read_result(first, checked.value());
-        CHECK(!stale_read.has_value());
-        if (!stale_read) {
-          CHECK(stale_read.error().code() == StatusCode::invalid_argument);
+        // Event 1 and its owner are still live, so the spent adoption survived
+        // all 64 later reads.
+        CHECK(static_cast<bool>(first));
+        CHECK(backend<0>().result_release_counts[first_raw] == 0);
+        auto repeated_poll = session.poll(first_event, 0);
+        CHECK(repeated_poll.has_value());
+        if (repeated_poll) {
+          CHECK(repeated_poll.value().result == first_raw);
+          auto duplicate =
+              session.adopt_result(first_event, repeated_poll.value());
+          CHECK(!duplicate.has_value());
+          if (!duplicate) {
+            CHECK(duplicate.error().code() == StatusCode::invalid_argument);
+          }
+        }
+        CHECK(backend<0>().result_release_counts[first_raw] == 0);
+        CHECK(first.close().has_value());
+        CHECK(backend<0>().result_release_counts[first_raw] == 1);
+        CHECK(first_event.close().has_value());
+      });
+  CHECK(backend<0>().table.live_count() == 0);
+}
+
+// A result closed without a read releases both sides of its binding, so
+// sequential generation cannot exhaust the 1024-record table.
+void test_result_closed_without_read_is_reclaimed() {
+  reset_all();
+  backend<0>().device_rows = {dense_caps(2, 8, 64)};
+  backend<0>().model_rows = {make_row(dense_caps(2, 8, 64), 0, 0, 2)};
+  backend<0>().result_script.selection_mode = ELLM_SELECTION_LOGITS;
+  backend<0>().result_script.rows = {make_result_row(
+      {3, 1}, 7, 2, ELLM_STATE_PRESERVED, {0, 2}, ELLM_HANDLE_INVALID, 2)};
+  backend<0>().result_script.logits = {0.5f, 0.25f};
+  with_session(
+      dense_request(2, 8, 64),
+      [&](BackendSession &session, const std::shared_ptr<BackendDomain> &domain,
+          ellm_handle) {
+        for (int step = 0; step < 1101; ++step) {
+          auto event = Event::adopt(
+              domain, make_event({{CompletionState::ok, StatusCode::ok, 0}}));
+          CHECK(event.has_value());
+          if (!event) {
+            return;
+          }
+          {
+            Event owner = std::move(event).value();
+            auto completion = session.poll(owner, 0);
+            CHECK(completion.has_value());
+            if (!completion) {
+              return;
+            }
+            auto adopted = session.adopt_result(owner, completion.value());
+            CHECK(adopted.has_value());
+            if (!adopted) {
+              return;
+            }
+            ResultHandle result = std::move(adopted).value();
+            // Closed without reading; the event close then reclaims the record.
+            CHECK(result.close().has_value());
+          }
+        }
+
+        // A final poll must succeed, proving the table was not exhausted.
+        auto final_event = Event::adopt(
+            domain,
+            make_event({{CompletionState::pending, StatusCode::ok, 0}}));
+        CHECK(final_event.has_value());
+        if (final_event) {
+          auto polled = session.poll(final_event.value(), 0);
+          CHECK(polled.has_value());
+          if (polled) {
+            CHECK(polled.value().completion_state == ELLM_COMPLETION_PENDING);
+          }
         }
       });
   CHECK(backend<0>().table.live_count() == 0);
@@ -2620,29 +2786,31 @@ void test_transfer_records_capped() {
       [&](BackendSession &session, const std::shared_ptr<BackendDomain> &domain,
           ellm_handle) {
         constexpr std::size_t kRecords = 1024;
+        std::vector<Event> events;
+        std::vector<ResultHandle> results;
+        events.reserve(kRecords);
+        results.reserve(kRecords);
         for (std::size_t index = 0; index < kRecords; ++index) {
-          const ellm_handle event_handle =
-              make_event({{CompletionState::ok, StatusCode::ok, 0}});
-          auto event = Event::adopt(domain, event_handle);
+          auto event = Event::adopt(
+              domain, make_event({{CompletionState::ok, StatusCode::ok, 0}}));
           CHECK(event.has_value());
           if (!event) {
             return;
           }
-          {
-            Event owner = std::move(event).value();
-            auto completion = session.poll(owner, 0);
-            CHECK(completion.has_value());
-            if (!completion) {
-              return;
-            }
-            auto adopted = session.adopt_result(owner, completion.value());
-            CHECK(adopted.has_value());
-            if (!adopted) {
-              return;
-            }
-            ResultHandle result = std::move(adopted).value();
-            CHECK(result.close().has_value());
+          events.push_back(std::move(event).value());
+          auto completion = session.poll(events.back(), 0);
+          CHECK(completion.has_value());
+          if (!completion) {
+            return;
           }
+          auto adopted =
+              session.adopt_result(events.back(), completion.value());
+          CHECK(adopted.has_value());
+          if (!adopted) {
+            return;
+          }
+          // Keep every event and result live: the table holds 1024 records.
+          results.push_back(std::move(adopted).value());
         }
 
         // The 1025th distinct event cannot enter the table. A pending script
@@ -2722,6 +2890,7 @@ int main() {
   test_result_logits_selection();
   test_result_token_selection();
   test_result_token_without_negotiated_sampling();
+  test_result_vocab_shape();
   test_result_bad_header();
   test_result_excess_rows();
   test_result_row_canary();
@@ -2737,7 +2906,8 @@ int main() {
   test_result_error_does_not_emit_selection();
   test_adoption_records_bounded();
   test_sequential_reads_release_transfers();
-  test_read_result_retirement();
+  test_live_result_cannot_be_readopted();
+  test_result_closed_without_read_is_reclaimed();
   test_cross_event_completion_rejected();
   test_transfer_records_capped();
 

@@ -276,6 +276,8 @@ validate_dense_batch(DeviceState &state, ellm_handle model,
   row.caps = dense_device_caps();
   row.exact_batch = 1;
   row.exact_query = 0;
+  row.vocab_size = kVocabSize;
+  row.reserved = 0;
   return row;
 }
 
