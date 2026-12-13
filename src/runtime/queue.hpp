@@ -34,6 +34,7 @@ public:
 
   // Returns false when the ring is full or the stream is already finished.
   bool try_push(TokenEvent event) noexcept;
+  bool can_push() const noexcept { return !finished() && size_ < capacity_; }
 
   // First terminal wins; a duplicate `finish` returns false.
   bool finish(TerminalEvent event) noexcept;

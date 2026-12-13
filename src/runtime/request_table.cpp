@@ -175,6 +175,11 @@ Result<Effects> RequestTable::apply(RequestKey key, Action action) {
     return ok(Effects{});
   }
 
+  if (record_transitions_) {
+    transitions_.push_back(
+        TransitionRecord{slot.id, slot.phase, action.kind, target});
+  }
+
   Effects effects;
   switch (action.kind) {
   case ActionKind::Dispatch:
@@ -240,19 +245,20 @@ Result<Effects> RequestTable::apply(RequestKey key, Action action) {
   return ok(effects);
 }
 
-void RequestTable::release_client(RequestKey key) noexcept {
+bool RequestTable::release_client(RequestKey key) noexcept {
   std::lock_guard<std::mutex> lock(*mutex_);
   auto index = index_by_generation(key);
   if (!index) {
-    return;
+    return false;
   }
   Slot &slot = slots_[index.value()];
   if (slot.phase == Phase::Free) {
-    return;
+    return false;
   }
   if (slot.client_refs > 0) {
     --slot.client_refs;
   }
+  return true;
 }
 
 Result<bool> RequestTable::try_recycle(RequestKey key) {
@@ -327,6 +333,21 @@ void RequestTable::set_epoch_for_test(RequestKey key, std::uint64_t epoch) {
   if (index) {
     slots_[index.value()].epoch = epoch;
   }
+}
+
+void RequestTable::set_record_transitions_for_test(bool enabled) noexcept {
+  std::lock_guard<std::mutex> lock(*mutex_);
+  record_transitions_ = enabled;
+  if (!enabled) {
+    transitions_.clear();
+  }
+}
+
+std::vector<TransitionRecord> RequestTable::take_transitions_for_test() {
+  std::lock_guard<std::mutex> lock(*mutex_);
+  std::vector<TransitionRecord> records = std::move(transitions_);
+  transitions_.clear();
+  return records;
 }
 
 std::uint32_t RequestTable::live_slots() const noexcept {

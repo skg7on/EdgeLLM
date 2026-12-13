@@ -117,14 +117,32 @@ RequestHandle::~RequestHandle() { reset(); }
 void RequestHandle::reset() noexcept {
   if (control_) {
     control_->cancel_requested.store(true, std::memory_order_release);
-    control_->table->release_client(control_->key);
+    // A live release can turn the slot recyclable or expose a pending
+    // cancellation, so wake the owner after the table has recorded it. The
+    // wake handle is weak: a handle that outlives the engine stays safe.
+    if (control_->table->release_client(control_->key)) {
+      if (auto wake = control_->wake.lock()) {
+        wake->signal();
+      }
+    }
     control_.reset();
   }
   id_ = 0;
 }
 
-IdSource::IdSource()
-    : counter_(std::make_shared<std::atomic<std::uint64_t>>(1)) {}
+namespace {
+
+// External request IDs are process-wide. A retired ID must never address a
+// request in a later engine, so default construction shares one checked
+// counter; tests that exercise wrap or exhaustion inject their own.
+std::shared_ptr<std::atomic<std::uint64_t>> process_id_counter() {
+  static const auto counter = std::make_shared<std::atomic<std::uint64_t>>(1);
+  return counter;
+}
+
+} // namespace
+
+IdSource::IdSource() : counter_(process_id_counter()) {}
 
 IdSource::IdSource(std::shared_ptr<std::atomic<std::uint64_t>> counter)
     : counter_(std::move(counter)) {}
@@ -333,6 +351,7 @@ Result<RequestHandle> Ingress::accept(RequestSpec spec) {
   control->key = key.value();
   control->table = table_;
   control->mailbox = std::make_shared<MailboxControl>(limits_.mailbox_tokens());
+  control->wake = wake_signal_;
 
   Accepted accepted;
   accepted.id = id.value();
@@ -393,6 +412,11 @@ bool Ingress::closed() const noexcept {
   return closed_;
 }
 
+void Ingress::set_wake_signal(std::shared_ptr<WakeSignal> signal) noexcept {
+  std::lock_guard<std::mutex> lock(mutex_);
+  wake_signal_ = std::move(signal);
+}
+
 namespace {
 
 TerminalEvent terminal_for(RequestId id, EndReason reason, StatusCode status) {
@@ -419,6 +443,43 @@ TerminalEvent terminal_for(RequestId id, EndReason reason, StatusCode status) {
 
 } // namespace
 
+namespace {
+
+// Shared owner wait state. Held strongly by the engine and weakly by request
+// handles and the step source, so either can wake an idle owner without
+// extending its lifetime.
+struct OwnerWake {
+  std::mutex mutex;
+  std::condition_variable cv;
+  bool work_pending = false;
+  bool shutdown = false;
+  // Observational: the owner is parked in its wait. Polled by tests; never
+  // used to carry a wake notification, so it cannot steal a `notify_one`.
+  std::atomic<bool> idle{false};
+};
+
+// The concrete lifetime-safe wake handle given to the clock and step source.
+class OwnerWakeSignal final : public WakeSignal {
+public:
+  explicit OwnerWakeSignal(std::shared_ptr<OwnerWake> wake)
+      : wake_(std::move(wake)) {}
+
+  void signal() noexcept override {
+    if (auto wake = wake_.lock()) {
+      {
+        std::lock_guard<std::mutex> lock(wake->mutex);
+        wake->work_pending = true;
+      }
+      wake->cv.notify_one();
+    }
+  }
+
+private:
+  std::weak_ptr<OwnerWake> wake_;
+};
+
+} // namespace
+
 struct EngineImpl {
   explicit EngineImpl(Limits l) : limits(std::move(l)) {}
 
@@ -434,13 +495,13 @@ struct EngineImpl {
     Deadline deadline = Deadline::max();
   };
   std::vector<RequestState> states;
+  // Owner-only. Retain the exact reservation until its matching fence.
+  std::optional<StepTicket> active_step;
   std::vector<std::shared_ptr<RequestControl>> controls;
   std::mutex controls_mutex;
 
-  std::mutex owner_mutex;
-  std::condition_variable owner_cv;
-  bool work_pending = false;
-  bool shutdown = false;
+  std::shared_ptr<OwnerWake> wake;
+  std::shared_ptr<WakeSignal> wake_signal;
 
   std::mutex done_mutex;
   std::condition_variable done_cv;
@@ -451,9 +512,24 @@ struct EngineImpl {
 
 namespace {
 
+// Owner-side control publication is guarded for readers other than the owner:
+// `submit` publishes a replacement control from the client thread, while the
+// owner reads and clears the vector. Every access goes through these helpers
+// so a replacement can never be observed half-installed or erased by cleanup.
+std::shared_ptr<RequestControl> control_at(EngineImpl &impl, std::size_t slot) {
+  std::lock_guard<std::mutex> lock(impl.controls_mutex);
+  return impl.controls[slot];
+}
+
+void set_control(EngineImpl &impl, std::size_t slot,
+                 std::shared_ptr<RequestControl> control) {
+  std::lock_guard<std::mutex> lock(impl.controls_mutex);
+  impl.controls[slot] = std::move(control);
+}
+
 void publish_terminal(EngineImpl &impl, std::size_t slot, RequestId id,
                       EndReason reason, StatusCode status) {
-  auto control = impl.controls[slot];
+  auto control = control_at(impl, slot);
   if (!control || !control->mailbox) {
     return;
   }
@@ -466,33 +542,16 @@ void publish_terminal(EngineImpl &impl, std::size_t slot, RequestId id,
   }
 }
 
-bool try_push_token(EngineImpl &impl, std::size_t slot, RequestId id,
-                    TokenId token) {
-  auto control = impl.controls[slot];
-  if (!control || !control->mailbox) {
-    return false;
-  }
-  auto &mailbox = control->mailbox;
-  std::lock_guard<std::mutex> lock(mailbox->mutex);
-  const std::uint32_t position =
-      impl.states[slot].sequence->cursor().history_len - 1;
-  if (mailbox->mailbox.try_push(TokenEvent{id, token, position})) {
-    mailbox->cv.notify_all();
-    return true;
-  }
-  return false;
-}
-
-// Dispatch a runnable request to the step source, or apply a terminal control.
-bool dispatch_if_runnable(EngineImpl &impl, std::size_t slot, Deadline now) {
-  auto &control = impl.controls[slot];
+// Claim under the shutdown lock, but call the source only after unlocking.
+std::optional<StepTicket> claim_runnable(EngineImpl &impl, std::size_t slot) {
+  auto control = control_at(impl, slot);
   if (!control) {
-    return false;
+    return std::nullopt;
   }
   const RequestKey key = control->key;
   auto phase = impl.table->phase_of(key);
   if (!phase || phase.value() != Phase::Runnable) {
-    return false;
+    return std::nullopt;
   }
   const RequestId id = control->id;
   EngineImpl::RequestState &state = impl.states[slot];
@@ -502,14 +561,14 @@ bool dispatch_if_runnable(EngineImpl &impl, std::size_t slot, Deadline now) {
         key, Action{ActionKind::Cancel, 0, EndReason::cancelled});
     publish_terminal(impl, slot, id, EndReason::cancelled,
                      StatusCode::cancelled);
-    return true;
+    return std::nullopt;
   }
-  if (state.deadline <= now) {
+  if (state.deadline <= impl.clock->now()) {
     (void)impl.table->apply(
         key, Action{ActionKind::Deadline, 0, EndReason::deadline});
     publish_terminal(impl, slot, id, EndReason::deadline,
                      StatusCode::deadline_exceeded);
-    return true;
+    return std::nullopt;
   }
 
   const Cursor &cursor = state.sequence->cursor();
@@ -522,26 +581,21 @@ bool dispatch_if_runnable(EngineImpl &impl, std::size_t slot, Deadline now) {
 
   auto dispatch = impl.table->apply(
       key, Action{ActionKind::Dispatch, 0, EndReason::max_tokens});
-  if (!dispatch) {
-    return false;
-  }
-  const std::uint64_t epoch = dispatch.value().epoch;
-  const StepTicket ticket{key, epoch, cursor.committed_kv, query_count, 0};
-  auto started = impl.source->start(ticket);
-  if (!started) {
-    (void)impl.table->apply(
-        key, Action{ActionKind::Error, epoch, EndReason::failed});
-    publish_terminal(impl, slot, id, EndReason::failed, started.error().code());
-  }
-  return true;
+  if (!dispatch)
+    return std::nullopt;
+  return StepTicket{key, dispatch.value().epoch, cursor.committed_kv,
+                    query_count, 0};
 }
 
 void apply_result(EngineImpl &impl, const StepResult &result) {
+  // An old epoch can arrive while the same slot is in flight again.
   const RequestKey key = result.key;
-  if (key.slot >= impl.states.size()) {
+  if (!impl.active_step || impl.active_step->key != key ||
+      impl.active_step->epoch != result.epoch)
     return;
-  }
-  auto &control = impl.controls[key.slot];
+  const StepTicket ticket = *impl.active_step;
+  std::lock_guard<std::mutex> lock(impl.wake->mutex);
+  auto control = control_at(impl, key.slot);
   if (!control || control->key.generation != key.generation) {
     return;
   }
@@ -552,53 +606,88 @@ void apply_result(EngineImpl &impl, const StepResult &result) {
   const RequestId id = control->id;
   EngineImpl::RequestState &state = impl.states[key.slot];
 
+  auto resolve = [&](ActionKind kind, EndReason reason) {
+    if (!impl.table->apply(key, Action{kind, ticket.epoch, reason}))
+      return false;
+    impl.active_step.reset();
+    return true;
+  };
   if (phase.value() == Phase::Draining) {
-    (void)impl.table->apply(
-        key, Action{ActionKind::Fence, result.epoch, EndReason::max_tokens});
+    resolve(ActionKind::Fence, EndReason::max_tokens);
     return;
   }
-  if (phase.value() != Phase::InFlight) {
+  if (phase.value() != Phase::InFlight)
+    return;
+
+  // Recheck controls at the publication decision. A matching completion
+  // still resolves the lease when shutdown or cancellation won the race.
+  auto control_wins = [&](ActionKind kind, EndReason reason,
+                          StatusCode status) {
+    if (impl.table->apply(key, Action{kind, 0, reason}) &&
+        resolve(ActionKind::Fence, reason))
+      publish_terminal(impl, key.slot, id, reason, status);
+  };
+  if (impl.wake->shutdown) {
+    control_wins(ActionKind::Shutdown, EndReason::shutdown,
+                 StatusCode::cancelled);
+    return;
+  }
+  if (control->cancel_requested.load(std::memory_order_acquire)) {
+    control_wins(ActionKind::Cancel, EndReason::cancelled,
+                 StatusCode::cancelled);
+    return;
+  }
+  if (state.deadline <= impl.clock->now()) {
+    control_wins(ActionKind::Deadline, EndReason::deadline,
+                 StatusCode::deadline_exceeded);
     return;
   }
 
+  auto fail_step = [&](StatusCode status) {
+    if (resolve(ActionKind::Error, EndReason::failed))
+      publish_terminal(impl, key.slot, id, EndReason::failed, status);
+  };
   if (result.error != StatusCode::ok) {
-    (void)impl.table->apply(
-        key, Action{ActionKind::Error, result.epoch, EndReason::failed});
-    publish_terminal(impl, key.slot, id, EndReason::failed, result.error);
+    fail_step(result.error);
     return;
   }
 
-  const bool emitted = result.has_token;
-  const bool terminal = result.finished;
-  if (emitted) {
-    (void)state.sequence->commit(
-        CompletedStep{result.processed_count, true, false});
-  } else if (terminal) {
-    (void)state.sequence->commit(
-        CompletedStep{result.processed_count, false, true});
-  } else {
-    (void)state.sequence->commit(
-        CompletedStep{result.processed_count, false, false});
+  auto &sequence = *state.sequence;
+  if (result.processed_count != ticket.query_count ||
+      sequence.cursor().committed_kv != ticket.prior_kv) {
+    fail_step(StatusCode::internal_invariant);
+    return;
+  }
+  auto prepared = sequence.prepare_commit(
+      CompletedStep{result.processed_count, result.has_token,
+                    result.finished && !result.has_token});
+  if (!prepared) {
+    fail_step(prepared.error().code());
+    return;
   }
 
-  bool pushed = true;
-  if (emitted) {
-    pushed = try_push_token(impl, key.slot, id, result.token);
-  }
-
-  if (emitted && !pushed) {
-    (void)impl.table->apply(key, Action{ActionKind::Overflow, result.epoch,
-                                        EndReason::slow_reader});
-    publish_terminal(impl, key.slot, id, EndReason::slow_reader,
-                     StatusCode::backpressure);
-  } else if (terminal) {
-    (void)impl.table->apply(
-        key, Action{ActionKind::LastStep, result.epoch, result.finish_reason});
-    publish_terminal(impl, key.slot, id, result.finish_reason, StatusCode::ok);
+  // Reserve space before publishing. A full mailbox discards the candidate
+  // and preserves both the cursor and the prefix already visible to readers.
+  auto &mailbox = *control->mailbox;
+  std::unique_lock<std::mutex> reader_lock(mailbox.mutex);
+  if (result.has_token && !mailbox.mailbox.can_push()) {
+    if (!resolve(ActionKind::Overflow, EndReason::slow_reader))
+      return;
+    mailbox.mailbox.finish(TerminalEvent::slow_reader(id));
   } else {
-    (void)impl.table->apply(
-        key, Action{ActionKind::Progress, result.epoch, EndReason::max_tokens});
+    if (!resolve(result.finished ? ActionKind::LastStep : ActionKind::Progress,
+                 result.finish_reason))
+      return;
+    const auto position = sequence.cursor().history_len;
+    std::move(prepared.value()).publish();
+    if (result.has_token)
+      mailbox.mailbox.try_push(TokenEvent{id, result.token, position});
+    if (result.finished)
+      mailbox.mailbox.finish(
+          terminal_for(id, result.finish_reason, StatusCode::ok));
   }
+  reader_lock.unlock();
+  mailbox.cv.notify_all();
 }
 
 void drain_ingress(EngineImpl &impl) {
@@ -611,10 +700,7 @@ void drain_ingress(EngineImpl &impl) {
     }
     state.max_new_tokens = accepted->max_new_tokens;
     state.deadline = accepted->deadline;
-    {
-      std::lock_guard<std::mutex> lock(impl.controls_mutex);
-      impl.controls[slot] = accepted->control;
-    }
+    set_control(impl, slot, accepted->control);
 
     if (accepted->max_new_tokens == 0) {
       (void)impl.table->apply(accepted->key, Action{ActionKind::ZeroOutput, 0,
@@ -630,12 +716,23 @@ void drain_ingress(EngineImpl &impl) {
 
 void process_controls(EngineImpl &impl, Deadline now) {
   for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
-    auto &control = impl.controls[slot];
+    auto control = control_at(impl, slot);
     if (!control) {
       continue;
     }
     auto phase = impl.table->phase_of(control->key);
-    if (!phase || phase.value() != Phase::InFlight) {
+    if (!phase) {
+      continue;
+    }
+    // Only phases with an owner decision pending answer a cancel or expiry.
+    // A terminal request must not publish a second terminal, and a Draining
+    // one already published its outcome and waits for the fence.
+    switch (phase.value()) {
+    case Phase::Runnable:
+    case Phase::InFlight:
+    case Phase::Preempted:
+      break;
+    default:
       continue;
     }
     const RequestId id = control->id;
@@ -657,7 +754,7 @@ void process_controls(EngineImpl &impl, Deadline now) {
 // clear their owner-side state so the slot can be reused by a later admission.
 void recycle_terminals(EngineImpl &impl) {
   for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
-    auto &control = impl.controls[slot];
+    auto control = control_at(impl, slot);
     if (!control) {
       continue;
     }
@@ -665,9 +762,18 @@ void recycle_terminals(EngineImpl &impl) {
     if (!phase || !is_terminal(phase.value())) {
       continue;
     }
+
+    // Hold the publication lock across both the recycle and the clear. The
+    // table only frees the slot inside try_recycle, so a concurrent submit can
+    // allocate the same slot but cannot publish its replacement until this
+    // critical section ends. The identity check additionally refuses to erase
+    // a successor installed by an earlier admission.
+    std::lock_guard<std::mutex> lock(impl.controls_mutex);
+    if (impl.controls[slot] != control) {
+      continue;
+    }
     auto recycled = impl.table->try_recycle(control->key);
     if (recycled && recycled.value()) {
-      std::lock_guard<std::mutex> lock(impl.controls_mutex);
       impl.controls[slot].reset();
       impl.states[slot] = EngineImpl::RequestState{};
     }
@@ -675,30 +781,69 @@ void recycle_terminals(EngineImpl &impl) {
 }
 
 void run_turn(EngineImpl &impl) {
-  const Deadline now = impl.clock->now();
+  std::unique_lock<std::mutex> lock(impl.wake->mutex);
+  if (impl.wake->shutdown)
+    return;
   drain_ingress(impl);
-  bool progressed = true;
-  while (progressed) {
-    progressed = false;
-    process_controls(impl, now);
-    for (std::size_t slot = 0; slot < impl.states.size(); ++slot) {
-      progressed |= dispatch_if_runnable(impl, slot, now);
+  while (!impl.wake->shutdown) {
+    // A synchronous step can advance time before this turn ends.
+    process_controls(impl, impl.clock->now());
+    std::optional<StepTicket> dispatch;
+    if (!impl.active_step) {
+      for (std::size_t slot = 0; slot < impl.states.size(); ++slot) {
+        dispatch = claim_runnable(impl, slot);
+        if (dispatch) {
+          impl.active_step = dispatch;
+          break;
+        }
+      }
     }
-    while (auto result = impl.source->poll()) {
+
+    lock.unlock();
+    if (dispatch) {
+      auto started = impl.source->start(*dispatch);
+      if (!started) {
+        StepResult rejection;
+        rejection.key = dispatch->key;
+        rejection.epoch = dispatch->epoch;
+        rejection.error = started.error().code();
+        apply_result(impl, rejection);
+      }
+    }
+    auto result = impl.source->poll();
+    if (result)
       apply_result(impl, *result);
-      progressed = true;
-    }
+    lock.lock();
+    if (!dispatch && !result)
+      break;
   }
   recycle_terminals(impl);
 }
 
+// The earliest deadline that still needs an owner decision. A resolved
+// deadline must not be reported again: re-arming an already expired deadline
+// would wake the owner in a tight loop until the slot is recycled.
 std::optional<Deadline> next_deadline(EngineImpl &impl) {
   std::optional<Deadline> earliest;
-  for (const auto &state : impl.states) {
-    if (!state.sequence) {
+  for (std::size_t slot = 0; slot < impl.states.size(); ++slot) {
+    const EngineImpl::RequestState &state = impl.states[slot];
+    if (!state.sequence || state.deadline == Deadline::max()) {
       continue;
     }
-    if (state.deadline == Deadline::max()) {
+    auto control = control_at(impl, slot);
+    if (!control) {
+      continue;
+    }
+    auto phase = impl.table->phase_of(control->key);
+    if (!phase) {
+      continue;
+    }
+    switch (phase.value()) {
+    case Phase::Runnable:
+    case Phase::InFlight:
+    case Phase::Preempted:
+      break;
+    default:
       continue;
     }
     if (!earliest || state.deadline < *earliest) {
@@ -709,11 +854,15 @@ std::optional<Deadline> next_deadline(EngineImpl &impl) {
 }
 
 void drain_all(EngineImpl &impl) {
+  // Admission is closed. Include every accepted command even if its caller
+  // has yet to publish the control. Return queue credits without dispatch.
+  while (auto accepted = impl.ingress->take())
+    set_control(impl, accepted->key.slot, accepted->control);
   // Transition every still-live request to its shutdown terminal and wake the
   // reader. An in-flight request becomes Draining and retains its lease until
   // a real fence arrives.
   for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
-    auto &control = impl.controls[slot];
+    auto control = control_at(impl, slot);
     if (!control) {
       continue;
     }
@@ -745,28 +894,44 @@ void drain_shutdown(EngineImpl &impl) {
 }
 
 void owner_main(EngineImpl &impl) {
+  OwnerWake &wake = *impl.wake;
   while (true) {
     {
-      std::unique_lock<std::mutex> lock(impl.owner_mutex);
-      if (impl.shutdown) {
+      std::unique_lock<std::mutex> lock(wake.mutex);
+      if (wake.shutdown) {
         break;
       }
-      auto deadline = next_deadline(impl);
-      if (impl.work_pending) {
-        impl.work_pending = false;
-      } else if (deadline) {
-        impl.owner_cv.wait_until(lock, *deadline, [&impl] {
-          return impl.work_pending || impl.shutdown;
-        });
-        impl.work_pending = false;
+      if (wake.work_pending) {
+        wake.work_pending = false;
       } else {
-        impl.owner_cv.wait(
-            lock, [&impl] { return impl.work_pending || impl.shutdown; });
-        impl.work_pending = false;
+        const auto deadline = next_deadline(impl);
+        std::optional<std::chrono::milliseconds> delay;
+        if (deadline) {
+          delay = impl.clock->real_delay_until(*deadline);
+        }
+        if (delay && *delay <= std::chrono::milliseconds::zero()) {
+          // Already due: run a turn immediately rather than blocking on a
+          // deadline the clock has reached.
+        } else {
+          wake.idle.store(true, std::memory_order_release);
+          if (delay) {
+            (void)wake.cv.wait_for(lock, *delay, [&wake] {
+              return wake.work_pending || wake.shutdown;
+            });
+          } else {
+            // Externally driven clock: time only moves when the driver
+            // advances it, and that advance signals this wake.
+            wake.cv.wait(
+                lock, [&wake] { return wake.work_pending || wake.shutdown; });
+          }
+          wake.idle.store(false, std::memory_order_release);
+          wake.work_pending = false;
+        }
       }
     }
     run_turn(impl);
   }
+  wake.idle.store(false, std::memory_order_release);
   drain_shutdown(impl);
   {
     std::lock_guard<std::mutex> lock(impl.done_mutex);
@@ -775,12 +940,25 @@ void owner_main(EngineImpl &impl) {
   impl.done_cv.notify_all();
 }
 
+// Request a turn. The persistent flag is set under the owner's mutex before the
+// notification, so a signal that arrives between the owner's last empty poll
+// and its entry into the wait is preserved.
 void wake_owner(EngineImpl &impl) {
   {
-    std::lock_guard<std::mutex> lock(impl.owner_mutex);
-    impl.work_pending = true;
+    std::lock_guard<std::mutex> lock(impl.wake->mutex);
+    impl.wake->work_pending = true;
   }
-  impl.owner_cv.notify_one();
+  impl.wake->cv.notify_one();
+}
+
+// Close admission and stop new claims at a single owner decision boundary.
+void request_shutdown(EngineImpl &impl) {
+  {
+    std::lock_guard<std::mutex> lock(impl.wake->mutex);
+    impl.ingress->close();
+    impl.wake->shutdown = true;
+  }
+  impl.wake->cv.notify_all();
 }
 
 } // namespace
@@ -791,12 +969,7 @@ Engine::~Engine() {
   if (!impl_) {
     return;
   }
-  {
-    std::lock_guard<std::mutex> lock(impl_->owner_mutex);
-    impl_->shutdown = true;
-    impl_->ingress->close();
-  }
-  impl_->owner_cv.notify_all();
+  request_shutdown(*impl_);
   if (impl_->owner_thread.joinable()) {
     impl_->owner_thread.request_stop();
     impl_->owner_thread.join();
@@ -819,9 +992,57 @@ EngineAccess::start(Limits limits, std::shared_ptr<Clock> clock,
   impl.table = impl.ingress->table();
   impl.states.resize(limits.slots());
   impl.controls.resize(limits.slots());
+  impl.wake = std::make_shared<OwnerWake>();
+  impl.wake_signal = std::make_shared<OwnerWakeSignal>(impl.wake);
+  // Bind the wake handle before the owner starts so no completion or clock
+  // advance can be missed.
+  impl.clock->set_wake_signal(impl.wake_signal);
+  impl.source->set_wake_signal(impl.wake_signal);
+  impl.ingress->set_wake_signal(impl.wake_signal);
   impl.owner_thread =
       std::jthread([&impl](std::stop_token) { owner_main(impl); });
   return ok(std::move(engine));
+}
+
+EngineAccess::Residency EngineAccess::residency(Engine &engine) {
+  Residency residency;
+  if (!engine.impl_) {
+    return residency;
+  }
+  residency.live_slots = engine.impl_->ingress->cancel_cells();
+  residency.outstanding_clients = engine.impl_->ingress->outstanding_handles();
+  residency.outstanding_leases = engine.impl_->table->outstanding_leases();
+  residency.queued_count = engine.impl_->ingress->queued_count();
+  residency.queued_bytes = engine.impl_->ingress->queued_bytes();
+  return residency;
+}
+
+void EngineAccess::set_record_transitions(Engine &engine, bool enabled) {
+  if (engine.impl_) {
+    engine.impl_->table->set_record_transitions_for_test(enabled);
+  }
+}
+
+std::vector<TransitionRecord> EngineAccess::take_transitions(Engine &engine) {
+  if (!engine.impl_) {
+    return {};
+  }
+  return engine.impl_->table->take_transitions_for_test();
+}
+
+bool EngineAccess::wait_owner_idle(Engine &engine,
+                                   std::chrono::milliseconds timeout) {
+  if (!engine.impl_) {
+    return false;
+  }
+  const auto until = std::chrono::steady_clock::now() + timeout;
+  while (std::chrono::steady_clock::now() < until) {
+    if (engine.impl_->wake->idle.load(std::memory_order_acquire)) {
+      return true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return false;
 }
 
 Result<RequestHandle> Engine::submit(RequestSpec request) {
@@ -830,11 +1051,12 @@ Result<RequestHandle> Engine::submit(RequestSpec request) {
     // Publish the control immediately so a concurrent cancel() can find it
     // before the owner has drained the ingress queue.
     if (auto control = handle.value().control_) {
-      std::lock_guard<std::mutex> lock(impl_->controls_mutex);
-      impl_->controls[control->key.slot] = control;
+      set_control(*impl_, control->key.slot, control);
     }
-    wake_owner(*impl_);
   }
+  // Wake on rejection too: a failed admission can mean every slot is occupied
+  // by terminal state an idle owner has not recycled yet. The turn is cheap.
+  wake_owner(*impl_);
   return handle;
 }
 
@@ -872,31 +1094,33 @@ Result<Event> Engine::poll(RequestHandle &handle,
 }
 
 void Engine::cancel(RequestId id) noexcept {
-  std::lock_guard<std::mutex> lock(impl_->controls_mutex);
-  for (auto &control : impl_->controls) {
-    if (control && control->id == id) {
-      control->cancel_requested.store(true, std::memory_order_release);
-      wake_owner(*impl_);
-      return;
+  bool found = false;
+  {
+    std::lock_guard<std::mutex> lock(impl_->controls_mutex);
+    for (auto &control : impl_->controls) {
+      if (control && control->id == id) {
+        control->cancel_requested.store(true, std::memory_order_release);
+        found = true;
+        break;
+      }
     }
+  }
+  // Wake after releasing the control lock: the owner takes the wake mutex and
+  // then the control lock, so the reverse order here would deadlock.
+  if (found) {
+    wake_owner(*impl_);
   }
 }
 
 Result<void> Engine::shutdown(std::chrono::milliseconds timeout) {
-  {
-    std::lock_guard<std::mutex> lock(impl_->owner_mutex);
-    impl_->shutdown = true;
-    impl_->ingress->close();
-  }
-  impl_->owner_cv.notify_all();
-  {
-    std::unique_lock<std::mutex> lock(impl_->done_mutex);
-    const bool finished = impl_->done_cv.wait_for(
-        lock, timeout, [&impl = *impl_] { return impl.owner_done; });
-    if (!finished) {
-      return fail<void>(Error(StatusCode::timeout, "engine: drain timed out"));
-    }
-  }
+  request_shutdown(*impl_);
+  // Serialize join across retries. Once owner_done is set the owner has
+  // released done_mutex for the last time.
+  std::unique_lock<std::mutex> lock(impl_->done_mutex);
+  const bool finished = impl_->done_cv.wait_for(
+      lock, timeout, [&impl = *impl_] { return impl.owner_done; });
+  if (!finished)
+    return fail<void>(Error(StatusCode::timeout, "engine: drain timed out"));
   impl_->owner_thread.request_stop();
   if (impl_->owner_thread.joinable()) {
     impl_->owner_thread.join();

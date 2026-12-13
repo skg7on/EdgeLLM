@@ -32,10 +32,18 @@ public:
   explicit DeterministicStepSource(std::uint32_t max_new) : max_new_(max_new) {}
 
   Result<void> start(StepTicket ticket) override {
-    if (emitted_.size() <= ticket.key.slot) {
-      emitted_.resize(ticket.key.slot + 1, 0);
+    // Progress is per slot lifetime, not per dispatch: interleaved requests at
+    // different slots must not reset each other, while a recycled slot must
+    // not inherit its predecessor's count.
+    if (progress_.size() <= ticket.key.slot) {
+      progress_.resize(ticket.key.slot + 1, SlotProgress{0, 0});
     }
-    std::uint32_t &emitted = emitted_[ticket.key.slot];
+    SlotProgress &progress = progress_[ticket.key.slot];
+    if (progress.generation != ticket.key.generation) {
+      progress.generation = ticket.key.generation;
+      progress.emitted = 0;
+    }
+    std::uint32_t &emitted = progress.emitted;
 
     StepResult result;
     result.key = ticket.key;
@@ -64,8 +72,13 @@ public:
   }
 
 private:
+  struct SlotProgress {
+    std::uint32_t generation = 0;
+    std::uint32_t emitted = 0;
+  };
+
   std::uint32_t max_new_;
-  std::vector<std::uint32_t> emitted_;
+  std::vector<SlotProgress> progress_;
   std::deque<StepResult> results_;
 };
 

@@ -1,0 +1,123 @@
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-01-owner-wakeups/build/macos-arm64-debug
+      Start  1: T-M0-02.golden
+ 1/55 Test  #1: T-M0-02.golden ..........................   Passed    0.30 sec
+      Start  2: T-M0-02.completion
+ 2/55 Test  #2: T-M0-02.completion ......................   Passed    0.31 sec
+      Start  3: T-M1-02.load
+ 3/55 Test  #3: T-M1-02.load ............................   Passed    0.26 sec
+      Start  4: T-M1-02.cycles
+ 4/55 Test  #4: T-M1-02.cycles ..........................   Passed    0.07 sec
+      Start  5: T-M1-04.golden
+ 5/55 Test  #5: T-M1-04.golden ..........................   Passed    0.32 sec
+      Start  6: T-M1-07.qwen3
+ 6/55 Test  #6: T-M1-07.qwen3 ...........................   Passed    0.33 sec
+      Start  7: T-M1-04.linear
+ 7/55 Test  #7: T-M1-04.linear ..........................   Passed    0.28 sec
+      Start  8: T-M1-04.attention
+ 8/55 Test  #8: T-M1-04.attention .......................   Passed    0.22 sec
+      Start  9: T-M1-05.dense
+ 9/55 Test  #9: T-M1-05.dense ...........................   Passed    0.25 sec
+      Start 10: T-M0-02.trace
+10/55 Test #10: T-M0-02.trace ...........................   Passed    0.44 sec
+      Start 11: T-M1-08.trace
+11/55 Test #11: T-M1-08.trace ...........................   Passed    0.23 sec
+      Start 12: T-M0-05.metal_control
+12/55 Test #12: T-M0-05.metal_control ...................   Passed    0.25 sec
+      Start 13: T-M0-05.metal_control_lifetime
+13/55 Test #13: T-M0-05.metal_control_lifetime ..........   Passed    0.13 sec
+      Start 14: T-M0-05.mlx_extension
+14/55 Test #14: T-M0-05.mlx_extension ...................   Passed    0.08 sec
+      Start 15: T-M0-05.mlx_extension_lifetime
+15/55 Test #15: T-M0-05.mlx_extension_lifetime ..........   Passed    0.08 sec
+      Start 16: T-M0-05.metal_bridge
+16/55 Test #16: T-M0-05.metal_bridge ....................   Passed    0.05 sec
+      Start 17: T-M0-05.metal_bridge_lifetime
+17/55 Test #17: T-M0-05.metal_bridge_lifetime ...........   Passed    0.19 sec
+      Start 18: T-M0-05.traffic
+18/55 Test #18: T-M0-05.traffic .........................   Passed    0.12 sec
+      Start 19: T-M0-05.traffic_bridge
+19/55 Test #19: T-M0-05.traffic_bridge ..................   Passed   16.46 sec
+      Start 20: T-M0-05.fixture
+20/55 Test #20: T-M0-05.fixture .........................   Passed    0.00 sec
+      Start 21: T-M0-01.abi_c11
+21/55 Test #21: T-M0-01.abi_c11 .........................   Passed    0.00 sec
+      Start 22: T-M0-06.abi_c11
+22/55 Test #22: T-M0-06.abi_c11 .........................   Passed    0.00 sec
+      Start 23: T-M0-06.abi_cpp
+23/55 Test #23: T-M0-06.abi_cpp .........................   Passed    0.19 sec
+      Start 24: T-M0-06.mock_events
+24/55 Test #24: T-M0-06.mock_events .....................   Passed    0.19 sec
+      Start 25: T-M1-01.types
+25/55 Test #25: T-M1-01.types ...........................   Passed    0.20 sec
+      Start 26: T-M1-01.json
+26/55 Test #26: T-M1-01.json ............................   Passed    0.21 sec
+      Start 27: T-M1-01.digest
+27/55 Test #27: T-M1-01.digest ..........................   Passed    0.38 sec
+      Start 28: T-M1-01.model_spec
+28/55 Test #28: T-M1-01.model_spec ......................   Passed    0.56 sec
+      Start 29: T-M1-02.safetensors
+29/55 Test #29: T-M1-02.safetensors .....................   Passed    0.25 sec
+      Start 30: T-M1-02.budget
+30/55 Test #30: T-M1-02.budget ..........................   Passed    0.19 sec
+      Start 31: T-M1-05.cursor
+31/55 Test #31: T-M1-05.cursor ..........................   Passed    0.20 sec
+      Start 32: T-M2-01.lifecycle
+32/55 Test #32: T-M2-01.lifecycle .......................   Passed    0.01 sec
+      Start 33: T-M2-01.queues
+33/55 Test #33: T-M2-01.queues ..........................   Passed    0.38 sec
+      Start 34: T-M1-06.sampler
+34/55 Test #34: T-M1-06.sampler .........................   Passed    0.20 sec
+      Start 35: T-M1-06.tokenizer
+35/55 Test #35: T-M1-06.tokenizer .......................   Passed    0.21 sec
+      Start 36: T-M1-03.attention
+36/55 Test #36: T-M1-03.attention .......................   Passed    0.19 sec
+      Start 37: T-M1-03.golden
+37/55 Test #37: T-M1-03.golden ..........................   Passed    0.33 sec
+      Start 38: T-M1-06.generation
+38/55 Test #38: T-M1-06.generation ......................   Passed    0.22 sec
+      Start 39: T-M1-06.cli
+39/55 Test #39: T-M1-06.cli .............................   Passed    0.52 sec
+      Start 40: T-M0-01.core_audit
+40/55 Test #40: T-M0-01.core_audit ......................   Passed    0.07 sec
+      Start 41: T-M0-01.format
+41/55 Test #41: T-M0-01.format ..........................   Passed    2.56 sec
+      Start 42: T-M0-01.installed
+42/55 Test #42: T-M0-01.installed .......................   Passed    1.28 sec
+      Start 43: T-M1-06.installed
+43/55 Test #43: T-M1-06.installed .......................   Passed    0.36 sec
+      Start 44: T-M0-02.installed
+44/55 Test #44: T-M0-02.installed .......................   Passed    0.97 sec
+      Start 45: T-M1-01.dependency
+45/55 Test #45: T-M1-01.dependency ......................   Passed    0.03 sec
+      Start 46: T-M0-04.contract
+46/55 Test #46: T-M0-04.contract ........................   Passed    0.35 sec
+      Start 47: T-M1-07.baseline
+47/55 Test #47: T-M1-07.baseline ........................   Passed    0.04 sec
+      Start 48: T-M0-06.catalog
+48/55 Test #48: T-M0-06.catalog .........................   Passed    0.02 sec
+      Start 49: T-M0-06.contract
+49/55 Test #49: T-M0-06.contract ........................   Passed    0.07 sec
+      Start 50: T-M0-05.contract
+50/55 Test #50: T-M0-05.contract ........................   Passed    0.07 sec
+      Start 51: T-M0-03.contract
+51/55 Test #51: T-M0-03.contract ........................   Passed    3.34 sec
+      Start 52: T-M0-03.oracle_export_contract
+52/55 Test #52: T-M0-03.oracle_export_contract ..........   Passed    0.06 sec
+      Start 53: T-M0-03.oracle_qualification_contract
+53/55 Test #53: T-M0-03.oracle_qualification_contract ...   Passed    0.34 sec
+      Start 54: T-M0-03.real_model_lock_contract
+54/55 Test #54: T-M0-03.real_model_lock_contract ........   Passed    0.89 sec
+      Start 55: T-M0-03.oracle_mlx
+55/55 Test #55: T-M0-03.oracle_mlx ......................   Passed    0.10 sec
+
+100% tests passed, 0 tests failed out of 55
+
+Label Time Summary:
+conformance    =   0.57 sec*proc (8 tests)
+golden         =   6.23 sec*proc (10 tests)
+integration    =  22.65 sec*proc (21 tests)
+mlx            =  21.44 sec*proc (21 tests)
+perf           =  17.03 sec*proc (5 tests)
+unit           =  11.67 sec*proc (29 tests)
+
+Total Test time (real) =  35.39 sec
