@@ -61,6 +61,11 @@ public:
                                           write_slots_.size());
   }
 
+  // Builds the ABI descriptor from this object's const spans at the point of
+  // use. The result never caches a self-pointer, so moving the batch and
+  // asking again yields a descriptor into the new owner's storage.
+  [[nodiscard]] ellm_batch_desc view() const noexcept;
+
 private:
   CheckedBatch() = default;
 

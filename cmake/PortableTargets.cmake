@@ -24,6 +24,8 @@ add_library(edgellm_core STATIC
   src/execution/capabilities.cpp
   src/execution/completion.cpp
   src/execution/descriptors.cpp
+  src/execution/plan.cpp
+  src/execution/reservation.cpp
   src/model/json.cpp
   src/model/sha256.cpp
   src/model/canonical_json.cpp

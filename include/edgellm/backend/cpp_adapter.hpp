@@ -236,10 +236,10 @@ private:
 
 using Device = OwnedHandle<HandleKind::device>;
 using Model = OwnedHandle<HandleKind::model>;
-using Sequence = OwnedHandle<HandleKind::sequence>;
+using SequenceHandle = OwnedHandle<HandleKind::sequence>;
 using Reservation = OwnedHandle<HandleKind::reservation>;
 using Plan = OwnedHandle<HandleKind::plan>;
-using Event = OwnedHandle<HandleKind::event>;
+using EventHandle = OwnedHandle<HandleKind::event>;
 using ResultHandle = OwnedHandle<HandleKind::result>;
 
 // Validates kind and owner, then invokes `call`. A validation failure never

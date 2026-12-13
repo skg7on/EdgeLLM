@@ -56,7 +56,7 @@ using edgellm::BackendDomain;
 using edgellm::BackendRegistry;
 using edgellm::BackendSession;
 using edgellm::CheckedBatch;
-using edgellm::Event;
+using edgellm::EventHandle;
 using edgellm::ExecutionResult;
 using edgellm::HandleKind;
 using edgellm::ModelSource;
@@ -278,14 +278,14 @@ execute_step(BackendSession &session, ellm_handle sequence, std::uint64_t epoch,
   CHECK(api.submit(&submit_desc) == ELLM_STATUS_OK);
   CHECK(raw_event != ELLM_HANDLE_INVALID);
 
-  auto event_result = Event::adopt(domain, raw_event);
+  auto event_result = EventHandle::adopt(domain, raw_event);
   CHECK(event_result.has_value());
   if (!event_result) {
     (void)domain->release(plan, HandleKind::plan);
     (void)domain->release(reservation, HandleKind::reservation);
     return output;
   }
-  Event event = std::move(event_result).value();
+  EventHandle event = std::move(event_result).value();
 
   ellm_completion completion{};
   bool terminal = false;
@@ -475,12 +475,12 @@ void run_abi_output_guards(BackendSession &session) {
 
   // Obtain a terminal completion through the checked core path, so the mock
   // script must still be at its pending step after the rejected raw polls.
-  auto event = Event::adopt(domain_of(session), raw_event);
+  auto event = EventHandle::adopt(domain_of(session), raw_event);
   CHECK(event.has_value());
   if (!event) {
     return;
   }
-  Event owner = std::move(event).value();
+  EventHandle owner = std::move(event).value();
 
   ellm_completion completion{};
   bool terminal = false;
@@ -851,7 +851,7 @@ void run_mock_cases() {
     submit.plan = plan;
     submit.event_out = &raw_event;
     CHECK(api.submit(&submit) == ELLM_STATUS_OK);
-    auto event = Event::adopt(domain, raw_event);
+    auto event = EventHandle::adopt(domain, raw_event);
     CHECK(event.has_value());
     if (event) {
       auto polled = session.poll(event.value(), 0);
@@ -921,7 +921,7 @@ void run_mock_cases() {
     submit.plan = plan;
     submit.event_out = &raw_event;
     CHECK(api.submit(&submit) == ELLM_STATUS_OK);
-    auto event = Event::adopt(domain, raw_event);
+    auto event = EventHandle::adopt(domain, raw_event);
     CHECK(event.has_value());
     if (event) {
       auto pending = session.poll(event.value(), 0);
@@ -989,7 +989,7 @@ void run_mock_cases() {
     submit.plan = plan;
     submit.event_out = &raw_event;
     CHECK(api.submit(&submit) == ELLM_STATUS_OK);
-    auto event = Event::adopt(domain, raw_event);
+    auto event = EventHandle::adopt(domain, raw_event);
     CHECK(event.has_value());
     if (event) {
       ellm_completion completion{};
@@ -1098,13 +1098,13 @@ void run_transfer_reclamation() {
     submit.event_out = &raw_event;
     CHECK(api.submit(&submit) == ELLM_STATUS_OK);
 
-    auto event = Event::adopt(domain, raw_event);
+    auto event = EventHandle::adopt(domain, raw_event);
     CHECK(event.has_value());
     if (!event) {
       return;
     }
     {
-      Event owner = std::move(event).value();
+      EventHandle owner = std::move(event).value();
       ellm_completion completion{};
       bool terminal = false;
       for (int attempt = 0; attempt < 8; ++attempt) {

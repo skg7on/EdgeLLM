@@ -166,37 +166,37 @@ void IdSource::set_for_test(std::uint64_t value) noexcept {
   counter_->store(value, std::memory_order_relaxed);
 }
 
-Result<Limits> Limits::from(RawLimits raw) {
+Result<EngineLimits> EngineLimits::from(RawLimits raw) {
   if (raw.slots == 0) {
-    return fail<Limits>(
+    return fail<EngineLimits>(
         Error(StatusCode::invalid_argument, "limits: zero slots"));
   }
   if (raw.ingress_count == 0) {
-    return fail<Limits>(
+    return fail<EngineLimits>(
         Error(StatusCode::invalid_argument, "limits: zero ingress count"));
   }
   if (raw.ingress_bytes == 0) {
-    return fail<Limits>(
+    return fail<EngineLimits>(
         Error(StatusCode::invalid_argument, "limits: zero ingress bytes"));
   }
   if (raw.mailbox_tokens == 0) {
-    return fail<Limits>(
+    return fail<EngineLimits>(
         Error(StatusCode::invalid_argument, "limits: zero mailbox tokens"));
   }
   if (raw.max_prompt_tokens == 0) {
-    return fail<Limits>(
+    return fail<EngineLimits>(
         Error(StatusCode::invalid_argument, "limits: zero max prompt tokens"));
   }
   if (raw.max_prompt_bytes == 0) {
-    return fail<Limits>(
+    return fail<EngineLimits>(
         Error(StatusCode::invalid_argument, "limits: zero max prompt bytes"));
   }
   if (raw.context == 0) {
-    return fail<Limits>(
+    return fail<EngineLimits>(
         Error(StatusCode::invalid_argument, "limits: zero context"));
   }
   if (raw.vocab_size == 0) {
-    return fail<Limits>(
+    return fail<EngineLimits>(
         Error(StatusCode::invalid_argument, "limits: zero vocab size"));
   }
 
@@ -205,41 +205,42 @@ Result<Limits> Limits::from(RawLimits raw) {
       slots, static_cast<std::uint64_t>(raw.max_prompt_tokens),
       "limits: prompt pool");
   if (!prompt_pool) {
-    return fail<Limits>(prompt_pool.error());
+    return fail<EngineLimits>(prompt_pool.error());
   }
   const auto generated_pool =
       detail::checked_mul(slots, static_cast<std::uint64_t>(raw.max_new_tokens),
                           "limits: generated pool");
   if (!generated_pool) {
-    return fail<Limits>(generated_pool.error());
+    return fail<EngineLimits>(generated_pool.error());
   }
   const auto token_cells =
       detail::checked_mul(slots, static_cast<std::uint64_t>(raw.mailbox_tokens),
                           "limits: token cells");
   if (!token_cells) {
-    return fail<Limits>(token_cells.error());
+    return fail<EngineLimits>(token_cells.error());
   }
 
   const auto min_prompt_bytes =
       detail::checked_mul(static_cast<std::uint64_t>(raw.max_prompt_tokens),
                           sizeof(TokenId), "limits: min prompt bytes");
   if (!min_prompt_bytes) {
-    return fail<Limits>(min_prompt_bytes.error());
+    return fail<EngineLimits>(min_prompt_bytes.error());
   }
   if (raw.max_prompt_bytes < min_prompt_bytes.value()) {
-    return fail<Limits>(Error(StatusCode::invalid_argument,
-                              "limits: max prompt bytes below token capacity"));
+    return fail<EngineLimits>(
+        Error(StatusCode::invalid_argument,
+              "limits: max prompt bytes below token capacity"));
   }
   if (raw.max_prompt_tokens > raw.context) {
-    return fail<Limits>(
+    return fail<EngineLimits>(
         Error(StatusCode::invalid_argument, "limits: prompt exceeds context"));
   }
   if (raw.max_new_tokens > raw.context) {
-    return fail<Limits>(
+    return fail<EngineLimits>(
         Error(StatusCode::invalid_argument, "limits: output exceeds context"));
   }
 
-  Limits limits;
+  EngineLimits limits;
   limits.slots_ = raw.slots;
   limits.ingress_count_ = raw.ingress_count;
   limits.ingress_bytes_ = raw.ingress_bytes;
@@ -253,17 +254,17 @@ Result<Limits> Limits::from(RawLimits raw) {
   return ok(std::move(limits));
 }
 
-Ingress::Ingress(Limits limits, std::shared_ptr<RequestTable> table,
+Ingress::Ingress(EngineLimits limits, std::shared_ptr<RequestTable> table,
                  std::shared_ptr<IdSource> id_source)
     : limits_(std::move(limits)), table_(std::move(table)),
       id_source_(std::move(id_source)) {}
 
-Result<std::unique_ptr<Ingress>> Ingress::create(Limits limits) {
+Result<std::unique_ptr<Ingress>> Ingress::create(EngineLimits limits) {
   return create(std::move(limits), std::make_shared<IdSource>());
 }
 
 Result<std::unique_ptr<Ingress>>
-Ingress::create(Limits limits, std::shared_ptr<IdSource> id_source) {
+Ingress::create(EngineLimits limits, std::shared_ptr<IdSource> id_source) {
   auto table = RequestTable::from(limits.slots());
   if (!table) {
     return fail<std::unique_ptr<Ingress>>(table.error());
@@ -481,9 +482,9 @@ private:
 } // namespace
 
 struct EngineImpl {
-  explicit EngineImpl(Limits l) : limits(std::move(l)) {}
+  explicit EngineImpl(EngineLimits l) : limits(std::move(l)) {}
 
-  Limits limits;
+  EngineLimits limits;
   std::shared_ptr<Clock> clock;
   std::unique_ptr<StepSource> source;
   std::unique_ptr<Ingress> ingress;
@@ -977,7 +978,7 @@ Engine::~Engine() {
 }
 
 Result<std::unique_ptr<Engine>>
-EngineAccess::start(Limits limits, std::shared_ptr<Clock> clock,
+EngineAccess::start(EngineLimits limits, std::shared_ptr<Clock> clock,
                     std::unique_ptr<StepSource> source) {
   auto ingress = Ingress::create(limits);
   if (!ingress) {

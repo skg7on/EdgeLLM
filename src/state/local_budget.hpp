@@ -15,9 +15,10 @@
 #pragma once
 
 #include <cstdint>
-#include <limits>
 
 #include <edgellm/types.hpp>
+
+#include "model/checked_arith.hpp"
 
 namespace edgellm {
 
@@ -33,9 +34,11 @@ struct MemoryEstimate {
 
 // A single-request byte budget over tracked allocations, not a promise that OS
 // process footprint is bounded. `reserve` runs the checked-addition admission
-// predicate; `commit` folds a reserved peak into resident and releases the
-// transient part; `release` returns physically freed resident bytes. All
-// arithmetic saturates so an overflow can never under-report a charge.
+// predicate and rejects any sum that would wrap uint64 rather than saturating
+// into an accidental acceptance. While a reservation is outstanding its
+// transient peak and confidence margin are both held in `reserved_peak_`;
+// `commit` releases that held peak and `release` returns physically freed
+// resident bytes. `rollback` reverses a reservation that never transferred.
 class LocalBudget {
 public:
   explicit LocalBudget(std::uint64_t application_limit)
@@ -52,43 +55,68 @@ public:
   }
 
   Status reserve(const MemoryEstimate &estimate) {
-    std::uint64_t total =
-        sat_add(charged_resident_, estimate.extra_resident_bytes);
-    total = sat_add(total, reserved_peak_);
-    total = sat_add(total, estimate.extra_peak_temp_bytes);
-    total = sat_add(total, estimate.confidence_margin);
-    if (total > limit_) {
+    auto total =
+        detail::checked_add(charged_resident_, estimate.extra_resident_bytes,
+                            "local budget: resident");
+    if (total) {
+      total = detail::checked_add(total.value(), reserved_peak_,
+                                  "local budget: outstanding peak");
+    }
+    if (total) {
+      total = detail::checked_add(total.value(), estimate.extra_peak_temp_bytes,
+                                  "local budget: temporary peak");
+    }
+    if (total) {
+      total = detail::checked_add(total.value(), estimate.confidence_margin,
+                                  "local budget: confidence margin");
+    }
+    if (!total) {
+      return fail<void>(total.error());
+    }
+    if (total.value() > limit_) {
       return fail<void>(Error(StatusCode::resource_exhausted,
                               "local budget: reservation exceeds application "
                               "limit"));
     }
-    charged_resident_ =
-        sat_add(charged_resident_, estimate.extra_resident_bytes);
-    reserved_peak_ = sat_add(reserved_peak_, estimate.extra_peak_temp_bytes);
+    // The checked sum above proves both increments cannot wrap.
+    charged_resident_ += estimate.extra_resident_bytes;
+    reserved_peak_ += held_peak(estimate);
     return ok();
   }
 
   // Called after the reserved work binds and materializes: the transient peak
-  // reservation is no longer needed.
-  void commit(const MemoryEstimate &estimate) {
-    reserved_peak_ = reserved_peak_ >= estimate.extra_peak_temp_bytes
-                         ? reserved_peak_ - estimate.extra_peak_temp_bytes
-                         : 0;
+  // and its confidence margin are no longer needed.
+  void commit(const MemoryEstimate &estimate) noexcept {
+    release_held_peak(estimate);
   }
 
   // Called after owned arrays are physically freed (post-drain).
-  void release(const MemoryEstimate &estimate) {
-    charged_resident_ = charged_resident_ >= estimate.extra_resident_bytes
-                            ? charged_resident_ - estimate.extra_resident_bytes
-                            : 0;
+  void release(const MemoryEstimate &estimate) noexcept {
+    charged_resident_ =
+        subtract_floor(charged_resident_, estimate.extra_resident_bytes);
+  }
+
+  // Reverses a reserve whose work never transferred: both the resident delta
+  // and the held peak are returned exactly once. This path calls no backend.
+  void rollback(const MemoryEstimate &estimate) noexcept {
+    release_held_peak(estimate);
+    release(estimate);
   }
 
 private:
-  static std::uint64_t sat_add(std::uint64_t left, std::uint64_t right) {
-    if (right > std::numeric_limits<std::uint64_t>::max() - left) {
-      return std::numeric_limits<std::uint64_t>::max();
-    }
-    return left + right;
+  // Peak bytes held for as long as the reservation is outstanding.
+  [[nodiscard]] static std::uint64_t
+  held_peak(const MemoryEstimate &estimate) noexcept {
+    return estimate.extra_peak_temp_bytes + estimate.confidence_margin;
+  }
+
+  [[nodiscard]] static std::uint64_t
+  subtract_floor(std::uint64_t value, std::uint64_t amount) noexcept {
+    return value >= amount ? value - amount : 0;
+  }
+
+  void release_held_peak(const MemoryEstimate &estimate) noexcept {
+    reserved_peak_ = subtract_floor(reserved_peak_, held_peak(estimate));
   }
 
   std::uint64_t limit_;

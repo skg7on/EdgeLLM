@@ -35,10 +35,10 @@ namespace {
 using edgellm::Action;
 using edgellm::ActionKind;
 using edgellm::Deadline;
+using edgellm::EngineLimits;
 using edgellm::Event;
 using edgellm::IdSource;
 using edgellm::Ingress;
-using edgellm::Limits;
 using edgellm::Mailbox;
 using edgellm::Phase;
 using edgellm::RawLimits;
@@ -489,34 +489,34 @@ Result<RequestSpec> make_spec(std::vector<TokenId> prompt,
 
 void test_limits_validation() {
   const RawLimits base = load_limits();
-  CHECK(edgellm::Limits::from(base).has_value());
+  CHECK(edgellm::EngineLimits::from(base).has_value());
 
   RawLimits z = base;
   z.slots = 0;
-  CHECK(!edgellm::Limits::from(z).has_value());
+  CHECK(!edgellm::EngineLimits::from(z).has_value());
   z = base;
   z.mailbox_tokens = 0;
-  CHECK(!edgellm::Limits::from(z).has_value());
+  CHECK(!edgellm::EngineLimits::from(z).has_value());
 
   RawLimits small = base;
   small.max_prompt_bytes = 8; // below 5 tokens * 4 bytes
-  CHECK(!edgellm::Limits::from(small).has_value());
+  CHECK(!edgellm::EngineLimits::from(small).has_value());
 
   RawLimits ctx = base;
   ctx.max_prompt_tokens = 9; // exceeds context 8
-  CHECK(!edgellm::Limits::from(ctx).has_value());
+  CHECK(!edgellm::EngineLimits::from(ctx).has_value());
   ctx = base;
   ctx.max_new_tokens = 9; // exceeds context 8
-  CHECK(!edgellm::Limits::from(ctx).has_value());
+  CHECK(!edgellm::EngineLimits::from(ctx).has_value());
 }
 
 void test_admission_is_all_or_nothing() {
+  using edgellm::EngineLimits;
   using edgellm::Ingress;
-  using edgellm::Limits;
 
   // Base fixture: two 2-ID prompts fill the 16-byte budget.
   {
-    auto limits = Limits::from(load_limits());
+    auto limits = EngineLimits::from(load_limits());
     CHECK(limits.has_value());
     if (!limits)
       return;
@@ -555,7 +555,7 @@ void test_admission_is_all_or_nothing() {
   {
     RawLimits raw = load_limits();
     raw.ingress_count = 3;
-    auto limits = Limits::from(raw);
+    auto limits = EngineLimits::from(raw);
     if (!limits)
       return;
     auto ingress = Ingress::create(std::move(limits.value()));
@@ -574,7 +574,7 @@ void test_admission_is_all_or_nothing() {
   {
     RawLimits raw = load_limits();
     raw.ingress_bytes = 32;
-    auto limits = Limits::from(raw);
+    auto limits = EngineLimits::from(raw);
     if (!limits)
       return;
     auto ingress = Ingress::create(std::move(limits.value()));
@@ -593,7 +593,7 @@ void test_admission_is_all_or_nothing() {
   {
     RawLimits raw = load_limits();
     raw.ingress_bytes = 12;
-    auto limits = Limits::from(raw);
+    auto limits = EngineLimits::from(raw);
     if (!limits)
       return;
     auto ingress = Ingress::create(std::move(limits.value()));
@@ -608,7 +608,7 @@ void test_admission_is_all_or_nothing() {
 
   // Oversized caller capacity is normalized to retained storage.
   {
-    auto limits = Limits::from(load_limits());
+    auto limits = EngineLimits::from(load_limits());
     if (!limits)
       return;
     auto ingress = Ingress::create(std::move(limits.value()));
@@ -630,7 +630,7 @@ void test_admission_is_all_or_nothing() {
 
   // Injected storage failure rolls back with no state change.
   {
-    auto limits = Limits::from(load_limits());
+    auto limits = EngineLimits::from(load_limits());
     if (!limits)
       return;
     auto ingress = Ingress::create(std::move(limits.value()));

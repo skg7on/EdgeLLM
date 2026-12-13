@@ -95,6 +95,22 @@ edgellm_add_fixture_test(edgellm_m1_local_budget T-M1-02.budget
 edgellm_add_fixture_test(edgellm_m1_sequence_cursor T-M1-05.cursor
   tests/unit/sequence_cursor.cpp edgellm_core unit 60)
 
+# The immutable plan and private-write reservation run against the portable
+# built-ins; the translation unit also compiles the engine, model, cursor and
+# descriptor headers together so a name collision fails here.
+add_executable(edgellm_m2_execution_plan tests/unit/execution_plan.cpp)
+edgellm_configure_cxx(edgellm_m2_execution_plan PRIVATE)
+target_link_libraries(edgellm_m2_execution_plan PRIVATE
+  edgellm_builtins_portable)
+target_include_directories(edgellm_m2_execution_plan PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+target_compile_definitions(edgellm_m2_execution_plan PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME T-M2-03.plan COMMAND edgellm_m2_execution_plan)
+set_tests_properties(T-M2-03.plan PROPERTIES
+  LABELS "unit;conformance"
+  TIMEOUT 60)
+
 # edgellm_mock publicly links edgellm_core, which owns the registry itself.
 add_executable(edgellm_m2_registry tests/conformance/registry.cpp)
 edgellm_configure_cxx(edgellm_m2_registry PRIVATE)

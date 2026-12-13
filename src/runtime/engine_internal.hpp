@@ -32,7 +32,7 @@
 
 namespace edgellm {
 
-// Unvalidated limits as read from a profile. `Limits::from` rejects any
+// Unvalidated limits as read from a profile. `EngineLimits::from` rejects any
 // combination that cannot be allocated or admitted.
 struct RawLimits {
   std::uint32_t slots = 0;
@@ -49,9 +49,9 @@ struct RawLimits {
 
 // A validated admission profile. The object exists only when every capacity is
 // positive, pool products fit, and a full-size prompt fits its byte cap.
-class Limits {
+class EngineLimits {
 public:
-  static Result<Limits> from(RawLimits raw);
+  static Result<EngineLimits> from(RawLimits raw);
 
   std::uint32_t slots() const noexcept { return slots_; }
   std::uint32_t ingress_count() const noexcept { return ingress_count_; }
@@ -67,7 +67,7 @@ public:
   std::uint64_t seed() const noexcept { return seed_; }
 
 private:
-  Limits() = default;
+  EngineLimits() = default;
 
   std::uint32_t slots_ = 0;
   std::uint32_t ingress_count_ = 0;
@@ -141,9 +141,9 @@ struct Accepted {
 // record to the owner. The public `Engine::submit` delegates to `accept`.
 class Ingress {
 public:
-  static Result<std::unique_ptr<Ingress>> create(Limits limits);
+  static Result<std::unique_ptr<Ingress>> create(EngineLimits limits);
   static Result<std::unique_ptr<Ingress>>
-  create(Limits limits, std::shared_ptr<IdSource> id_source);
+  create(EngineLimits limits, std::shared_ptr<IdSource> id_source);
 
   Result<RequestHandle> accept(RequestSpec spec);
   std::optional<Accepted> take();
@@ -168,13 +168,13 @@ public:
   }
 
 private:
-  Ingress(Limits limits, std::shared_ptr<RequestTable> table,
+  Ingress(EngineLimits limits, std::shared_ptr<RequestTable> table,
           std::shared_ptr<IdSource> id_source);
 
   std::uint64_t charge_bytes(const std::vector<TokenId> &prompt) const noexcept;
 
   mutable std::mutex mutex_;
-  Limits limits_;
+  EngineLimits limits_;
   std::shared_ptr<RequestTable> table_;
   std::shared_ptr<IdSource> id_source_;
   std::deque<Accepted> queue_;
@@ -189,7 +189,7 @@ private:
 class EngineAccess {
 public:
   static Result<std::unique_ptr<Engine>>
-  start(Limits limits, std::shared_ptr<Clock> clock,
+  start(EngineLimits limits, std::shared_ptr<Clock> clock,
         std::unique_ptr<StepSource> source);
 
   // Test seams. They observe the owner and the request table without changing

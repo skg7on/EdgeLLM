@@ -346,6 +346,26 @@ Result<CheckedBatch> CheckedBatch::from(const BackendSession &session,
   return ok(std::move(checked));
 }
 
+ellm_batch_desc CheckedBatch::view() const noexcept {
+  ellm_batch_desc desc{};
+  desc.header.abi_version = ELLM_ABI_VERSION;
+  desc.header.struct_size = static_cast<std::uint32_t>(sizeof(ellm_batch_desc));
+  desc.model = model_;
+  desc.layout_id = layout_id_;
+  desc.mode = mode_;
+  desc.items = items_.data();
+  desc.item_count = items_.size();
+  desc.tokens = tokens_.data();
+  desc.token_count = tokens_.size();
+  desc.positions = positions_.data();
+  desc.position_count = positions_.size();
+  desc.page_ids = page_ids_.data();
+  desc.page_count = page_ids_.size();
+  desc.write_slots = write_slots_.data();
+  desc.slot_count = write_slots_.size();
+  return desc;
+}
+
 Result<ExecutionResult> ExecutionResult::from(const BackendSession &session,
                                               const ResultHandle &result,
                                               const CheckedBatch &batch) {
@@ -704,7 +724,7 @@ Result<ExecutionResult> ExecutionResult::from(const BackendSession &session,
 }
 
 Result<ellm_completion>
-BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
+BackendSession::poll(EventHandle &event, std::uint64_t timeout_ns) noexcept {
   if (!domain_ || !transfers_) {
     return fail<ellm_completion>(
         Error(StatusCode::internal_invariant, "session moved"));
@@ -837,7 +857,7 @@ BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
 }
 
 Result<ResultHandle>
-BackendSession::adopt_result(Event &event,
+BackendSession::adopt_result(EventHandle &event,
                              const ellm_completion &completion) noexcept {
   if (!domain_ || !transfers_) {
     return fail<ResultHandle>(

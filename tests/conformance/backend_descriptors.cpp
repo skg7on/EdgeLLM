@@ -65,7 +65,7 @@ using edgellm::BackendRegistry;
 using edgellm::BackendSession;
 using edgellm::CheckedBatch;
 using edgellm::CompletionState;
-using edgellm::Event;
+using edgellm::EventHandle;
 using edgellm::ExecutionResult;
 using edgellm::HandleKind;
 using edgellm::MockEventPoll;
@@ -74,7 +74,7 @@ using edgellm::MockEventStream;
 using edgellm::ModelSource;
 using edgellm::ProfileRequest;
 using edgellm::ResultHandle;
-using edgellm::Sequence;
+using edgellm::SequenceHandle;
 using edgellm::StatusCode;
 using edgellm::backend::HandleTable;
 using edgellm::backend::OwnerIdAllocator;
@@ -641,7 +641,7 @@ void with_session(const ProfileRequest &request, Body &&body) {
   if (!domain) {
     return;
   }
-  auto sequence = Sequence::adopt(domain, make_sequence(session.model()));
+  auto sequence = SequenceHandle::adopt(domain, make_sequence(session.model()));
   CHECK(sequence.has_value());
   if (!sequence) {
     return;
@@ -746,7 +746,7 @@ make_result_row(ellm_request_key request, std::uint64_t epoch,
 }
 
 // Polls until terminal and returns the last successful completion.
-bool poll_terminal(BackendSession &session, Event &event,
+bool poll_terminal(BackendSession &session, EventHandle &event,
                    ellm_completion &completion) {
   for (int attempt = 0; attempt < 8; ++attempt) {
     auto polled = session.poll(event, 0);
@@ -1230,12 +1230,12 @@ void test_result_none_selection() {
 
         const ellm_handle event_handle =
             make_event({{CompletionState::ok, StatusCode::ok, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
         ellm_completion completion{};
         if (!poll_terminal(session, owner, completion)) {
           return;
@@ -1288,12 +1288,12 @@ void test_result_missing_next_token_output() {
         }
         const ellm_handle event_handle =
             make_event({{CompletionState::ok, StatusCode::ok, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
         ellm_completion completion{};
         if (!poll_terminal(session, owner, completion)) {
           return;
@@ -1336,12 +1336,12 @@ void test_result_unexpected_none_emission_output() {
         }
         const ellm_handle event_handle =
             make_event({{CompletionState::ok, StatusCode::ok, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
         ellm_completion completion{};
         if (!poll_terminal(session, owner, completion)) {
           return;
@@ -1390,13 +1390,13 @@ void test_result_vocab_shape() {
           backend<0>().result_script.rows = {
               make_result_row({3, 1}, 7, 2, ELLM_STATE_PRESERVED, {0, width},
                               ELLM_HANDLE_INVALID, width)};
-          auto event = Event::adopt(
+          auto event = EventHandle::adopt(
               domain, make_event({{CompletionState::ok, StatusCode::ok, 0}}));
           CHECK(event.has_value());
           if (!event) {
             return;
           }
-          Event owner = std::move(event).value();
+          EventHandle owner = std::move(event).value();
           auto completion = session.poll(owner, 0);
           CHECK(completion.has_value());
           if (!completion) {
@@ -1430,13 +1430,13 @@ void test_result_vocab_shape() {
           backend<0>().result_script.rows = {
               make_result_row({3, 1}, 7, 2, ELLM_STATE_PRESERVED, {0, 1},
                               ELLM_HANDLE_INVALID, 1)};
-          auto event = Event::adopt(
+          auto event = EventHandle::adopt(
               domain, make_event({{CompletionState::ok, StatusCode::ok, 0}}));
           CHECK(event.has_value());
           if (!event) {
             return;
           }
-          Event owner = std::move(event).value();
+          EventHandle owner = std::move(event).value();
           auto completion = session.poll(owner, 0);
           CHECK(completion.has_value());
           if (!completion) {
@@ -1487,12 +1487,12 @@ void test_result_logits_selection() {
         }
         const ellm_handle event_handle =
             make_event({{CompletionState::ok, StatusCode::ok, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
         ellm_completion completion{};
         if (!poll_terminal(session, owner, completion)) {
           return;
@@ -1542,12 +1542,12 @@ void test_result_token_selection() {
         }
         const ellm_handle event_handle =
             make_event({{CompletionState::ok, StatusCode::ok, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
         ellm_completion completion{};
         if (!poll_terminal(session, owner, completion)) {
           return;
@@ -1592,12 +1592,12 @@ void test_result_token_without_negotiated_sampling() {
         }
         const ellm_handle event_handle =
             make_event({{CompletionState::ok, StatusCode::ok, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
         ellm_completion completion{};
         if (!poll_terminal(session, owner, completion)) {
           return;
@@ -1638,12 +1638,12 @@ void test_result_bad_header() {
         }
         const ellm_handle event_handle =
             make_event({{CompletionState::ok, StatusCode::ok, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
         ellm_completion completion{};
         if (!poll_terminal(session, owner, completion)) {
           return;
@@ -1683,12 +1683,12 @@ void test_result_excess_rows() {
         }
         const ellm_handle event_handle =
             make_event({{CompletionState::ok, StatusCode::ok, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
         ellm_completion completion{};
         if (!poll_terminal(session, owner, completion)) {
           return;
@@ -1728,12 +1728,12 @@ void test_result_row_canary() {
         }
         const ellm_handle event_handle =
             make_event({{CompletionState::ok, StatusCode::ok, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
         ellm_completion completion{};
         if (!poll_terminal(session, owner, completion)) {
           return;
@@ -1776,12 +1776,12 @@ void test_result_duplicate_and_wrong_epoch() {
 
         const ellm_handle event_handle =
             make_event({{CompletionState::ok, StatusCode::ok, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
         ellm_completion completion{};
         if (!poll_terminal(session, owner, completion)) {
           return;
@@ -1837,12 +1837,12 @@ void test_result_partial_success() {
         }
         const ellm_handle event_handle =
             make_event({{CompletionState::ok, StatusCode::device_lost, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
         ellm_completion completion{};
         if (!poll_terminal(session, owner, completion)) {
           return;
@@ -1888,12 +1888,12 @@ void test_result_invalid_disposition_on_success() {
         }
         const ellm_handle event_handle =
             make_event({{CompletionState::ok, StatusCode::ok, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
         ellm_completion completion{};
         if (!poll_terminal(session, owner, completion)) {
           return;
@@ -1933,12 +1933,12 @@ void test_result_invalid_selection_tag() {
         }
         const ellm_handle event_handle =
             make_event({{CompletionState::ok, StatusCode::ok, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
         ellm_completion completion{};
         if (!poll_terminal(session, owner, completion)) {
           return;
@@ -1979,12 +1979,12 @@ void test_result_foreign_selection_handle() {
         }
         const ellm_handle event_handle =
             make_event({{CompletionState::ok, StatusCode::ok, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
         ellm_completion completion{};
         if (!poll_terminal(session, owner, completion)) {
           return;
@@ -2029,12 +2029,12 @@ void test_result_selection_canary_and_written() {
         }
         const ellm_handle event_handle =
             make_event({{CompletionState::ok, StatusCode::ok, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
         ellm_completion completion{};
         if (!poll_terminal(session, owner, completion)) {
           return;
@@ -2083,12 +2083,12 @@ void test_result_missing_rows_and_processed_count() {
         }
         const ellm_handle event_handle =
             make_event({{CompletionState::ok, StatusCode::ok, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
         ellm_completion completion{};
         if (!poll_terminal(session, owner, completion)) {
           return;
@@ -2136,12 +2136,12 @@ void test_poll_repeated_terminal() {
                    const std::shared_ptr<BackendDomain> &domain, ellm_handle) {
                  const ellm_handle event_handle =
                      make_event({{CompletionState::ok, StatusCode::ok, 0}});
-                 auto event = Event::adopt(domain, event_handle);
+                 auto event = EventHandle::adopt(domain, event_handle);
                  CHECK(event.has_value());
                  if (!event) {
                    return;
                  }
-                 Event owner = std::move(event).value();
+                 EventHandle owner = std::move(event).value();
 
                  auto first = session.poll(owner, 0);
                  auto second = session.poll(owner, 0);
@@ -2183,12 +2183,12 @@ void test_poll_pending_then_ok() {
         const ellm_handle event_handle =
             make_event({{CompletionState::pending, StatusCode::ok, 1},
                         {CompletionState::ok, StatusCode::ok, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
 
         auto pending = session.poll(owner, 0);
         CHECK(pending.has_value());
@@ -2224,12 +2224,12 @@ void test_poll_pending_then_error() {
         const ellm_handle event_handle =
             make_event({{CompletionState::pending, StatusCode::ok, 1},
                         {CompletionState::error, StatusCode::device_lost, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
 
         auto pending = session.poll(owner, 0);
         CHECK(pending.has_value());
@@ -2260,12 +2260,12 @@ void test_poll_call_status() {
                    const std::shared_ptr<BackendDomain> &domain, ellm_handle) {
                  const ellm_handle event_handle =
                      make_event({{CompletionState::ok, StatusCode::ok, 0}});
-                 auto event = Event::adopt(domain, event_handle);
+                 auto event = EventHandle::adopt(domain, event_handle);
                  CHECK(event.has_value());
                  if (!event) {
                    return;
                  }
-                 Event owner = std::move(event).value();
+                 EventHandle owner = std::move(event).value();
 
                  backend<0>().call_status = ELLM_STATUS_TIMEOUT;
                  auto timeout = session.poll(owner, 5);
@@ -2311,12 +2311,12 @@ void test_result_inflated_item_capacity() {
         }
         const ellm_handle event_handle =
             make_event({{CompletionState::ok, StatusCode::ok, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
         ellm_completion completion{};
         if (!poll_terminal(session, owner, completion)) {
           return;
@@ -2357,12 +2357,12 @@ void test_result_huge_selected_count() {
         }
         const ellm_handle event_handle =
             make_event({{CompletionState::ok, StatusCode::ok, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
         ellm_completion completion{};
         if (!poll_terminal(session, owner, completion)) {
           return;
@@ -2406,12 +2406,12 @@ void test_result_error_does_not_emit_selection() {
         }
         const ellm_handle event_handle =
             make_event({{CompletionState::ok, StatusCode::device_lost, 0}});
-        auto event = Event::adopt(domain, event_handle);
+        auto event = EventHandle::adopt(domain, event_handle);
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event owner = std::move(event).value();
+        EventHandle owner = std::move(event).value();
         ellm_completion completion{};
         if (!poll_terminal(session, owner, completion)) {
           return;
@@ -2454,14 +2454,14 @@ void test_adoption_records_bounded() {
       [&](BackendSession &session, const std::shared_ptr<BackendDomain> &domain,
           ellm_handle) {
         constexpr std::size_t kEvents = 70; // beyond the old 64-record bound
-        std::vector<Event> events;
+        std::vector<EventHandle> events;
         std::vector<ResultHandle> results;
         events.reserve(kEvents);
         results.reserve(kEvents);
         for (std::size_t index = 0; index < kEvents; ++index) {
           const ellm_handle event_handle =
               make_event({{CompletionState::ok, StatusCode::ok, 0}});
-          auto event = Event::adopt(domain, event_handle);
+          auto event = EventHandle::adopt(domain, event_handle);
           CHECK(event.has_value());
           if (!event) {
             return;
@@ -2483,7 +2483,7 @@ void test_adoption_records_bounded() {
 
         // Neither the oldest nor the newest record was evicted: a second
         // adoption is rejected for both.
-        auto reject_duplicate = [&](Event &event) {
+        auto reject_duplicate = [&](EventHandle &event) {
           auto repeated = session.poll(event, 0);
           CHECK(repeated.has_value());
           if (repeated) {
@@ -2525,13 +2525,13 @@ void test_sequential_reads_release_transfers() {
         for (int step = 0; step < 1101; ++step) {
           const ellm_handle event_handle =
               make_event({{CompletionState::ok, StatusCode::ok, 0}});
-          auto event = Event::adopt(domain, event_handle);
+          auto event = EventHandle::adopt(domain, event_handle);
           CHECK(event.has_value());
           if (!event) {
             return;
           }
           {
-            Event owner = std::move(event).value();
+            EventHandle owner = std::move(event).value();
             auto completion = session.poll(owner, 0);
             CHECK(completion.has_value());
             if (!completion) {
@@ -2579,13 +2579,13 @@ void test_live_result_cannot_be_readopted() {
           return;
         }
 
-        auto event = Event::adopt(
+        auto event = EventHandle::adopt(
             domain, make_event({{CompletionState::ok, StatusCode::ok, 0}}));
         CHECK(event.has_value());
         if (!event) {
           return;
         }
-        Event first_event = std::move(event).value();
+        EventHandle first_event = std::move(event).value();
         auto completion = session.poll(first_event, 0);
         CHECK(completion.has_value());
         if (!completion) {
@@ -2607,14 +2607,14 @@ void test_live_result_cannot_be_readopted() {
         CHECK(backend<0>().result_release_counts[first_raw] == 0);
 
         for (int step = 0; step < 64; ++step) {
-          auto newer = Event::adopt(
+          auto newer = EventHandle::adopt(
               domain, make_event({{CompletionState::ok, StatusCode::ok, 0}}));
           CHECK(newer.has_value());
           if (!newer) {
             return;
           }
           {
-            Event newer_event = std::move(newer).value();
+            EventHandle newer_event = std::move(newer).value();
             auto newer_completion = session.poll(newer_event, 0);
             CHECK(newer_completion.has_value());
             if (!newer_completion) {
@@ -2677,14 +2677,14 @@ void test_result_closed_without_read_is_reclaimed() {
       [&](BackendSession &session, const std::shared_ptr<BackendDomain> &domain,
           ellm_handle) {
         for (int step = 0; step < 1101; ++step) {
-          auto event = Event::adopt(
+          auto event = EventHandle::adopt(
               domain, make_event({{CompletionState::ok, StatusCode::ok, 0}}));
           CHECK(event.has_value());
           if (!event) {
             return;
           }
           {
-            Event owner = std::move(event).value();
+            EventHandle owner = std::move(event).value();
             auto completion = session.poll(owner, 0);
             CHECK(completion.has_value());
             if (!completion) {
@@ -2702,7 +2702,7 @@ void test_result_closed_without_read_is_reclaimed() {
         }
 
         // A final poll must succeed, proving the table was not exhausted.
-        auto final_event = Event::adopt(
+        auto final_event = EventHandle::adopt(
             domain,
             make_event({{CompletionState::pending, StatusCode::ok, 0}}));
         CHECK(final_event.has_value());
@@ -2729,17 +2729,17 @@ void test_cross_event_completion_rejected() {
       dense_request(2, 8, 64),
       [&](BackendSession &session, const std::shared_ptr<BackendDomain> &domain,
           ellm_handle) {
-        auto event_a = Event::adopt(
+        auto event_a = EventHandle::adopt(
             domain, make_event({{CompletionState::ok, StatusCode::ok, 0}}));
-        auto event_b = Event::adopt(
+        auto event_b = EventHandle::adopt(
             domain, make_event({{CompletionState::ok, StatusCode::ok, 0}}));
         CHECK(event_a.has_value());
         CHECK(event_b.has_value());
         if (!event_a || !event_b) {
           return;
         }
-        Event owner_a = std::move(event_a).value();
-        Event owner_b = std::move(event_b).value();
+        EventHandle owner_a = std::move(event_a).value();
+        EventHandle owner_b = std::move(event_b).value();
 
         ellm_completion completion_a{};
         ellm_completion completion_b{};
@@ -2788,12 +2788,12 @@ void test_transfer_records_capped() {
       [&](BackendSession &session, const std::shared_ptr<BackendDomain> &domain,
           ellm_handle) {
         constexpr std::size_t kRecords = 1024;
-        std::vector<Event> events;
+        std::vector<EventHandle> events;
         std::vector<ResultHandle> results;
         events.reserve(kRecords);
         results.reserve(kRecords);
         for (std::size_t index = 0; index < kRecords; ++index) {
-          auto event = Event::adopt(
+          auto event = EventHandle::adopt(
               domain, make_event({{CompletionState::ok, StatusCode::ok, 0}}));
           CHECK(event.has_value());
           if (!event) {
@@ -2819,12 +2819,12 @@ void test_transfer_records_capped() {
         // allocates no result handle, isolating the transfer-table failure.
         const ellm_handle overflow_handle =
             make_event({{CompletionState::pending, StatusCode::ok, 0}});
-        auto overflow = Event::adopt(domain, overflow_handle);
+        auto overflow = EventHandle::adopt(domain, overflow_handle);
         CHECK(overflow.has_value());
         if (!overflow) {
           return;
         }
-        Event owner = std::move(overflow).value();
+        EventHandle owner = std::move(overflow).value();
         auto polled = session.poll(owner, 0);
         CHECK(!polled.has_value());
         if (!polled) {
