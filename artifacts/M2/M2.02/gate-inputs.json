@@ -1,14 +1,14 @@
 {
   "schema": 1,
   "work_package": "M2.02",
-  "revision": "978ffee8a1a7c4ea04e36e41984573294dc0462b",
-  "evidence_revision": "734026cc488c57e9895dc446e8542b285fa5fb4b",
-  "revision_state": "`revision`/`code_revision` name the round-2 fix code; `evidence_revision` is the commit that contains the regenerated macOS logs. The four Linux ARM64 rows remain NOT_RUN and the decision INCOMPLETE until CI runs on the final head.",
+  "revision": "f47ec4e76c5bc5c1823d4938dce3af6b1ff2b926",
+  "evidence_revision": "978ffee8a1a7c4ea04e36e41984573294dc0462b",
+  "revision_state": "`revision` is the CI-tested tree; `code_revision` is the round-3 production code (round-1 b0f48ed, round-2 209de22, round-3 978ffee); `evidence_revision` is the commit whose tree contains the refreshed Mac and Linux raw logs, pinned by the follow-up metadata commit. Check out `evidence_revision` to reproduce the logs.",
   "reproduction": {
     "code": "git checkout 978ffee8a1a7c4ea04e36e41984573294dc0462b",
-    "ci_tested": "pending (Linux ARM64 CI on the fixed head)",
-    "evidence": "git checkout 734026cc488c57e9895dc446e8542b285fa5fb4b",
-    "note": "The macOS logs were regenerated from `revision`. The Linux ARM64 rows and their historical logs describe earlier heads and must be re-earned by CI."
+    "ci_tested": "git checkout f47ec4e76c5bc5c1823d4938dce3af6b1ff2b926",
+    "evidence": "pinned by the follow-up metadata commit",
+    "note": "check out evidence_revision to reproduce the logs; raw/reproduce-evidence.txt is a metadata-commit file recorded separately from the raw snapshot"
   },
   "generated": "2026-12-13T08:13:26Z",
   "algorithm": "sha256",
@@ -132,8 +132,8 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/build-release.log",
-      "sha256": "fdbbe5bb7188e7dcc93311e1daf00b920fbda18e6061a6f7e59390d9f934a048",
-      "bytes": 2416
+      "sha256": "abd4c51ade2e3a5f528c9f737f3093309c1f733ad1fcd0eabdeaa7886d2cf672",
+      "bytes": 2526
     },
     {
       "path": "artifacts/M2/M2.02/raw/c11-compile-command.txt",
@@ -142,28 +142,28 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/configure-debug.log",
-      "sha256": "9ae7dfdfc9790f51a7abdeb5423ba1d6c89705fed0bf664671973977bef6a6c9",
+      "sha256": "3cecf5dddd21f00f2c0906a7a133ad181e7a4676877570d53641ab08d953b256",
       "bytes": 357
     },
     {
       "path": "artifacts/M2/M2.02/raw/configure-release.log",
-      "sha256": "c53b10852ca8512520a1dfed2ddc768e230d9a8c2156fc97ec225fed9e22c60e",
+      "sha256": "e8667b52cbce7abd8dd5a115b684480c6c5e046a775b3564c9f73fc17e6d6a0b",
       "bytes": 359
     },
     {
       "path": "artifacts/M2/M2.02/raw/core-audit-m0.log",
-      "sha256": "0b70c1c9b1317eace262b0e73caa67f50193ad473cb0dec1f93bd783875a3626",
+      "sha256": "5376c86c8a9de78adfd484f0f90430f49dd221d1266a9c8067df5b247f4190e5",
       "bytes": 2249
     },
     {
       "path": "artifacts/M2/M2.02/raw/core-audit.log",
-      "sha256": "cc71d626dad5321335e47cdafa57a4395742ccd5593bcf5c5a73544139abd7c7",
+      "sha256": "095571c1f04291811cdb5c174b800daac0bb4fd38fba744a3b521d7898303430",
       "bytes": 2787
     },
     {
       "path": "artifacts/M2/M2.02/raw/dependency-audit-nm.txt",
-      "sha256": "2538ac0a87991a204af95c11461e2b0006103950d88c6e28f2d45b085a1ca6e5",
-      "bytes": 32634
+      "sha256": "d1448a846b5d80922ef8b488d60b64ff46794e83d1bf57d8153a1117fa0c60ad",
+      "bytes": 33281
     },
     {
       "path": "artifacts/M2/M2.02/raw/dependency-audit-otool.txt",
@@ -172,8 +172,8 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/environment.txt",
-      "sha256": "e43e6b0ff7b45926d492dcf451c634c408c2098813346e2659124e02184cc6e0",
-      "bytes": 777
+      "sha256": "9c5faa416b16542529bb24cb68292c28e390dcdac54e07d27581e7daac44225a",
+      "bytes": 810
     },
     {
       "path": "artifacts/M2/M2.02/raw/gxx-syntax-registry.log",
@@ -187,7 +187,7 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/linux-arm64-asan-m2.02.log",
-      "sha256": "f280b5ef8c881ace2c4a3668491d7d72f3de5a872e7333dd7bb0a1910da45761",
+      "sha256": "d42247f29580a49c1f6913c3402c771f10602d92d36a64fbf38e1283eb32672b",
       "bytes": 1064
     },
     {
@@ -197,7 +197,7 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/linux-arm64-debug-m2.02.log",
-      "sha256": "812d0ac800427ac7637b342dea72647df88d0c6d88d0c7aa89cbf8da8e6a9077",
+      "sha256": "5dcc44d3cdfc9b226fe40e97b5b0cd67157927f09082b4f4bf8027564100ed7c",
       "bytes": 1065
     },
     {
@@ -212,7 +212,7 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/linux-arm64-release-m2.02.log",
-      "sha256": "d2b42991698d9568381a61188b524b2c436890ec23b0fc524b193592b1d587a3",
+      "sha256": "21b48578f262212aa611d2ed588a2fbca0d7f1486d1cae237b97ab37b1e8f5ad",
       "bytes": 1067
     },
     {
@@ -222,12 +222,12 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/linux-arm64-tsan-m2.02.log",
-      "sha256": "d8680396b1a14f6d285f45e438cd026a74ea9153b2606dfac1f15a396cf7f255",
+      "sha256": "6ab1e992a267d9a8378f52179e36c69d1c2c9119ceb83004e2a3789c64867aaa",
       "bytes": 1064
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-full-suite.log",
-      "sha256": "afa5bcf26c94f551ab129405fb29772b78811f8e22697feb24622fc7e798ee86",
+      "sha256": "6fe7e82f623009717a0d7dfc5184d0ce306efacf60281406de436955a096e154",
       "bytes": 7746
     },
     {
@@ -237,7 +237,7 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-m2.02.log",
-      "sha256": "7130bdd4e38c68e75417a0d871b7edad907e676a50d46b526ac73277b817346b",
+      "sha256": "f2b0b50ae991911a5e093ec69abf3c7d57a38fd268b9e8f83c0b9b410aeb11bf",
       "bytes": 1269
     },
     {
@@ -247,13 +247,13 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-regression.log",
-      "sha256": "4b28546b9fa929a756be09ea6b59b6034ece401637d576184c2a6dc45f024454",
+      "sha256": "69432347d84d06ff299397ef6b757c4036a16478af6eb4f6955daa1188ed7bb2",
       "bytes": 3098
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-verbose-cases.log",
-      "sha256": "adaa7a662b88c8cc02344b2cf2c0116323c1739883766e4a61539fa6730f79ea",
-      "bytes": 1609
+      "sha256": "fc074d7b441d639d71e65bef0887700457b13e960b34f7ce5697b530c6042f5b",
+      "bytes": 2571
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-release-core-audit.log",
@@ -267,7 +267,7 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-release-m2.02.log",
-      "sha256": "26e3d7044b2a9dabe625391ad881a9ce81f33dfe0fb1c60c3aa1d761bfcc58ce",
+      "sha256": "b2f946e048dbf86ec937d559cbf065d5ec5358eaad9a35a32bf954846c41096e",
       "bytes": 1271
     },
     {
@@ -293,56 +293,52 @@
   "ci": {
     "provider": "github-actions",
     "workflow": ".github/workflows/linux-arm64-ci.yml",
-    "run_id": null,
-    "run_url": null,
-    "head_sha": "978ffee8a1a7c4ea04e36e41984573294dc0462b",
-    "conclusion": "pending",
-    "recorded_at": null,
+    "run_id": 49086639771,
+    "run_url": "https://github.com/skg7on/EdgeLLM/actions/runs/49086639771",
+    "head_sha": "f47ec4e76c5bc5c1823d4938dce3af6b1ff2b926",
+    "conclusion": "success",
+    "recorded_at": "2026-12-13T08:27:35Z",
     "environment": "artifacts/M2/M2.02/raw/linux-arm64-environment.txt",
     "presets": {
       "linux-arm64-debug": {
-        "status": "NOT_RUN",
-        "tests": "not run",
+        "status": "PASS",
+        "tests": "8/8",
         "log": "artifacts/M2/M2.02/raw/linux-arm64-debug-m2.02.log",
-        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-debug-m2.02-inventory.log",
-        "superseded_by": "978ffee8a1a7c4ea04e36e41984573294dc0462b"
+        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-debug-m2.02-inventory.log"
       },
       "linux-arm64-release": {
-        "status": "NOT_RUN",
-        "tests": "not run",
+        "status": "PASS",
+        "tests": "8/8",
         "log": "artifacts/M2/M2.02/raw/linux-arm64-release-m2.02.log",
-        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-release-m2.02-inventory.log",
-        "superseded_by": "978ffee8a1a7c4ea04e36e41984573294dc0462b"
+        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-release-m2.02-inventory.log"
       },
       "linux-arm64-asan": {
-        "status": "NOT_RUN",
-        "tests": "not run",
+        "status": "PASS",
+        "tests": "8/8",
         "log": "artifacts/M2/M2.02/raw/linux-arm64-asan-m2.02.log",
-        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-asan-m2.02-inventory.log",
-        "superseded_by": "978ffee8a1a7c4ea04e36e41984573294dc0462b"
+        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-asan-m2.02-inventory.log"
       },
       "linux-arm64-tsan": {
-        "status": "NOT_RUN",
-        "tests": "not run",
+        "status": "PASS",
+        "tests": "8/8",
         "log": "artifacts/M2/M2.02/raw/linux-arm64-tsan-m2.02.log",
-        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-tsan-m2.02-inventory.log",
-        "superseded_by": "978ffee8a1a7c4ea04e36e41984573294dc0462b"
+        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-tsan-m2.02-inventory.log"
       }
-    },
-    "note": "NOT_RUN until Linux ARM64 CI runs on the fixed head. Earlier runs and their raw logs are historical."
+    }
   },
   "review_fixes": {
     "round_1": "b0f48eda72e3d1e54f6610ed8c212c5577b737c5 closes PR #89 ABI and ownership defects",
     "round_2": "209de221a7f464f7bcabeadadb906a2df7a8cd15 retired transfer records after a read; superseded in round 3 by lifetime-tied transfer state",
-    "round_3": "978ffee8a1a7c4ea04e36e41984573294dc0462b bounds MLX telemetry output, ties transfer state to handle lifetime (reclaiming no-result errors and results closed without a read), and bounds profile-row vocabulary for logits and token validation",
+    "round_3": "978ffee8a1a7c4ea04e36e41984573294dc0462b bounds MLX telemetry output; ties transfer state to handle lifetime with release observers; reclaims no-result errors and results closed without a read; bounds profile-row vocabulary (logits offsets 1/259 accepted and 260/261 rejected; token 259 accepted and 260 rejected for a 260-token vocabulary); removes the 64-read horizon (70-event test)",
+    "abi": "ellm_profile_row grew from 64 to 72 bytes at draft ABI 1.1 for the trailing vocab_size/reserved pair",
     "horizon": "the full cross-milestone transfer-record ownership horizon remains with M2.03/M3"
   },
   "metadata_files": [
     {
       "path": "artifacts/M2/M2.02/raw/reproduce-evidence.txt",
-      "sha256": "bcffb14077309720b31dbd5b1281b914a40bb112170911b3f221a5e574f39a57",
-      "bytes": 917,
-      "note": "metadata-commit file; kept out of raw[] because it is revised by the metadata commit and does not belong to the evidence_revision raw snapshot"
+      "sha256": "8a3bdf8a8bd90c1e37f99438933d685567269417865a258d672cf27ef48a3685",
+      "bytes": 1058,
+      "note": "metadata-commit file; updated in the pin commit and kept out of raw[] so every raw[] hash matches evidence_revision"
     }
   ]
 }

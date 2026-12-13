@@ -1,5 +1,5 @@
 -- Verified vendored nlohmann/json 3.12.0
 -- Found MLX 0.30.5: /opt/homebrew/opt/mlx/lib/libmlx.dylib (install name /opt/homebrew/opt/mlx/lib/libmlx.dylib)
--- Configuring done (0.4s)
+-- Configuring done (0.5s)
 -- Generating done (0.0s)
 -- Build files have been written to: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-release

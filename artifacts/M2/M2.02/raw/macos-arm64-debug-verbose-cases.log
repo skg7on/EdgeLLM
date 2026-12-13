@@ -6,29 +6,46 @@ Updating test list for fixtures
 Added 0 tests to meet fixture requirements
 Checking test dependency graph...
 Checking test dependency graph end
+test 3
+    Start  3: T-M2-02.mlx_registration
+
+3: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug/edgellm_m2_mlx_registration
+3: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug
+3: Test timeout computed to be: 300
+1/4 Test  #3: T-M2-02.mlx_registration .........   Passed    0.07 sec
+test 24
+    Start 24: T-M2-02.abi_c11
+
+24: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug/edgellm_m2_abi_table
+24: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug
+24: Test timeout computed to be: 10000000
+2/4 Test #24: T-M2-02.abi_c11 ..................   Passed    0.00 sec
 test 38
     Start 38: T-M2-02.cpu_ref
 
 38: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug/edgellm_m2_builtin_execution "cpu_ref"
 38: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug
 38: Test timeout computed to be: 300
-1/2 Test #38: T-M2-02.cpu_ref ..................   Passed    0.02 sec
+3/4 Test #38: T-M2-02.cpu_ref ..................   Passed    0.02 sec
 test 39
     Start 39: T-M2-02.mock
 
 39: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug/edgellm_m2_builtin_execution "mock"
 39: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug
 39: Test timeout computed to be: 60
-2/2 Test #39: T-M2-02.mock .....................   Passed    0.01 sec
+4/4 Test #39: T-M2-02.mock .....................   Passed    0.01 sec
 
 The following tests passed:
+	T-M2-02.mlx_registration
+	T-M2-02.abi_c11
 	T-M2-02.cpu_ref
 	T-M2-02.mock
 
-100% tests passed, 0 tests failed out of 2
+100% tests passed, 0 tests failed out of 4
 
 Label Time Summary:
-conformance    =   0.03 sec*proc (2 tests)
-unit           =   0.03 sec*proc (2 tests)
+conformance    =   0.10 sec*proc (4 tests)
+mlx            =   0.07 sec*proc (1 test)
+unit           =   0.10 sec*proc (3 tests)
 
-Total Test time (real) =   0.03 sec
+Total Test time (real) =   0.10 sec

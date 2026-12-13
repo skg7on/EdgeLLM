@@ -1,14 +1,18 @@
 # M2.02 Task 7 evidence reproduction check
 # tested code revision: 978ffee8a1a7c4ea04e36e41984573294dc0462b
-# CI-tested tree:       pending (Linux ARM64 CI must re-earn the rows)
-# evidence revision:    734026cc488c57e9895dc446e8542b285fa5fb4b
+# CI-tested tree:       f47ec4e76c5bc5c1823d4938dce3af6b1ff2b926
+# evidence revision:    this commit (pinned by the following metadata commit)
+#
+# A commit cannot contain its own SHA. Run these commands at the evidence
+# revision (git checkout <evidence_revision>); HEAD resolves it there. The
+# literal revision pair is pinned in gate-inputs.json.
 
-$ git show 978ffee8a1a7c4ea04e36e41984573294dc0462b:tests/integration/core_include_audit.cmake | shasum -a 256
+$ git show HEAD:tests/integration/core_include_audit.cmake | shasum -a 256
 02c110777d24af051690057b4bb573326bc940c8c30062ceb05006485beb09e3  -
 
-$ git show 734026cc488c57e9895dc446e8542b285fa5fb4b:artifacts/M2/M2.02/raw/core-audit.log | shasum -a 256
-cc71d626dad5321335e47cdafa57a4395742ccd5593bcf5c5a73544139abd7c7  -
+$ git show HEAD:artifacts/M2/M2.02/raw/core-audit.log | shasum -a 256
+095571c1f04291811cdb5c174b800daac0bb4fd38fba744a3b521d7898303430  -
 
 # Match against artifacts/M2/M2.02/gate-inputs.json
 inputs[tests/integration/core_include_audit.cmake].sha256 = 02c110777d24af051690057b4bb573326bc940c8c30062ceb05006485beb09e3  MATCH
-raw[artifacts/M2/M2.02/raw/core-audit.log].sha256          = cc71d626dad5321335e47cdafa57a4395742ccd5593bcf5c5a73544139abd7c7  MATCH
+raw[artifacts/M2/M2.02/raw/core-audit.log].sha256          = 095571c1f04291811cdb5c174b800daac0bb4fd38fba744a3b521d7898303430  MATCH

@@ -78,17 +78,21 @@ ran both tests on debug, release, ASan/UBSan and TSan.
 - [x] Green — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-02'` and `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-02'`. Expect CPU/mock on both and native MLX registration on Mac, with explicit rejection of unsupported profiles.
 - [x] Commit the registry and adapters. Archive negotiation matrix, include/link audits and C11 compile output.
 
-**Result (2026-12-13)** — `PASS` at `4b19a16` (CI-tested tree; production code
-`209de22`, after the PR #89 review fixes `b0f48ed` and `209de22`); see the
-[package evidence](../../../artifacts/M2/M2.02/README.md) and
-[gate](../../../artifacts/M2/M2.02/gate.json). On macOS all nine `T-M2-02`
-cases pass in debug and release (eight portable plus the Apple-only MLX
+**Result (2026-12-13)** — `PASS` at `f47ec4e` (CI-tested tree; production code
+`978ffee`, after the PR #89 review fixes `b0f48ed`, `209de22` and `978ffee`);
+see the [package evidence](../../../artifacts/M2/M2.02/README.md) and
+[gate](../../../artifacts/M2/M2.02/gate.json). The round-2 review fixes bound
+MLX telemetry output, tie transfer state to handle lifetime with release
+observers, reclaim no-result errors, bound profile-row vocabulary for logits
+and tokens, and remove the 64-read horizon. `ellm_profile_row` grew from 64 to
+72 bytes at draft ABI 1.1 for `vocab_size`. On macOS all nine `T-M2-02` cases
+pass in debug and release (eight portable plus the Apple-only MLX
 registration), the full debug suite is 64/64, and the
 [negotiation matrix](../../../artifacts/M2/M2.02/README.md#negotiation-matrix)
 matches. The extended core audit rejects synthetic MLX include/link,
 missing-execution-TU, libmlx/Python dependency and accelerator-symbol inputs
-before its clean pass. Fixed-head [Linux ARM64 CI run
-49075088544](https://github.com/skg7on/EdgeLLM/actions/runs/49075088544) ran the
+before its clean pass. Final-head [Linux ARM64 CI run
+49086639771](https://github.com/skg7on/EdgeLLM/actions/runs/49086639771) ran the
 portable filter on debug, release, ASan/UBSan and TSan: 8/8 on each preset,
 with the inventory asserted at exactly eight portable cases and no MLX case on
 Linux. MLX registration, probe and model caps are verified; execution is

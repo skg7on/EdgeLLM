@@ -1,14 +1,14 @@
 {
   "schema": 1,
   "work_package": "M2.02",
-  "status": "INCOMPLETE",
-  "decision": "INCOMPLETE",
+  "status": "PASS",
+  "decision": "PASS",
   "targets": [
     "apple-m5",
     "linux-arm64"
   ],
-  "revision": "978ffee8a1a7c4ea04e36e41984573294dc0462b",
-  "revision_state": "`revision`/`code_revision` name the round-2 fix code; the macOS rows were re-run from that tree and committed at `evidence_revision`. The four Linux ARM64 rows remain NOT_RUN and the decision stays INCOMPLETE until CI runs on the final head.",
+  "revision": "f47ec4e76c5bc5c1823d4938dce3af6b1ff2b926",
+  "revision_state": "`revision` is the CI-tested tree; `code_revision` is the round-3 production code (round-1 b0f48ed, round-2 209de22, round-3 978ffee); `evidence_revision` is the commit whose tree contains the refreshed Mac and Linux raw logs, pinned by the follow-up metadata commit. Check out `evidence_revision` to reproduce the logs.",
   "generated": "2026-12-13",
   "pins": {
     "catalog": "configs/gates/v0.1.json",
@@ -16,7 +16,7 @@
     "plan": "docs/superpowers/plans/2026-12-13-m2-02-backend-registry.md",
     "gate_inputs": "artifacts/M2/M2.02/gate-inputs.json",
     "workflow": ".github/workflows/linux-arm64-ci.yml",
-    "linux_ci_run": "pending"
+    "linux_ci_run": "https://github.com/skg7on/EdgeLLM/actions/runs/49086639771"
   },
   "rows": [
     {
@@ -186,46 +186,63 @@
       "target": "linux-arm64",
       "required_for": "T-M2-02 (portable)",
       "required": true,
-      "status": "NOT_RUN",
-      "reason": "NOT_RUN until Linux ARM64 CI runs on the fixed head 978ffee8. Earlier logs are historical and are not evidence for this tree."
+      "status": "PASS",
+      "reason": "8/8 portable T-M2-02 cases pass on Linux ARM64 debug in final CI run 49086639771 (head f47ec4e76c5bc5c1823d4938dce3af6b1ff2b926); the inventory lists exactly eight portable cases and no MLX case",
+      "evidence": [
+        "artifacts/M2/M2.02/raw/linux-arm64-debug-m2.02.log",
+        "artifacts/M2/M2.02/raw/linux-arm64-debug-m2.02-inventory.log"
+      ]
     },
     {
       "id": "linux-arm64-release",
       "target": "linux-arm64",
       "required_for": "T-M2-02 (portable)",
       "required": true,
-      "status": "NOT_RUN",
-      "reason": "NOT_RUN until Linux ARM64 CI runs on the fixed head 978ffee8. Earlier logs are historical and are not evidence for this tree."
+      "status": "PASS",
+      "reason": "8/8 portable T-M2-02 cases pass on Linux ARM64 release in final CI run 49086639771 (head f47ec4e76c5bc5c1823d4938dce3af6b1ff2b926); the inventory lists exactly eight portable cases and no MLX case",
+      "evidence": [
+        "artifacts/M2/M2.02/raw/linux-arm64-release-m2.02.log",
+        "artifacts/M2/M2.02/raw/linux-arm64-release-m2.02-inventory.log"
+      ]
     },
     {
       "id": "linux-arm64-asan",
       "target": "linux-arm64",
       "required_for": "T-M2-02 (portable)",
       "required": true,
-      "status": "NOT_RUN",
-      "reason": "NOT_RUN until Linux ARM64 CI runs on the fixed head 978ffee8. Earlier logs are historical and are not evidence for this tree."
+      "status": "PASS",
+      "reason": "8/8 portable T-M2-02 cases pass on Linux ARM64 asan in final CI run 49086639771 (head f47ec4e76c5bc5c1823d4938dce3af6b1ff2b926); the inventory lists exactly eight portable cases and no MLX case",
+      "evidence": [
+        "artifacts/M2/M2.02/raw/linux-arm64-asan-m2.02.log",
+        "artifacts/M2/M2.02/raw/linux-arm64-asan-m2.02-inventory.log"
+      ]
     },
     {
       "id": "linux-arm64-tsan",
       "target": "linux-arm64",
       "required_for": "T-M2-02 (portable)",
       "required": true,
-      "status": "NOT_RUN",
-      "reason": "NOT_RUN until Linux ARM64 CI runs on the fixed head 978ffee8. Earlier logs are historical and are not evidence for this tree."
+      "status": "PASS",
+      "reason": "8/8 portable T-M2-02 cases pass on Linux ARM64 tsan in final CI run 49086639771 (head f47ec4e76c5bc5c1823d4938dce3af6b1ff2b926); the inventory lists exactly eight portable cases and no MLX case",
+      "evidence": [
+        "artifacts/M2/M2.02/raw/linux-arm64-tsan-m2.02.log",
+        "artifacts/M2/M2.02/raw/linux-arm64-tsan-m2.02-inventory.log"
+      ]
     }
   ],
-  "evidence_revision": "734026cc488c57e9895dc446e8542b285fa5fb4b",
+  "evidence_revision": "978ffee8a1a7c4ea04e36e41984573294dc0462b",
   "reproduction": {
     "code": "git checkout 978ffee8a1a7c4ea04e36e41984573294dc0462b",
-    "ci_tested": "pending (Linux ARM64 CI on the fixed head)",
-    "evidence": "git checkout 734026cc488c57e9895dc446e8542b285fa5fb4b",
-    "note": "macOS logs were regenerated from `revision`. The Linux ARM64 rows and their historical logs describe earlier heads and must be re-earned by CI."
+    "ci_tested": "git checkout f47ec4e76c5bc5c1823d4938dce3af6b1ff2b926",
+    "evidence": "pinned by the follow-up metadata commit",
+    "note": "check out evidence_revision to reproduce the logs; raw/reproduce-evidence.txt is a metadata-commit file recorded separately from the raw snapshot"
   },
   "code_revision": "978ffee8a1a7c4ea04e36e41984573294dc0462b",
   "review_fixes": {
     "round_1": "b0f48eda72e3d1e54f6610ed8c212c5577b737c5 closes PR #89 ABI and ownership defects",
     "round_2": "209de221a7f464f7bcabeadadb906a2df7a8cd15 retired transfer records after a read; superseded in round 3 by lifetime-tied transfer state",
-    "round_3": "978ffee8a1a7c4ea04e36e41984573294dc0462b bounds MLX telemetry output, ties transfer state to handle lifetime (reclaiming no-result errors and results closed without a read), and bounds profile-row vocabulary for logits and token validation",
+    "round_3": "978ffee8a1a7c4ea04e36e41984573294dc0462b bounds MLX telemetry output; ties transfer state to handle lifetime with release observers; reclaims no-result errors and results closed without a read; bounds profile-row vocabulary (logits offsets 1/259 accepted and 260/261 rejected; token 259 accepted and 260 rejected for a 260-token vocabulary); removes the 64-read horizon (70-event test)",
+    "abi": "ellm_profile_row grew from 64 to 72 bytes at draft ABI 1.1 for the trailing vocab_size/reserved pair",
     "horizon": "the full cross-milestone transfer-record ownership horizon remains with M2.03/M3"
   }
 }
