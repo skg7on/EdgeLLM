@@ -2,13 +2,13 @@
   "schema": 1,
   "work_package": "M2.02",
   "revision": "4b19a16a63ecee560b4a40055262031cff08b323",
-  "evidence_revision": "209de221a7f464f7bcabeadadb906a2df7a8cd15",
-  "revision_state": "`revision` is the CI-tested tree; `code_revision` is the round-2 production code (round-1 code fix b0f48ed, round-2 code fix 209de22); `evidence_revision` is the commit whose tree contains the refreshed Mac and Linux raw logs, pinned by the follow-up metadata commit. Check out `evidence_revision` to reproduce the logs.",
+  "evidence_revision": "da47792d6d547e34676fad1f7d95731f62ac08c7",
+  "revision_state": "`revision` is the CI-tested tree; `code_revision` is the round-2 production code (round-1 code fix b0f48ed, round-2 code fix 209de22); `evidence_revision` is the commit whose tree contains the refreshed Mac and Linux raw logs. This follow-up metadata commit pins the revision pair; check out `evidence_revision` to reproduce the logs.",
   "reproduction": {
     "code": "git checkout 209de221a7f464f7bcabeadadb906a2df7a8cd15",
     "ci_tested": "git checkout 4b19a16a63ecee560b4a40055262031cff08b323",
-    "evidence": "pinned by the follow-up metadata commit",
-    "note": "check out evidence_revision to reproduce the logs; raw/reproduce-evidence.txt records the script and core-audit-log hashes and is a metadata-commit file, not part of the raw snapshot"
+    "evidence": "git checkout da47792d6d547e34676fad1f7d95731f62ac08c7",
+    "note": "check out evidence_revision to reproduce the logs; raw/reproduce-evidence.txt is a metadata-commit file recorded separately from the raw snapshot"
   },
   "generated": "2026-12-13T06:04:30Z",
   "algorithm": "sha256",
@@ -334,8 +334,8 @@
   "metadata_files": [
     {
       "path": "artifacts/M2/M2.02/raw/reproduce-evidence.txt",
-      "sha256": "6e61b99173a440a752780b24a54baf4f2be4f678bb5c7908f29caa7d14dbd58b",
-      "bytes": 1040,
+      "sha256": "ee7a5172a476087320394496777cfb02681262de145e957e0c158c0bfc156286",
+      "bytes": 911,
       "note": "metadata-commit file; updated in the pin commit and not part of the evidence_revision raw snapshot"
     }
   ]

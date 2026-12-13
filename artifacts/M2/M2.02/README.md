@@ -17,9 +17,9 @@ fixed-head Linux ARM64 presets pass.
   optional operations, negotiated exact shapes and emit-policy output checks.
   Round 2 retires an event's transfer record after a successful read and adds
   an exact-batch regression.
-- **Evidence revision** — this evidence commit, pinned by the follow-up
-  metadata commit. Its tree contains the refreshed Mac logs, the fixed-head
-  [CI logs](#linux-arm64-and-ci) and `reproduce-evidence.txt`. Check out that
+- **Evidence revision** `da47792d6d547e34676fad1f7d95731f62ac08c7` — the
+  evidence commit whose tree contains the refreshed Mac logs and the fixed-head
+  [CI logs](#linux-arm64-and-ci); this metadata commit pins it. Check out that
   revision to reproduce the logs.
 - **Reproduction pair:** `revision` is the CI-tested tree, `code_revision` is
   the production code, and `evidence_revision` is the tree that produced the

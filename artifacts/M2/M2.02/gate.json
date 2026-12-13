@@ -8,7 +8,7 @@
     "linux-arm64"
   ],
   "revision": "4b19a16a63ecee560b4a40055262031cff08b323",
-  "revision_state": "`revision` is the CI-tested tree; `code_revision` is the round-2 production code (round-1 code fix b0f48ed, round-2 code fix 209de22); `evidence_revision` is the commit whose tree contains the refreshed Mac and Linux raw logs, pinned by the follow-up metadata commit. Check out `evidence_revision` to reproduce the logs.",
+  "revision_state": "`revision` is the CI-tested tree; `code_revision` is the round-2 production code (round-1 code fix b0f48ed, round-2 code fix 209de22); `evidence_revision` is the commit whose tree contains the refreshed Mac and Linux raw logs. This follow-up metadata commit pins the revision pair; check out `evidence_revision` to reproduce the logs.",
   "generated": "2026-12-13",
   "pins": {
     "catalog": "configs/gates/v0.1.json",
@@ -230,12 +230,12 @@
       ]
     }
   ],
-  "evidence_revision": "209de221a7f464f7bcabeadadb906a2df7a8cd15",
+  "evidence_revision": "da47792d6d547e34676fad1f7d95731f62ac08c7",
   "reproduction": {
     "code": "git checkout 209de221a7f464f7bcabeadadb906a2df7a8cd15",
     "ci_tested": "git checkout 4b19a16a63ecee560b4a40055262031cff08b323",
-    "evidence": "pinned by the follow-up metadata commit",
-    "note": "check out evidence_revision to reproduce the logs; raw/reproduce-evidence.txt records the script and core-audit-log hashes and is a metadata-commit file, not part of the raw snapshot"
+    "evidence": "git checkout da47792d6d547e34676fad1f7d95731f62ac08c7",
+    "note": "check out evidence_revision to reproduce the logs; raw/reproduce-evidence.txt is a metadata-commit file recorded separately from the raw snapshot"
   },
   "code_revision": "209de221a7f464f7bcabeadadb906a2df7a8cd15",
   "review_fixes": {
