@@ -363,6 +363,89 @@ void run_serial_invariants() {
   CHECK(fenced.has_value() && fenced.value() == Phase::Completed);
 }
 
+// A control or a proven rejection before submit takes no physical lease, but
+// it must still resolve the logical claim. Otherwise the one-command stream
+// wedges: admission stays closed, the serial is never resolved and no
+// successor can be claimed.
+void run_pre_accept_resolution() {
+  const RequestKey key{4, 2};
+  const std::uint64_t epoch = 31;
+  const ObservationKind controls[] = {ObservationKind::Cancel,
+                                      ObservationKind::Deadline,
+                                      ObservationKind::Shutdown};
+
+  for (ObservationKind kind : controls) {
+    CommandStream stream;
+    auto claimed = stream.claim(key, epoch);
+    CHECK(claimed.has_value());
+    if (!claimed) {
+      return;
+    }
+    CommandLease lease = std::move(claimed).value();
+    CHECK(lease.observe(control(ObservationKind::Prepared)).has_value());
+    CHECK(lease.phase() == Phase::Prepared);
+    CHECK(!stream.can_claim(key));
+    CHECK(!stream.is_resolved(lease.serial()));
+
+    auto aborted = lease.observe(control(kind));
+    CHECK(aborted.has_value() && aborted.value() == Phase::Aborted);
+    CHECK(lease.resolved());
+    CHECK(lease.lease_count() == 0);
+    CHECK(lease.release_count() == 0); // no physical lease was ever taken
+    CHECK(lease.terminal_count() == 1);
+    CHECK(stream.can_claim(key));
+    CHECK(stream.is_resolved(lease.serial()));
+    CHECK(stream.resolved_watermark() == lease.serial());
+
+    // The next command is admitted and takes the next serial.
+    auto successor = stream.claim(RequestKey{5, 2}, epoch + 1);
+    CHECK(successor.has_value());
+    if (successor) {
+      CHECK(successor.value().serial() == lease.serial() + 1);
+    }
+  }
+
+  // A proven no-work rejection before transfer resolves the claim the same
+  // way: no physical release, but the stream slot and watermark must advance.
+  CommandStream stream;
+  auto claimed = stream.claim(key, epoch);
+  CHECK(claimed.has_value());
+  if (!claimed) {
+    return;
+  }
+  CommandLease lease = std::move(claimed).value();
+  CHECK(lease.observe(control(ObservationKind::Prepared)).has_value());
+  auto rejected = lease.observe(
+      worker(ObservationKind::RejectedNoWork, lease, EventHandle{}, epoch));
+  CHECK(rejected.has_value() && rejected.value() == Phase::Aborted);
+  CHECK(lease.resolved());
+  CHECK(lease.lease_count() == 0);
+  CHECK(lease.release_count() == 0);
+  CHECK(lease.terminal_count() == 1);
+  CHECK(stream.can_claim(key));
+  CHECK(stream.is_resolved(lease.serial()));
+  CHECK(stream.resolved_watermark() == lease.serial());
+
+  auto successor = stream.claim(RequestKey{6, 2}, epoch + 1);
+  CHECK(successor.has_value());
+  if (successor) {
+    CHECK(successor.value().serial() == lease.serial() + 1);
+  }
+
+  // Cancelling at Reserved (before prepare) also resolves the claim.
+  CommandStream early;
+  auto early_claimed = early.claim(RequestKey{7, 2}, epoch);
+  CHECK(early_claimed.has_value());
+  if (early_claimed) {
+    CommandLease early_lease = std::move(early_claimed).value();
+    auto early_abort = early_lease.observe(control(ObservationKind::Cancel));
+    CHECK(early_abort.has_value() && early_abort.value() == Phase::Aborted);
+    CHECK(early.can_claim(RequestKey{8, 2}));
+    CHECK(early.is_resolved(early_lease.serial()));
+    CHECK(early.resolved_watermark() == early_lease.serial());
+  }
+}
+
 // The serial counter never wraps to zero; the last slot fails closed.
 void run_serial_wrap() {
   constexpr std::uint64_t kMax = std::numeric_limits<std::uint64_t>::max();
@@ -405,6 +488,7 @@ int main() {
   run_control_then_fence(ObservationKind::Shutdown, "shutdown");
   run_success_then_fence();
   run_accepted_without_event();
+  run_pre_accept_resolution();
   run_serial_invariants();
   run_serial_wrap();
 

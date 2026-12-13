@@ -14,25 +14,22 @@
 
 #include "execution/completion.hpp"
 
-#include <algorithm>
 #include <limits>
-#include <map>
-#include <set>
 #include <utility>
-#include <vector>
 
 namespace edgellm::execution {
 namespace detail {
 
 // Shared by the stream and every lease it hands out. Only the owner thread
-// mutates it; the counters are ordinary fields, not atomics.
+// mutates it; the counters are ordinary fields, not atomics. The one-command
+// stream keeps exactly one live serial, so the state is bounded no matter how
+// many commands run: `watermark` names the last contiguously resolved serial
+// and `live_serial` (plus its bound event) names the only outstanding one.
 struct StreamState {
   std::uint64_t next_serial = 1;
   std::uint64_t watermark = 0;
-  std::set<std::uint64_t> claimed;
-  std::set<std::uint64_t> unresolved;
-  std::map<std::uint64_t, EventHandle> events;
-  std::vector<RequestKey> live_keys;
+  std::uint64_t live_serial = 0;
+  std::optional<EventHandle> live_event;
 };
 
 } // namespace detail
@@ -67,7 +64,7 @@ Result<CommandLease> CommandStream::claim(RequestKey key, std::uint64_t epoch) {
     return fail<CommandLease>(
         Error(StatusCode::invalid_argument, "completion: zero epoch"));
   }
-  if (!state_->live_keys.empty()) {
+  if (state_->live_serial != 0) {
     return fail<CommandLease>(Error(StatusCode::resource_exhausted,
                                     "completion: a command is already live"));
   }
@@ -76,9 +73,8 @@ Result<CommandLease> CommandStream::claim(RequestKey key, std::uint64_t epoch) {
         Error(StatusCode::resource_exhausted, "completion: serial exhausted"));
   }
   const std::uint64_t serial = state_->next_serial++;
-  state_->claimed.insert(serial);
-  state_->unresolved.insert(serial);
-  state_->live_keys.push_back(key);
+  state_->live_serial = serial;
+  state_->live_event.reset();
   return ok(CommandLease(state_, serial, key, epoch));
 }
 
@@ -91,17 +87,18 @@ std::uint64_t CommandStream::next_serial() const noexcept {
 }
 
 std::size_t CommandStream::live_count() const noexcept {
-  return state_->live_keys.size();
+  return state_->live_serial != 0 ? 1U : 0U;
 }
 
 bool CommandStream::can_claim(RequestKey key) const noexcept {
   (void)key; // one live command blocks every claim, including reuse.
-  return state_->live_keys.empty();
+  return state_->live_serial == 0;
 }
 
 bool CommandStream::is_resolved(std::uint64_t serial) const noexcept {
-  return serial != 0 && state_->claimed.find(serial) != state_->claimed.end() &&
-         state_->unresolved.find(serial) == state_->unresolved.end();
+  // Serials are issued contiguously and only the one live command may be
+  // unresolved, so everything at or below the watermark has resolved.
+  return serial != 0 && serial <= state_->watermark;
 }
 
 void CommandStream::set_next_serial_for_test(std::uint64_t serial) noexcept {
@@ -207,6 +204,9 @@ CommandLease::on_rejected_no_work(const Observation &observation) {
     resolved_ = true;
     retained_charge_ = 0;
     ++terminal_count_;
+    // No physical lease was ever taken, but the claim itself must be freed or
+    // the one-command stream wedges and no successor can be admitted.
+    resolve_stream();
     return ok(phase_);
   case Phase::Committed:
   case Phase::Aborted:
@@ -263,6 +263,9 @@ Result<Phase> CommandLease::on_control(ObservationKind kind) {
     retained_charge_ = 0;
     control_won_ = kind;
     ++terminal_count_;
+    // A control that wins before submit aborts without a physical lease, but
+    // still releases the logical claim so a successor can be admitted.
+    resolve_stream();
     return ok(phase_);
   case Phase::Submitted:
   case Phase::Completed:
@@ -440,17 +443,31 @@ Result<void> CommandLease::bind_event(EventHandle event) {
         Error(StatusCode::invalid_argument, "completion: zero event"));
   }
   detail::StreamState &state = *stream_;
-  if (state.unresolved.find(serial_) == state.unresolved.end()) {
-    return fail<void>(Error(StatusCode::internal_invariant,
-                            "completion: serial not claimed"));
+  if (state.live_serial != serial_) {
+    return fail<void>(
+        Error(StatusCode::internal_invariant, "completion: serial not live"));
   }
-  const auto existing = state.events.find(serial_);
-  if (existing != state.events.end() && !(existing->second == event)) {
+  if (state.live_event.has_value() && !(state.live_event.value() == event)) {
     return fail<void>(Error(StatusCode::internal_invariant,
                             "completion: serial rebound to a new event"));
   }
-  state.events[serial_] = event;
+  state.live_event = event;
   return ok();
+}
+
+void CommandLease::resolve_stream() noexcept {
+  detail::StreamState &state = *stream_;
+  if (state.live_serial != serial_) {
+    return; // already resolved, or never the live command
+  }
+  state.live_serial = 0;
+  state.live_event.reset();
+  // Serials are contiguous, so the watermark advances by exactly one. A gap
+  // introduced only by the wrap test seam stops it rather than scanning.
+  if (state.watermark != std::numeric_limits<std::uint64_t>::max() &&
+      serial_ == state.watermark + 1) {
+    state.watermark = serial_;
+  }
 }
 
 void CommandLease::release_lease() noexcept {
@@ -459,23 +476,7 @@ void CommandLease::release_lease() noexcept {
   }
   leased_ = false;
   ++release_count_;
-  detail::StreamState &state = *stream_;
-  state.unresolved.erase(serial_);
-  state.events.erase(serial_);
-  state.live_keys.erase(
-      std::remove(state.live_keys.begin(), state.live_keys.end(), key_),
-      state.live_keys.end());
-  // Advance only over serials that were actually claimed and have all
-  // resolved. A never-claimed serial is a gap and stops the watermark, so a
-  // test-injected jump in the serial space cannot force a huge scan.
-  while (state.watermark != std::numeric_limits<std::uint64_t>::max()) {
-    const std::uint64_t next = state.watermark + 1;
-    if (state.claimed.find(next) == state.claimed.end() ||
-        state.unresolved.find(next) != state.unresolved.end()) {
-      break;
-    }
-    state.watermark = next;
-  }
+  resolve_stream();
 }
 
 Result<Phase> CommandLease::duplicate() {

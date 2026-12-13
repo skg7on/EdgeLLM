@@ -155,6 +155,10 @@ private:
   Result<void> check_serial(const Observation &observation) const;
   Result<void> check_fence_identity(const Observation &observation) const;
   Result<void> bind_event(EventHandle event);
+  // Resolve the one-command stream slot without counting a physical lease
+  // release. Pre-accept abort/rejection takes no lease but must still free the
+  // serial so a successor can be claimed.
+  void resolve_stream() noexcept;
   void release_lease() noexcept;
   Result<Phase> duplicate();
 
