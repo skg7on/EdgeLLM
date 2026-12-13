@@ -1,16 +1,16 @@
 {
   "schema": 1,
   "work_package": "M2.02",
-  "revision": "4b19a16a63ecee560b4a40055262031cff08b323",
-  "evidence_revision": "da47792d6d547e34676fad1f7d95731f62ac08c7",
-  "revision_state": "`revision` is the CI-tested tree; `code_revision` is the round-2 production code (round-1 code fix b0f48ed, round-2 code fix 209de22); `evidence_revision` is the commit whose tree contains the refreshed Mac and Linux raw logs. This follow-up metadata commit pins the revision pair; check out `evidence_revision` to reproduce the logs.",
+  "revision": "978ffee8a1a7c4ea04e36e41984573294dc0462b",
+  "evidence_revision": "978ffee8a1a7c4ea04e36e41984573294dc0462b",
+  "revision_state": "`revision`/`code_revision` name the round-2 fix code. `evidence_revision` names the commit that contains the regenerated macOS logs (a pin commit corrects it to that commit). The four Linux ARM64 rows remain NOT_RUN and the decision INCOMPLETE until CI runs on the final head.",
   "reproduction": {
-    "code": "git checkout 209de221a7f464f7bcabeadadb906a2df7a8cd15",
-    "ci_tested": "git checkout 4b19a16a63ecee560b4a40055262031cff08b323",
-    "evidence": "git checkout da47792d6d547e34676fad1f7d95731f62ac08c7",
-    "note": "check out evidence_revision to reproduce the logs; raw/reproduce-evidence.txt is a metadata-commit file recorded separately from the raw snapshot"
+    "code": "git checkout 978ffee8a1a7c4ea04e36e41984573294dc0462b",
+    "ci_tested": "pending (Linux ARM64 CI on the fixed head)",
+    "evidence": "see evidence_revision",
+    "note": "The macOS logs were regenerated from `revision`. The Linux ARM64 rows and their historical logs describe earlier heads and must be re-earned by CI."
   },
-  "generated": "2026-12-13T06:04:30Z",
+  "generated": "2026-12-13T08:13:26Z",
   "algorithm": "sha256",
   "targets": [
     "apple-m5",
@@ -132,8 +132,8 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/build-release.log",
-      "sha256": "8c35b1682f73592d30612d7b0fabdb384fcfff35cb5a076cb48b85b1368aa794",
-      "bytes": 22
+      "sha256": "fdbbe5bb7188e7dcc93311e1daf00b920fbda18e6061a6f7e59390d9f934a048",
+      "bytes": 2416
     },
     {
       "path": "artifacts/M2/M2.02/raw/c11-compile-command.txt",
@@ -157,7 +157,7 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/core-audit.log",
-      "sha256": "6f534e6468363c13e5e44f0d6dd839e98353a08d466c047634527d8e2d4c7edd",
+      "sha256": "cc71d626dad5321335e47cdafa57a4395742ccd5593bcf5c5a73544139abd7c7",
       "bytes": 2787
     },
     {
@@ -227,7 +227,7 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-full-suite.log",
-      "sha256": "34fc2ae4e558394b6af2c9674941feb17c5840592e51f45c3e186e492bfd1c12",
+      "sha256": "afa5bcf26c94f551ab129405fb29772b78811f8e22697feb24622fc7e798ee86",
       "bytes": 7746
     },
     {
@@ -237,27 +237,27 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-m2.02.log",
-      "sha256": "f91c58258a000fc0e10eb21f1e057539f85d72e9669bbdc51286bc755a9f1c16",
+      "sha256": "7130bdd4e38c68e75417a0d871b7edad907e676a50d46b526ac73277b817346b",
       "bytes": 1269
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-mlx-registration.log",
-      "sha256": "15b024e974350bb1f9aef91fbcf2598f9f806e25d922030ffbf14be9d91d4828",
+      "sha256": "47d1659134622d4f9849866d4ff0bcb0ad48bb41e6eb3cb1b19c8000b9184e66",
       "bytes": 1195
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-regression.log",
-      "sha256": "df92d84a4081becb2bc53fc2544945d2d6f30b82a67b84aaa235bc2c63a49e5a",
+      "sha256": "4b28546b9fa929a756be09ea6b59b6034ece401637d576184c2a6dc45f024454",
       "bytes": 3098
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-verbose-cases.log",
-      "sha256": "006bd3d7c64dde9437bfcdbc4f46e60485b4223a79958430b933882e396fca64",
-      "bytes": 2571
+      "sha256": "adaa7a662b88c8cc02344b2cf2c0116323c1739883766e4a61539fa6730f79ea",
+      "bytes": 1609
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-release-core-audit.log",
-      "sha256": "67ec658fafa864a2125adfd5ff94c55baa48f4e30031fb4878ec7f343e887f4d",
+      "sha256": "e52e6bc1e5bddbdaa27fda503c348b23757e2b2170fd41c20ecbe9c8db200e01",
       "bytes": 2803
     },
     {
@@ -267,21 +267,26 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-release-m2.02.log",
-      "sha256": "2e57cccf6194bdb76e92f7894c4b1335116f7fe04cd4f1018775270c6ebf9bd2",
+      "sha256": "26e3d7044b2a9dabe625391ad881a9ce81f33dfe0fb1c60c3aa1d761bfcc58ce",
       "bytes": 1271
     },
     {
       "path": "artifacts/M2/M2.02/raw/portable-mlx-off-tests-off-build.log",
-      "sha256": "4313e7142527942d8a297fa2c8fcebfab01f1aa963425a89d8964cf44860b2cb",
-      "bytes": 229
+      "sha256": "e62d5cf6194416a0cd1a6ec569b8e7fff1856b933aed8954bc24cf8862fa4446",
+      "bytes": 494
     },
     {
       "path": "artifacts/M2/M2.02/raw/portable-mlx-off-tests-off-configure.log",
-      "sha256": "f5d38e823ca5c7b9c8640548e7ffc12cc4c4299abda015155219148ba58b1f59",
+      "sha256": "7542c7847229114861500b98b29f1e0e0a0863c948bdf15303e7b0b9a686f340",
       "bytes": 239
+    },
+    {
+      "path": "artifacts/M2/M2.02/raw/reproduce-evidence.txt",
+      "sha256": "8000c27112bbb890f58d20942e7c33a7d62feef3977e5089503c32e60280ac72",
+      "bytes": 938
     }
   ],
-  "code_revision": "209de221a7f464f7bcabeadadb906a2df7a8cd15",
+  "code_revision": "978ffee8a1a7c4ea04e36e41984573294dc0462b",
   "linux_environment": {
     "uname": "Linux runnervmhf5zu 7.0.0-1020-azure #21~24.04.2-Ubuntu SMP PREEMPT aarch64",
     "cmake": "3.31.6",
@@ -293,38 +298,43 @@
   "ci": {
     "provider": "github-actions",
     "workflow": ".github/workflows/linux-arm64-ci.yml",
-    "run_id": 49075088544,
-    "run_url": "https://github.com/skg7on/EdgeLLM/actions/runs/49075088544",
-    "head_sha": "4b19a16a63ecee560b4a40055262031cff08b323",
-    "conclusion": "success",
-    "recorded_at": "2026-12-13T06:14:03Z",
+    "run_id": null,
+    "run_url": null,
+    "head_sha": "978ffee8a1a7c4ea04e36e41984573294dc0462b",
+    "conclusion": "pending",
+    "recorded_at": null,
     "environment": "artifacts/M2/M2.02/raw/linux-arm64-environment.txt",
     "presets": {
       "linux-arm64-debug": {
-        "status": "PASS",
-        "tests": "8/8",
+        "status": "NOT_RUN",
+        "tests": "not run",
         "log": "artifacts/M2/M2.02/raw/linux-arm64-debug-m2.02.log",
-        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-debug-m2.02-inventory.log"
+        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-debug-m2.02-inventory.log",
+        "superseded_by": "978ffee8a1a7c4ea04e36e41984573294dc0462b"
       },
       "linux-arm64-release": {
-        "status": "PASS",
-        "tests": "8/8",
+        "status": "NOT_RUN",
+        "tests": "not run",
         "log": "artifacts/M2/M2.02/raw/linux-arm64-release-m2.02.log",
-        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-release-m2.02-inventory.log"
+        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-release-m2.02-inventory.log",
+        "superseded_by": "978ffee8a1a7c4ea04e36e41984573294dc0462b"
       },
       "linux-arm64-asan": {
-        "status": "PASS",
-        "tests": "8/8",
+        "status": "NOT_RUN",
+        "tests": "not run",
         "log": "artifacts/M2/M2.02/raw/linux-arm64-asan-m2.02.log",
-        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-asan-m2.02-inventory.log"
+        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-asan-m2.02-inventory.log",
+        "superseded_by": "978ffee8a1a7c4ea04e36e41984573294dc0462b"
       },
       "linux-arm64-tsan": {
-        "status": "PASS",
-        "tests": "8/8",
+        "status": "NOT_RUN",
+        "tests": "not run",
         "log": "artifacts/M2/M2.02/raw/linux-arm64-tsan-m2.02.log",
-        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-tsan-m2.02-inventory.log"
+        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-tsan-m2.02-inventory.log",
+        "superseded_by": "978ffee8a1a7c4ea04e36e41984573294dc0462b"
       }
-    }
+    },
+    "note": "NOT_RUN until Linux ARM64 CI runs on the fixed head. Earlier runs and their raw logs are historical."
   },
   "review_fixes": {
     "round_1": "b0f48eda72e3d1e54f6610ed8c212c5577b737c5 closes PR #89 ABI and ownership defects",

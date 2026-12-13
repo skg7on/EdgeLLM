@@ -1,1 +1,44 @@
-ninja: no work to do.
+[1/41] Building CXX object CMakeFiles/edgellm_core.dir/src/execution/capabilities.cpp.o
+[2/41] Building CXX object CMakeFiles/edgellm_core.dir/src/execution/descriptors.cpp.o
+[3/41] Linking CXX static library libedgellm_core.a
+[4/41] Linking CXX executable edgellm
+[5/41] Linking CXX executable edgellm-mlx-async-probe
+[6/41] Linking CXX executable edgellm-mlx-smoke
+[7/41] Linking CXX executable edgellm-mlx-memory-probe
+[8/41] Linking CXX executable edgellm-mlx-ops-probe
+[9/41] Linking CXX executable edgellm-m1-weight-load
+[10/41] Linking CXX executable edgellm-mlx-completion
+[11/41] Linking CXX executable edgellm-native-bench
+[12/41] Linking CXX executable edgellm_m2_mlx_registration
+[13/41] Linking CXX executable edgellm-m1-mlx-decoder
+[14/41] Linking CXX executable edgellm_abi_contract_cpp
+[15/41] Linking CXX executable edgellm_mock_events
+[16/41] Linking CXX executable edgellm-m1-dense-cache
+[17/41] Linking CXX executable edgellm_m1_types
+[18/41] Linking CXX executable edgellm_m1_json
+[19/41] Linking CXX executable edgellm_m1_digest
+[20/41] Linking CXX executable edgellm-mlx-golden
+[21/41] Linking CXX executable edgellm_m1_local_budget
+[22/41] Linking CXX executable edgellm_m1_safetensors
+[23/41] Linking CXX executable edgellm_m1_model_spec
+[24/41] Linking CXX executable edgellm-native-generate
+[25/41] Linking CXX executable edgellm-m1-mlx-linear
+ld: warning: ignoring duplicate libraries: 'libedgellm_core.a'
+[26/41] Linking CXX executable edgellm-m1-qwen3-decoder
+[27/41] Linking CXX executable edgellm_m1_sequence_cursor
+[28/41] Linking CXX executable edgellm_m2_handles
+[29/41] Linking CXX executable edgellm_m2_profiles
+[30/41] Linking CXX executable edgellm_m2_lifecycle
+[31/41] Linking CXX executable edgellm_m1_sampler
+[32/41] Linking CXX executable edgellm_m2_registry
+[33/41] Linking CXX executable edgellm_m2_descriptors
+[34/41] Linking CXX executable edgellm_m2_queues
+[35/41] Linking CXX executable edgellm_m2_builtin_execution
+[36/41] Linking CXX executable edgellm_m1_tokenizer
+[37/41] Linking CXX executable edgellm_m1_attention_ref
+[38/41] Linking CXX executable edgellm_m1_cpu_decoder
+[39/41] Linking CXX executable edgellm-m1-mlx-attention
+ld: warning: ignoring duplicate libraries: 'libedgellm_core.a'
+[40/41] Linking CXX executable edgellm-paged-kv-probe
+[41/41] Linking CXX executable edgellm_m1_generation
+ld: warning: ignoring duplicate libraries: 'libedgellm_core.a'

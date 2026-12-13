@@ -1,28 +1,28 @@
 Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-debug
     Start  3: T-M2-02.mlx_registration
-1/9 Test  #3: T-M2-02.mlx_registration .........   Passed    0.08 sec
+1/9 Test  #3: T-M2-02.mlx_registration .........   Passed    0.65 sec
     Start 24: T-M2-02.abi_c11
 2/9 Test #24: T-M2-02.abi_c11 ..................   Passed    0.00 sec
     Start 34: T-M2-02.registry
-3/9 Test #34: T-M2-02.registry .................   Passed    0.00 sec
+3/9 Test #34: T-M2-02.registry .................   Passed    0.21 sec
     Start 35: T-M2-02.handles
-4/9 Test #35: T-M2-02.handles ..................   Passed    0.00 sec
+4/9 Test #35: T-M2-02.handles ..................   Passed    0.23 sec
     Start 36: T-M2-02.profiles
-5/9 Test #36: T-M2-02.profiles .................   Passed    0.00 sec
+5/9 Test #36: T-M2-02.profiles .................   Passed    0.45 sec
     Start 37: T-M2-02.descriptors
-6/9 Test #37: T-M2-02.descriptors ..............   Passed    0.02 sec
+6/9 Test #37: T-M2-02.descriptors ..............   Passed    0.54 sec
     Start 38: T-M2-02.cpu_ref
-7/9 Test #38: T-M2-02.cpu_ref ..................   Passed    0.02 sec
+7/9 Test #38: T-M2-02.cpu_ref ..................   Passed    0.49 sec
     Start 39: T-M2-02.mock
-8/9 Test #39: T-M2-02.mock .....................   Passed    0.00 sec
+8/9 Test #39: T-M2-02.mock .....................   Passed    0.01 sec
     Start 49: T-M2-02.core_audit
-9/9 Test #49: T-M2-02.core_audit ...............   Passed    0.16 sec
+9/9 Test #49: T-M2-02.core_audit ...............   Passed    0.17 sec
 
 100% tests passed, 0 tests failed out of 9
 
 Label Time Summary:
-conformance    =   0.29 sec*proc (9 tests)
-mlx            =   0.08 sec*proc (1 test)
-unit           =   0.29 sec*proc (8 tests)
+conformance    =   2.75 sec*proc (9 tests)
+mlx            =   0.65 sec*proc (1 test)
+unit           =   2.75 sec*proc (8 tests)
 
-Total Test time (real) =   0.30 sec
+Total Test time (real) =   2.76 sec

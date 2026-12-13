@@ -1,6 +1,10 @@
+[  2%] Building CXX object CMakeFiles/edgellm_core.dir/src/execution/capabilities.cpp.o
+[  5%] Building CXX object CMakeFiles/edgellm_core.dir/src/execution/descriptors.cpp.o
+[  8%] Linking CXX static library libedgellm_core.a
 [ 61%] Built target edgellm_core
 [ 66%] Built target edgellm_mock
 [ 80%] Built target edgellm_cpu_ref
 [ 86%] Built target edgellm_cpu_ref_registration
 [ 91%] Built target edgellm_builtins_portable
+[ 94%] Linking CXX executable edgellm
 [100%] Built target edgellm_cli
