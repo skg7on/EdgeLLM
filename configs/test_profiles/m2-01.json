@@ -1,0 +1,12 @@
+{
+  "slots": 3,
+  "ingress_count": 2,
+  "ingress_bytes": 16,
+  "mailbox_tokens": 1,
+  "max_prompt_tokens": 5,
+  "max_prompt_bytes": 20,
+  "max_new_tokens": 4,
+  "context": 8,
+  "vocab_size": 64,
+  "seed": 1801
+}

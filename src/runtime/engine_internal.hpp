@@ -1,0 +1,186 @@
+// Copyright 2026 EdgeLLM contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#pragma once
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <optional>
+
+#include <edgellm/engine.hpp>
+
+#include "runtime/event_loop.hpp"
+#include "runtime/queue.hpp"
+#include "runtime/request_table.hpp"
+
+namespace edgellm {
+
+// Unvalidated limits as read from a profile. `Limits::from` rejects any
+// combination that cannot be allocated or admitted.
+struct RawLimits {
+  std::uint32_t slots = 0;
+  std::uint32_t ingress_count = 0;
+  std::uint64_t ingress_bytes = 0;
+  std::uint32_t mailbox_tokens = 0;
+  std::uint32_t max_prompt_tokens = 0;
+  std::uint64_t max_prompt_bytes = 0;
+  std::uint32_t max_new_tokens = 0;
+  std::uint32_t context = 0;
+  std::uint32_t vocab_size = 0;
+  std::uint64_t seed = 0;
+};
+
+// A validated admission profile. The object exists only when every capacity is
+// positive, pool products fit, and a full-size prompt fits its byte cap.
+class Limits {
+public:
+  static Result<Limits> from(RawLimits raw);
+
+  std::uint32_t slots() const noexcept { return slots_; }
+  std::uint32_t ingress_count() const noexcept { return ingress_count_; }
+  std::uint64_t ingress_bytes() const noexcept { return ingress_bytes_; }
+  std::uint32_t mailbox_tokens() const noexcept { return mailbox_tokens_; }
+  std::uint32_t max_prompt_tokens() const noexcept {
+    return max_prompt_tokens_;
+  }
+  std::uint64_t max_prompt_bytes() const noexcept { return max_prompt_bytes_; }
+  std::uint32_t max_new_tokens() const noexcept { return max_new_tokens_; }
+  std::uint32_t context() const noexcept { return context_; }
+  std::uint32_t vocab_size() const noexcept { return vocab_size_; }
+  std::uint64_t seed() const noexcept { return seed_; }
+
+private:
+  Limits() = default;
+
+  std::uint32_t slots_ = 0;
+  std::uint32_t ingress_count_ = 0;
+  std::uint64_t ingress_bytes_ = 0;
+  std::uint32_t mailbox_tokens_ = 0;
+  std::uint32_t max_prompt_tokens_ = 0;
+  std::uint64_t max_prompt_bytes_ = 0;
+  std::uint32_t max_new_tokens_ = 0;
+  std::uint32_t context_ = 0;
+  std::uint32_t vocab_size_ = 0;
+  std::uint64_t seed_ = 0;
+};
+
+// Process-wide monotonic request-ID source. IDs are nonzero; UINT64_MAX is the
+// exhausted sentinel, so the last issued ID is UINT64_MAX - 1.
+class IdSource {
+public:
+  IdSource();
+  explicit IdSource(std::shared_ptr<std::atomic<std::uint64_t>> counter);
+
+  Result<RequestId> next();
+
+  void set_for_test(std::uint64_t value) noexcept;
+
+private:
+  std::shared_ptr<std::atomic<std::uint64_t>> counter_;
+};
+
+// The mailbox plus its synchronization, moved out of the ring so the ring
+// stays a plain movable data structure.
+struct MailboxControl {
+  explicit MailboxControl(std::uint32_t capacity)
+      : mailbox(std::move(Mailbox::from(capacity).value())) {}
+  std::mutex mutex;
+  std::condition_variable cv;
+  Mailbox mailbox;
+  bool closed = false;
+};
+
+// Shared per-request control block. The handle keeps this alive so a dropped
+// or moved-from handle can signal cancellation and release its client credit
+// safely even after the owner has recycled the slot.
+struct RequestControl {
+  RequestId id = 0;
+  RequestKey key{};
+  std::atomic<bool> cancel_requested{false};
+  std::shared_ptr<RequestTable> table;
+  std::shared_ptr<MailboxControl> mailbox;
+};
+
+// A fully admitted, dequeueable request. The prompt storage is normalized to
+// its retained capacity so `byte_cost` reflects actual retained bytes.
+struct Accepted {
+  RequestId id = 0;
+  RequestKey key{};
+  std::vector<TokenId> prompt{};
+  std::uint32_t max_new_tokens = 0;
+  SamplingOptions sampling = SamplingOptions::greedy();
+  std::uint64_t isolation_domain = 0;
+  Deadline deadline{};
+  std::uint64_t seed = 0;
+  std::uint64_t byte_cost = 0;
+  std::shared_ptr<RequestControl> control;
+};
+
+// Bounded admission. `accept` reserves a slot, a cancellation cell, an ID and
+// the queued byte budget atomically under its mutex; `take` transfers the next
+// record to the owner. The public `Engine::submit` delegates to `accept`.
+class Ingress {
+public:
+  static Result<std::unique_ptr<Ingress>> create(Limits limits);
+  static Result<std::unique_ptr<Ingress>>
+  create(Limits limits, std::shared_ptr<IdSource> id_source);
+
+  Result<RequestHandle> accept(RequestSpec spec);
+  std::optional<Accepted> take();
+
+  std::size_t queued_count() const noexcept;
+  std::uint64_t queued_bytes() const noexcept;
+  std::size_t cancel_cells() const noexcept;
+  std::size_t outstanding_handles() const noexcept;
+
+  std::shared_ptr<RequestTable> table() const noexcept { return table_; }
+
+  void close() noexcept;
+  bool closed() const noexcept;
+
+  // Test seam: force the next storage allocation to fail and roll back.
+  void set_fail_storage_for_test(bool fail) noexcept {
+    fail_next_storage_ = fail;
+  }
+
+private:
+  Ingress(Limits limits, std::shared_ptr<RequestTable> table,
+          std::shared_ptr<IdSource> id_source);
+
+  std::uint64_t charge_bytes(const std::vector<TokenId> &prompt) const noexcept;
+
+  mutable std::mutex mutex_;
+  Limits limits_;
+  std::shared_ptr<RequestTable> table_;
+  std::shared_ptr<IdSource> id_source_;
+  std::deque<Accepted> queue_;
+  std::uint64_t queued_bytes_ = 0;
+  bool closed_ = false;
+  bool fail_next_storage_ = false;
+};
+
+// Private construction seam for the engine until M2.06 publishes the portable
+// embedding constructor. Binds a validated profile, a clock and a step source.
+class EngineAccess {
+public:
+  static Result<std::unique_ptr<Engine>>
+  start(Limits limits, std::shared_ptr<Clock> clock,
+        std::unique_ptr<StepSource> source);
+};
+
+} // namespace edgellm

@@ -89,6 +89,13 @@ edgellm_add_fixture_test(edgellm_m1_local_budget T-M1-02.budget
 edgellm_add_fixture_test(edgellm_m1_sequence_cursor T-M1-05.cursor
   tests/unit/sequence_cursor.cpp edgellm_core unit 60)
 
+edgellm_add_fixture_test(edgellm_m2_lifecycle T-M2-01.lifecycle
+  tests/unit/request_lifecycle.cpp edgellm_core unit 60)
+edgellm_use_json(edgellm_m2_lifecycle)
+
+edgellm_add_fixture_test(edgellm_m2_queues T-M2-01.queues
+  tests/integration/engine_queues.cpp edgellm_core integration 60)
+
 edgellm_add_fixture_test(edgellm_m1_sampler T-M1-06.sampler
   tests/unit/sampler.cpp edgellm_core unit 60)
 
