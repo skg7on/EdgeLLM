@@ -129,9 +129,16 @@ The concurrent submit/cancel race, including duplicate cancellation, passed all
 
 ## Linux ARM64 and sanitizers
 
-The PR-triggered Linux ARM64 CI run executes `T-M2-01.lifecycle` and
-`T-M2-01.queues` on the debug, release, ASan/UBSan and TSan presets and
-uploads each log. Results are recorded in `gate.json` when the run completes.
+[CI run 49051632495](https://github.com/skg7on/EdgeLLM/actions/runs/49051632495)
+ran `T-M2-01.lifecycle` and `T-M2-01.queues` on all four Linux ARM64 presets;
+both tests pass 2/2 on each.
+
+| Preset | Status | Evidence |
+| --- | --- | --- |
+| `linux-arm64-debug` | `PASS` | [raw/linux-arm64-debug-m2.01.log](raw/linux-arm64-debug-m2.01.log) |
+| `linux-arm64-release` | `PASS` | [raw/linux-arm64-release-m2.01.log](raw/linux-arm64-release-m2.01.log) |
+| `linux-arm64-asan` | `PASS` | [raw/linux-arm64-asan-m2.01.log](raw/linux-arm64-asan-m2.01.log) |
+| `linux-arm64-tsan` | `PASS` | [raw/linux-arm64-tsan-m2.01.log](raw/linux-arm64-tsan-m2.01.log) |
 
 Local macOS sanitizer runs are `NOT_RUN`: the Apple clang 21 ASan/UBSan and
 TSan runtimes fault on a trivial program on this host

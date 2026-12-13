@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "work_package": "M2.01",
-  "status": "verification-in-progress",
-  "decision": "NOT_RUN",
+  "status": "complete",
+  "decision": "PASS",
   "target": "apple-m5",
   "revision": "d8c03209b1dbe3a44894b5a3dc61fcc55002df6a",
   "generated": "2026-12-13",
@@ -11,7 +11,8 @@
     "issue": 18,
     "pull_request": 87,
     "defect_baseline": "46a339d",
-    "gate_inputs": "artifacts/M2/M2.01/gate-inputs.json"
+    "gate_inputs": "artifacts/M2/M2.01/gate-inputs.json",
+    "linux_ci_run": "https://github.com/skg7on/EdgeLLM/actions/runs/49051632495"
   },
   "rows": [
     {
@@ -113,34 +114,34 @@
     {
       "id": "linux-arm64-debug",
       "target": "linux-arm64",
-      "status": "NOT_RUN",
+      "status": "PASS",
       "required": true,
-      "evidence": "",
-      "reason": "PR #87 CI rerun pending for revision d8c0320"
+      "evidence": "artifacts/M2/M2.01/raw/linux-arm64-debug-m2.01.log",
+      "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 debug in CI run 49051632495"
     },
     {
       "id": "linux-arm64-release",
       "target": "linux-arm64",
-      "status": "NOT_RUN",
+      "status": "PASS",
       "required": true,
-      "evidence": "",
-      "reason": "PR #87 CI rerun pending for revision d8c0320"
+      "evidence": "artifacts/M2/M2.01/raw/linux-arm64-release-m2.01.log",
+      "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 release in CI run 49051632495"
     },
     {
       "id": "linux-arm64-asan",
       "target": "linux-arm64",
-      "status": "NOT_RUN",
+      "status": "PASS",
       "required": true,
-      "evidence": "",
-      "reason": "PR #87 CI rerun pending for revision d8c0320"
+      "evidence": "artifacts/M2/M2.01/raw/linux-arm64-asan-m2.01.log",
+      "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 asan in CI run 49051632495"
     },
     {
       "id": "linux-arm64-tsan",
       "target": "linux-arm64",
-      "status": "NOT_RUN",
+      "status": "PASS",
       "required": true,
-      "evidence": "",
-      "reason": "PR #87 CI rerun pending for revision d8c0320"
+      "evidence": "artifacts/M2/M2.01/raw/linux-arm64-tsan-m2.01.log",
+      "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 tsan in CI run 49051632495"
     },
     {
       "id": "macos-sanitizers",
