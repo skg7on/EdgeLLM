@@ -1,0 +1,50 @@
+=== repeat 1: ctest --preset linux-arm64-tsan -R ^T-M2-01[.]queues$ ===
+1/1 Test #22: T-M2-01.queues ...................***Failed    0.66 sec
+WARNING: ThreadSanitizer: data race (pid=10672)
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+WARNING: ThreadSanitizer: data race (pid=10672)
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+WARNING: ThreadSanitizer: data race (pid=10672)
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+WARNING: ThreadSanitizer: data race (pid=10672)
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+WARNING: ThreadSanitizer: data race (pid=10672)
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+WARNING: ThreadSanitizer: data race (pid=10672)
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+WARNING: ThreadSanitizer: data race (pid=10672)
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+0% tests passed, 1 tests failed out of 1
+	 22 - T-M2-01.queues (Failed)                           integration
+=== repeat 2: ctest --preset linux-arm64-tsan -R ^T-M2-01[.]queues$ ===
+1/1 Test #22: T-M2-01.queues ...................***Failed    0.74 sec
+WARNING: ThreadSanitizer: data race (pid=10709)
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+WARNING: ThreadSanitizer: data race (pid=10709)
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+WARNING: ThreadSanitizer: data race (pid=10709)
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+WARNING: ThreadSanitizer: data race (pid=10709)
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+WARNING: ThreadSanitizer: data race (pid=10709)
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+WARNING: ThreadSanitizer: data race (pid=10709)
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+WARNING: ThreadSanitizer: data race (pid=10709)
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+0% tests passed, 1 tests failed out of 1
+	 22 - T-M2-01.queues (Failed)                           integration
+=== repeat 3: ctest --preset linux-arm64-tsan -R ^T-M2-01[.]queues$ ===
+1/1 Test #22: T-M2-01.queues ...................***Failed    0.58 sec
+WARNING: ThreadSanitizer: data race (pid=10746)
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+WARNING: ThreadSanitizer: data race (pid=10746)
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+WARNING: ThreadSanitizer: data race (pid=10746)
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+WARNING: ThreadSanitizer: data race (pid=10746)
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+WARNING: ThreadSanitizer: data race (pid=10746)
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+0% tests passed, 1 tests failed out of 1
+	 22 - T-M2-01.queues (Failed)                           integration

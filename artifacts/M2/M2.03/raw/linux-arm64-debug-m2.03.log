@@ -1,0 +1,79 @@
+UpdateCTestConfiguration  from :/home/ubuntu/EdgeLLM/DartConfiguration.tcl
+Test project /home/ubuntu/EdgeLLM/build/linux-arm64-debug
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 14
+    Start 14: T-M2-03.plan
+
+14: Test command: /home/ubuntu/EdgeLLM/build/linux-arm64-debug/edgellm_m2_execution_plan
+14: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-debug
+14: Test timeout computed to be: 60
+1/7 Test #14: T-M2-03.plan .....................   Passed    0.00 sec
+test 24
+    Start 24: T-M2-03.commit
+
+24: Test command: /home/ubuntu/EdgeLLM/build/linux-arm64-debug/edgellm_m2_transaction_commit
+24: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-debug
+24: Test timeout computed to be: 120
+2/7 Test #24: T-M2-03.commit ...................   Passed    0.00 sec
+test 25
+    Start 25: T-M2-03.protocol
+
+25: Test command: /home/ubuntu/EdgeLLM/build/linux-arm64-debug/edgellm_m2_completion_protocol
+25: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-debug
+25: Test timeout computed to be: 60
+3/7 Test #25: T-M2-03.protocol .................   Passed    0.00 sec
+test 26
+    Start 26: T-M2-03.trace
+
+26: Test command: /home/ubuntu/EdgeLLM/build/linux-arm64-debug/edgellm_m2_completion_protocol "trace"
+26: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-debug
+26: Test timeout computed to be: 60
+26: completion_protocol trace: pass
+4/7 Test #26: T-M2-03.trace ....................   Passed    0.00 sec
+test 27
+    Start 27: T-M2-03.submission
+
+27: Test command: /home/ubuntu/EdgeLLM/build/linux-arm64-debug/edgellm_m2_submission
+27: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-debug
+27: Test timeout computed to be: 120
+5/7 Test #27: T-M2-03.submission ...............   Passed    0.01 sec
+test 28
+    Start 28: T-M2-03.engine
+
+28: Test command: /home/ubuntu/EdgeLLM/build/linux-arm64-debug/edgellm_m2_engine_transaction "engine"
+28: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-debug
+28: Test timeout computed to be: 180
+28: engine_transaction engine: pass
+6/7 Test #28: T-M2-03.engine ...................   Passed    0.26 sec
+test 29
+    Start 29: T-M2-03.quarantine
+
+29: Test command: /home/ubuntu/EdgeLLM/build/linux-arm64-debug/edgellm_m2_engine_transaction "quarantine"
+29: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-debug
+29: Test timeout computed to be: 180
+29: engine_transaction quarantine: pass
+7/7 Test #29: T-M2-03.quarantine ...............   Passed    0.13 sec
+
+The following tests passed:
+	T-M2-03.plan
+	T-M2-03.commit
+	T-M2-03.protocol
+	T-M2-03.trace
+	T-M2-03.submission
+	T-M2-03.engine
+	T-M2-03.quarantine
+
+100% tests passed, 0 tests failed out of 7
+
+Label Time Summary:
+conformance    =   0.01 sec*proc (3 tests)
+fault          =   0.40 sec*proc (5 tests)
+integration    =   0.39 sec*proc (2 tests)
+unit           =   0.00 sec*proc (4 tests)
+
+Total Test time (real) =   0.40 sec

@@ -1,0 +1,493 @@
+Test project /home/ubuntu/EdgeLLM/build/linux-arm64-tsan
+      Start  3: T-M0-06.abi_c11
+ 1/17 Test  #3: T-M0-06.abi_c11 ..................   Passed    0.01 sec
+      Start  4: T-M2-02.abi_c11
+ 2/17 Test  #4: T-M2-02.abi_c11 ..................   Passed    0.01 sec
+      Start  5: T-M0-06.abi_cpp
+ 3/17 Test  #5: T-M0-06.abi_cpp ..................   Passed    0.01 sec
+      Start  6: T-M0-06.mock_events
+ 4/17 Test  #6: T-M0-06.mock_events ..............   Passed    0.01 sec
+      Start 13: T-M1-05.cursor
+ 5/17 Test #13: T-M1-05.cursor ...................   Passed    0.01 sec
+      Start 15: T-M2-02.registry
+ 6/17 Test #15: T-M2-02.registry .................   Passed    0.01 sec
+      Start 16: T-M2-02.handles
+ 7/17 Test #16: T-M2-02.handles ..................   Passed    0.01 sec
+      Start 17: T-M2-02.profiles
+ 8/17 Test #17: T-M2-02.profiles .................   Passed    0.01 sec
+      Start 18: T-M2-02.descriptors
+ 9/17 Test #18: T-M2-02.descriptors ..............   Passed    0.47 sec
+      Start 19: T-M2-02.cpu_ref
+10/17 Test #19: T-M2-02.cpu_ref ..................   Passed    0.11 sec
+      Start 20: T-M2-02.mock
+11/17 Test #20: T-M2-02.mock .....................   Passed    0.06 sec
+      Start 21: T-M2-01.lifecycle
+12/17 Test #21: T-M2-01.lifecycle ................   Passed    0.01 sec
+      Start 22: T-M2-01.queues
+13/17 Test #22: T-M2-01.queues ...................***Failed    0.73 sec
+==================
+WARNING: ThreadSanitizer: data race (pid=10130)
+  Write of size 8 at 0xfffff1c004b8 by thread T6 (mutexes: write M0, write M1):
+    #0 edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 (edgellm_m2_queues+0x61080) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #1 recycle_terminals /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:961 (edgellm_m2_queues+0x4b6f8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 run_turn /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1707 (edgellm_m2_queues+0x50bdc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 owner_main /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1871 (edgellm_m2_queues+0x51c68) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 operator() /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1952 (edgellm_m2_queues+0x5215c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 __invoke_impl<void, edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:63 (edgellm_m2_queues+0x58d24) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 __invoke<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:98 (edgellm_m2_queues+0x58b04) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 _M_invoke<0, 1> /usr/include/c++/15/bits/std_thread.h:303 (edgellm_m2_queues+0x58838) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 operator() /usr/include/c++/15/bits/std_thread.h:310 (edgellm_m2_queues+0x586c8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #9 _M_run /usr/include/c++/15/bits/std_thread.h:255 (edgellm_m2_queues+0x5858c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #10 <null> <null> (libstdc++.so.6+0xe785c) (BuildId: 74e5051e9bf2e80c2f04af1821833645108880fc)
+
+  Previous read of size 1 at 0xfffff1c004b8 by main thread:
+    #0 std::_Optional_base<edgellm::MemoryEstimate, true, true>::_M_is_engaged() const /usr/include/c++/15/optional:563 (edgellm_m2_queues+0x779ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #1 std::optional<edgellm::MemoryEstimate>::operator bool() const /usr/include/c++/15/optional:1205 (edgellm_m2_queues+0x69998) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 edgellm::EngineAccess::residency(edgellm::Engine&) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:2032 (edgellm_m2_queues+0x53064) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 wait_for_residency<(anonymous namespace)::run_replay_script()::<lambda(const edgellm::EngineAccess::Residency&)> > /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:268 (edgellm_m2_queues+0x17dc4) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 run_replay_script /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:543 (edgellm_m2_queues+0xa52c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 test_deterministic_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:558 (edgellm_m2_queues+0xabc8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1823 (edgellm_m2_queues+0x173a8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+  Location is heap block of size 40448 at 0xfffff1c00000 allocated by main thread:
+    #0 operator new(unsigned long) ../../../../src/libsanitizer/tsan/tsan_new_delete.cpp:64 (libtsan.so.2+0xae998) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 std::__new_allocator<edgellm::EngineImpl::RequestState>::allocate(unsigned long, void const*) /usr/include/c++/15/bits/new_allocator.h:151 (edgellm_m2_queues+0x93514) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 std::allocator<edgellm::EngineImpl::RequestState>::allocate(unsigned long) /usr/include/c++/15/bits/allocator.h:203 (edgellm_m2_queues+0x84b3c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 std::allocator_traits<std::allocator<edgellm::EngineImpl::RequestState> >::allocate(std::allocator<edgellm::EngineImpl::RequestState>&, unsigned long) /usr/include/c++/15/bits/alloc_traits.h:614 (edgellm_m2_queues+0x84b3c)
+    #4 std::_Vector_base<edgellm::EngineImpl::RequestState, std::allocator<edgellm::EngineImpl::RequestState> >::_M_allocate(unsigned long) /usr/include/c++/15/bits/stl_vector.h:387 (edgellm_m2_queues+0x84b3c)
+    #5 std::vector<edgellm::EngineImpl::RequestState, std::allocator<edgellm::EngineImpl::RequestState> >::_M_default_append(unsigned long) /usr/include/c++/15/bits/vector.tcc:845 (edgellm_m2_queues+0x7a178) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 std::vector<edgellm::EngineImpl::RequestState, std::allocator<edgellm::EngineImpl::RequestState> >::resize(unsigned long) /usr/include/c++/15/bits/stl_vector.h:1146 (edgellm_m2_queues+0x6b740) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1942 (edgellm_m2_queues+0x5239c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 edgellm::test::build_engine(edgellm::RawLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/tests/unit/engine_fixture.hpp:94 (edgellm_m2_queues+0x218e8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #9 run_replay_script /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:480 (edgellm_m2_queues+0x9d18) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #10 test_deterministic_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:558 (edgellm_m2_queues+0xabc8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #11 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1823 (edgellm_m2_queues+0x173a8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+  Mutex M0 (0xfffff2e01e90) created at:
+    #0 pthread_mutex_lock ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1424 (libtsan.so.2+0x5dc5c) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 __gthread_mutex_lock(pthread_mutex_t*) /usr/include/aarch64-linux-gnu/c++/15/bits/gthr-default.h:795 (edgellm_m2_queues+0x1e39c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 std::mutex::lock() /usr/include/c++/15/bits/std_mutex.h:115 (edgellm_m2_queues+0x1e39c)
+    #3 std::unique_lock<std::mutex>::lock() /usr/include/c++/15/bits/unique_lock.h:144 (edgellm_m2_queues+0x2ec80) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 std::unique_lock<std::mutex>::unique_lock(std::mutex&) /usr/include/c++/15/bits/unique_lock.h:75 (edgellm_m2_queues+0x27eac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 owner_main /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1839 (edgellm_m2_queues+0x51a70) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 operator() /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1952 (edgellm_m2_queues+0x5215c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 __invoke_impl<void, edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:63 (edgellm_m2_queues+0x58d24) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 __invoke<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:98 (edgellm_m2_queues+0x58b04) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #9 _M_invoke<0, 1> /usr/include/c++/15/bits/std_thread.h:303 (edgellm_m2_queues+0x58838) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #10 operator() /usr/include/c++/15/bits/std_thread.h:310 (edgellm_m2_queues+0x586c8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #11 _M_run /usr/include/c++/15/bits/std_thread.h:255 (edgellm_m2_queues+0x5858c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #12 <null> <null> (libstdc++.so.6+0xe785c) (BuildId: 74e5051e9bf2e80c2f04af1821833645108880fc)
+
+  Mutex M1 (0xfffff1e03cc0) created at:
+    #0 pthread_mutex_lock ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1424 (libtsan.so.2+0x5dc5c) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 __gthread_mutex_lock(pthread_mutex_t*) /usr/include/aarch64-linux-gnu/c++/15/bits/gthr-default.h:795 (edgellm_m2_queues+0x1e39c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 std::mutex::lock() /usr/include/c++/15/bits/std_mutex.h:115 (edgellm_m2_queues+0x1e39c)
+    #3 std::lock_guard<std::mutex>::lock_guard(std::mutex&) /usr/include/c++/15/bits/std_mutex.h:252 (edgellm_m2_queues+0x24df4) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 set_control /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:574 (edgellm_m2_queues+0x48908) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 edgellm::Engine::submit(edgellm::RequestSpec) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:2145 (edgellm_m2_queues+0x540dc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 run_replay_script /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:495 (edgellm_m2_queues+0x9df4) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 test_deterministic_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:558 (edgellm_m2_queues+0xabc8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1823 (edgellm_m2_queues+0x173a8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+  Thread T6 (tid=10137, running) created by main thread at:
+    #0 pthread_create ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1078 (libtsan.so.2+0x5e83c) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 std::thread::_M_start_thread(std::unique_ptr<std::thread::_State, std::default_delete<std::thread::_State> >, void (*)()) <null> (libstdc++.so.6+0xe79e4) (BuildId: 74e5051e9bf2e80c2f04af1821833645108880fc)
+    #2 _S_create<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)> > /usr/include/c++/15/thread:271 (edgellm_m2_queues+0x559ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 jthread<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)> > /usr/include/c++/15/thread:167 (edgellm_m2_queues+0x551e8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1952 (edgellm_m2_queues+0x52508) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 edgellm::test::build_engine(edgellm::RawLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/tests/unit/engine_fixture.hpp:94 (edgellm_m2_queues+0x218e8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 run_replay_script /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:480 (edgellm_m2_queues+0x9d18) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 test_deterministic_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:558 (edgellm_m2_queues+0xabc8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1823 (edgellm_m2_queues+0x173a8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+==================
+==================
+WARNING: ThreadSanitizer: data race (pid=10130)
+  Write of size 8 at 0xfffff1c00240 by thread T7 (mutexes: write M0, write M1):
+    #0 edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 (edgellm_m2_queues+0x61080) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #1 recycle_terminals /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:961 (edgellm_m2_queues+0x4b6f8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 run_turn /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1707 (edgellm_m2_queues+0x50bdc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 owner_main /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1871 (edgellm_m2_queues+0x51c68) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 operator() /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1952 (edgellm_m2_queues+0x5215c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 __invoke_impl<void, edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:63 (edgellm_m2_queues+0x58d24) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 __invoke<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:98 (edgellm_m2_queues+0x58b04) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 _M_invoke<0, 1> /usr/include/c++/15/bits/std_thread.h:303 (edgellm_m2_queues+0x58838) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 operator() /usr/include/c++/15/bits/std_thread.h:310 (edgellm_m2_queues+0x586c8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #9 _M_run /usr/include/c++/15/bits/std_thread.h:255 (edgellm_m2_queues+0x5858c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #10 <null> <null> (libstdc++.so.6+0xe785c) (BuildId: 74e5051e9bf2e80c2f04af1821833645108880fc)
+
+  Previous read of size 1 at 0xfffff1c00240 by main thread:
+    #0 std::_Optional_base<edgellm::MemoryEstimate, true, true>::_M_is_engaged() const /usr/include/c++/15/optional:563 (edgellm_m2_queues+0x779ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #1 std::optional<edgellm::MemoryEstimate>::operator bool() const /usr/include/c++/15/optional:1205 (edgellm_m2_queues+0x69998) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 edgellm::EngineAccess::residency(edgellm::Engine&) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:2032 (edgellm_m2_queues+0x53064) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 wait_for_residency<(anonymous namespace)::run_seeded_replay(uint64_t)::<lambda(const edgellm::EngineAccess::Residency&)> > /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:268 (edgellm_m2_queues+0x1834c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 run_seeded_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:770 (edgellm_m2_queues+0xc2bc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 test_seeded_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:798 (edgellm_m2_queues+0xcc2c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1824 (edgellm_m2_queues+0x173ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+  Location is heap block of size 40448 at 0xfffff1c00000 allocated by main thread:
+    #0 operator new(unsigned long) ../../../../src/libsanitizer/tsan/tsan_new_delete.cpp:64 (libtsan.so.2+0xae998) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 std::__new_allocator<edgellm::EngineImpl::RequestState>::allocate(unsigned long, void const*) /usr/include/c++/15/bits/new_allocator.h:151 (edgellm_m2_queues+0x93514) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 std::allocator<edgellm::EngineImpl::RequestState>::allocate(unsigned long) /usr/include/c++/15/bits/allocator.h:203 (edgellm_m2_queues+0x84b3c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 std::allocator_traits<std::allocator<edgellm::EngineImpl::RequestState> >::allocate(std::allocator<edgellm::EngineImpl::RequestState>&, unsigned long) /usr/include/c++/15/bits/alloc_traits.h:614 (edgellm_m2_queues+0x84b3c)
+    #4 std::_Vector_base<edgellm::EngineImpl::RequestState, std::allocator<edgellm::EngineImpl::RequestState> >::_M_allocate(unsigned long) /usr/include/c++/15/bits/stl_vector.h:387 (edgellm_m2_queues+0x84b3c)
+    #5 std::vector<edgellm::EngineImpl::RequestState, std::allocator<edgellm::EngineImpl::RequestState> >::_M_default_append(unsigned long) /usr/include/c++/15/bits/vector.tcc:845 (edgellm_m2_queues+0x7a178) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 std::vector<edgellm::EngineImpl::RequestState, std::allocator<edgellm::EngineImpl::RequestState> >::resize(unsigned long) /usr/include/c++/15/bits/stl_vector.h:1146 (edgellm_m2_queues+0x6b740) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1942 (edgellm_m2_queues+0x5239c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 edgellm::test::build_engine(edgellm::RawLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/tests/unit/engine_fixture.hpp:94 (edgellm_m2_queues+0x218e8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #9 run_seeded_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:697 (edgellm_m2_queues+0xbbdc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #10 test_seeded_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:798 (edgellm_m2_queues+0xcc2c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #11 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1824 (edgellm_m2_queues+0x173ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+  Mutex M0 (0xfffff2e01e90) created at:
+    #0 pthread_mutex_lock ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1424 (libtsan.so.2+0x5dc5c) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 __gthread_mutex_lock(pthread_mutex_t*) /usr/include/aarch64-linux-gnu/c++/15/bits/gthr-default.h:795 (edgellm_m2_queues+0x1e39c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 std::mutex::lock() /usr/include/c++/15/bits/std_mutex.h:115 (edgellm_m2_queues+0x1e39c)
+    #3 std::unique_lock<std::mutex>::lock() /usr/include/c++/15/bits/unique_lock.h:144 (edgellm_m2_queues+0x2ec80) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 std::unique_lock<std::mutex>::unique_lock(std::mutex&) /usr/include/c++/15/bits/unique_lock.h:75 (edgellm_m2_queues+0x27eac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 owner_main /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1839 (edgellm_m2_queues+0x51a70) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 operator() /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1952 (edgellm_m2_queues+0x5215c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 __invoke_impl<void, edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:63 (edgellm_m2_queues+0x58d24) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 __invoke<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:98 (edgellm_m2_queues+0x58b04) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #9 _M_invoke<0, 1> /usr/include/c++/15/bits/std_thread.h:303 (edgellm_m2_queues+0x58838) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #10 operator() /usr/include/c++/15/bits/std_thread.h:310 (edgellm_m2_queues+0x586c8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #11 _M_run /usr/include/c++/15/bits/std_thread.h:255 (edgellm_m2_queues+0x5858c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #12 <null> <null> (libstdc++.so.6+0xe785c) (BuildId: 74e5051e9bf2e80c2f04af1821833645108880fc)
+
+  Mutex M1 (0xfffff1e03cc0) created at:
+    #0 pthread_mutex_lock ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1424 (libtsan.so.2+0x5dc5c) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 __gthread_mutex_lock(pthread_mutex_t*) /usr/include/aarch64-linux-gnu/c++/15/bits/gthr-default.h:795 (edgellm_m2_queues+0x1e39c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 std::mutex::lock() /usr/include/c++/15/bits/std_mutex.h:115 (edgellm_m2_queues+0x1e39c)
+    #3 std::lock_guard<std::mutex>::lock_guard(std::mutex&) /usr/include/c++/15/bits/std_mutex.h:252 (edgellm_m2_queues+0x24df4) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 set_control /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:574 (edgellm_m2_queues+0x48908) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 edgellm::Engine::submit(edgellm::RequestSpec) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:2145 (edgellm_m2_queues+0x540dc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 run_seeded_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:709 (edgellm_m2_queues+0xbd04) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 test_seeded_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:798 (edgellm_m2_queues+0xcc2c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1824 (edgellm_m2_queues+0x173ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+  Thread T7 (tid=10138, running) created by main thread at:
+    #0 pthread_create ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1078 (libtsan.so.2+0x5e83c) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 std::thread::_M_start_thread(std::unique_ptr<std::thread::_State, std::default_delete<std::thread::_State> >, void (*)()) <null> (libstdc++.so.6+0xe79e4) (BuildId: 74e5051e9bf2e80c2f04af1821833645108880fc)
+    #2 _S_create<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)> > /usr/include/c++/15/thread:271 (edgellm_m2_queues+0x559ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 jthread<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)> > /usr/include/c++/15/thread:167 (edgellm_m2_queues+0x551e8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1952 (edgellm_m2_queues+0x52508) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 edgellm::test::build_engine(edgellm::RawLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/tests/unit/engine_fixture.hpp:94 (edgellm_m2_queues+0x218e8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 run_seeded_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:697 (edgellm_m2_queues+0xbbdc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 test_seeded_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:798 (edgellm_m2_queues+0xcc2c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1824 (edgellm_m2_queues+0x173ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+==================
+==================
+WARNING: ThreadSanitizer: data race (pid=10130)
+  Write of size 8 at 0xfffff1c00240 by thread T8 (mutexes: write M0, write M1):
+    #0 edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 (edgellm_m2_queues+0x61080) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #1 recycle_terminals /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:961 (edgellm_m2_queues+0x4b6f8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 run_turn /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1707 (edgellm_m2_queues+0x50bdc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 owner_main /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1871 (edgellm_m2_queues+0x51c68) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 operator() /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1952 (edgellm_m2_queues+0x5215c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 __invoke_impl<void, edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:63 (edgellm_m2_queues+0x58d24) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 __invoke<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:98 (edgellm_m2_queues+0x58b04) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 _M_invoke<0, 1> /usr/include/c++/15/bits/std_thread.h:303 (edgellm_m2_queues+0x58838) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 operator() /usr/include/c++/15/bits/std_thread.h:310 (edgellm_m2_queues+0x586c8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #9 _M_run /usr/include/c++/15/bits/std_thread.h:255 (edgellm_m2_queues+0x5858c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #10 <null> <null> (libstdc++.so.6+0xe785c) (BuildId: 74e5051e9bf2e80c2f04af1821833645108880fc)
+
+  Previous read of size 1 at 0xfffff1c00240 by main thread:
+    #0 std::_Optional_base<edgellm::MemoryEstimate, true, true>::_M_is_engaged() const /usr/include/c++/15/optional:563 (edgellm_m2_queues+0x779ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #1 std::optional<edgellm::MemoryEstimate>::operator bool() const /usr/include/c++/15/optional:1205 (edgellm_m2_queues+0x69998) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 edgellm::EngineAccess::residency(edgellm::Engine&) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:2032 (edgellm_m2_queues+0x53064) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 wait_for_residency<(anonymous namespace)::run_seeded_replay(uint64_t)::<lambda(const edgellm::EngineAccess::Residency&)> > /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:268 (edgellm_m2_queues+0x1834c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 run_seeded_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:770 (edgellm_m2_queues+0xc2bc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 test_seeded_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:799 (edgellm_m2_queues+0xcc40) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1824 (edgellm_m2_queues+0x173ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+  Location is heap block of size 40448 at 0xfffff1c00000 allocated by main thread:
+    #0 operator new(unsigned long) ../../../../src/libsanitizer/tsan/tsan_new_delete.cpp:64 (libtsan.so.2+0xae998) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 std::__new_allocator<edgellm::EngineImpl::RequestState>::allocate(unsigned long, void const*) /usr/include/c++/15/bits/new_allocator.h:151 (edgellm_m2_queues+0x93514) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 std::allocator<edgellm::EngineImpl::RequestState>::allocate(unsigned long) /usr/include/c++/15/bits/allocator.h:203 (edgellm_m2_queues+0x84b3c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 std::allocator_traits<std::allocator<edgellm::EngineImpl::RequestState> >::allocate(std::allocator<edgellm::EngineImpl::RequestState>&, unsigned long) /usr/include/c++/15/bits/alloc_traits.h:614 (edgellm_m2_queues+0x84b3c)
+    #4 std::_Vector_base<edgellm::EngineImpl::RequestState, std::allocator<edgellm::EngineImpl::RequestState> >::_M_allocate(unsigned long) /usr/include/c++/15/bits/stl_vector.h:387 (edgellm_m2_queues+0x84b3c)
+    #5 std::vector<edgellm::EngineImpl::RequestState, std::allocator<edgellm::EngineImpl::RequestState> >::_M_default_append(unsigned long) /usr/include/c++/15/bits/vector.tcc:845 (edgellm_m2_queues+0x7a178) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 std::vector<edgellm::EngineImpl::RequestState, std::allocator<edgellm::EngineImpl::RequestState> >::resize(unsigned long) /usr/include/c++/15/bits/stl_vector.h:1146 (edgellm_m2_queues+0x6b740) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1942 (edgellm_m2_queues+0x5239c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 edgellm::test::build_engine(edgellm::RawLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/tests/unit/engine_fixture.hpp:94 (edgellm_m2_queues+0x218e8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #9 run_seeded_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:697 (edgellm_m2_queues+0xbbdc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #10 test_seeded_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:799 (edgellm_m2_queues+0xcc40) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #11 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1824 (edgellm_m2_queues+0x173ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+  Mutex M0 (0xfffff2e01e90) created at:
+    #0 pthread_mutex_lock ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1424 (libtsan.so.2+0x5dc5c) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 __gthread_mutex_lock(pthread_mutex_t*) /usr/include/aarch64-linux-gnu/c++/15/bits/gthr-default.h:795 (edgellm_m2_queues+0x1e39c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 std::mutex::lock() /usr/include/c++/15/bits/std_mutex.h:115 (edgellm_m2_queues+0x1e39c)
+    #3 std::unique_lock<std::mutex>::lock() /usr/include/c++/15/bits/unique_lock.h:144 (edgellm_m2_queues+0x2ec80) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 std::unique_lock<std::mutex>::unique_lock(std::mutex&) /usr/include/c++/15/bits/unique_lock.h:75 (edgellm_m2_queues+0x27eac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 owner_main /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1839 (edgellm_m2_queues+0x51a70) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 operator() /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1952 (edgellm_m2_queues+0x5215c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 __invoke_impl<void, edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:63 (edgellm_m2_queues+0x58d24) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 __invoke<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:98 (edgellm_m2_queues+0x58b04) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #9 _M_invoke<0, 1> /usr/include/c++/15/bits/std_thread.h:303 (edgellm_m2_queues+0x58838) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #10 operator() /usr/include/c++/15/bits/std_thread.h:310 (edgellm_m2_queues+0x586c8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #11 _M_run /usr/include/c++/15/bits/std_thread.h:255 (edgellm_m2_queues+0x5858c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #12 <null> <null> (libstdc++.so.6+0xe785c) (BuildId: 74e5051e9bf2e80c2f04af1821833645108880fc)
+
+  Mutex M1 (0xfffff1e03cc0) created at:
+    #0 pthread_mutex_lock ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1424 (libtsan.so.2+0x5dc5c) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 __gthread_mutex_lock(pthread_mutex_t*) /usr/include/aarch64-linux-gnu/c++/15/bits/gthr-default.h:795 (edgellm_m2_queues+0x1e39c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 std::mutex::lock() /usr/include/c++/15/bits/std_mutex.h:115 (edgellm_m2_queues+0x1e39c)
+    #3 std::lock_guard<std::mutex>::lock_guard(std::mutex&) /usr/include/c++/15/bits/std_mutex.h:252 (edgellm_m2_queues+0x24df4) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 set_control /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:574 (edgellm_m2_queues+0x48908) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 edgellm::Engine::submit(edgellm::RequestSpec) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:2145 (edgellm_m2_queues+0x540dc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 run_seeded_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:709 (edgellm_m2_queues+0xbd04) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 test_seeded_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:799 (edgellm_m2_queues+0xcc40) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1824 (edgellm_m2_queues+0x173ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+  Thread T8 (tid=10139, running) created by main thread at:
+    #0 pthread_create ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1078 (libtsan.so.2+0x5e83c) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 std::thread::_M_start_thread(std::unique_ptr<std::thread::_State, std::default_delete<std::thread::_State> >, void (*)()) <null> (libstdc++.so.6+0xe79e4) (BuildId: 74e5051e9bf2e80c2f04af1821833645108880fc)
+    #2 _S_create<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)> > /usr/include/c++/15/thread:271 (edgellm_m2_queues+0x559ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 jthread<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)> > /usr/include/c++/15/thread:167 (edgellm_m2_queues+0x551e8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1952 (edgellm_m2_queues+0x52508) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 edgellm::test::build_engine(edgellm::RawLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/tests/unit/engine_fixture.hpp:94 (edgellm_m2_queues+0x218e8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 run_seeded_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:697 (edgellm_m2_queues+0xbbdc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 test_seeded_replay /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:799 (edgellm_m2_queues+0xcc40) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1824 (edgellm_m2_queues+0x173ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+==================
+==================
+WARNING: ThreadSanitizer: data race (pid=10130)
+  Write of size 8 at 0xfffff1e03bc0 by thread T16 (mutexes: write M0, write M1):
+    #0 edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 (edgellm_m2_queues+0x61080) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #1 recycle_terminals /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:961 (edgellm_m2_queues+0x4b6f8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 run_turn /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1707 (edgellm_m2_queues+0x50bdc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 owner_main /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1871 (edgellm_m2_queues+0x51c68) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 operator() /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1952 (edgellm_m2_queues+0x5215c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 __invoke_impl<void, edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:63 (edgellm_m2_queues+0x58d24) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 __invoke<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:98 (edgellm_m2_queues+0x58b04) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 _M_invoke<0, 1> /usr/include/c++/15/bits/std_thread.h:303 (edgellm_m2_queues+0x58838) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 operator() /usr/include/c++/15/bits/std_thread.h:310 (edgellm_m2_queues+0x586c8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #9 _M_run /usr/include/c++/15/bits/std_thread.h:255 (edgellm_m2_queues+0x5858c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #10 <null> <null> (libstdc++.so.6+0xe785c) (BuildId: 74e5051e9bf2e80c2f04af1821833645108880fc)
+
+  Previous read of size 1 at 0xfffff1e03bc0 by main thread:
+    #0 std::_Optional_base<edgellm::MemoryEstimate, true, true>::_M_is_engaged() const /usr/include/c++/15/optional:563 (edgellm_m2_queues+0x779ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #1 std::optional<edgellm::MemoryEstimate>::operator bool() const /usr/include/c++/15/optional:1205 (edgellm_m2_queues+0x69998) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 edgellm::EngineAccess::residency(edgellm::Engine&) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:2032 (edgellm_m2_queues+0x53064) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 wait_for_residency<(anonymous namespace)::test_idle_release_recycles_last_slot()::<lambda(const edgellm::EngineAccess::Residency&)> > /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:268 (edgellm_m2_queues+0x18724) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 test_idle_release_recycles_last_slot /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:981 (edgellm_m2_queues+0xeafc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1827 (edgellm_m2_queues+0x173b8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+  Location is heap block of size 632 at 0xfffff1e03980 allocated by main thread:
+    #0 operator new(unsigned long) ../../../../src/libsanitizer/tsan/tsan_new_delete.cpp:64 (libtsan.so.2+0xae998) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 std::__new_allocator<edgellm::EngineImpl::RequestState>::allocate(unsigned long, void const*) /usr/include/c++/15/bits/new_allocator.h:151 (edgellm_m2_queues+0x93514) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 std::allocator<edgellm::EngineImpl::RequestState>::allocate(unsigned long) /usr/include/c++/15/bits/allocator.h:203 (edgellm_m2_queues+0x84b3c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 std::allocator_traits<std::allocator<edgellm::EngineImpl::RequestState> >::allocate(std::allocator<edgellm::EngineImpl::RequestState>&, unsigned long) /usr/include/c++/15/bits/alloc_traits.h:614 (edgellm_m2_queues+0x84b3c)
+    #4 std::_Vector_base<edgellm::EngineImpl::RequestState, std::allocator<edgellm::EngineImpl::RequestState> >::_M_allocate(unsigned long) /usr/include/c++/15/bits/stl_vector.h:387 (edgellm_m2_queues+0x84b3c)
+    #5 std::vector<edgellm::EngineImpl::RequestState, std::allocator<edgellm::EngineImpl::RequestState> >::_M_default_append(unsigned long) /usr/include/c++/15/bits/vector.tcc:845 (edgellm_m2_queues+0x7a178) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 std::vector<edgellm::EngineImpl::RequestState, std::allocator<edgellm::EngineImpl::RequestState> >::resize(unsigned long) /usr/include/c++/15/bits/stl_vector.h:1146 (edgellm_m2_queues+0x6b740) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1942 (edgellm_m2_queues+0x5239c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 edgellm::test::build_engine(edgellm::RawLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/tests/unit/engine_fixture.hpp:94 (edgellm_m2_queues+0x218e8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #9 test_idle_release_recycles_last_slot /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:952 (edgellm_m2_queues+0xe7a4) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #10 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1827 (edgellm_m2_queues+0x173b8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+  Mutex M0 (0xfffff2e01e10) created at:
+    #0 pthread_mutex_lock ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1424 (libtsan.so.2+0x5dc5c) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 __gthread_mutex_lock(pthread_mutex_t*) /usr/include/aarch64-linux-gnu/c++/15/bits/gthr-default.h:795 (edgellm_m2_queues+0x1e39c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 std::mutex::lock() /usr/include/c++/15/bits/std_mutex.h:115 (edgellm_m2_queues+0x1e39c)
+    #3 std::unique_lock<std::mutex>::lock() /usr/include/c++/15/bits/unique_lock.h:144 (edgellm_m2_queues+0x2ec80) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 std::unique_lock<std::mutex>::unique_lock(std::mutex&) /usr/include/c++/15/bits/unique_lock.h:75 (edgellm_m2_queues+0x27eac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 owner_main /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1839 (edgellm_m2_queues+0x51a70) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 operator() /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1952 (edgellm_m2_queues+0x5215c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 __invoke_impl<void, edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:63 (edgellm_m2_queues+0x58d24) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 __invoke<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:98 (edgellm_m2_queues+0x58b04) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #9 _M_invoke<0, 1> /usr/include/c++/15/bits/std_thread.h:303 (edgellm_m2_queues+0x58838) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #10 operator() /usr/include/c++/15/bits/std_thread.h:310 (edgellm_m2_queues+0x586c8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #11 _M_run /usr/include/c++/15/bits/std_thread.h:255 (edgellm_m2_queues+0x5858c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #12 <null> <null> (libstdc++.so.6+0xe785c) (BuildId: 74e5051e9bf2e80c2f04af1821833645108880fc)
+
+  Mutex M1 (0xfffff1e03cc0) created at:
+    #0 pthread_mutex_lock ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1424 (libtsan.so.2+0x5dc5c) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 __gthread_mutex_lock(pthread_mutex_t*) /usr/include/aarch64-linux-gnu/c++/15/bits/gthr-default.h:795 (edgellm_m2_queues+0x1e39c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 std::mutex::lock() /usr/include/c++/15/bits/std_mutex.h:115 (edgellm_m2_queues+0x1e39c)
+    #3 std::lock_guard<std::mutex>::lock_guard(std::mutex&) /usr/include/c++/15/bits/std_mutex.h:252 (edgellm_m2_queues+0x24df4) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 set_control /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:574 (edgellm_m2_queues+0x48908) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 edgellm::Engine::submit(edgellm::RequestSpec) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:2145 (edgellm_m2_queues+0x540dc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 test_idle_release_recycles_last_slot /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:958 (edgellm_m2_queues+0xe884) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1827 (edgellm_m2_queues+0x173b8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+  Thread T16 (tid=10147, running) created by main thread at:
+    #0 pthread_create ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1078 (libtsan.so.2+0x5e83c) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 std::thread::_M_start_thread(std::unique_ptr<std::thread::_State, std::default_delete<std::thread::_State> >, void (*)()) <null> (libstdc++.so.6+0xe79e4) (BuildId: 74e5051e9bf2e80c2f04af1821833645108880fc)
+    #2 _S_create<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)> > /usr/include/c++/15/thread:271 (edgellm_m2_queues+0x559ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 jthread<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)> > /usr/include/c++/15/thread:167 (edgellm_m2_queues+0x551e8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1952 (edgellm_m2_queues+0x52508) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 edgellm::test::build_engine(edgellm::RawLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/tests/unit/engine_fixture.hpp:94 (edgellm_m2_queues+0x218e8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 test_idle_release_recycles_last_slot /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:952 (edgellm_m2_queues+0xe7a4) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1827 (edgellm_m2_queues+0x173b8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+==================
+==================
+WARNING: ThreadSanitizer: data race (pid=10130)
+  Write of size 8 at 0xfffff1e03bc0 by thread T18 (mutexes: write M0, write M1):
+    #0 edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 (edgellm_m2_queues+0x61080) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #1 recycle_terminals /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:961 (edgellm_m2_queues+0x4b6f8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 run_turn /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1707 (edgellm_m2_queues+0x50bdc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 owner_main /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1871 (edgellm_m2_queues+0x51c68) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 operator() /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1952 (edgellm_m2_queues+0x5215c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 __invoke_impl<void, edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:63 (edgellm_m2_queues+0x58d24) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 __invoke<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:98 (edgellm_m2_queues+0x58b04) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 _M_invoke<0, 1> /usr/include/c++/15/bits/std_thread.h:303 (edgellm_m2_queues+0x58838) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 operator() /usr/include/c++/15/bits/std_thread.h:310 (edgellm_m2_queues+0x586c8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #9 _M_run /usr/include/c++/15/bits/std_thread.h:255 (edgellm_m2_queues+0x5858c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #10 <null> <null> (libstdc++.so.6+0xe785c) (BuildId: 74e5051e9bf2e80c2f04af1821833645108880fc)
+
+  Previous read of size 1 at 0xfffff1e03bc0 by main thread:
+    #0 std::_Optional_base<edgellm::MemoryEstimate, true, true>::_M_is_engaged() const /usr/include/c++/15/optional:563 (edgellm_m2_queues+0x779ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #1 std::optional<edgellm::MemoryEstimate>::operator bool() const /usr/include/c++/15/optional:1205 (edgellm_m2_queues+0x69998) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 edgellm::EngineAccess::residency(edgellm::Engine&) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:2032 (edgellm_m2_queues+0x53064) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 wait_for_residency<(anonymous namespace)::test_idle_release_orders_recycle()::<lambda(const edgellm::EngineAccess::Residency&)> > /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:268 (edgellm_m2_queues+0x18b20) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 test_idle_release_orders_recycle /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1110 (edgellm_m2_queues+0xfda4) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1828 (edgellm_m2_queues+0x173bc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+  Location is heap block of size 632 at 0xfffff1e03980 allocated by main thread:
+    #0 operator new(unsigned long) ../../../../src/libsanitizer/tsan/tsan_new_delete.cpp:64 (libtsan.so.2+0xae998) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 std::__new_allocator<edgellm::EngineImpl::RequestState>::allocate(unsigned long, void const*) /usr/include/c++/15/bits/new_allocator.h:151 (edgellm_m2_queues+0x93514) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 std::allocator<edgellm::EngineImpl::RequestState>::allocate(unsigned long) /usr/include/c++/15/bits/allocator.h:203 (edgellm_m2_queues+0x84b3c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 std::allocator_traits<std::allocator<edgellm::EngineImpl::RequestState> >::allocate(std::allocator<edgellm::EngineImpl::RequestState>&, unsigned long) /usr/include/c++/15/bits/alloc_traits.h:614 (edgellm_m2_queues+0x84b3c)
+    #4 std::_Vector_base<edgellm::EngineImpl::RequestState, std::allocator<edgellm::EngineImpl::RequestState> >::_M_allocate(unsigned long) /usr/include/c++/15/bits/stl_vector.h:387 (edgellm_m2_queues+0x84b3c)
+    #5 std::vector<edgellm::EngineImpl::RequestState, std::allocator<edgellm::EngineImpl::RequestState> >::_M_default_append(unsigned long) /usr/include/c++/15/bits/vector.tcc:845 (edgellm_m2_queues+0x7a178) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 std::vector<edgellm::EngineImpl::RequestState, std::allocator<edgellm::EngineImpl::RequestState> >::resize(unsigned long) /usr/include/c++/15/bits/stl_vector.h:1146 (edgellm_m2_queues+0x6b740) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1942 (edgellm_m2_queues+0x5239c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 edgellm::test::build_engine(edgellm::RawLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/tests/unit/engine_fixture.hpp:94 (edgellm_m2_queues+0x218e8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #9 test_idle_release_orders_recycle /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1077 (edgellm_m2_queues+0xf974) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #10 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1828 (edgellm_m2_queues+0x173bc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+  Mutex M0 (0xfffff2e01e90) created at:
+    #0 pthread_mutex_lock ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1424 (libtsan.so.2+0x5dc5c) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 __gthread_mutex_lock(pthread_mutex_t*) /usr/include/aarch64-linux-gnu/c++/15/bits/gthr-default.h:795 (edgellm_m2_queues+0x1e39c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 std::mutex::lock() /usr/include/c++/15/bits/std_mutex.h:115 (edgellm_m2_queues+0x1e39c)
+    #3 std::unique_lock<std::mutex>::lock() /usr/include/c++/15/bits/unique_lock.h:144 (edgellm_m2_queues+0x2ec80) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 std::unique_lock<std::mutex>::unique_lock(std::mutex&) /usr/include/c++/15/bits/unique_lock.h:75 (edgellm_m2_queues+0x27eac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 owner_main /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1839 (edgellm_m2_queues+0x51a70) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 operator() /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1952 (edgellm_m2_queues+0x5215c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 __invoke_impl<void, edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:63 (edgellm_m2_queues+0x58d24) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 __invoke<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:98 (edgellm_m2_queues+0x58b04) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #9 _M_invoke<0, 1> /usr/include/c++/15/bits/std_thread.h:303 (edgellm_m2_queues+0x58838) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #10 operator() /usr/include/c++/15/bits/std_thread.h:310 (edgellm_m2_queues+0x586c8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #11 _M_run /usr/include/c++/15/bits/std_thread.h:255 (edgellm_m2_queues+0x5858c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #12 <null> <null> (libstdc++.so.6+0xe785c) (BuildId: 74e5051e9bf2e80c2f04af1821833645108880fc)
+
+  Mutex M1 (0xfffff1e03cc0) created at:
+    #0 pthread_mutex_lock ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1424 (libtsan.so.2+0x5dc5c) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 __gthread_mutex_lock(pthread_mutex_t*) /usr/include/aarch64-linux-gnu/c++/15/bits/gthr-default.h:795 (edgellm_m2_queues+0x1e39c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 std::mutex::lock() /usr/include/c++/15/bits/std_mutex.h:115 (edgellm_m2_queues+0x1e39c)
+    #3 std::lock_guard<std::mutex>::lock_guard(std::mutex&) /usr/include/c++/15/bits/std_mutex.h:252 (edgellm_m2_queues+0x24df4) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 set_control /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:574 (edgellm_m2_queues+0x48908) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 edgellm::Engine::submit(edgellm::RequestSpec) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:2145 (edgellm_m2_queues+0x540dc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 test_idle_release_orders_recycle /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1083 (edgellm_m2_queues+0xfa4c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1828 (edgellm_m2_queues+0x173bc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+  Thread T18 (tid=10149, running) created by main thread at:
+    #0 pthread_create ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1078 (libtsan.so.2+0x5e83c) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 std::thread::_M_start_thread(std::unique_ptr<std::thread::_State, std::default_delete<std::thread::_State> >, void (*)()) <null> (libstdc++.so.6+0xe79e4) (BuildId: 74e5051e9bf2e80c2f04af1821833645108880fc)
+    #2 _S_create<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)> > /usr/include/c++/15/thread:271 (edgellm_m2_queues+0x559ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 jthread<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)> > /usr/include/c++/15/thread:167 (edgellm_m2_queues+0x551e8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1952 (edgellm_m2_queues+0x52508) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 edgellm::test::build_engine(edgellm::RawLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/tests/unit/engine_fixture.hpp:94 (edgellm_m2_queues+0x218e8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 test_idle_release_orders_recycle /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1077 (edgellm_m2_queues+0xf974) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1828 (edgellm_m2_queues+0x173bc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+==================
+==================
+WARNING: ThreadSanitizer: data race (pid=10130)
+  Write of size 8 at 0xfffff1c00240 by thread T25 (mutexes: write M0, write M1):
+    #0 edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 (edgellm_m2_queues+0x61080) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #1 recycle_terminals /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:961 (edgellm_m2_queues+0x4b6f8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 run_turn /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1707 (edgellm_m2_queues+0x50bdc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 owner_main /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1871 (edgellm_m2_queues+0x51c68) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 operator() /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1952 (edgellm_m2_queues+0x5215c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 __invoke_impl<void, edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:63 (edgellm_m2_queues+0x58d24) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 __invoke<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:98 (edgellm_m2_queues+0x58b04) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 _M_invoke<0, 1> /usr/include/c++/15/bits/std_thread.h:303 (edgellm_m2_queues+0x58838) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 operator() /usr/include/c++/15/bits/std_thread.h:310 (edgellm_m2_queues+0x586c8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #9 _M_run /usr/include/c++/15/bits/std_thread.h:255 (edgellm_m2_queues+0x5858c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #10 <null> <null> (libstdc++.so.6+0xe785c) (BuildId: 74e5051e9bf2e80c2f04af1821833645108880fc)
+
+  Previous read of size 1 at 0xfffff1c00240 by main thread:
+    #0 std::_Optional_base<edgellm::MemoryEstimate, true, true>::_M_is_engaged() const /usr/include/c++/15/optional:563 (edgellm_m2_queues+0x779ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #1 std::optional<edgellm::MemoryEstimate>::operator bool() const /usr/include/c++/15/optional:1205 (edgellm_m2_queues+0x69998) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 edgellm::EngineAccess::residency(edgellm::Engine&) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:2032 (edgellm_m2_queues+0x53064) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 wait_for_residency<(anonymous namespace)::test_retired_id_cannot_cancel_new_engine()::<lambda(const edgellm::EngineAccess::Residency&)> > /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:268 (edgellm_m2_queues+0x192ec) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 test_retired_id_cannot_cancel_new_engine /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1427 (edgellm_m2_queues+0x130dc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1831 (edgellm_m2_queues+0x173c8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+  Location is heap block of size 40448 at 0xfffff1c00000 allocated by main thread:
+    #0 operator new(unsigned long) ../../../../src/libsanitizer/tsan/tsan_new_delete.cpp:64 (libtsan.so.2+0xae998) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 std::__new_allocator<edgellm::EngineImpl::RequestState>::allocate(unsigned long, void const*) /usr/include/c++/15/bits/new_allocator.h:151 (edgellm_m2_queues+0x93514) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 std::allocator<edgellm::EngineImpl::RequestState>::allocate(unsigned long) /usr/include/c++/15/bits/allocator.h:203 (edgellm_m2_queues+0x84b3c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 std::allocator_traits<std::allocator<edgellm::EngineImpl::RequestState> >::allocate(std::allocator<edgellm::EngineImpl::RequestState>&, unsigned long) /usr/include/c++/15/bits/alloc_traits.h:614 (edgellm_m2_queues+0x84b3c)
+    #4 std::_Vector_base<edgellm::EngineImpl::RequestState, std::allocator<edgellm::EngineImpl::RequestState> >::_M_allocate(unsigned long) /usr/include/c++/15/bits/stl_vector.h:387 (edgellm_m2_queues+0x84b3c)
+    #5 std::vector<edgellm::EngineImpl::RequestState, std::allocator<edgellm::EngineImpl::RequestState> >::_M_default_append(unsigned long) /usr/include/c++/15/bits/vector.tcc:845 (edgellm_m2_queues+0x7a178) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 std::vector<edgellm::EngineImpl::RequestState, std::allocator<edgellm::EngineImpl::RequestState> >::resize(unsigned long) /usr/include/c++/15/bits/stl_vector.h:1146 (edgellm_m2_queues+0x6b740) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1942 (edgellm_m2_queues+0x5239c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 edgellm::test::build_engine(edgellm::RawLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/tests/unit/engine_fixture.hpp:94 (edgellm_m2_queues+0x218e8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #9 test_retired_id_cannot_cancel_new_engine /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1415 (edgellm_m2_queues+0x12eb0) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #10 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1831 (edgellm_m2_queues+0x173c8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+  Mutex M0 (0xfffff2e01e10) created at:
+    #0 pthread_mutex_lock ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1424 (libtsan.so.2+0x5dc5c) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 __gthread_mutex_lock(pthread_mutex_t*) /usr/include/aarch64-linux-gnu/c++/15/bits/gthr-default.h:795 (edgellm_m2_queues+0x1e39c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 std::mutex::lock() /usr/include/c++/15/bits/std_mutex.h:115 (edgellm_m2_queues+0x1e39c)
+    #3 std::unique_lock<std::mutex>::lock() /usr/include/c++/15/bits/unique_lock.h:144 (edgellm_m2_queues+0x2ec80) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 std::unique_lock<std::mutex>::unique_lock(std::mutex&) /usr/include/c++/15/bits/unique_lock.h:75 (edgellm_m2_queues+0x27eac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 owner_main /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1839 (edgellm_m2_queues+0x51a70) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 operator() /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1952 (edgellm_m2_queues+0x5215c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 __invoke_impl<void, edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:63 (edgellm_m2_queues+0x58d24) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #8 __invoke<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)>, std::stop_token> /usr/include/c++/15/bits/invoke.h:98 (edgellm_m2_queues+0x58b04) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #9 _M_invoke<0, 1> /usr/include/c++/15/bits/std_thread.h:303 (edgellm_m2_queues+0x58838) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #10 operator() /usr/include/c++/15/bits/std_thread.h:310 (edgellm_m2_queues+0x586c8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #11 _M_run /usr/include/c++/15/bits/std_thread.h:255 (edgellm_m2_queues+0x5858c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #12 <null> <null> (libstdc++.so.6+0xe785c) (BuildId: 74e5051e9bf2e80c2f04af1821833645108880fc)
+
+  Mutex M1 (0xfffff1e03cc0) created at:
+    #0 pthread_mutex_lock ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1424 (libtsan.so.2+0x5dc5c) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 __gthread_mutex_lock(pthread_mutex_t*) /usr/include/aarch64-linux-gnu/c++/15/bits/gthr-default.h:795 (edgellm_m2_queues+0x1e39c) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #2 std::mutex::lock() /usr/include/c++/15/bits/std_mutex.h:115 (edgellm_m2_queues+0x1e39c)
+    #3 std::lock_guard<std::mutex>::lock_guard(std::mutex&) /usr/include/c++/15/bits/std_mutex.h:252 (edgellm_m2_queues+0x24df4) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 set_control /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:574 (edgellm_m2_queues+0x48908) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 edgellm::Engine::submit(edgellm::RequestSpec) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:2145 (edgellm_m2_queues+0x540dc) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 test_retired_id_cannot_cancel_new_engine /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1419 (edgellm_m2_queues+0x12f90) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1831 (edgellm_m2_queues+0x173c8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+  Thread T25 (tid=10156, running) created by main thread at:
+    #0 pthread_create ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1078 (libtsan.so.2+0x5e83c) (BuildId: 92f14145646a32a217effb45501763763addc1bd)
+    #1 std::thread::_M_start_thread(std::unique_ptr<std::thread::_State, std::default_delete<std::thread::_State> >, void (*)()) <null> (libstdc++.so.6+0xe79e4) (BuildId: 74e5051e9bf2e80c2f04af1821833645108880fc)
+    #2 _S_create<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)> > /usr/include/c++/15/thread:271 (edgellm_m2_queues+0x559ac) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #3 jthread<edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource>)::<lambda(std::stop_token)> > /usr/include/c++/15/thread:167 (edgellm_m2_queues+0x551e8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #4 edgellm::EngineAccess::start(edgellm::EngineLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1952 (edgellm_m2_queues+0x52508) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #5 edgellm::test::build_engine(edgellm::RawLimits, std::shared_ptr<edgellm::Clock>, std::unique_ptr<edgellm::StepSource, std::default_delete<edgellm::StepSource> >) /home/ubuntu/EdgeLLM/tests/unit/engine_fixture.hpp:94 (edgellm_m2_queues+0x218e8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #6 test_retired_id_cannot_cancel_new_engine /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1415 (edgellm_m2_queues+0x12eb0) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+    #7 main /home/ubuntu/EdgeLLM/tests/integration/engine_queues.cpp:1831 (edgellm_m2_queues+0x173c8) (BuildId: 15ef8cfa99df531a7d8f700b6e3555cc557b3ed4)
+
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:504 in edgellm::EngineImpl::RequestState::operator=(edgellm::EngineImpl::RequestState&&)
+==================
+engine_queues: pass
+ThreadSanitizer: reported 6 warnings
+
+
+92% tests passed, 1 tests failed out of 13
+
+Label Time Summary:
+conformance    =   0.68 sec*proc (10 tests)
+integration    =   0.73 sec*proc (1 test)
+unit           =   0.69 sec*proc (10 tests)
+
+Total Test time (real) =   1.43 sec
+
+The following tests FAILED:
+	 22 - T-M2-01.queues (Failed)                           integration
+Errors while running CTest

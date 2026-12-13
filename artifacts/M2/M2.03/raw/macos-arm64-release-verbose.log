@@ -1,0 +1,89 @@
+UpdateCTestConfiguration  from :/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/DartConfiguration.tcl
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-release
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 11
+    Start 11: T-M2-03.mlx_fence
+
+11: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-release/edgellm-m2-mlx-fence
+11: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-release
+11: Test timeout computed to be: 300
+11: mlx_fence: pass
+1/8 Test #11: T-M2-03.mlx_fence ................   Passed    0.05 sec
+test 35
+    Start 35: T-M2-03.plan
+
+35: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-release/edgellm_m2_execution_plan
+35: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-release
+35: Test timeout computed to be: 60
+2/8 Test #35: T-M2-03.plan .....................   Passed    0.00 sec
+test 45
+    Start 45: T-M2-03.commit
+
+45: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-release/edgellm_m2_transaction_commit
+45: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-release
+45: Test timeout computed to be: 120
+3/8 Test #45: T-M2-03.commit ...................   Passed    0.00 sec
+test 46
+    Start 46: T-M2-03.protocol
+
+46: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-release/edgellm_m2_completion_protocol
+46: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-release
+46: Test timeout computed to be: 60
+4/8 Test #46: T-M2-03.protocol .................   Passed    0.00 sec
+test 47
+    Start 47: T-M2-03.trace
+
+47: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-release/edgellm_m2_completion_protocol "trace"
+47: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-release
+47: Test timeout computed to be: 60
+47: completion_protocol trace: pass
+5/8 Test #47: T-M2-03.trace ....................   Passed    0.00 sec
+test 48
+    Start 48: T-M2-03.submission
+
+48: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-release/edgellm_m2_submission
+48: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-release
+48: Test timeout computed to be: 120
+6/8 Test #48: T-M2-03.submission ...............   Passed    0.00 sec
+test 49
+    Start 49: T-M2-03.engine
+
+49: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-release/edgellm_m2_engine_transaction "engine"
+49: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-release
+49: Test timeout computed to be: 180
+49: engine_transaction engine: pass
+7/8 Test #49: T-M2-03.engine ...................   Passed    0.62 sec
+test 50
+    Start 50: T-M2-03.quarantine
+
+50: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-release/edgellm_m2_engine_transaction "quarantine"
+50: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-release
+50: Test timeout computed to be: 180
+50: engine_transaction quarantine: pass
+8/8 Test #50: T-M2-03.quarantine ...............   Passed    0.14 sec
+
+The following tests passed:
+	T-M2-03.mlx_fence
+	T-M2-03.plan
+	T-M2-03.commit
+	T-M2-03.protocol
+	T-M2-03.trace
+	T-M2-03.submission
+	T-M2-03.engine
+	T-M2-03.quarantine
+
+100% tests passed, 0 tests failed out of 8
+
+Label Time Summary:
+conformance    =   0.01 sec*proc (3 tests)
+fault          =   0.77 sec*proc (5 tests)
+integration    =   0.81 sec*proc (3 tests)
+mlx            =   0.05 sec*proc (1 test)
+unit           =   0.01 sec*proc (4 tests)
+
+Total Test time (real) =   0.83 sec

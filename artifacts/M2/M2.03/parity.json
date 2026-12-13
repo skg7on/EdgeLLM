@@ -1,0 +1,129 @@
+{
+  "schema": 1,
+  "work_package": "M2.03",
+  "test": "T-M2-03.mlx_fence",
+  "revision": "6f88197b55b965c6d98aa44458085b06fee279fe",
+  "trace": "artifacts/M2/M2.03/raw/mlx-fence.jsonl",
+  "driver_log": "artifacts/M2/M2.03/raw/mlx-trace-driver.log",
+  "fixture": {
+    "prompt_manifest": "fixtures/m1-02/manifest.json",
+    "reference_manifest": "fixtures/tiny-gqa/manifest.json",
+    "oracle": "fixtures/tiny-gqa/oracle/slices.json",
+    "canonical_prompt": [256, 259, 104, 101, 108, 108, 111, 257],
+    "layers": 2,
+    "kv_heads": 2,
+    "head_dim": 8,
+    "vocab": 260,
+    "profile": "dense F32 batch 1 query 64 context 64, ELLM_FEATURE_DENSE|TRANSACTION"
+  },
+  "tolerance": "abs(actual - reference) <= 0.05 + 0.05 * abs(reference), finite values, exact greedy argmax agreement",
+  "ordering_invariant": "submit_sequence < fence_sequence < decision_sequence for every published path",
+  "paths": [
+    {
+      "id": "direct_fence_prefill",
+      "prior_kv": 0,
+      "q_len": 8,
+      "expected_k": 2,
+      "expected_v": 2,
+      "available_k": 2,
+      "available_v": 2,
+      "published": true,
+      "synchronized": true,
+      "submit_sequence": 1,
+      "fence_sequence": 2,
+      "decision_sequence": 3,
+      "greedy_match": true,
+      "logits_argmax_matches_oracle": true,
+      "all_kv_layers_within_tolerance": true,
+      "all_logits_within_tolerance": true,
+      "max_abs_error": null,
+      "max_abs_error_note": "the observer retains host K/V and logits copies in-process; the JSONL driver records ordering, availability and publication only, so a numeric maximum is not serialized. The pass condition is the tolerance predicate above over every layer and the selected logits."
+    },
+    {
+      "id": "full_prefill_and_decode",
+      "query_limit": 8,
+      "chunks": [
+        {"prior_kv": 0, "q_len": 8, "expected_k": 2, "expected_v": 2, "available_k": 2, "available_v": 2, "published": true, "synchronized": true, "emitted_outputs": 1, "output_position": 8, "submit_sequence": 6, "fence_sequence": 7, "decision_sequence": 8, "greedy_match": true, "all_kv_layers_within_tolerance": true, "all_logits_within_tolerance": true},
+        {"prior_kv": 8, "q_len": 1, "expected_k": 2, "expected_v": 2, "available_k": 2, "available_v": 2, "published": true, "synchronized": true, "emitted_outputs": 1, "output_position": 9, "submit_sequence": 9, "fence_sequence": 10, "decision_sequence": 11, "greedy_match": true, "all_kv_layers_within_tolerance": true, "all_logits_within_tolerance": true}
+      ],
+      "greedy_ids": [173, 93],
+      "greedy_match": true,
+      "output_positions": [8, 9]
+    },
+    {
+      "id": "chunked_prefill_3_3_2_and_decode",
+      "query_limit": 3,
+      "chunks": [
+        {"prior_kv": 0, "q_len": 3, "expected_k": 2, "expected_v": 2, "available_k": 2, "available_v": 2, "published": true, "synchronized": true, "emitted_outputs": 0, "submit_sequence": 12, "fence_sequence": 13, "decision_sequence": 14, "all_kv_layers_within_tolerance": true},
+        {"prior_kv": 3, "q_len": 3, "expected_k": 2, "expected_v": 2, "available_k": 2, "available_v": 2, "published": true, "synchronized": true, "emitted_outputs": 0, "submit_sequence": 15, "fence_sequence": 16, "decision_sequence": 17, "all_kv_layers_within_tolerance": true},
+        {"prior_kv": 6, "q_len": 2, "expected_k": 2, "expected_v": 2, "available_k": 2, "available_v": 2, "published": true, "synchronized": true, "emitted_outputs": 1, "output_position": 8, "submit_sequence": 18, "fence_sequence": 19, "decision_sequence": 20, "greedy_match": true, "all_kv_layers_within_tolerance": true, "all_logits_within_tolerance": true},
+        {"prior_kv": 8, "q_len": 1, "expected_k": 2, "expected_v": 2, "available_k": 2, "available_v": 2, "published": true, "synchronized": true, "emitted_outputs": 1, "output_position": 9, "submit_sequence": 21, "fence_sequence": 22, "decision_sequence": 23, "greedy_match": true, "all_kv_layers_within_tolerance": true, "all_logits_within_tolerance": true}
+      ],
+      "greedy_ids": [173, 93],
+      "greedy_match": true,
+      "output_positions": [8, 9]
+    },
+    {
+      "id": "missing_last_v_root",
+      "prior_kv": 0,
+      "q_len": 8,
+      "expected_k": 2,
+      "expected_v": 2,
+      "available_k": 2,
+      "available_v": 1,
+      "published": false,
+      "synchronized": true,
+      "observe_status": "internal_invariant",
+      "submit_sequence": 4,
+      "fence_sequence": 0,
+      "decision_sequence": 0,
+      "reason": "the final V root was withheld; observation failed and nothing was published"
+    },
+    {
+      "id": "skipped_synchronization",
+      "prior_kv": 0,
+      "q_len": 8,
+      "expected_k": 2,
+      "expected_v": 2,
+      "available_k": 0,
+      "available_v": 0,
+      "published": false,
+      "synchronized": false,
+      "observe_status": "internal_invariant",
+      "submit_sequence": 5,
+      "fence_sequence": 0,
+      "decision_sequence": 0,
+      "reason": "availability was never proven; the fence withheld success"
+    },
+    {
+      "id": "cancellation_after_enqueue",
+      "prior_kv": 0,
+      "q_len": 8,
+      "expected_k": 2,
+      "expected_v": 2,
+      "available_k": 2,
+      "available_v": 2,
+      "published": true,
+      "synchronized": true,
+      "submit_sequence": 24,
+      "fence_sequence": 25,
+      "decision_sequence": 26,
+      "early_releases": 0,
+      "published_token": false,
+      "terminal": "cancelled",
+      "reason": "the command was fenced before the owner dropped it; no token was published and no root was released early"
+    }
+  ],
+  "allocator": {
+    "status": "NOT_RUN",
+    "reason": "MLX allocator active/cache/peak sampling belongs to M2.04/M5; this package records root availability and publication only."
+  },
+  "process_footprint": {
+    "status": "NOT_RUN",
+    "reason": "process RSS and OS footprint series are M2.04/M5 evidence and are kept separate from the fenced-destination observations."
+  },
+  "metal_capture": {
+    "status": "NOT_RUN",
+    "reason": "edgellm_m2_mlx_fence exposes a JSONL fence trace, not MTLCaptureManager. The existing MTL capture tests T-M0-02.trace and T-M1-08.trace cover the gputrace path separately."
+  }
+}

@@ -1,0 +1,27 @@
+UpdateCTestConfiguration  from :/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/DartConfiguration.tcl
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-debug
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 11
+    Start 11: T-M2-03.mlx_fence
+
+11: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-debug/edgellm-m2-mlx-fence
+11: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-debug
+11: Test timeout computed to be: 300
+11: mlx_fence: pass
+1/1 Test #11: T-M2-03.mlx_fence ................   Passed    0.12 sec
+
+The following tests passed:
+	T-M2-03.mlx_fence
+
+100% tests passed, 0 tests failed out of 1
+
+Label Time Summary:
+integration    =   0.12 sec*proc (1 test)
+mlx            =   0.12 sec*proc (1 test)
+
+Total Test time (real) =   0.12 sec

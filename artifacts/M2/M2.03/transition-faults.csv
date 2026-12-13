@@ -1,0 +1,26 @@
+injection,expected_phase,observed_phase,status,cursor_delta,lease_timeline,charge_timeline,terminal_count,release_proof,evidence
+submit_no_work,aborted,aborted,failed,0,0,reserved->released,1,"backend clean: live_plans/events/results/reservations/sequences=0",test_explicit_rejection_rolls_back
+fail_estimate,aborted,aborted,failed,0,0,reserved->released,1,"submit_calls=0 then backend clean",test_estimate_failure_is_pre_submit
+fail_reserve,aborted,aborted,failed,0,0,reserved->released,1,"stream resolved; backend clean; successor admitted",test_reserve_failure_resolves_stream
+submit_exception_after_accept,quarantined,quarantined,device_lost_or_internal_invariant,0,1->1->0,"retained>0 -> 0",1,"live_sequences=2 while quarantined; outstanding_leases=0 and retained_bytes=0 only after verified teardown",check_ambiguous_quarantine
+submit_foreign_event,quarantined,quarantined,internal_invariant,0,1->1->0,"retained>0 -> 0",1,"live_sequences=2 while quarantined; release only after verified teardown",check_ambiguous_quarantine
+submit_stale_event,quarantined,quarantined,internal_invariant,0,1->1->0,"retained>0 -> 0",1,"new submit rejected; successor never mutated; release only after verified teardown",test_stale_event_from_prior_generation
+drop_event_after_accept,quarantined,quarantined,internal_invariant,0,1->1->0,"retained>0 -> 0",1,"plain drain and failed teardown release nothing; verified teardown releases once",test_event_lost_after_write
+poll_device_lost,quarantined,quarantined,device_lost,0,1->1->0,"retained>0 -> 0",1,"new submits rejected with device_lost; successful_restarts=0; release only after verified teardown",test_device_loss_quarantines
+completion_error_no_result,aborted,aborted,failed,0,1->0,"released",1,"backend clean: no dangling transfer record",test_completed_error_without_result
+result_io_error_partial,aborted,aborted,failed,0,1->0,"released",1,backend clean,test_partial_write_fails_closed
+result_invalid_source,aborted,aborted,failed,0,1->0,"released",1,backend clean,test_invalid_source_fails_closed
+result_wrong_epoch,aborted,aborted,failed,0,1->0,"released",1,"not quarantined; backend clean; successor admitted",test_wrong_epoch_payload_fails_closed
+result_stale_generation,aborted,aborted,failed,0,1->0,"released",1,"not quarantined; backend clean",test_stale_generation_payload_fails_closed
+result_duplicate,aborted,aborted,failed,0,1->0,"released",1,"not quarantined; backend clean",test_duplicate_result_fails_closed
+read_error,aborted,aborted,failed,0,1->0,"released",1,backend clean,test_read_failure_no_publication
+read_nan_logits,aborted,aborted,failed,0,1->0,"released",1,backend clean,test_sample_failure_no_publication
+close_refuse_once,committed,committed,max_tokens,1,1->0,released after retried close,1,"close_refusals=1 then backend clean",test_close_refusal_retries
+mailbox_overflow,committed,committed,slow_reader,1,1->0,released,1,"one slow-reader terminal; duplicate_terminals=0; visible token kept",test_mailbox_overflow_terminal
+shutdown_while_pending,aborted_then_committed,aborted_then_committed,timeout_then_max_tokens,0,1->1->0,"retained through pending -> 0",1,"first shutdown timeout leaves 1 lease; retry after fence drains to 0; duplicate_terminals=0",test_shutdown_during_pending
+pause_before_transfer,none,none,in_flight,0,1->0,resident charged at commit,1,"one lease while paused; token observed after release",test_pause_before_transfer
+pause_after_acceptance,none,none,in_flight,0,1->0,resident charged at commit,1,"one lease while the write is pinned; token observed after release",test_pause_after_acceptance
+pause_during_poll,none,none,in_flight,0,1->0,resident charged at commit,1,"one lease while pending; token observed after release",test_pause_during_poll
+pause_after_fence,none,none,in_flight,0,1->0,resident charged at commit,1,"one lease while the payload is read back; token observed after release",test_pause_after_fence
+pause_before_retire,none,none,in_flight,0,1->0,resident charged at commit,1,"token visible while the plan is pinned; release then shutdown",test_pause_before_retire
+pause_at_estimate,none,none,pre_submit,0,0,not_yet_reserved,1,"submit_calls=0 while paused; token observed after release",test_pause_at_estimate
