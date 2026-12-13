@@ -15,17 +15,19 @@ ThreadSanitizer warnings. The task added tracing, validation, audit inventory
 and evidence, plus one narrow production correctness fix for the race the TSan
 predecessor run exposed.
 
-- **Tested code revision (`revision`)** `acb07d7daffb06ce5b395beed6a8df0dea4b0fe0`.
+- **Tested code revision (`revision`)** `bf592e085b2d3e32d4108e3bf2ad54cdf9fef482`.
   This is the tree built and tested on both hosts. It adds the residency-seam
   synchronization on top of `19e739a`.
-- **Evidence revision (`evidence_revision`)** `d47ed9ba51bfc2226167e9f95f6bf7b33e542a67` — the
+- **Evidence revision (`evidence_revision`)** `__EVIDENCE_REVISION__` — the
   commit whose tree adds the refreshed raw logs, traces and metadata. A later
   metadata commit pins this value; the raw files did not change between the
   evidence and pin commits, so every `raw[]` digest matches `evidence_revision`.
-- **Production code** `19e739a` (Tasks 1–6) plus `acb07d7`: `EngineAccess::residency`
-  now snapshots `retained_charge` under the owner mutex (`wake->mutex`) after
-  collecting the ingress/table counters, closing the unsynchronized read the
-  TSan `T-M2-01.queues` case exposed. No semantic behavior changed.
+- **Production code** `19e739a` (Tasks 1–6) plus `bf592e0`: a dedicated leaf
+  `charge_mutex` is held by every `retained_charge` read/write (publish commit,
+  close/teardown release, quarantine retain and the `RequestState` reset) and by
+  the `EngineAccess::residency` scan, covering the scripted and device owner
+  paths. It closes the unsynchronized read the TSan `T-M2-01.queues` case
+  exposed. No semantic lifecycle behavior changed.
 - **Mac host:** Apple M5, macOS 27.2.1 (26B131), arm64, Apple clang 21.0.0,
   CMake 4.2.3, Ninja 1.13.2, MLX 0.30.5, Metal available. See
   [raw/environment.txt](raw/environment.txt).
@@ -196,25 +198,32 @@ dependency and accelerator-symbol inputs
 
 ## Deviations and notes
 
-- **No production change.** The touched files are tests, audit, CMake test
-  registration and the CI workflow. The milestone result and M2.04 handoff are
-  intentionally left to post-review per the plan.
+- **Production change.** Besides the tests, audit, CMake test registration and
+  CI workflow, commit `bf592e0` adds the dedicated retained-charge mutex that
+  synchronizes `EngineAccess::residency` with every owner write of
+  `retained_charge` (including the `RequestState` reset). It changes no
+  lifecycle semantics. The milestone result and M2.04 handoff are intentionally
+  left to the post-review addendum.
 - **TSan races fixed.** Two races were exposed and closed. (1) The first trace
   driver sampled `EngineAccess::residency` immediately after a terminal poll
-  while the owner released the charge; charge sampling moved off the poll path
-  (pause, clean and quarantine boundaries only). An excerpt is retained as
+  while the owner released the charge; the residency seam is now synchronized
+  (see below), so completion rows carry a pre-publication charge snapshot. An
+  excerpt is retained as
   [`raw/linux-arm64-tsan-initial-failure-excerpt.log`](raw/linux-arm64-tsan-initial-failure-excerpt.log).
   (2) The required predecessor filter exposed a production race:
-  `recycle_terminals` (engine.cpp:961) moves a `RequestState` while
-  `EngineAccess::residency` (engine.cpp:2032) reads `retained_charge`. Commit
-  `acb07d7` snapshots the charge under the owner mutex (`wake->mutex`), which is
-  the lock the owner already holds when it mutates `states`; the ingress and
-  table counters are collected first so no accessor is nested under the owner
-  lock. TSan now passes the predecessor filter 17/17 and the queues case 3/3
-  with zero warnings.
-- **Numeric maximum error.** The observer retains host K/V and logits in-process;
-  the JSONL does not serialize them, so `parity.json` records the tolerance
-  predicate and its pass rather than a numeric maximum.
+  `recycle_terminals` moves a `RequestState` while `EngineAccess::residency`
+  reads `retained_charge`. Commit `bf592e0` adds a dedicated retained-charge
+  mutex held by every `retained_charge` read/write (publish commit,
+  close/teardown release, quarantined retain and the `RequestState` reset) and
+  by the `residency()` scan. It is a leaf lock: no ingress, table, budget or
+  control accessor is nested under it. This covers the device owner path too,
+  because every write takes the mutex regardless of which owner loop runs. TSan
+  now passes the predecessor filter 17/17, the M2.03 filter 7/7, and the queues
+  case 3/3 with zero warnings.
+- **Numeric parity errors.** `parity.json` and the verbose log carry the numeric
+  maximum absolute error for K/V and selected logits on every compared path,
+  plus the full selected logits for the direct and native emitting steps; the
+  fault controls record their expected/available root counts.
 - **Linux is a Multipass VM**, not a GitHub runner; the CI workflow change is
   structurally verified but the four-preset rows are local VM evidence.
 - **Reviewer:** independent task review is pending; this package records the

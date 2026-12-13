@@ -19,7 +19,7 @@ test 57
 57: -- core audit self-test: synthetic Python dependency rejected
 57: -- core audit self-test: synthetic accelerator symbol rejected
 57: -- core include and linkage audit passed (128 compile units)
-1/1 Test #57: T-M2-02.core_audit ...............   Passed    0.21 sec
+1/1 Test #57: T-M2-02.core_audit ...............   Passed    0.18 sec
 
 The following tests passed:
 	T-M2-02.core_audit
@@ -27,7 +27,7 @@ The following tests passed:
 100% tests passed, 0 tests failed out of 1
 
 Label Time Summary:
-conformance    =   0.21 sec*proc (1 test)
-unit           =   0.21 sec*proc (1 test)
+conformance    =   0.18 sec*proc (1 test)
+unit           =   0.18 sec*proc (1 test)
 
-Total Test time (real) =   0.21 sec
+Total Test time (real) =   0.18 sec
