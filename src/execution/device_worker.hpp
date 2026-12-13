@@ -39,6 +39,13 @@
 
 namespace edgellm::execution {
 
+// Test-only hook invoked on the worker thread immediately after a fenced
+// submit has been accepted and before poll/readback. It lets a test inject a
+// host-side exception (for example bad_alloc in readback) at the point where
+// the physical command may already exist. Production never installs one.
+using HostFaultHook = void (*)();
+void set_host_fault_hook_for_test(HostFaultHook hook) noexcept;
+
 // Engine-bound backend configuration. It owns the registry, the explicit
 // backend ID, the model source, the requested profile and the application
 // limits so the engine can open the session without a second owning layer.
@@ -202,7 +209,10 @@ public:
   [[nodiscard]] Result<void> post_advance(AdvanceRequest request);
   void post_abort(std::uint64_t step_id);
   void post_decide(std::uint64_t step_id, bool commit);
-  [[nodiscard]] Result<void> post_close(SequenceHandle sequence);
+  // Posts one sequence close. On backpressure the handle is left unmodified so
+  // the caller (not the owner thread's destructor) retains ownership and can
+  // retry. Returns true when the command was accepted by the worker.
+  bool post_close(SequenceHandle &sequence);
   void post_teardown();
   [[nodiscard]] Result<void> post_plain_drain();
   [[nodiscard]] Result<void> post_telemetry();

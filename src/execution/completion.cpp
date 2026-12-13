@@ -32,6 +32,10 @@ struct StreamState {
   std::uint64_t watermark = 0;
   std::uint64_t live_serial = 0;
   std::optional<EventHandle> live_event;
+  // Set when a lease that may have owned accepted work is destroyed without a
+  // resolution. The stream then refuses every successor instead of reusing the
+  // serial, so a protocol bug can never dispatch over unretired work.
+  bool abandoned = false;
 };
 
 } // namespace detail
@@ -65,6 +69,11 @@ Result<CommandLease> CommandStream::claim(RequestKey key, std::uint64_t epoch) {
   if (epoch == 0) {
     return fail<CommandLease>(
         Error(StatusCode::invalid_argument, "completion: zero epoch"));
+  }
+  if (state_->abandoned) {
+    return fail<CommandLease>(
+        Error(StatusCode::internal_invariant,
+              "completion: stream abandoned by an unresolved lease"));
   }
   if (state_->live_serial != 0) {
     return fail<CommandLease>(Error(StatusCode::resource_exhausted,
@@ -111,6 +120,22 @@ CommandLease::CommandLease(std::shared_ptr<detail::StreamState> stream,
                            std::uint64_t serial, RequestKey key,
                            std::uint64_t epoch) noexcept
     : stream_(std::move(stream)), serial_(serial), key_(key), epoch_(epoch) {}
+
+CommandLease::~CommandLease() {
+  if (resolved_ || !stream_) {
+    return;
+  }
+  if (phase_ == Phase::Reserved || phase_ == Phase::Prepared) {
+    // No submit was ever attempted, so no physical command can exist. Free the
+    // logical claim so the one-command stream can admit a successor.
+    resolve_stream();
+    return;
+  }
+  // Submitted/completed/quarantined work may exist and needs a fence or
+  // verified teardown. Never silently recycle its serial: block every
+  // successor and require the engine to quarantine.
+  stream_->abandoned = true;
+}
 
 Result<Phase> CommandLease::observe(const Observation &observation) {
   switch (observation.kind) {

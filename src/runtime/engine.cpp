@@ -30,6 +30,8 @@
 #include "state/sequence_cursor.hpp"
 #include "state/sequence_state.hpp"
 
+#include <common/abi_guard.hpp>
+
 #include "mock/fault.hpp"
 
 namespace edgellm {
@@ -504,6 +506,14 @@ struct EngineImpl {
   std::unique_ptr<Ingress> ingress;
   std::shared_ptr<RequestTable> table;
 
+  // One worker close that has not been acknowledged yet. `release_on_ack` is
+  // the resident charge of the sequence being closed; it stays charged until
+  // the worker confirms the physical release.
+  struct DeferredClose {
+    SequenceHandle sequence;
+    std::optional<MemoryEstimate> release_on_ack;
+  };
+
   struct RequestState {
     // Scripted source path.
     std::optional<execution::SequenceState> scripted;
@@ -514,12 +524,17 @@ struct EngineImpl {
     SamplingOptions sampling = SamplingOptions::greedy();
     std::uint64_t seed = 0;
     std::optional<TokenId> eos;
+    // Resident charge of the request's current physical prefix.
     std::optional<MemoryEstimate> retained_charge;
+    // Resident charge of a candidate write whose command is unresolved
+    // (quarantined). It is released only by verified teardown, together with
+    // `retained_charge`, because both physical roots stay live.
+    std::optional<MemoryEstimate> quarantine_charge;
     // The serial of the one physical command this request currently owns; a
     // control is bound to it so it can never abort another request's step.
     std::uint64_t device_serial = 0;
     // A sequence the worker refused to close; retried outside the step.
-    std::vector<SequenceHandle> deferred_closes;
+    std::vector<DeferredClose> deferred_closes;
 
     std::uint32_t max_new_tokens = 0;
     Deadline deadline = Deadline::max();
@@ -539,7 +554,6 @@ struct EngineImpl {
   std::unique_ptr<LocalBudget> budget;
   std::unique_ptr<execution::WriterSlot> writer;
   std::unique_ptr<execution::CommandStream> commands;
-  std::string backend_id;
   std::uint32_t query_limit = 0;
   std::optional<TokenId> eos;
   std::uint64_t host_allowance = 0;
@@ -978,6 +992,18 @@ void recycle_terminals(EngineImpl &impl) {
     if (!phase || !is_terminal(phase.value())) {
       continue;
     }
+    EngineImpl::RequestState &state = impl.states[slot];
+    {
+      std::lock_guard<std::mutex> charge_lock(impl.charge_mutex);
+      if (!state.deferred_closes.empty() || state.retained_charge ||
+          state.quarantine_charge) {
+        // A refused close still owns a physical sequence (and its charge). Do
+        // not reset the state or recycle the slot until the worker acknowledges;
+        // resetting here would leak the charge and destroy the deferred handle
+        // on the owner thread.
+        continue;
+      }
+    }
 
     // Hold the publication lock across both the recycle and the clear. The
     // table only frees the slot inside try_recycle, so a concurrent submit can
@@ -1006,11 +1032,6 @@ void recycle_terminals(EngineImpl &impl) {
 // ---------------------------------------------------------------------------
 
 void drain_all(EngineImpl &impl);
-
-[[nodiscard]] std::uint64_t subtract_floor(std::uint64_t value,
-                                           std::uint64_t amount) noexcept {
-  return value >= amount ? value - amount : 0;
-}
 
 // Waits for the next worker reply while still processing owner controls. A
 // shutdown request drains the table once and tells the worker that the next
@@ -1112,38 +1133,58 @@ void retire_draining(EngineImpl &impl) {
     (void)impl.table->apply(control->key, Action{ActionKind::TeardownVerified,
                                                  0, EndReason::failed});
     EngineImpl::RequestState &state = impl.states[slot];
-    std::optional<MemoryEstimate> released;
+    std::optional<MemoryEstimate> retained;
+    std::optional<MemoryEstimate> candidate;
     {
       std::lock_guard<std::mutex> lock(impl.charge_mutex);
-      if (state.retained_charge) {
-        released = std::move(state.retained_charge);
-        state.retained_charge.reset();
-      }
+      retained = std::move(state.retained_charge);
+      state.retained_charge.reset();
+      candidate = std::move(state.quarantine_charge);
+      state.quarantine_charge.reset();
     }
-    if (released) {
-      impl.budget->release(*released);
+    // Verified teardown destroyed both the source and the candidate roots, so
+    // both resident charges can finally be returned.
+    if (retained) {
+      impl.budget->release(*retained);
+    }
+    if (candidate) {
+      impl.budget->release(*candidate);
     }
   }
 }
 
-void route_close(EngineImpl &impl, std::size_t slot,
-                 std::optional<SequenceHandle> sequence) {
+// Routes one sequence close to the worker. `release_on_ack` (the resident
+// charge of the sequence being closed) is returned only after the worker
+// confirms the physical release; on backpressure or refusal it travels with
+// the deferred handle. Returns true when the close was acknowledged.
+bool route_close(EngineImpl &impl, std::size_t slot,
+                 std::optional<SequenceHandle> sequence,
+                 std::optional<MemoryEstimate> release_on_ack = std::nullopt) {
   // A moved-from or already-released handle needs no worker round trip; posting
   // an empty close would otherwise wait for a reply that never comes.
   if (!sequence || !*sequence) {
-    return;
+    if (release_on_ack) {
+      impl.budget->release(*release_on_ack);
+    }
+    return true;
   }
   EngineImpl::RequestState &state = impl.states[slot];
-  auto posted = impl.worker->post_close(std::move(*sequence));
-  if (!posted) {
-    state.deferred_closes.push_back(std::move(*sequence));
-    return;
+  if (!impl.worker->post_close(*sequence)) {
+    state.deferred_closes.push_back(EngineImpl::DeferredClose{
+        std::move(*sequence), std::move(release_on_ack)});
+    return false;
   }
   auto reply = wait_worker(impl);
   if (reply.kind == execution::WorkerReply::Kind::close_refused &&
       reply.refused) {
-    state.deferred_closes.push_back(std::move(*reply.refused));
+    state.deferred_closes.push_back(EngineImpl::DeferredClose{
+        std::move(*reply.refused), std::move(release_on_ack)});
+    return false;
   }
+  if (release_on_ack) {
+    impl.budget->release(*release_on_ack);
+  }
+  return true;
 }
 
 void retry_deferred_closes(EngineImpl &impl, std::size_t slot) {
@@ -1151,10 +1192,13 @@ void retry_deferred_closes(EngineImpl &impl, std::size_t slot) {
   if (state.deferred_closes.empty()) {
     return;
   }
-  std::vector<SequenceHandle> pending = std::move(state.deferred_closes);
+  std::vector<EngineImpl::DeferredClose> pending =
+      std::move(state.deferred_closes);
   state.deferred_closes.clear();
-  for (auto &sequence : pending) {
-    route_close(impl, slot, std::move(sequence));
+  for (auto &entry : pending) {
+    std::optional<SequenceHandle> sequence = std::move(entry.sequence);
+    route_close(impl, slot, std::move(sequence),
+                std::move(entry.release_on_ack));
   }
 }
 
@@ -1175,18 +1219,23 @@ void close_if_terminal(EngineImpl &impl, std::size_t slot) {
   }
   retry_deferred_closes(impl, slot);
   // The physical prefix is gone once every close was acknowledged; only then
-  // is its resident charge returned. A refused close keeps the charge.
+  // is its resident charge returned. A refused close keeps the charge, and a
+  // slot with anything deferred is never recycled.
   if (state.deferred_closes.empty()) {
-    std::optional<MemoryEstimate> released;
+    std::optional<MemoryEstimate> retained;
+    std::optional<MemoryEstimate> candidate;
     {
       std::lock_guard<std::mutex> lock(impl.charge_mutex);
-      if (state.retained_charge) {
-        released = std::move(state.retained_charge);
-        state.retained_charge.reset();
-      }
+      retained = std::move(state.retained_charge);
+      state.retained_charge.reset();
+      candidate = std::move(state.quarantine_charge);
+      state.quarantine_charge.reset();
     }
-    if (released) {
-      impl.budget->release(*released);
+    if (retained) {
+      impl.budget->release(*retained);
+    }
+    if (candidate) {
+      impl.budget->release(*candidate);
     }
   }
 }
@@ -1320,13 +1369,11 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     return;
   }
 
-  // The prepaid host metadata allowance was charged when the query was copied;
-  // it must not be charged again on the physical estimate.
+  // The prepaid host metadata allowance was charged once in start_backend and
+  // is not part of the backend's physical estimate, so the estimate is charged
+  // as reported. Subtracting the allowance here would under-charge by up to
+  // that allowance on every step.
   MemoryEstimate estimate = staged.estimate;
-  estimate.extra_resident_bytes =
-      subtract_floor(estimate.extra_resident_bytes, impl.host_allowance);
-  estimate.extra_peak_temp_bytes =
-      subtract_floor(estimate.extra_peak_temp_bytes, impl.host_allowance);
   auto acquired =
       execution::StepReservation::acquire(*impl.budget, estimate, *impl.writer);
   if (!acquired) {
@@ -1355,6 +1402,13 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   const execution::Observation prepared_observation{
       execution::ObservationKind::Prepared, lease.serial(), ticket.epoch, {}};
   if (!lease.observe(prepared_observation)) {
+    // No submit was attempted, so the claim owns no physical command. Resolve
+    // the one-command stream explicitly instead of leaving it live.
+    (void)lease.observe(
+        execution::Observation{execution::ObservationKind::RejectedNoWork,
+                               lease.serial(),
+                               ticket.epoch,
+                               {}});
     reservation.rollback();
     fail_device_step(impl, slot, ticket, StatusCode::internal_invariant);
     return;
@@ -1375,6 +1429,13 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   auto advance_posted = impl.worker->post_advance(execution::AdvanceRequest{
       step_id, lease.serial(), impl.worker->negotiated_features()});
   if (!advance_posted) {
+    // The advance never reached the worker: proven no work. Resolve the claim
+    // before failing so a successor can use the stream.
+    (void)lease.observe(
+        execution::Observation{execution::ObservationKind::RejectedNoWork,
+                               lease.serial(),
+                               ticket.epoch,
+                               {}});
     reservation.rollback();
     fail_device_step(impl, slot, ticket, StatusCode::resource_exhausted);
     return;
@@ -1414,13 +1475,22 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     return;
   }
   if (reply.kind != execution::WorkerReply::Kind::fenced) {
-    reservation.rollback();
-    fail_device_step(impl, slot, ticket,
-                     reply.status == StatusCode::ok
-                         ? StatusCode::internal_invariant
-                         : reply.status);
-    retire(false);
-    close_if_terminal(impl, slot);
+    // The worker failed without classifying the command (a typed local error or
+    // an exception after possible transfer). Nothing proves the write did not
+    // happen, so fail closed: quarantine, keep both roots and both charges,
+    // and never retire or roll back. A lease destroyed here must not leave a
+    // reusable serial; the quarantine keeps admission closed.
+    (void)lease.observe(
+        execution::Observation{execution::ObservationKind::Unproven,
+                               lease.serial(),
+                               ticket.epoch,
+                               {}});
+    if (reservation.active()) {
+      state.quarantine_charge = reservation.commit();
+    }
+    enter_quarantine(impl, reply.status == StatusCode::ok
+                               ? StatusCode::internal_invariant
+                               : reply.status);
     return;
   }
 
@@ -1457,30 +1527,27 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   }
   if (fenced.submission == execution::SubmissionKind::unproven ||
       fenced.submission == execution::SubmissionKind::device_lost) {
-    if (fenced.submission == execution::SubmissionKind::device_lost) {
-      (void)lease.observe(
-          execution::Observation{execution::ObservationKind::DeviceLost,
-                                 lease.serial(),
-                                 ticket.epoch,
-                                 {}});
-    } else {
-      (void)lease.observe(
-          execution::Observation{execution::ObservationKind::Unproven,
-                                 lease.serial(),
-                                 ticket.epoch,
-                                 {}});
-    }
-    // The physical write may exist. Keep the resident charge, close the engine
-    // and never let the worker submit another command.
-    const std::optional<MemoryEstimate> committed = reservation.commit();
-    std::optional<MemoryEstimate> previous;
-    {
-      std::lock_guard<std::mutex> lock(impl.charge_mutex);
-      previous = std::move(state.retained_charge);
-      state.retained_charge = committed;
-    }
-    if (previous) {
-      impl.budget->release(*previous);
+    // Bind the accepted event first when the worker produced one; the lease
+    // state machine requires a submitted command before it can name a device
+    // loss. A bad or missing event still quarantines as unproven.
+    const bool accepted_event =
+        fenced.event.value != 0 &&
+        lease
+            .observe(execution::Observation{
+                execution::ObservationKind::Accepted, lease.serial(),
+                ticket.epoch, fenced.event})
+            .has_value();
+    const execution::ObservationKind outcome =
+        accepted_event &&
+                fenced.submission == execution::SubmissionKind::device_lost
+            ? execution::ObservationKind::DeviceLost
+            : execution::ObservationKind::Unproven;
+    (void)lease.observe(execution::Observation{outcome, lease.serial(),
+                                               ticket.epoch, fenced.event});
+    // The physical write may exist. Keep the source charge and hold the
+    // candidate's reservation charge too; verified teardown releases both.
+    if (reservation.active()) {
+      state.quarantine_charge = reservation.commit();
     }
     enter_quarantine(impl, fenced.status == StatusCode::device_lost
                                ? StatusCode::device_lost
@@ -1493,20 +1560,36 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
                                         lease.serial(), ticket.epoch,
                                         fenced.event};
   if (!lease.observe(accepted)) {
-    reservation.rollback();
-    fail_device_step(impl, slot, ticket, StatusCode::internal_invariant);
-    retire(false);
-    close_if_terminal(impl, slot);
+    // A malformed or foreign event cannot prove the physical identity of a
+    // possible write. Quarantine instead of releasing anything.
+    (void)lease.observe(
+        execution::Observation{execution::ObservationKind::Unproven,
+                               lease.serial(),
+                               ticket.epoch,
+                               {}});
+    if (reservation.active()) {
+      state.quarantine_charge = reservation.commit();
+    }
+    if (fenced.candidate && *fenced.candidate) {
+      route_close(impl, slot, std::move(fenced.candidate));
+    }
+    enter_quarantine(impl, StatusCode::internal_invariant);
     return;
   }
   const execution::Observation fence{execution::ObservationKind::Fence,
                                      lease.serial(), ticket.epoch,
                                      fenced.event};
   if (!lease.observe(fence)) {
-    reservation.rollback();
-    fail_device_step(impl, slot, ticket, StatusCode::internal_invariant);
-    retire(false);
-    close_if_terminal(impl, slot);
+    (void)lease.observe(
+        execution::Observation{execution::ObservationKind::Unproven,
+                               lease.serial(), ticket.epoch, fenced.event});
+    if (reservation.active()) {
+      state.quarantine_charge = reservation.commit();
+    }
+    if (fenced.candidate && *fenced.candidate) {
+      route_close(impl, slot, std::move(fenced.candidate));
+    }
+    enter_quarantine(impl, StatusCode::internal_invariant);
     return;
   }
 
@@ -1518,7 +1601,9 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
         execution::ObservationKind::AbortCompletion, lease.serial(),
         ticket.epoch, fenced.event};
     (void)lease.observe(abort);
-    reservation.rollback();
+    // The candidate was written and must be closed before its charge can be
+    // returned; carry the reservation's resident charge to the close ack.
+    std::optional<MemoryEstimate> candidate_charge = reservation.commit();
     fail_device_step(impl, slot, ticket,
                      fenced.read_status != StatusCode::ok
                          ? StatusCode::internal_invariant
@@ -1527,7 +1612,10 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
                                 : fenced.status));
     retire(false);
     if (fenced.candidate && *fenced.candidate) {
-      route_close(impl, slot, std::move(fenced.candidate));
+      route_close(impl, slot, std::move(fenced.candidate),
+                  std::move(candidate_charge));
+    } else if (candidate_charge) {
+      impl.budget->release(*candidate_charge);
     }
     close_if_terminal(impl, slot);
     return;
@@ -1537,10 +1625,12 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   std::optional<ExecutionResult> result = std::move(fenced.result);
   execution::ExecutionPlan plan = std::move(*fenced.plan);
 
-  // The mock's one recoverable fenced fault is minted only when the device
-  // backend is the scripted mock and the payload proves an invalid source.
+  // The mock's one recoverable fenced fault is minted only when the negotiated
+  // device carries the scripted-fault capability and the payload proves an
+  // invalid source. The capability survives a test wrapper, unlike a literal
+  // backend-id comparison.
   std::optional<execution::RecoverableMockFault> recoverable;
-  if (impl.backend_id == "mock") {
+  if ((impl.worker->negotiated_features() & kScriptedFaultFeature) != 0) {
     const auto rows = result->items();
     const bool invalid_source =
         rows.size() == 1 && rows[0].state_disposition == ELLM_STATE_INVALID;
@@ -1575,11 +1665,15 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
         execution::ObservationKind::AbortCompletion, lease.serial(),
         ticket.epoch, fenced.event};
     (void)lease.observe(abort);
-    reservation.rollback();
+    // Keep the candidate's charge until its physical close is acknowledged.
+    std::optional<MemoryEstimate> candidate_charge = reservation.commit();
     fail_device_step(impl, slot, ticket, prepared.error().code());
     retire(false);
     if (candidate && *candidate) {
-      route_close(impl, slot, std::move(candidate));
+      route_close(impl, slot, std::move(candidate),
+                  std::move(candidate_charge));
+    } else if (candidate_charge) {
+      impl.budget->release(*candidate_charge);
     }
     close_if_terminal(impl, slot);
     return;
@@ -1595,35 +1689,54 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   reader_lock.unlock();
   mailbox.cv.notify_all();
 
-  const bool committed = kind == execution::PublicationKind::Tokens ||
-                         kind == execution::PublicationKind::Overflow;
+  const bool committed = kind == execution::PublicationKind::Tokens;
+  std::optional<MemoryEstimate> previous;
+  std::optional<MemoryEstimate> candidate_charge;
   if (committed) {
     (void)lease.observe(
         execution::Observation{execution::ObservationKind::Commit,
                                lease.serial(), ticket.epoch, fenced.event});
-    const std::optional<MemoryEstimate> committed = reservation.commit();
-    std::optional<MemoryEstimate> previous;
+    const std::optional<MemoryEstimate> installed = reservation.commit();
     {
       std::lock_guard<std::mutex> lock(impl.charge_mutex);
       previous = std::move(state.retained_charge);
-      state.retained_charge = committed;
+      state.retained_charge = installed;
     }
-    if (previous) {
-      impl.budget->release(*previous);
-    }
-  } else {
+  } else if (kind == execution::PublicationKind::Overflow) {
+    // The terminal is published but the candidate KV is discarded, so its
+    // reservation is rolled back rather than installed.
     (void)lease.observe(
         execution::Observation{execution::ObservationKind::AbortCompletion,
                                lease.serial(), ticket.epoch, fenced.event});
     reservation.rollback();
+  } else {
+    (void)lease.observe(
+        execution::Observation{execution::ObservationKind::AbortCompletion,
+                               lease.serial(), ticket.epoch, fenced.event});
+    // The candidate was written but not installed; keep its resident charge
+    // until the worker confirms the physical close.
+    candidate_charge = reservation.commit();
   }
 
   retire(committed);
   if (candidate && *candidate) {
-    route_close(impl, slot, std::move(candidate));
+    route_close(impl, slot, std::move(candidate), std::move(candidate_charge));
+  } else if (candidate_charge) {
+    impl.budget->release(*candidate_charge);
   }
   if (displaced && *displaced) {
-    route_close(impl, slot, std::move(displaced));
+    if (committed) {
+      // The new prefix replaced the old one: the old charge is retired only
+      // after the worker acknowledges the physical close. A refused close keeps
+      // it in the deferred entry.
+      route_close(impl, slot, std::move(displaced), std::move(previous));
+    } else {
+      // A replay keeps the logical prefix charge; a terminal close releases it
+      // through close_if_terminal once the physical source is gone.
+      route_close(impl, slot, std::move(displaced));
+    }
+  } else if (committed && previous) {
+    impl.budget->release(*previous);
   }
   if (kind == execution::PublicationKind::Retry ||
       (state.device && state.device->replay_pending())) {
@@ -2026,7 +2139,6 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   const std::uint64_t application_bytes = config.application_bytes();
   const std::uint32_t query_limit = config.query_limit();
   const std::optional<TokenId> eos = config.eos();
-  const std::string backend_id = config.backend_id();
 
   auto worker = execution::DeviceWorker::open(std::move(config));
   if (!worker) {
@@ -2058,7 +2170,6 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   impl.budget = std::make_unique<LocalBudget>(application_bytes);
   impl.writer = std::make_unique<execution::WriterSlot>();
   impl.commands = std::make_unique<execution::CommandStream>();
-  impl.backend_id = backend_id;
   impl.query_limit = query_limit;
   impl.eos = eos;
   impl.host_allowance = host_sum.value();
@@ -2071,7 +2182,9 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   impl.wake_signal = std::make_shared<OwnerWakeSignal>(impl.wake);
   // Prepay the host metadata allowance once, before any query is copied, so
   // the byte bound is a real budget charge rather than a structural claim.
-  // Physical estimates subtract it to avoid a double charge.
+  // Backend estimates describe only physical allocations and never include it,
+  // so the total charge is exactly this allowance plus the committed backend
+  // estimate.
   MemoryEstimate host_estimate;
   host_estimate.extra_resident_bytes = impl.host_allowance;
   if (auto charged = impl.budget->reserve(host_estimate); !charged) {
@@ -2095,21 +2208,32 @@ EngineAccess::Residency EngineAccess::residency(Engine &engine) {
   residency.outstanding_leases = engine.impl_->table->outstanding_leases();
   residency.queued_count = engine.impl_->ingress->queued_count();
   residency.queued_bytes = engine.impl_->ingress->queued_bytes();
-  // `retained_charge` is the only owner-mutated state this seam reads. Every
-  // write to it (publish commit, close/teardown release, quarantine retain and
-  // the RequestState reset in recycle_terminals) holds `charge_mutex`, so the
-  // scan is synchronized on both the scripted and device owner paths. The
-  // ingress and table accessors above run first and are never nested inside
-  // this lock, keeping it a leaf.
+  // `retained_charge` and `quarantine_charge` are the only owner-mutated state
+  // this seam reads. Every write to them (publish commit, close/teardown
+  // release, quarantine retain and the RequestState reset in recycle_terminals)
+  // holds `charge_mutex`, so the scan is synchronized on both the scripted and
+  // device owner paths. The ingress and table accessors above run first and are
+  // never nested inside this lock, keeping it a leaf.
   {
     std::lock_guard<std::mutex> lock(engine.impl_->charge_mutex);
     for (const auto &state : engine.impl_->states) {
       if (state.retained_charge) {
         residency.retained_bytes += state.retained_charge->extra_resident_bytes;
       }
+      if (state.quarantine_charge) {
+        residency.retained_bytes +=
+            state.quarantine_charge->extra_resident_bytes;
+      }
     }
   }
   return residency;
+}
+
+std::uint64_t EngineAccess::budget_resident_bytes(Engine &engine) noexcept {
+  if (!engine.impl_ || !engine.impl_->budget) {
+    return 0;
+  }
+  return engine.impl_->budget->charged_resident_bytes();
 }
 
 EngineAccess::RequestTraceIdentity

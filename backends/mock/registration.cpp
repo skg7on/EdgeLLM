@@ -224,7 +224,10 @@ validate_dense_batch(DeviceState &state, ellm_handle model,
   caps.max_query = kMaxPositions;
   caps.max_context = kMaxPositions;
   caps.page_span = 0;
-  caps.feature_flags = ELLM_FEATURE_DENSE | ELLM_FEATURE_TRANSACTION;
+  // The scripted-fault capability is test-only and does not add an ABI slot; it
+  // identifies this backend to the engine even behind a test wrapper.
+  caps.feature_flags =
+      ELLM_FEATURE_DENSE | ELLM_FEATURE_TRANSACTION | kScriptedFaultFeature;
   caps.device_memory_limit = 0;
   return caps;
 }

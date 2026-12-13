@@ -146,7 +146,12 @@ public:
   CommandLease &operator=(CommandLease &&) noexcept = default;
   CommandLease(const CommandLease &) = delete;
   CommandLease &operator=(const CommandLease &) = delete;
-  ~CommandLease() = default;
+  // Fail closed. A lease destroyed before any submit can never own physical
+  // work, so it frees its logical claim; a lease that may have transferred work
+  // marks the one-command stream abandoned instead of silently leaving a
+  // reusable serial. Only an explicit fenced decision or verified teardown may
+  // retire accepted work.
+  ~CommandLease();
 
   // Apply one observation. Returns the resulting transaction phase. An
   // observation that names serial zero, a foreign serial, a foreign live

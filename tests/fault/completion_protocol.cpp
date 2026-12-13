@@ -450,6 +450,47 @@ void run_pre_accept_resolution() {
   }
 }
 
+// A lease destroyed without a resolution must not silently free a serial that
+// may name accepted work. A pre-submit lease frees its claim; a possibly
+// submitted one abandons the whole one-command stream.
+void run_lease_destructor_fails_closed() {
+  {
+    CommandStream pre_submit;
+    {
+      auto claimed = pre_submit.claim(RequestKey{9, 2}, 1);
+      CHECK(claimed.has_value());
+      if (claimed) {
+        CHECK(claimed.value()
+                  .observe(control(ObservationKind::Prepared))
+                  .has_value());
+        // Destroyed here without a submit or explicit abort.
+      }
+    }
+    {
+      auto successor = pre_submit.claim(RequestKey{9, 3}, 1);
+      CHECK(successor.has_value());
+      if (successor) {
+        CHECK(successor.value()
+                  .observe(control(ObservationKind::Prepared))
+                  .has_value());
+        CHECK(successor.value()
+                  .observe(worker(ObservationKind::Accepted, successor.value(),
+                                  EventHandle{17}, 1))
+                  .has_value());
+        // Destroyed while possibly submitted: the event is bound and the
+        // worker may have written, so the stream must fail closed.
+      }
+    }
+    CHECK(!pre_submit.can_claim(RequestKey{9, 4}));
+    CHECK(pre_submit.live_count() == 1);
+    auto blocked = pre_submit.claim(RequestKey{9, 4}, 2);
+    CHECK(!blocked.has_value());
+    if (!blocked) {
+      CHECK(blocked.error().code() == StatusCode::internal_invariant);
+    }
+  }
+}
+
 // The serial counter never wraps to zero; the last slot fails closed.
 void run_serial_wrap() {
   constexpr std::uint64_t kMax = std::numeric_limits<std::uint64_t>::max();
@@ -902,6 +943,7 @@ int main(int argc, char **argv) {
   run_accepted_without_event();
   run_pre_accept_resolution();
   run_serial_invariants();
+  run_lease_destructor_fails_closed();
   run_serial_wrap();
 
   if (failures != 0) {

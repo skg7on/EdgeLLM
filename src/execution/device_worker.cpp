@@ -28,6 +28,16 @@
 namespace edgellm::execution {
 namespace {
 
+HostFaultHook g_host_fault_hook = nullptr;
+
+} // namespace
+
+void set_host_fault_hook_for_test(HostFaultHook hook) noexcept {
+  g_host_fault_hook = hook;
+}
+
+namespace {
+
 constexpr std::uint32_t kPollAttempts = 2000;
 constexpr std::chrono::milliseconds kPollSlice{1};
 
@@ -252,21 +262,23 @@ Result<void> DeviceWorker::post_telemetry() {
   return ok();
 }
 
-Result<void> DeviceWorker::post_close(SequenceHandle sequence) {
+bool DeviceWorker::post_close(SequenceHandle &sequence) {
   if (!sequence) {
-    return ok();
+    return true;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (command_ || stop_) {
+    // The caller keeps ownership; never move a live handle before the command
+    // cell accepts it, or a backpressure failure destroys it on the owner
+    // thread and hands back a moved-from handle.
+    return false;
   }
   Command command;
   command.kind = CommandKind::close_sequence;
   command.sequence = std::move(sequence);
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (command_ || stop_) {
-    return fail<void>(
-        Error(StatusCode::backpressure, "worker: command cell busy"));
-  }
   command_ = std::move(command);
   command_cv_.notify_one();
-  return ok();
+  return true;
 }
 
 std::optional<WorkerReply>
@@ -689,6 +701,12 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
   reply.kind = WorkerReply::Kind::fenced;
   reply.fenced.submission = SubmissionKind::accepted;
   reply.fenced.event = bound;
+
+  // Test-only: a host-side failure after acceptance must reach the owner as an
+  // unclassified worker error so the command is quarantined, not released.
+  if (g_host_fault_hook != nullptr) {
+    g_host_fault_hook();
+  }
 
   // Drive pending polls to the next observation here, without relying on new
   // ingress. Every outcome leaves the event pinned for the owner decision.

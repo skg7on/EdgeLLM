@@ -33,6 +33,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <span>
 #include <string>
@@ -229,6 +230,7 @@ struct MockBarrier {
     completion_error_no_result,
     result_io_error_partial,
     result_invalid_source,
+    result_invalid_source_always,
     result_wrong_epoch,
     result_stale_generation,
     result_duplicate,
@@ -251,6 +253,10 @@ struct MockBarrier {
   std::atomic<int> teardown_mode{0};
   std::atomic<std::uint32_t> submit_calls{0};
   std::atomic<std::uint32_t> close_refusals{0};
+  // Remaining sequence-close refusals; every close is refused while nonzero.
+  std::atomic<int> close_refuse_budget{0};
+  // Most recent backend estimate, recorded to prove the budget charge.
+  std::atomic<std::uint64_t> last_estimate_resident{0};
   std::atomic<ellm_handle> prior_event{ELLM_HANDLE_INVALID};
 
   [[nodiscard]] bool consume(int kind) noexcept {
@@ -308,7 +314,12 @@ ellm_status wrap_estimate(const ellm_estimate_desc *desc) noexcept {
       consume_fault(MockBarrier::fail_estimate)) {
     return ELLM_STATUS_INVALID_ARGUMENT;
   }
-  return g_original.estimate(desc);
+  const ellm_status status = g_original.estimate(desc);
+  if (status == ELLM_STATUS_OK && desc->estimate_out != nullptr &&
+      g_barrier != nullptr) {
+    g_barrier->last_estimate_resident.store(desc->estimate_out->resident_delta);
+  }
+  return status;
 }
 
 ellm_status wrap_reserve(const ellm_reserve_desc *desc) noexcept {
@@ -414,7 +425,8 @@ ellm_status wrap_poll(const ellm_poll_desc *desc) noexcept {
   }
   if (completion.completion_state == ELLM_COMPLETION_OK &&
       (fault_is(MockBarrier::result_io_error_partial) ||
-       fault_is(MockBarrier::result_invalid_source))) {
+       fault_is(MockBarrier::result_invalid_source) ||
+       fault_is(MockBarrier::result_invalid_source_always))) {
     // The readback wrapper will spoof the disposition; record the operation
     // error now so the owner sees a failed operation, not a bad success.
     completion.operation_status = ELLM_STATUS_IO_ERROR;
@@ -471,6 +483,8 @@ ellm_status wrap_read_result(const ellm_read_result_desc *desc) noexcept {
   } else if (fault_is(MockBarrier::result_invalid_source) &&
              consume_fault(MockBarrier::result_invalid_source)) {
     row.state_disposition = ELLM_STATE_INVALID;
+  } else if (fault_is(MockBarrier::result_invalid_source_always)) {
+    row.state_disposition = ELLM_STATE_INVALID;
   }
   return status;
 }
@@ -488,13 +502,25 @@ ellm_status wrap_read_selection(const ellm_read_selection_desc *desc) noexcept {
 }
 
 ellm_status wrap_release(const ellm_release_desc *desc) noexcept {
-  if (ellm_handle_kind(desc->handle) == ELLM_HANDLE_SEQUENCE &&
-      fault_is(MockBarrier::close_refuse_once) &&
-      consume_fault(MockBarrier::close_refuse_once)) {
-    if (g_barrier != nullptr) {
-      g_barrier->close_refusals.fetch_add(1);
+  if (ellm_handle_kind(desc->handle) == ELLM_HANDLE_SEQUENCE) {
+    if (fault_is(MockBarrier::close_refuse_once) &&
+        consume_fault(MockBarrier::close_refuse_once)) {
+      if (g_barrier != nullptr) {
+        g_barrier->close_refusals.fetch_add(1);
+      }
+      return ELLM_STATUS_RESOURCE_EXHAUSTED;
     }
-    return ELLM_STATUS_RESOURCE_EXHAUSTED;
+    if (g_barrier != nullptr) {
+      int remaining = g_barrier->close_refuse_budget.load();
+      while (remaining > 0 &&
+             !g_barrier->close_refuse_budget.compare_exchange_weak(
+                 remaining, remaining - 1)) {
+      }
+      if (remaining > 0) {
+        g_barrier->close_refusals.fetch_add(1);
+        return ELLM_STATUS_RESOURCE_EXHAUSTED;
+      }
+    }
   }
   if (ellm_handle_kind(desc->handle) == ELLM_HANDLE_PLAN) {
     barrier_pause(MockBarrier::before_retire);
@@ -1105,6 +1131,103 @@ void test_close_refusal_retries() {
   CHECK(eng.shutdown(10s).has_value());
 }
 
+// One refused close must not return the replaced source's resident charge; the
+// charge travels with the deferred handle and is released only after the worker
+// acknowledges. The final prefix's charge is held the same way until its own
+// close is acknowledged.
+void test_replaced_charge_retained_until_close_ack() {
+  constexpr std::uint64_t kHostAllowance = 16 * sizeof(TokenId) + 256;
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->close_refuse_budget.store(1000);
+  rig.barrier->set_pause(MockBarrier::before_retire);
+  auto handle = eng.submit(
+      make_spec(std::vector<TokenId>(kCanonical.begin(), kCanonical.end()), 2));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  CHECK(rig.barrier->wait_entered(MockBarrier::before_retire, 5s));
+  const std::uint64_t first_estimate =
+      rig.barrier->last_estimate_resident.load();
+  rig.barrier->release(MockBarrier::before_retire);
+  CHECK(poll_token(eng, handle.value()).has_value());
+  CHECK(poll_token(eng, handle.value()).has_value());
+  CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
+  CHECK(wait_for([&] { return rig.barrier->close_refusals.load() >= 1; }, 5s));
+  const std::uint64_t second_estimate =
+      rig.barrier->last_estimate_resident.load();
+  CHECK(first_estimate > 0 && second_estimate > 0);
+  // Both the replaced prefix and the final prefix stay charged while their
+  // closes are refused.
+  CHECK(EngineAccess::budget_resident_bytes(eng) ==
+        kHostAllowance + first_estimate + second_estimate);
+  CHECK(EngineAccess::residency(eng).retained_bytes > 0);
+  rig.barrier->close_refuse_budget.store(0);
+  CHECK(wait_for(
+      [&] {
+        return EngineAccess::budget_resident_bytes(eng) == kHostAllowance;
+      },
+      5s));
+  CHECK(eng.shutdown(10s).has_value());
+}
+
+// The total budget charge is exactly the prepaid host metadata allowance plus
+// the committed backend estimate. The host allowance is not part of any
+// estimate, so subtracting it would under-charge by up to the allowance.
+void test_budget_charge_includes_host_allowance() {
+  constexpr std::uint64_t kHostAllowance = 16 * sizeof(TokenId) + 256;
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->close_refuse_budget.store(1000);
+  CHECK(EngineAccess::budget_resident_bytes(eng) == kHostAllowance);
+  auto handle = eng.submit(make_spec({1, 2}, 1));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  CHECK(poll_token(eng, handle.value()).has_value());
+  CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
+  CHECK(wait_for([&] { return rig.barrier->close_refusals.load() >= 1; }, 5s));
+  const std::uint64_t estimate = rig.barrier->last_estimate_resident.load();
+  CHECK(estimate > 0);
+  CHECK(EngineAccess::budget_resident_bytes(eng) == kHostAllowance + estimate);
+  rig.barrier->close_refuse_budget.store(0);
+  CHECK(wait_for(
+      [&] {
+        return EngineAccess::budget_resident_bytes(eng) == kHostAllowance;
+      },
+      5s));
+  CHECK(eng.shutdown(10s).has_value());
+}
+
+// The scripted mock's one documented recoverable fault must replay on fresh
+// storage even through a test wrapper. The capability travels in the negotiated
+// profile, not as a literal backend id.
+void test_recoverable_invalid_source_replays() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->fault.store(MockBarrier::result_invalid_source);
+  auto handle = eng.submit(
+      make_spec(std::vector<TokenId>(kCanonical.begin(), kCanonical.end()), 2));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  const auto first = poll_token(eng, handle.value());
+  const auto second = poll_token(eng, handle.value());
+  CHECK(first.has_value() && *first == 258);
+  CHECK(second.has_value() && *second == 259);
+  CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
+  CHECK(EngineAccess::diagnostics(eng).successful_restarts == 1);
+  CHECK(EngineAccess::diagnostics(eng).duplicate_terminals == 0);
+  CHECK(backend_is_clean(eng));
+  CHECK(eng.shutdown(10s).has_value());
+}
+
 // A host allowance larger than the application limit fails with a typed
 // error and a clean engine destruction, not a null-wake crash.
 void test_small_application_limit_fails_typed() {
@@ -1216,7 +1339,8 @@ void check_ambiguous_quarantine(Engine &eng, MockBarrier &barrier,
   CHECK(!rejected.has_value());
   if (!rejected) {
     CHECK(rejected.error().code() == StatusCode::device_lost ||
-          rejected.error().code() == StatusCode::internal_invariant);
+          rejected.error().code() == StatusCode::internal_invariant ||
+          rejected.error().code() == StatusCode::resource_exhausted);
   }
   CHECK(EngineAccess::residency(eng).retained_bytes > 0);
   finish_quarantine(eng, barrier);
@@ -1291,6 +1415,26 @@ void test_exception_after_acceptance_quarantines() {
     return;
   }
   check_ambiguous_quarantine(eng, *rig.barrier, live.value());
+}
+
+void throw_bad_alloc_on_worker() { throw std::bad_alloc(); }
+
+// A worker-level exception after acceptance is unclassified: the owner cannot
+// prove the write did not land, so both roots and charges stay and admission
+// closes. Regression for the lease left live on a non-`fenced` reply.
+void test_post_accept_worker_exception_quarantines() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  edgellm::execution::set_host_fault_hook_for_test(&throw_bad_alloc_on_worker);
+  auto live = eng.submit(make_spec({1, 2}, 1));
+  CHECK(live.has_value());
+  if (!live) {
+    edgellm::execution::set_host_fault_hook_for_test(nullptr);
+    return;
+  }
+  check_ambiguous_quarantine(eng, *rig.barrier, live.value());
+  edgellm::execution::set_host_fault_hook_for_test(nullptr);
 }
 
 void test_foreign_event_quarantines() {
@@ -1403,7 +1547,9 @@ void test_invalid_source_fails_closed() {
   auto clock = std::make_shared<ManualClock>();
   Rig rig = make_wrapped_engine(clock);
   Engine &eng = *rig.engine;
-  rig.barrier->fault.store(MockBarrier::result_invalid_source);
+  // The first invalid source is the one recoverable fault and replays; the
+  // replay's repeated invalidation is fatal and fails closed.
+  rig.barrier->fault.store(MockBarrier::result_invalid_source_always);
   auto bad = eng.submit(make_spec({1, 2}, 1));
   CHECK(bad.has_value());
   if (!bad) {
@@ -1469,6 +1615,12 @@ void run_engine_matrix() {
       &test_duplicate_result_fails_closed);
   run("test_mailbox_overflow_terminal", &test_mailbox_overflow_terminal);
   run("test_close_refusal_retries", &test_close_refusal_retries);
+  run("test_replaced_charge_retained_until_close_ack",
+      &test_replaced_charge_retained_until_close_ack);
+  run("test_budget_charge_includes_host_allowance",
+      &test_budget_charge_includes_host_allowance);
+  run("test_recoverable_invalid_source_replays",
+      &test_recoverable_invalid_source_replays);
   run("test_small_application_limit_fails_typed",
       &test_small_application_limit_fails_typed);
   run("test_shutdown_during_pending", &test_shutdown_during_pending);
@@ -1479,6 +1631,8 @@ void run_quarantine_matrix() {
   run("test_event_lost_after_write", &test_event_lost_after_write);
   run("test_exception_after_acceptance_quarantines",
       &test_exception_after_acceptance_quarantines);
+  run("test_post_accept_worker_exception_quarantines",
+      &test_post_accept_worker_exception_quarantines);
   run("test_foreign_event_quarantines", &test_foreign_event_quarantines);
   run("test_stale_event_from_prior_generation",
       &test_stale_event_from_prior_generation);

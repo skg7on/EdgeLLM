@@ -233,6 +233,11 @@ public:
 
   static Residency residency(Engine &engine);
 
+  // Test-only: the budget's currently charged resident bytes, including the
+  // prepaid host metadata allowance. Used to prove the total charge equals
+  // allowance + committed backend estimate.
+  static std::uint64_t budget_resident_bytes(Engine &engine) noexcept;
+
   // Test-only observation: the physical slot, generation and the claimed
   // dispatch identity. The slot/generation are the admitted RequestKey;
   // `dispatch_epoch` and the cursor range are the command currently claimed for
