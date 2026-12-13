@@ -6,28 +6,30 @@ Evidence for Task 7 of the
 
 ## Status
 
-**`INCOMPLETE`** — the PR #89 review fixes are implemented and the macOS
-ARM64 rows pass on the fixed head, but all four Linux ARM64 rows are
-`NOT_RUN` until CI runs on that head.
+**`PASS`** — the PR #89 review fixes are merged; the macOS rows and all four
+fixed-head Linux ARM64 presets pass.
 
-- **Fixed code (`revision` / `code_revision`)**
-  `b0f48eda72e3d1e54f6610ed8c212c5577b737c5` — closes the seven PR #89 review
-  defects (ABI output validation, session move assignment, premature
-  reservation release, cross-event result adoption, unprovided optional
-  operations, negotiated exact shapes and emit-policy output checks).
-- **Evidence revision** `3aceebaf05fb152aade1ca3e48f6f61cf87fb679` — the
-  commit that contains the regenerated macOS logs and `gate-inputs.json`.
-- **Follow-up** `209de221a7f464f7bcabeadadb906a2df7a8cd15` retires transfer
-  records after a successful read and adds an exact-batch regression. It is
-  tested locally but is not yet in the CI evidence; the gate stays
-  `INCOMPLETE`.
-- **CI-tested tree:** none yet for this head. The prior run
-  ([49071213336](https://github.com/skg7on/EdgeLLM/actions/runs/49071213336))
-  tested `8b218bb` and its Linux logs are historical.
-- **Reproduction:** the macOS logs committed at `evidence_revision` were
-  produced from `revision`. [raw/reproduce-evidence.txt](raw/reproduce-evidence.txt)
-  records the `git show` hashes for the audit script and core audit log,
-  confirming they match `gate-inputs.json`.
+- **CI-tested tree (`revision`)** `4b19a16a63ecee560b4a40055262031cff08b323`.
+- **Production code (`code_revision`)** `209de221a7f464f7bcabeadadb906a2df7a8cd15`
+  (round 2). Round 1 (`b0f48eda72e3d1e54f6610ed8c212c5577b737c5`) closes the
+  seven PR #89 review defects: ABI output validation, session move assignment,
+  premature reservation release, cross-event result adoption, unprovided
+  optional operations, negotiated exact shapes and emit-policy output checks.
+  Round 2 retires an event's transfer record after a successful read and adds
+  an exact-batch regression.
+- **Evidence revision** — this evidence commit, pinned by the follow-up
+  metadata commit. Its tree contains the refreshed Mac logs, the fixed-head
+  [CI logs](#linux-arm64-and-ci) and `reproduce-evidence.txt`. Check out that
+  revision to reproduce the logs.
+- **Reproduction pair:** `revision` is the CI-tested tree, `code_revision` is
+  the production code, and `evidence_revision` is the tree that produced the
+  logs ([gate-inputs.json](gate-inputs.json)). `raw/reproduce-evidence.txt` is
+  a metadata-commit file recorded separately from the `raw[]` snapshot, so
+  every `raw[]` hash matches `evidence_revision`.
+- **Transfer-record horizon:** a read retires the event's transfer record into
+  a bounded recently-read ring (1024); re-reading a result is supported until
+  that entry is evicted, and a full table fails closed. The full cross-milestone
+  transfer-record ownership horizon remains with M2.03/M3.
 - **Mac host:** Apple M5, macOS 27.2.1 (26B131), arm64, Apple clang 21.0.0,
   CMake 4.2.3, Ninja 1.13.2, MLX 0.30.5. See [raw/environment.txt](raw/environment.txt).
 - **Linux host:** Ubuntu 24.04 ARM64 GitHub runner, GCC 13.3.0, CMake 3.31.6,
@@ -36,8 +38,7 @@ ARM64 rows pass on the fixed head, but all four Linux ARM64 rows are
   `EDGELLM_BUNDLE_MLX=ON`; the portable smoke build uses `EDGELLM_MLX=OFF`,
   `EDGELLM_TESTS=OFF`.
 - **Inputs and digests:** [gate-inputs.json](gate-inputs.json)
-- **Gate:** [`gate.json`](gate.json) — decision `INCOMPLETE` (Linux rows
-  `NOT_RUN` pending CI on `b0f48ed`).
+- **Gate:** [`gate.json`](gate.json) — decision `PASS`.
 
 ## Test inventory
 
@@ -73,7 +74,7 @@ portable, the ninth is Apple-only.
 | Portable build | `cmake -S . -B build/m202-portable -DEDGELLM_MLX=OFF -DEDGELLM_TESTS=OFF && cmake --build build/m202-portable` | `PASS` | [configure](raw/portable-mlx-off-tests-off-configure.log), [build](raw/portable-mlx-off-tests-off-build.log) |
 | Debug configure/build | `cmake --preset macos-arm64-debug … && cmake --build --preset macos-arm64-debug` | `PASS` | [configure](raw/configure-debug.log), [build](raw/build-debug.log) |
 | libstdc++ syntax | `g++-14 -std=c++20 -Iinclude -Ibackends -fsyntax-only tests/conformance/registry.cpp` | `PASS` exit 0 | [raw/gxx-syntax-registry.log](raw/gxx-syntax-registry.log) |
-| Linux ARM64 CI (4 presets) | `ctest --preset linux-arm64-{debug,release,asan,tsan} -R '^T-M2-02[.]'` | `NOT_RUN` | pending CI on `b0f48ed`; earlier logs are historical |
+| Linux ARM64 CI (4 presets) | `ctest --preset linux-arm64-{debug,release,asan,tsan} -R '^T-M2-02[.]'` | `PASS` 8/8 each | [Linux section](#linux-arm64-and-ci), CI run 49075088544 |
 
 ### C11 compile invocation
 
@@ -177,23 +178,22 @@ controls on every invocation and only then runs the clean case; the six
 
 ## Linux ARM64 and CI
 
-The prior [CI run 49071213336](https://github.com/skg7on/EdgeLLM/actions/runs/49071213336)
-tested `8b218bb`; its logs are historical. The PR #89 review fixes are not yet
-CI-tested, so every Linux row is `NOT_RUN` and the package decision is
-`INCOMPLETE`. The
+Fixed-head [CI run 49075088544](https://github.com/skg7on/EdgeLLM/actions/runs/49075088544)
+concluded `success` at `4b19a16`. The
 [`.github/workflows/linux-arm64-ci.yml`](../../../.github/workflows/linux-arm64-ci.yml)
 M2.02 step asserts the inventory is exactly eight cases and then runs the
 portable filter. No MLX registration is added on Linux.
 
 | Preset | Status | Evidence |
 |---|---|---|
-| `linux-arm64-debug` | `NOT_RUN` | pending CI on `b0f48ed` |
-| `linux-arm64-release` | `NOT_RUN` | pending CI on `b0f48ed` |
-| `linux-arm64-asan` | `NOT_RUN` | pending CI on `b0f48ed` |
-| `linux-arm64-tsan` | `NOT_RUN` | pending CI on `b0f48ed` |
+| `linux-arm64-debug` | `PASS` 8/8 | [log](raw/linux-arm64-debug-m2.02.log), [inventory](raw/linux-arm64-debug-m2.02-inventory.log) |
+| `linux-arm64-release` | `PASS` 8/8 | [log](raw/linux-arm64-release-m2.02.log), [inventory](raw/linux-arm64-release-m2.02-inventory.log) |
+| `linux-arm64-asan` | `PASS` 8/8 | [log](raw/linux-arm64-asan-m2.02.log), [inventory](raw/linux-arm64-asan-m2.02-inventory.log) |
+| `linux-arm64-tsan` | `PASS` 8/8 | [log](raw/linux-arm64-tsan-m2.02.log), [inventory](raw/linux-arm64-tsan-m2.02-inventory.log) |
 
 Environment: [raw/linux-arm64-environment.txt](raw/linux-arm64-environment.txt).
-MLX execution remains `N/A` for M2.02 and belongs to M2.03.
+These rows close the gate: the package decision is `PASS`. MLX execution
+remains `N/A` for M2.02 and belongs to M2.03.
 
 ## Deviations and notes
 

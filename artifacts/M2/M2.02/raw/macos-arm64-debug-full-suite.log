@@ -2,7 +2,7 @@ Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-
       Start  1: T-M0-02.golden
  1/64 Test  #1: T-M0-02.golden ..........................   Passed    0.06 sec
       Start  2: T-M0-02.completion
- 2/64 Test  #2: T-M0-02.completion ......................   Passed    0.08 sec
+ 2/64 Test  #2: T-M0-02.completion ......................   Passed    0.06 sec
       Start  3: T-M2-02.mlx_registration
  3/64 Test  #3: T-M2-02.mlx_registration ................   Passed    0.06 sec
       Start  4: T-M1-02.load
@@ -10,35 +10,35 @@ Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-
       Start  5: T-M1-02.cycles
  5/64 Test  #5: T-M1-02.cycles ..........................   Passed    0.05 sec
       Start  6: T-M1-04.golden
- 6/64 Test  #6: T-M1-04.golden ..........................   Passed    0.10 sec
+ 6/64 Test  #6: T-M1-04.golden ..........................   Passed    0.09 sec
       Start  7: T-M1-07.qwen3
  7/64 Test  #7: T-M1-07.qwen3 ...........................   Passed    0.11 sec
       Start  8: T-M1-04.linear
- 8/64 Test  #8: T-M1-04.linear ..........................   Passed    0.07 sec
+ 8/64 Test  #8: T-M1-04.linear ..........................   Passed    0.08 sec
       Start  9: T-M1-04.attention
  9/64 Test  #9: T-M1-04.attention .......................   Passed    0.03 sec
       Start 10: T-M1-05.dense
 10/64 Test #10: T-M1-05.dense ...........................   Passed    0.04 sec
       Start 11: T-M0-02.trace
-11/64 Test #11: T-M0-02.trace ...........................   Passed    0.19 sec
+11/64 Test #11: T-M0-02.trace ...........................   Passed    0.11 sec
       Start 12: T-M1-08.trace
-12/64 Test #12: T-M1-08.trace ...........................   Passed    0.22 sec
+12/64 Test #12: T-M1-08.trace ...........................   Passed    0.20 sec
       Start 13: T-M0-05.metal_control
 13/64 Test #13: T-M0-05.metal_control ...................   Passed    0.04 sec
       Start 14: T-M0-05.metal_control_lifetime
-14/64 Test #14: T-M0-05.metal_control_lifetime ..........   Passed    0.12 sec
+14/64 Test #14: T-M0-05.metal_control_lifetime ..........   Passed    0.11 sec
       Start 15: T-M0-05.mlx_extension
 15/64 Test #15: T-M0-05.mlx_extension ...................   Passed    0.08 sec
       Start 16: T-M0-05.mlx_extension_lifetime
-16/64 Test #16: T-M0-05.mlx_extension_lifetime ..........   Passed    0.08 sec
+16/64 Test #16: T-M0-05.mlx_extension_lifetime ..........   Passed    0.07 sec
       Start 17: T-M0-05.metal_bridge
-17/64 Test #17: T-M0-05.metal_bridge ....................   Passed    0.05 sec
+17/64 Test #17: T-M0-05.metal_bridge ....................   Passed    0.04 sec
       Start 18: T-M0-05.metal_bridge_lifetime
-18/64 Test #18: T-M0-05.metal_bridge_lifetime ...........   Passed    0.19 sec
+18/64 Test #18: T-M0-05.metal_bridge_lifetime ...........   Passed    0.17 sec
       Start 19: T-M0-05.traffic
 19/64 Test #19: T-M0-05.traffic .........................   Passed    0.12 sec
       Start 20: T-M0-05.traffic_bridge
-20/64 Test #20: T-M0-05.traffic_bridge ..................   Passed   16.11 sec
+20/64 Test #20: T-M0-05.traffic_bridge ..................   Passed   15.48 sec
       Start 21: T-M0-05.fixture
 21/64 Test #21: T-M0-05.fixture .........................   Passed    0.00 sec
       Start 22: T-M0-01.abi_c11
@@ -58,7 +58,7 @@ Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-
       Start 29: T-M1-01.digest
 29/64 Test #29: T-M1-01.digest ..........................   Passed    0.14 sec
       Start 30: T-M1-01.model_spec
-30/64 Test #30: T-M1-01.model_spec ......................   Passed    0.30 sec
+30/64 Test #30: T-M1-01.model_spec ......................   Passed    0.29 sec
       Start 31: T-M1-02.safetensors
 31/64 Test #31: T-M1-02.safetensors .....................   Passed    0.02 sec
       Start 32: T-M1-02.budget
@@ -80,7 +80,7 @@ Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-
       Start 40: T-M2-01.lifecycle
 40/64 Test #40: T-M2-01.lifecycle .......................   Passed    0.01 sec
       Start 41: T-M2-01.queues
-41/64 Test #41: T-M2-01.queues ..........................   Passed    0.38 sec
+41/64 Test #41: T-M2-01.queues ..........................   Passed    0.41 sec
       Start 42: T-M1-06.sampler
 42/64 Test #42: T-M1-06.sampler .........................   Passed    0.04 sec
       Start 43: T-M1-06.tokenizer
@@ -88,54 +88,54 @@ Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-
       Start 44: T-M1-03.attention
 44/64 Test #44: T-M1-03.attention .......................   Passed    0.00 sec
       Start 45: T-M1-03.golden
-45/64 Test #45: T-M1-03.golden ..........................   Passed    0.11 sec
+45/64 Test #45: T-M1-03.golden ..........................   Passed    0.10 sec
       Start 46: T-M1-06.generation
 46/64 Test #46: T-M1-06.generation ......................   Passed    0.01 sec
       Start 47: T-M1-06.cli
-47/64 Test #47: T-M1-06.cli .............................   Passed    0.25 sec
+47/64 Test #47: T-M1-06.cli .............................   Passed    0.24 sec
       Start 48: T-M0-01.core_audit
 48/64 Test #48: T-M0-01.core_audit ......................   Passed    0.12 sec
       Start 49: T-M2-02.core_audit
-49/64 Test #49: T-M2-02.core_audit ......................   Passed    0.16 sec
+49/64 Test #49: T-M2-02.core_audit ......................   Passed    0.15 sec
       Start 50: T-M0-01.format
-50/64 Test #50: T-M0-01.format ..........................   Passed    2.71 sec
+50/64 Test #50: T-M0-01.format ..........................   Passed    2.60 sec
       Start 51: T-M0-01.installed
-51/64 Test #51: T-M0-01.installed .......................   Passed    2.83 sec
+51/64 Test #51: T-M0-01.installed .......................   Passed    2.30 sec
       Start 52: T-M1-06.installed
-52/64 Test #52: T-M1-06.installed .......................   Passed    0.36 sec
+52/64 Test #52: T-M1-06.installed .......................   Passed    0.44 sec
       Start 53: T-M0-02.installed
-53/64 Test #53: T-M0-02.installed .......................   Passed    0.98 sec
+53/64 Test #53: T-M0-02.installed .......................   Passed    1.31 sec
       Start 54: T-M1-01.dependency
 54/64 Test #54: T-M1-01.dependency ......................   Passed    0.03 sec
       Start 55: T-M0-04.contract
-55/64 Test #55: T-M0-04.contract ........................   Passed    0.34 sec
+55/64 Test #55: T-M0-04.contract ........................   Passed    0.33 sec
       Start 56: T-M1-07.baseline
-56/64 Test #56: T-M1-07.baseline ........................   Passed    0.04 sec
+56/64 Test #56: T-M1-07.baseline ........................   Passed    0.03 sec
       Start 57: T-M0-06.catalog
 57/64 Test #57: T-M0-06.catalog .........................   Passed    0.02 sec
       Start 58: T-M0-06.contract
-58/64 Test #58: T-M0-06.contract ........................   Passed    0.07 sec
+58/64 Test #58: T-M0-06.contract ........................   Passed    0.08 sec
       Start 59: T-M0-05.contract
 59/64 Test #59: T-M0-05.contract ........................   Passed    0.07 sec
       Start 60: T-M0-03.contract
-60/64 Test #60: T-M0-03.contract ........................   Passed    3.24 sec
+60/64 Test #60: T-M0-03.contract ........................   Passed    3.13 sec
       Start 61: T-M0-03.oracle_export_contract
 61/64 Test #61: T-M0-03.oracle_export_contract ..........   Passed    0.05 sec
       Start 62: T-M0-03.oracle_qualification_contract
-62/64 Test #62: T-M0-03.oracle_qualification_contract ...   Passed    0.31 sec
+62/64 Test #62: T-M0-03.oracle_qualification_contract ...   Passed    0.30 sec
       Start 63: T-M0-03.real_model_lock_contract
-63/64 Test #63: T-M0-03.real_model_lock_contract ........   Passed    0.83 sec
+63/64 Test #63: T-M0-03.real_model_lock_contract ........   Passed    0.79 sec
       Start 64: T-M0-03.oracle_mlx
-64/64 Test #64: T-M0-03.oracle_mlx ......................   Passed    0.10 sec
+64/64 Test #64: T-M0-03.oracle_mlx ......................   Passed    0.12 sec
 
 100% tests passed, 0 tests failed out of 64
 
 Label Time Summary:
-conformance    =   0.45 sec*proc (17 tests)
-golden         =   4.91 sec*proc (10 tests)
-integration    =  22.23 sec*proc (21 tests)
-mlx            =  18.92 sec*proc (22 tests)
-perf           =  16.65 sec*proc (5 tests)
-unit           =   8.81 sec*proc (37 tests)
+conformance    =   0.46 sec*proc (17 tests)
+golden         =   4.76 sec*proc (10 tests)
+integration    =  21.34 sec*proc (21 tests)
+mlx            =  18.47 sec*proc (22 tests)
+perf           =  16.01 sec*proc (5 tests)
+unit           =   8.52 sec*proc (37 tests)
 
-Total Test time (real) =  31.42 sec
+Total Test time (real) =  30.25 sec

@@ -1,5 +1,6 @@
-date: 2026-12-13T04:11:53Z
-revision: 2a3b1844dd5b1be4b8db7b381ab2c6278293cd08 (code+logs commit; pinned as revision/evidence_revision in gate-inputs.json)
+date: 2026-12-13T06:13:48Z
+ci_tested_revision: 4b19a16a63ecee560b4a40055262031cff08b323
+code_revision: 209de22
 branch: feat/m2-02-backend-registry
 --- uname ---
 Darwin Gangs-M5-MBP.local 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:48:06 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T8142 arm64

@@ -8,7 +8,7 @@ Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-
       Start  8: T-M1-04.linear
  4/25 Test  #8: T-M1-04.linear ...................   Passed    0.07 sec
       Start  9: T-M1-04.attention
- 5/25 Test  #9: T-M1-04.attention ................   Passed    0.02 sec
+ 5/25 Test  #9: T-M1-04.attention ................   Passed    0.03 sec
       Start 22: T-M0-01.abi_c11
  6/25 Test #22: T-M0-01.abi_c11 ..................   Passed    0.00 sec
       Start 23: T-M0-06.abi_c11
@@ -24,9 +24,9 @@ Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-
       Start 40: T-M2-01.lifecycle
 12/25 Test #40: T-M2-01.lifecycle ................   Passed    0.00 sec
       Start 41: T-M2-01.queues
-13/25 Test #41: T-M2-01.queues ...................   Passed    0.38 sec
+13/25 Test #41: T-M2-01.queues ...................   Passed    0.39 sec
       Start 42: T-M1-06.sampler
-14/25 Test #42: T-M1-06.sampler ..................   Passed    0.02 sec
+14/25 Test #42: T-M1-06.sampler ..................   Passed    0.03 sec
       Start 43: T-M1-06.tokenizer
 15/25 Test #43: T-M1-06.tokenizer ................   Passed    0.00 sec
       Start 44: T-M1-03.attention
@@ -36,15 +36,15 @@ Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-
       Start 46: T-M1-06.generation
 18/25 Test #46: T-M1-06.generation ...............   Passed    0.01 sec
       Start 47: T-M1-06.cli
-19/25 Test #47: T-M1-06.cli ......................   Passed    0.25 sec
+19/25 Test #47: T-M1-06.cli ......................   Passed    0.24 sec
       Start 48: T-M0-01.core_audit
 20/25 Test #48: T-M0-01.core_audit ...............   Passed    0.12 sec
       Start 50: T-M0-01.format
-21/25 Test #50: T-M0-01.format ...................   Passed    2.68 sec
+21/25 Test #50: T-M0-01.format ...................   Passed    2.58 sec
       Start 51: T-M0-01.installed
-22/25 Test #51: T-M0-01.installed ................   Passed    1.20 sec
+22/25 Test #51: T-M0-01.installed ................   Passed    1.22 sec
       Start 52: T-M1-06.installed
-23/25 Test #52: T-M1-06.installed ................   Passed    0.40 sec
+23/25 Test #52: T-M1-06.installed ................   Passed    0.48 sec
       Start 57: T-M0-06.catalog
 24/25 Test #57: T-M0-06.catalog ..................   Passed    0.02 sec
       Start 58: T-M0-06.contract
@@ -53,11 +53,11 @@ Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-
 100% tests passed, 0 tests failed out of 25
 
 Label Time Summary:
-conformance    =   0.09 sec*proc (6 tests)
-golden         =   0.19 sec*proc (3 tests)
-integration    =   2.31 sec*proc (7 tests)
+conformance    =   0.10 sec*proc (6 tests)
+golden         =   0.20 sec*proc (3 tests)
+integration    =   2.43 sec*proc (7 tests)
 mlx            =   0.27 sec*proc (5 tests)
 perf           =   0.05 sec*proc (1 test)
-unit           =   3.13 sec*proc (15 tests)
+unit           =   3.05 sec*proc (15 tests)
 
-Total Test time (real) =   5.54 sec
+Total Test time (real) =   5.57 sec

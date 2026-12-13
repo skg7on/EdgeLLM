@@ -1,6 +1,6 @@
 Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-02-backend-registry/build/macos-arm64-release
     Start  3: T-M2-02.mlx_registration
-1/9 Test  #3: T-M2-02.mlx_registration .........   Passed    0.03 sec
+1/9 Test  #3: T-M2-02.mlx_registration .........   Passed    0.04 sec
     Start 24: T-M2-02.abi_c11
 2/9 Test #24: T-M2-02.abi_c11 ..................   Passed    0.00 sec
     Start 34: T-M2-02.registry
@@ -12,17 +12,17 @@ Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/feat+m2-
     Start 37: T-M2-02.descriptors
 6/9 Test #37: T-M2-02.descriptors ..............   Passed    0.00 sec
     Start 38: T-M2-02.cpu_ref
-7/9 Test #38: T-M2-02.cpu_ref ..................   Passed    0.00 sec
+7/9 Test #38: T-M2-02.cpu_ref ..................   Passed    0.01 sec
     Start 39: T-M2-02.mock
 8/9 Test #39: T-M2-02.mock .....................   Passed    0.00 sec
     Start 49: T-M2-02.core_audit
-9/9 Test #49: T-M2-02.core_audit ...............   Passed    0.14 sec
+9/9 Test #49: T-M2-02.core_audit ...............   Passed    0.13 sec
 
 100% tests passed, 0 tests failed out of 9
 
 Label Time Summary:
 conformance    =   0.19 sec*proc (9 tests)
-mlx            =   0.03 sec*proc (1 test)
+mlx            =   0.04 sec*proc (1 test)
 unit           =   0.19 sec*proc (8 tests)
 
 Total Test time (real) =   0.19 sec

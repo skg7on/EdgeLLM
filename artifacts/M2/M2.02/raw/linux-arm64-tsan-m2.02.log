@@ -8,18 +8,18 @@ Test project /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-tsan
     Start 16: T-M2-02.profiles
 4/8 Test #16: T-M2-02.profiles .................   Passed    0.01 sec
     Start 17: T-M2-02.descriptors
-5/8 Test #17: T-M2-02.descriptors ..............   Passed    0.02 sec
+5/8 Test #17: T-M2-02.descriptors ..............   Passed    0.16 sec
     Start 18: T-M2-02.cpu_ref
-6/8 Test #18: T-M2-02.cpu_ref ..................   Passed    0.17 sec
+6/8 Test #18: T-M2-02.cpu_ref ..................   Passed    0.18 sec
     Start 19: T-M2-02.mock
 7/8 Test #19: T-M2-02.mock .....................   Passed    0.02 sec
     Start 29: T-M2-02.core_audit
-8/8 Test #29: T-M2-02.core_audit ...............   Passed    0.18 sec
+8/8 Test #29: T-M2-02.core_audit ...............   Passed    0.19 sec
 
 100% tests passed, 0 tests failed out of 8
 
 Label Time Summary:
-conformance    =   0.45 sec*proc (8 tests)
-unit           =   0.44 sec*proc (7 tests)
+conformance    =   0.60 sec*proc (8 tests)
+unit           =   0.59 sec*proc (7 tests)
 
-Total Test time (real) =   0.46 sec
+Total Test time (real) =   0.61 sec

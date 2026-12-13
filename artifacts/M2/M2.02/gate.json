@@ -1,14 +1,14 @@
 {
   "schema": 1,
   "work_package": "M2.02",
-  "status": "INCOMPLETE",
-  "decision": "INCOMPLETE",
+  "status": "PASS",
+  "decision": "PASS",
   "targets": [
     "apple-m5",
     "linux-arm64"
   ],
-  "revision": "b0f48eda72e3d1e54f6610ed8c212c5577b737c5",
-  "revision_state": "`revision` and `code_revision` name the fixed code tested by the macOS rows. `evidence_revision` names the commit that contains the regenerated macOS logs and this metadata. The follow-up commit 209de221 (transfer-record retirement and the exact-batch regression) is not yet in the CI evidence. The four Linux ARM64 rows remain NOT_RUN and the decision stays INCOMPLETE until CI runs on the final head.",
+  "revision": "4b19a16a63ecee560b4a40055262031cff08b323",
+  "revision_state": "`revision` is the CI-tested tree; `code_revision` is the round-2 production code (round-1 code fix b0f48ed, round-2 code fix 209de22); `evidence_revision` is the commit whose tree contains the refreshed Mac and Linux raw logs, pinned by the follow-up metadata commit. Check out `evidence_revision` to reproduce the logs.",
   "generated": "2026-12-13",
   "pins": {
     "catalog": "configs/gates/v0.1.json",
@@ -16,7 +16,7 @@
     "plan": "docs/superpowers/plans/2026-12-13-m2-02-backend-registry.md",
     "gate_inputs": "artifacts/M2/M2.02/gate-inputs.json",
     "workflow": ".github/workflows/linux-arm64-ci.yml",
-    "linux_ci_run": "pending"
+    "linux_ci_run": "https://github.com/skg7on/EdgeLLM/actions/runs/49075088544"
   },
   "rows": [
     {
@@ -186,40 +186,61 @@
       "target": "linux-arm64",
       "required_for": "T-M2-02 (portable)",
       "required": true,
-      "status": "NOT_RUN",
-      "reason": "NOT_RUN until Linux ARM64 CI runs on the fixed head b0f48eda. The earlier 8b218bb logs are historical and are not evidence for this tree."
+      "status": "PASS",
+      "reason": "8/8 portable T-M2-02 cases pass on Linux ARM64 debug in fixed-head CI run 49075088544 (head 4b19a16a63ecee560b4a40055262031cff08b323); the inventory lists exactly eight portable cases and no MLX case",
+      "evidence": [
+        "artifacts/M2/M2.02/raw/linux-arm64-debug-m2.02.log",
+        "artifacts/M2/M2.02/raw/linux-arm64-debug-m2.02-inventory.log"
+      ]
     },
     {
       "id": "linux-arm64-release",
       "target": "linux-arm64",
       "required_for": "T-M2-02 (portable)",
       "required": true,
-      "status": "NOT_RUN",
-      "reason": "NOT_RUN until Linux ARM64 CI runs on the fixed head b0f48eda. The earlier 8b218bb logs are historical and are not evidence for this tree."
+      "status": "PASS",
+      "reason": "8/8 portable T-M2-02 cases pass on Linux ARM64 release in fixed-head CI run 49075088544 (head 4b19a16a63ecee560b4a40055262031cff08b323); the inventory lists exactly eight portable cases and no MLX case",
+      "evidence": [
+        "artifacts/M2/M2.02/raw/linux-arm64-release-m2.02.log",
+        "artifacts/M2/M2.02/raw/linux-arm64-release-m2.02-inventory.log"
+      ]
     },
     {
       "id": "linux-arm64-asan",
       "target": "linux-arm64",
       "required_for": "T-M2-02 (portable)",
       "required": true,
-      "status": "NOT_RUN",
-      "reason": "NOT_RUN until Linux ARM64 CI runs on the fixed head b0f48eda. The earlier 8b218bb logs are historical and are not evidence for this tree."
+      "status": "PASS",
+      "reason": "8/8 portable T-M2-02 cases pass on Linux ARM64 asan in fixed-head CI run 49075088544 (head 4b19a16a63ecee560b4a40055262031cff08b323); the inventory lists exactly eight portable cases and no MLX case",
+      "evidence": [
+        "artifacts/M2/M2.02/raw/linux-arm64-asan-m2.02.log",
+        "artifacts/M2/M2.02/raw/linux-arm64-asan-m2.02-inventory.log"
+      ]
     },
     {
       "id": "linux-arm64-tsan",
       "target": "linux-arm64",
       "required_for": "T-M2-02 (portable)",
       "required": true,
-      "status": "NOT_RUN",
-      "reason": "NOT_RUN until Linux ARM64 CI runs on the fixed head b0f48eda. The earlier 8b218bb logs are historical and are not evidence for this tree."
+      "status": "PASS",
+      "reason": "8/8 portable T-M2-02 cases pass on Linux ARM64 tsan in fixed-head CI run 49075088544 (head 4b19a16a63ecee560b4a40055262031cff08b323); the inventory lists exactly eight portable cases and no MLX case",
+      "evidence": [
+        "artifacts/M2/M2.02/raw/linux-arm64-tsan-m2.02.log",
+        "artifacts/M2/M2.02/raw/linux-arm64-tsan-m2.02-inventory.log"
+      ]
     }
   ],
-  "evidence_revision": "3aceebaf05fb152aade1ca3e48f6f61cf87fb679",
+  "evidence_revision": "209de221a7f464f7bcabeadadb906a2df7a8cd15",
   "reproduction": {
-    "code": "git checkout b0f48eda72e3d1e54f6610ed8c212c5577b737c5",
-    "ci_tested": "pending (Linux ARM64 CI on the fixed head)",
-    "evidence": "git checkout 3aceebaf05fb152aade1ca3e48f6f61cf87fb679",
-    "note": "macOS logs were regenerated from `revision` and committed at `evidence_revision`. The Linux ARM64 rows and their historical logs describe the superseded 8b218bb tree and must be re-earned by CI."
+    "code": "git checkout 209de221a7f464f7bcabeadadb906a2df7a8cd15",
+    "ci_tested": "git checkout 4b19a16a63ecee560b4a40055262031cff08b323",
+    "evidence": "pinned by the follow-up metadata commit",
+    "note": "check out evidence_revision to reproduce the logs; raw/reproduce-evidence.txt records the script and core-audit-log hashes and is a metadata-commit file, not part of the raw snapshot"
   },
-  "code_revision": "b0f48eda72e3d1e54f6610ed8c212c5577b737c5"
+  "code_revision": "209de221a7f464f7bcabeadadb906a2df7a8cd15",
+  "review_fixes": {
+    "round_1": "b0f48eda72e3d1e54f6610ed8c212c5577b737c5 closes PR #89 ABI and ownership defects",
+    "round_2": "209de221a7f464f7bcabeadadb906a2df7a8cd15 releases transfer records after read; reads retire into a bounded recently-read ring",
+    "horizon": "the full cross-milestone transfer-record ownership horizon remains with M2.03/M3"
+  }
 }
