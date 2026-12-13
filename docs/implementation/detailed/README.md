@@ -1,14 +1,14 @@
 # EdgeLLM v0.1 implementation plans
 
-Start with [M1.06](M1-native-inference.md#m106--expose-token-id-generation-sampling-and-streaming). The [M0 feasibility roll-up](../../../artifacts/M0/gate.json) and [M1.05 dense KV evidence](../../../artifacts/M1/M1.05/README.md) are available. Close the deferred commit findings before routing real-model generation through the cache, then qualify Qwen2.5 in M1.07. Check the evidence for the status of each work package.
+The next native CLI work is [M1.09 for Qwen2.5](M1-native-inference.md#m109--native-qwen25-text-generation) and [M1.10 for Qwen3-4B](M1-native-inference.md#m110--native-qwen3-4b-inference-and-text-generation). Run the [same acceptance commands](M1-native-inference.md#native-cli-acceptance) through the engine in M2.06 and the relocated package in M7.05. The [existing M1 rollup](../../../artifacts/M1/gate.json) predates these checks.
 
 ## Milestones
 
 | Plan | Start when | Demonstration and decision |
 |---|---|---|
 | [M0 · Feasibility](M0-feasibility.md) | An ARM64 Mac, the reference artifacts and a build environment are identified | Run an installed C++ MLX smoke test, reproduce the oracle and freeze the benchmark. Choose an evidenced paging route or dense-only delivery. |
-| [M1 · Native inference](M1-native-inference.md) | M0.01–04 supply a build, operation matrix, oracle and baseline | Generate from token IDs with the native Qwen2.5 decoder. Compare layer outputs, committed KV and batch-1 throughput against the locked reference. |
-| [M2 · Engine and memory](M2-engine-memory.md) | M1 is numerically correct and the M0 contracts are available | Cancel a submitted request against a delayed fence, prove its state stays charged, then drain it. Run the same embedding API on native ARM64 Linux. |
+| [M1 · Native inference](M1-native-inference.md) | M0.01–04 supply a build, operation matrix, oracle and baseline | Qualify Qwen2.5 FP16 and Qwen3-4B BF16 text and token IDs independently on Apple MLX. Compare layers, KV, generated IDs and rendered bytes. |
+| [M2 · Engine and memory](M2-engine-memory.md) | M0 contracts and M1 lifecycle semantics for M2.01–05. Model controls for M2.06 | Verify the installed CLI through the engine on Mac, retain submitted state through cancellation and drain, and run the embedding API on native ARM64 Linux. |
 | [M3 · Scheduling and serving](M3-scheduler-batching.md) | M2 can reserve, submit and resolve a transaction | Replay mixed arrivals and qualify the bounded local streaming adapter. Freeze the absolute service limits and the same-Mac comparison. |
 | [M4 · Paged KV and radix reuse](M4-paged-radix.md) | M2 state and M3 scheduling are available. Physical work also needs route A or B from M0.05 | Read discontiguous pages directly on the GPU and compare forks with dense inference. Qualify paging separately from the dense release. |
 | [M5 · Runtime performance](M5-performance-runtime.md) | M1/M2 for batch 1, M3 for serving, M4 for paged serving | Profile each candidate on its own workload and reproduce the result with a matched A/B run and a rollback switch. |

@@ -219,6 +219,11 @@ verified `tiny-gqa` tokenizer/template lock; plain token input uses the manifest
 BOS/EOS IDs and skips tokenizer I/O. `T-M1-06.installed` relocates the installed
 CLI and runs both paths with Python absent and a cleared `PATH`.
 
+The installed CLI cannot yet open a Qwen snapshot. Copying a manifest into
+the model directory still leaves the recipe unsupported. The
+[planned native CLI checks](implementation/detailed/M1-native-inference.md#native-cli-acceptance)
+require an unmodified model directory for both Qwen2.5 and Qwen3-4B.
+
 ## Linux ARM64
 
 The `linux-arm64-debug`, `linux-arm64-release`, `linux-arm64-asan`, and

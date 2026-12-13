@@ -2,7 +2,7 @@
 
 **Weeks 2–4 | Required | Depends M0.01–04 | A loader/API, B model execution, C oracle**
 
-Demonstrate installed real-checkpoint Qwen2.5-1.5B generation with the same model and quantized weights as MLX-LM. Start from the existing tiny oracle, native forward and dense KV gates.
+Demonstrate offline text and token-ID generation from unchanged Qwen2.5-1.5B-Instruct and Qwen3-4B snapshots. Verify each model against its own MLX-LM reference and capacity limits.
 
 ## M1.01 — Types, status and model schema (A)
 
@@ -54,10 +54,26 @@ Provide token-ID JSON input first, then exact supported tokenizer adapter valida
 
 ## M1.07 — Real Qwen2.5 integration and benchmark (B/C; M1.04–06)
 
-Qualify real Qwen2.5 logits, cursor progression and streamed token IDs against the pinned oracle. Profile warm prefill/decode, cold startup and peak memory on the installed runtime. Qualify Qwen3-4B separately with Q/K norms, explicit head dimension, tokenizer/template parity and capacity evidence.
+Qualify real Qwen2.5 logits, cursor progression and streamed token IDs against the pinned oracle. Profile warm prefill/decode, cold startup and peak memory on the installed runtime. Preserve the Qwen3 synthetic test and real BF16 failure for M1.10.
 
 **T-M1-07** Require real Qwen2.5 parity and report each batch-1 prefill/decode ratio against the ≥90% matched MLX-LM target. Include raw runs, sample counts and peak memory.
 
+## M1.08 — Native MLX GPU trace (B/C, M1.04)
+
+**T-M1-08.trace** records kernel attribution on the tiny packed projection fixture. Preserve its historical evidence separately from real-model qualification.
+
+## M1.09 — Native Qwen2.5 text generation (A/B/C, M0.03, M1.02, M1.06–07)
+
+Resolve the unmodified local snapshot against the pinned locks. Verify native NFC, BPE, added tokens, chat template and incremental UTF-8 rendering. Run the installed CLI through native MLX with the original 4-bit weights and FP16 KV.
+
+**T-M1-09** requires exact prompt and generated IDs, output bytes and finish reason for text and token input. Test relocation without Python, altered resources, cancellation and load/KV bounds.
+
+## M1.10 — Native Qwen3-4B inference and text generation (A/B/C, M0.03, M1.07, M1.09)
+
+Reuse the verified interfaces with the Qwen3 template and BF16 profile. Preserve the explicit head dimension and pre-RoPE Q/K normalization. Reproduce and fix the divergent greedy decode with the original inputs and frozen tolerances.
+
+**T-M1-10** requires independent real-checkpoint logits, KV, exact greedy and rendered output parity, both template variants, default thinking off, installed CLI and capacity evidence. A synthetic fixture alone cannot qualify this model.
+
 ### Gate M1
 
-Required: native Qwen2.5 inference, verified logits/cache semantics, safe weight loading, token-ID CLI, memory telemetry and no Python runtime. Text tokenizer and Qwen3 support only advertised where tested. Performance target reported separately from correctness; if missed, corrective M5 work and release exception decision required. Deliver model mapping docs, golden report, benchmark CSV and runnable native binary.
+Require verified logits and cache semantics, safe weight loading, native installed text and token-ID generation, measured memory and no Python runtime. Require M1.09 for Qwen2.5 and M1.10 for Qwen3-4B. Preserve independent model decisions and hand measured performance misses to M5. Deliver model mappings, goldens, benchmark data and the native binary.

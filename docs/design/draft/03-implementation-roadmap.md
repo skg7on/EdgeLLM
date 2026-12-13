@@ -6,11 +6,11 @@ The [detailed milestone plans](../../implementation/detailed/README.md) govern i
 
 ## 1. Delivery strategy
 
-EdgeLLM targets ARM64 embedding and memory-bounded serving, starting on Apple M5. Ship by evidence on each model and hardware tier. As of 2026-12-06, the M0 feasibility roll-up and the M1.05 dense-cache/cursor evidence are available. Start with M1.06 atomic commit and real-checkpoint generation, then measure the required Qwen2.5 path in M1.07. [M0 roll-up](../../../artifacts/M0/gate.json) · [M1.05 evidence](../../../artifacts/M1/M1.05/README.md)
+EdgeLLM targets ARM64 embedding and memory-bounded serving, starting on Apple M5. Ship by evidence on each model and hardware tier. The [M1 rollup](../../../artifacts/M1/gate.json) predates the native text requirements. [M1.09 and M1.10](../../implementation/detailed/M1-native-inference.md#m109--native-qwen25-text-generation) add separate acceptance tests for the two real checkpoints.
 
 | Delivery order | Scope | Required milestone evidence |
 |---|---|---|
-| Native generation | Installed CLI, pinned Qwen2.5-1.5B generation and MLX-LM comparison | M0, required Qwen2.5 M1 |
+| Native generation | Native MLX text and token IDs from local checkpoints | M0, M1.09 Qwen2.5 and independent M1.10 Qwen3-4B qualification |
 | `dense-stable` | Embedded library, dense single-sequence inference, bounded lifecycle and memory | Native generation, M2, batch-1 M5, M7 for the embedded profile |
 | `serve-stable` | Compatible batching, chunked prefill, local streaming API, metrics and predictable overload | Dense gates, M3, concurrent M5, M7 for the service package |
 | `paged-stable` | Direct paged decode and exact isolated prefix reuse | Serving gates, M4, paged M5, M7 for the paged profile |
@@ -31,13 +31,13 @@ M5 is profile-directed and starts on the dense path as soon as M1/M2 supply a me
 
 ### M1 — Single-request native inference
 
-- Implement manifest/weight loading, approved tokenizer adapter or token-ID API, native Qwen2.5 decoder; Qwen3 Q/K norms and head/mask semantics next.
+- Resolve the native recipe from an unchanged snapshot. Verify the locked files and chat template. Expose both prompt and token-ID input through the C++ CLI.
 - Implement native affine 4-bit weight loading and quantized GEMM/matvec; BF16/FP16 KV, greedy then CPU reference sampling, EOS/stop, streaming CLI.
 - Implement contiguous KV cache with bounded growth, avoid per-layer host sync, measure loading and evaluation peak. Add layer-level logits golden tests.
 - Validate cursor, append range, KV dtype and candidate shapes before cache publication. Rejected steps preserve both live roots and the cursor.
-- Qualify the locked Qwen2.5 checkpoint end to end first. Qualify Qwen3-4B independently when its recipe and memory tier pass.
+- Preserve M1.08 GPU attribution. M1.09 qualifies Qwen2.5-1.5B-Instruct with FP16 KV. M1.10 must resolve the real Qwen3-4B BF16 greedy divergence and pass a separate text, token-ID and capacity gate.
 
-**Exit:** correct greedy fixtures and layer tolerances against pinned MLX-LM; batch 1 prefill and decode >=90% of matched MLX-LM throughput on selected supported configurations (proposed initial gate; diagnose failures). No Python in runtime; explicit failure for unsupported model formats or OOM. Report actual memory and latency.
+**Exit** requires per-model greedy IDs, rendered text and layer tolerances against pinned MLX-LM, bounded load and KV growth, a Python-free installed command and explicit errors on unsupported inputs. Record latency, footprint and any miss against the 90% matched prefill and decode targets for M5.
 
 ### M2 — Lightweight engine core (weeks 5–6)
 
@@ -45,6 +45,7 @@ M5 is profile-directed and starts on the dense path as soon as M1/M2 supply a me
 - Implement backend registry/capability descriptors, static registration, C++ adapter and initial versioned C ABI; CPU reference tiny decoder and mock cost/event backend.
 - Add logical allocation/reservation transaction, memory budget governor, model load budget and memory pressure policy. Keep dense physical state separate; no prefix-sharing false claims.
 - Build same core on Linux ARM64 without MLX/Metal/Python. Unit/property tests and sanitizers for CPU/mock.
+- M2.06 routes the installed prompt and token-ID paths through the engine. Compare both models with their M1 results, including terminal events, cancellation and budget rejection.
 
 **Exit:** cancel/drain without use-after-free; 100k randomized mock lifecycle events with zero invariant failures; rejection under oversubscription; no unbounded growth in bounded queues; all required conformance tests pass. CPU reference is correctness-oriented, not a fast production CPU backend.
 
@@ -89,6 +90,7 @@ M5 is profile-directed and starts on the dense path as soon as M1/M2 supply a me
 - Run the locked benchmark matrix, absolute latency/capacity/footprint gates and 24-hour target soak. Measure repeated unload/reload and supervised recovery on the installed package.
 - Validate process footprint, no growing unreleased live objects, graceful pressure, zero crashes or corruption in soak. Separate allocator cache retained bytes from leaks. Verify shutdown, reload and plugin lifecycle.
 - Deliver installable native library/CLI, support matrix, reproducible configs, performance report, notices and operator docs. Include the daemon for serving profiles and the external SDK only when its own gate passes.
+- M7.01 freezes a qualification row for each model. M7.05 repeats the CLI tests offline after relocation with only the installed resources and read-only snapshots.
 
 **Exit:** required correctness, budget, portability and reliability gates pass; all optional features labeled stable/experimental/unsupported; performance misses explicitly documented rather than represented as success. Stable feature set may be dense-only if M4 fails. Publish v0.1 tag only after mandatory gates.
 
@@ -142,7 +144,7 @@ With two engineers, divide A/B and share C; prioritize M0/M1 and conformance rat
 
 ## 7. Next engineering checkpoint
 
-Finish the M1.06 commit regression and installed Qwen2.5 generation path, then record M1.07 real-model parity, throughput and peak memory. In parallel with baseline preparation, define the first release's nominated SKU, physical RAM tier and absolute limits. Use that evidence to select a defensible context and concurrency envelope.
+Develop the M1.09 resolver and tokenizer alongside M2.03–05. Reproduce the Qwen3 BF16 divergence early. M1.10 reuses the verified M1.09 text adapter and qualifies the Qwen3 recipe independently. M2.06 joins these results to the engine. [Native CLI decision](../../adr/0007-native-qwen-text.md)
 
 Reference source links: [MLX C++ build](https://ml-explore.github.io/mlx/build/html/install.html), [MLX-LM](https://github.com/ml-explore/mlx-lm), [MLX-LM releases](https://github.com/ml-explore/mlx-lm/releases), [MLX memory header](https://github.com/ml-explore/mlx/blob/main/mlx/memory.h), [MLX custom extensions](https://ml-explore.github.io/mlx/build/html/dev/extensions.html), [Apple M5 neural accelerators](https://machinelearning.apple.com/research/exploring-llms-mlx-m5), [vLLM V1](https://docs.vllm.ai/en/stable/usage/v1_guide/), [SGLang paper](https://arxiv.org/abs/2312.07104). See detailed architecture for contracts and source anchors.
 
@@ -153,8 +155,8 @@ Reference source links: [MLX C++ build](https://ml-explore.github.io/mlx/build/h
 |---|---:|---|
 | [Execution guide](../../implementation/high-level/00-execution-guide.md) | Shared | Evidence schema, test conventions, definition of done, benchmark contract |
 | [M0](../../implementation/detailed/M0-feasibility.md) | 6 | API spikes, dependency lock, golden and baseline, paging decision |
-| [M1](../../implementation/detailed/M1-native-inference.md) | 8 | Native checkpoint generation, dense KV, CLI and GPU trace |
-| [M2](../../implementation/detailed/M2-engine-memory.md) | 6 | Request lifecycle, typed ABI, reservations, mock and portability |
+| [M1](../../implementation/detailed/M1-native-inference.md) | 10 | Dense KV, GPU trace, Qwen2.5 text and native Qwen3-4B generation |
+| [M2](../../implementation/detailed/M2-engine-memory.md) | 6 | Request lifecycle, typed ABI, memory, installed engine CLI and embedding |
 | [M3](../../implementation/detailed/M3-scheduler-batching.md) | 6 | Token scheduler, dense batching, chunking and cost calibration |
 | [M4](../../implementation/detailed/M4-paged-radix.md) | 6 | Page leases, radix trie, direct Metal paging and feature gate |
 | [M5](../../implementation/detailed/M5-performance-runtime.md) | 6 | Profiling, buffers, async overlap, sampling, kernels and qualification |

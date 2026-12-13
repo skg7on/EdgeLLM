@@ -10,7 +10,7 @@ Goal: ship a reproducible native runtime with an explicit support matrix, eviden
 
 Freeze commits, dependency locks, model hashes, compiler/SDK and release profiles; make all optional flags explicit. Enumerate tested combinations of model family/revision, weight/KV format, context, batch, hardware/OS, dense/paged, tokenizer, speculation and server; unsupported combinations return typed error. Label `stable`, `experimental opt-in`, `unsupported` separately. Review previous gates and blockers; no mandatory NOT_RUN accepted. Validate the required gates for the selected profile. Freeze absolute service and footprint limits and record allowed comparative deviations without changing measured status. Confirm model licenses and redistribution boundaries.
 
-**T-M7-01:** clean checkout with frozen lock reproduces build; feature matrix matches runtime probe; invalid feature configurations fail with explanation; trace shows actual selected path.
+**T-M7-01** requires a clean build from frozen inputs, agreement between the capability matrix and runtime probe, typed rejection of invalid configurations and evidence of the selected execution path. Freeze per-model M1 and M2.06 evidence in a versioned release catalog. Preserve historical M0 receipts. Reject missing Qwen2.5 evidence on stable Mac profiles and Qwen3 claims backed only by another model's results.
 
 ## M7.02 — Correctness, security and fault regression (C/A; M7.01)
 
@@ -32,13 +32,13 @@ Run matched MLX-LM and same-host vLLM Metal comparisons where the profiles overl
 
 **T-M7-04:** raw data reproducible and schema valid, matched baseline and results with limitations, no unexplained regression vs candidate stable path. Report SLO definition and denominator. Independent reviewer reruns representative profile.
 
-## M7.05 — Packaging, SDK integration and deployment docs (A/B; M7.02)
+## M7.05 — Packaging, SDK integration and deployment docs (A/B, M2.06 and M7.02)
 
 **Targets:** `cmake/Install.cmake`, `packaging/`, `examples/`, `README.md`, `docs/operations.md`.
 
 Install library, headers, CMake config, CLI and optional server, MLX/Metal resources as required, license notices, dependency manifest, checksums; do not bundle unlicensed model weights. Test clean macOS ARM64 environment with no Python runtime and non-build working directory; verify dylib/metallib lookup and offline execution after model download. Linux ARM64 package/core-only build and CPU-ref demo. Require the plugin example only for the external SDK profile. Verify package bytes, startup, idle/ready/peak and post-unload footprint on the lowest supported physical RAM tier. Provide model acquisition/checksum instructions, sample budget config, capability probe command, CLI token input/text example, embedding example, profiler/benchmark commands, troubleshooting unsupported dtype/shape/pressure. Document config and compatibility, how to disable experimental features and rollback previous release.
 
-**T-M7-05:** clean install/downstream consumer tests, package checksums, no accidental absolute build paths or Python dependency, CLI reproducible golden, external plugin loaded from trusted path; docs commands executed or marked platform-specific.
+**T-M7-05** requires clean installation, downstream consumers, package checksums, portable paths, Python-free execution and reproducible CLI goldens. Verify trusted plugin loading for the external SDK. Run documented commands on their applicable platforms. Run `T-M7-05.qwen25` for the dense Mac profile and its descendants, and `T-M7-05.qwen3` for Qwen3 releases. Require both for a combined claim. Repeat prompt and token-ID parity on a relocated, offline installation with external read-only snapshots.
 
 ## M7.06 — Release decision and follow-up (A/B/C; M7.01–05)
 

@@ -44,11 +44,13 @@ Virtual clock, programmable durations based on query/context/batch, finite devic
 
 **T-M2-05:** zero invariant failures across fixed seed set and random nightly seed; ASan/UBSan, TSan on native CPU/mock separately; deterministic replay produces same state transitions with injected clock. No leaked live handles after drain.
 
-## M2.06 — ARM64 portability and embedding API (A/C; M2.01–05)
+## M2.06 — ARM64 portability and embedding API (A/B/C, M2.01–05 and M1 model controls)
 
 Build/test on native Linux ARM64 with MLX disabled; verify dependency closure and C++20 compiler baseline. Provide embedded example creating engine, loading model, submitting token IDs, polling and cancellation; CLI uses engine rather than direct backend after parity. Test graceful shutdown timeout: return timeout without freeing live GPU state, retain engine until drain or explicit device destruction with proof; process termination policy documented. Publish minimal headers and CMake export. Avoid mandatory server/network dependency.
 
-**T-M2-06:** independent downstream CMake consumer, native Linux CPU-ref tiny model, macOS MLX through engine equals M1 direct result; no baseline performance claim until M3/M5. 100 repeated init/shutdown cycles on mock, real-device sample cycles as feasible.
+Require the installed CLI to route prompt and token-ID requests through the engine. Compare Qwen2.5 FP16 against M1.09 and Qwen3-4B BF16 against M1.10. Verify the actual MLX profile and reject mismatches before generation. Keep tiny CPU/mock coverage on Linux ARM64.
+
+**T-M2-06** requires a downstream CMake consumer, native Linux CPU-reference tiny generation and 100 mock init/shutdown cycles. Record real-device cycle counts separately. Require `T-M2-06.qwen25` and `T-M2-06.qwen3` for their respective models, including exact IDs, UTF-8 bytes, one terminal event and bounded cancellation and drain. Defer performance claims to M3/M5.
 
 ### Gate M2
 
