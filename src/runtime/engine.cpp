@@ -2028,9 +2028,18 @@ EngineAccess::Residency EngineAccess::residency(Engine &engine) {
   residency.outstanding_leases = engine.impl_->table->outstanding_leases();
   residency.queued_count = engine.impl_->ingress->queued_count();
   residency.queued_bytes = engine.impl_->ingress->queued_bytes();
-  for (const auto &state : engine.impl_->states) {
-    if (state.retained_charge) {
-      residency.retained_bytes += state.retained_charge->extra_resident_bytes;
+  // `states` is owner-only. The owner mutates it (including releasing a
+  // terminal's retained charge in recycle_terminals) while holding the owner
+  // mutex, so the seam snapshots it under the same mutex to establish the
+  // happens-before edge. The ingress and table accessors above run first and
+  // are never nested inside this lock: submit takes ingress before waking the
+  // owner, so taking ingress under the owner lock could invert that order.
+  if (engine.impl_->wake) {
+    std::lock_guard<std::mutex> lock(engine.impl_->wake->mutex);
+    for (const auto &state : engine.impl_->states) {
+      if (state.retained_charge) {
+        residency.retained_bytes += state.retained_charge->extra_resident_bytes;
+      }
     }
   }
   return residency;
