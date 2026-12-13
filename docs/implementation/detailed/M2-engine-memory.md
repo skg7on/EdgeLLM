@@ -115,6 +115,38 @@ rejected before allocation and remains M2.03.
 - [ ] Green — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-03'` and `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-03'`. Expect zero premature reuse/double terminals and materialized cache/output parity on real MLX.
 - [ ] Commit transaction and completion changes with backend-owner review. Save transition fault matrix and a Mac fence trace.
 
+**Result (2026-12-13)** — `PASS` at `acb07d7`; see the
+[package evidence](../../../artifacts/M2/M2.03/README.md) and
+[gate](../../../artifacts/M2/M2.03/gate.json). Seven portable `T-M2-03` cases
+(`protocol`, `plan`, `submission`, `commit`, `engine`, `quarantine`, `trace`)
+plus `T-M2-03.mlx_fence` pass on macOS debug and release, and the full debug
+suite is 72/72. The independent trace validator rejects early release,
+duplicate terminal, lost quarantine charge, missing V roots and dropped
+observations while accepting a fenced abort and a verified teardown; the engine
+and quarantine matrices emit bounded, contiguous JSONL. The transition fault
+matrix has zero premature reuse, duplicate terminals or live handles after
+verified drain, and the native fence publishes every K/V root with greedy
+`[173, 93]` inside tolerance. The extended core audit covers the five new
+portable translation units and still rejects MLX include/link, Python and
+accelerator inputs. On native Linux ARM64 (Multipass Ubuntu 26.04, GCC 15.2.0)
+the portable filter passes 7/7 on debug, release, ASan+UBSan and TSan, the
+predecessor filter passes 17/17 on every preset including a deterministic TSan
+rerun with zero warnings, and the CI M2.03 step asserts the exact seven-case
+inventory while preserving the eight-case M2.02 count. The residency test seam
+now snapshots owner-only charge state under the owner mutex, closing the TSan
+race. Only the exercised tiny-GQA FP32 dense batch-1 profile is qualified;
+other profiles remain ineligible.
+
+**M2.04 handoff** — Reuse the `StepReservation`/`MemoryEstimate` handoff and the
+fenced command lease as the single physical-command identity. M2.04 must replace
+the per-request retained-charge accounting with the multi-request budget
+governor and ledger, bind reservations to allocation identity, and sample MLX
+allocator active/cache/peak and process footprint as separate series. Keep the
+quarantine containment policy: a command with no proven completion retains its
+charge and lease until verified teardown, and no reservation may be released
+before its physical root is reclaimed. Extend the owner-mutex snapshot pattern
+to any new owner-mutated ledger state.
+
 ### M2.04 — Budget governor and reservation ledger
 
 **Owner/dependencies** — A/B, after M2.02–03. Evidence in `artifacts/M2/M2.04/`.

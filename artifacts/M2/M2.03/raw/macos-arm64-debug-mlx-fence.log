@@ -13,7 +13,7 @@ test 11
 11: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-debug
 11: Test timeout computed to be: 300
 11: mlx_fence: pass
-1/1 Test #11: T-M2-03.mlx_fence ................   Passed    0.12 sec
+1/1 Test #11: T-M2-03.mlx_fence ................   Passed    0.22 sec
 
 The following tests passed:
 	T-M2-03.mlx_fence
@@ -21,7 +21,7 @@ The following tests passed:
 100% tests passed, 0 tests failed out of 1
 
 Label Time Summary:
-integration    =   0.12 sec*proc (1 test)
-mlx            =   0.12 sec*proc (1 test)
+integration    =   0.22 sec*proc (1 test)
+mlx            =   0.22 sec*proc (1 test)
 
-Total Test time (real) =   0.12 sec
+Total Test time (real) =   0.23 sec

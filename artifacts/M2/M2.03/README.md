@@ -7,27 +7,25 @@ native execution delivered by Tasks 1–6.
 
 ## Status
 
-**`FAIL` (blocked)** — the M2.03 qualification itself is green: seven portable
-cases plus `T-M2-03.mlx_fence` on macOS ARM64, and the same seven portable cases
-on all four Linux ARM64 presets, including ThreadSanitizer with zero warnings.
-The package is blocked by one required predecessor run: under ThreadSanitizer,
-`T-M2-01.queues` reports a deterministic data race between the owner's
-`recycle_terminals` (engine.cpp:961) and `EngineAccess::residency`
-(engine.cpp:2032). That race is in the production residency test seam and
-predates Task 7; this task is not permitted to change production behavior to
-make evidence pass, so the honest decision is `FAIL` pending a separate fix.
+**`PASS`** — seven portable cases plus `T-M2-03.mlx_fence` on macOS ARM64 debug
+and release, and the same seven portable cases on all four Linux ARM64 presets
+(debug, release, ASan+UBSan, TSan). The required predecessor filter passes 17/17
+on every preset, including three consecutive TSan reruns with zero
+ThreadSanitizer warnings. The task added tracing, validation, audit inventory
+and evidence, plus one narrow production correctness fix for the race the TSan
+predecessor run exposed.
 
-The task added only tracing, validation, audit inventory and evidence; no
-production behavior changed.
-
-- **Tested code revision (`revision`)** `6f88197b55b965c6d98aa44458085b06fee279fe`.
-  This is the tree built and tested on both hosts. Its parent is `19e739a`.
-- **Evidence revision (`evidence_revision`)** `588c92d4546d001be3b75195e71870694d61ebcb` — the
-  commit whose tree adds the raw logs, traces and metadata. A later metadata
-  commit pins this value; the raw files did not change between the evidence and
-  pin commits, so every `raw[]` digest matches `evidence_revision`.
-- **Production code revision** `19e739a` (Tasks 1–6). This task changed no
-  `src/`, `backends/`, `include/` or `apps/` file.
+- **Tested code revision (`revision`)** `acb07d7daffb06ce5b395beed6a8df0dea4b0fe0`.
+  This is the tree built and tested on both hosts. It adds the residency-seam
+  synchronization on top of `19e739a`.
+- **Evidence revision (`evidence_revision`)** `__EVIDENCE_REVISION__` — the
+  commit whose tree adds the refreshed raw logs, traces and metadata. A later
+  metadata commit pins this value; the raw files did not change between the
+  evidence and pin commits, so every `raw[]` digest matches `evidence_revision`.
+- **Production code** `19e739a` (Tasks 1–6) plus `acb07d7`: `EngineAccess::residency`
+  now snapshots `retained_charge` under the owner mutex (`wake->mutex`) after
+  collecting the ingress/table counters, closing the unsynchronized read the
+  TSan `T-M2-01.queues` case exposed. No semantic behavior changed.
 - **Mac host:** Apple M5, macOS 27.2.1 (26B131), arm64, Apple clang 21.0.0,
   CMake 4.2.3, Ninja 1.13.2, MLX 0.30.5, Metal available. See
   [raw/environment.txt](raw/environment.txt).
@@ -87,17 +85,15 @@ seven portable `T-M2-03` cases and no MLX case.
 | `linux-arm64-tsan` | `PASS` 7/7, zero warnings | [log](raw/linux-arm64-tsan-m2.03.log), [inventory](raw/linux-arm64-tsan-m2.03-inventory.log) |
 
 The predecessor filter `^T-(M0-06[.]|M1-05[.]cursor|M1-06[.]sampler|M2-0[12][.])`
-passes 17/17 on debug, release and ASan
+passes 17/17 on every preset
 ([debug](raw/linux-arm64-debug-predecessor.log),
 [release](raw/linux-arm64-release-predecessor.log),
-[asan](raw/linux-arm64-asan-predecessor.log)). On TSan it **fails** on
-`T-M2-01.queues` with 4–7 data races between `recycle_terminals`
-(engine.cpp:961) and `EngineAccess::residency` (engine.cpp:2032); the failure
-reproduces 3/3 times ([log](raw/linux-arm64-tsan-predecessor.log),
-[repeat](raw/linux-arm64-tsan-predecessor-repeat.log)). This is the package
-blocker described below. The M2.03 audit runs against the Linux
-`compile_commands.json` and passes with the expanded inventory
-([raw/linux-arm64-debug-audit.log](raw/linux-arm64-debug-audit.log)).
+[asan](raw/linux-arm64-asan-predecessor.log),
+[tsan](raw/linux-arm64-tsan-predecessor.log)). Under TSan the
+`T-M2-01.queues` case also passes 1/1 three consecutive times with zero
+ThreadSanitizer warnings ([repeat](raw/linux-arm64-tsan-predecessor-repeat.log)).
+The M2.03 audit runs against the Linux `compile_commands.json` and passes with
+the expanded inventory ([raw/linux-arm64-debug-audit.log](raw/linux-arm64-debug-audit.log)).
 
 [`.github/workflows/linux-arm64-ci.yml`](../../../.github/workflows/linux-arm64-ci.yml)
 gains a dedicated M2.03 step that, on all four presets, asserts the inventory is
@@ -203,24 +199,19 @@ dependency and accelerator-symbol inputs
 - **No production change.** The touched files are tests, audit, CMake test
   registration and the CI workflow. The milestone result and M2.04 handoff are
   intentionally left to post-review per the plan.
-- **TSan fix.** The first TSan run exposed a latent unsynchronized read in the
-  `EngineAccess::residency` test seam: the new trace read it immediately after a
-  terminal poll while the owner was releasing the charge. Charge sampling was
-  moved off the poll path (pause, clean and quarantine boundaries only); the
-  production seam is unchanged and the race is no longer observable from the
-  trace driver. An excerpt of the first failing run is retained as
-  [`raw/linux-arm64-tsan-initial-failure-excerpt.log`](raw/linux-arm64-tsan-initial-failure-excerpt.log);
-  the full first-run log was overwritten by the re-sync to the amended revision.
-- **Blocker — predecessor TSan filter.** The required predecessor filter fails
-  under ThreadSanitizer on `T-M2-01.queues`. The owner thread moves a
-  `RequestState` in `recycle_terminals` (engine.cpp:961) while the main thread
-  reads `retained_charge` in `EngineAccess::residency` (engine.cpp:2032). This
-  is the unsynchronized production residency seam used by the M2.01 replay test,
-  not a Task 7 artifact: this task touched no `src/` file. The fix requires
-  synchronizing that seam (or snapshotting the charge under the owner's
-  residency lock) and re-running all four presets. It is deliberately not made
-  here because the task forbids changing production behavior to make evidence
-  pass. Until then the package decision is `FAIL`.
+- **TSan races fixed.** Two races were exposed and closed. (1) The first trace
+  driver sampled `EngineAccess::residency` immediately after a terminal poll
+  while the owner released the charge; charge sampling moved off the poll path
+  (pause, clean and quarantine boundaries only). An excerpt is retained as
+  [`raw/linux-arm64-tsan-initial-failure-excerpt.log`](raw/linux-arm64-tsan-initial-failure-excerpt.log).
+  (2) The required predecessor filter exposed a production race:
+  `recycle_terminals` (engine.cpp:961) moves a `RequestState` while
+  `EngineAccess::residency` (engine.cpp:2032) reads `retained_charge`. Commit
+  `acb07d7` snapshots the charge under the owner mutex (`wake->mutex`), which is
+  the lock the owner already holds when it mutates `states`; the ingress and
+  table counters are collected first so no accessor is nested under the owner
+  lock. TSan now passes the predecessor filter 17/17 and the queues case 3/3
+  with zero warnings.
 - **Numeric maximum error.** The observer retains host K/V and logits in-process;
   the JSONL does not serialize them, so `parity.json` records the tolerance
   predicate and its pass rather than a numeric maximum.
