@@ -84,6 +84,7 @@ public:
   Result<void> start(StepTicket ticket) override {
     std::lock_guard<std::mutex> lock(mutex_);
     ticket_ = ticket;
+    cv_.notify_all();
     return edgellm::ok();
   }
   std::optional<StepResult> poll() override {
@@ -1628,6 +1629,182 @@ void test_saturated_channels_single_terminal() {
     CHECK(after_c.error().code() == StatusCode::invalid_argument);
 }
 
+// Re-deliver the first fence while the next epoch of the same slot is live.
+// Neither the duplicate token nor a stale error may affect the second step.
+void test_duplicate_epoch_does_not_publish() {
+  using namespace std::chrono_literals;
+  auto source = std::make_unique<ControlledStepSource>();
+  auto *src = source.get();
+  auto engine = build_engine(test_limits(), std::make_shared<SteadyClock>(),
+                             std::move(source));
+  CHECK(engine.has_value());
+  if (!engine)
+    return;
+  Engine &eng = *engine.value();
+  src->unblock();
+  auto handle = eng.submit(make_spec({1}, 2));
+  CHECK(handle.has_value());
+  if (!handle)
+    return;
+  auto first = src->wait_ticket_after(0, 0, 1s);
+  CHECK(first.has_value());
+  if (!first)
+    return;
+  src->release(token_result(*first, 40));
+  auto second = src->wait_ticket_after(0, first->epoch, 1s);
+  CHECK(second.has_value());
+  if (!second)
+    return;
+
+  src->release(token_result(*first, 40));
+  auto stale_error = finished_result(*first, EndReason::failed);
+  stale_error.error = StatusCode::device_lost;
+  src->release(stale_error);
+  src->release(terminal_token_result(*second, 41));
+
+  for (const TokenId expected : {40, 41}) {
+    auto event = eng.poll(handle.value(), 1s);
+    CHECK(event.has_value());
+    if (event) {
+      const auto *token = std::get_if<TokenEvent>(&event.value());
+      CHECK(token && token->token == expected);
+      CHECK(token &&
+            token->position == static_cast<std::uint32_t>(expected - 39));
+    }
+  }
+  auto last = eng.poll(handle.value(), 1s);
+  CHECK(last.has_value());
+  if (last) {
+    const auto *end = std::get_if<TerminalEvent>(&last.value());
+    CHECK(end && end->reason() == EndReason::max_tokens);
+  }
+  CHECK(eng.shutdown(1s).has_value());
+  CHECK(EngineAccess::residency(eng).outstanding_leases == 0);
+}
+
+void test_malformed_completion_fails_without_token() {
+  using namespace std::chrono_literals;
+  auto source = std::make_unique<ControlledStepSource>();
+  auto *src = source.get();
+  auto engine = build_engine(test_limits(), std::make_shared<SteadyClock>(),
+                             std::move(source));
+  CHECK(engine.has_value());
+  if (!engine)
+    return;
+  Engine &eng = *engine.value();
+  src->unblock();
+  auto handle = eng.submit(make_spec({1, 2}, 1));
+  auto ticket = src->wait_ticket_after(0, 0, 1s);
+  CHECK(handle.has_value() && ticket.has_value());
+  if (!handle || !ticket)
+    return;
+  auto malformed = terminal_token_result(*ticket, 40);
+  malformed.processed_count = 1;
+  src->release(malformed);
+  auto event = eng.poll(handle.value(), 1s);
+  CHECK(event.has_value());
+  if (event) {
+    const auto *end = std::get_if<TerminalEvent>(&event.value());
+    CHECK(end && end->reason() == EndReason::failed &&
+          end->status() == StatusCode::internal_invariant);
+  }
+  CHECK(eng.shutdown(1s).has_value());
+  CHECK(EngineAccess::residency(eng).outstanding_leases == 0);
+}
+
+void test_shutdown_during_dispatch_suppresses_result_and_redispatch() {
+  using namespace std::chrono_literals;
+  auto source = std::make_unique<ControlledStepSource>();
+  auto *src = source.get();
+  auto engine = build_engine(test_limits(), std::make_shared<SteadyClock>(),
+                             std::move(source));
+  CHECK(engine.has_value());
+  if (!engine)
+    return;
+  Engine &eng = *engine.value();
+  auto handle = eng.submit(make_spec({1, 2}, 2));
+  CHECK(src->wait_entered(1s));
+  auto first = src->ticket_for(0);
+  CHECK(handle.has_value() && first.has_value());
+  auto queued = eng.submit(make_spec({3}, 0));
+  CHECK(queued.has_value());
+  auto stopped = eng.shutdown(0ms);
+  CHECK(!stopped && stopped.error().code() == StatusCode::timeout);
+  if (first)
+    src->release(token_result(*first, 40));
+  src->unblock();
+
+  // A regressed loop may have acquired another lease. Resolve it even on
+  // failure so teardown cannot hang and obscure the failing assertion.
+  auto drained = eng.shutdown(500ms);
+  CHECK(drained.has_value());
+  auto latest = src->ticket_for(0);
+  CHECK(first && latest && latest->epoch == first->epoch);
+  if (!drained && latest && first && latest->epoch != first->epoch) {
+    src->release(finished_result(*latest, EndReason::eos));
+    CHECK(eng.shutdown(1s).has_value());
+  }
+  for (auto *request : {&handle, &queued}) {
+    if (!*request)
+      continue;
+    auto event = eng.poll(request->value(), 0ms);
+    CHECK(event.has_value());
+    if (event) {
+      const auto *end = std::get_if<TerminalEvent>(&event.value());
+      CHECK(end && end->reason() == EndReason::shutdown);
+    }
+    auto closed = eng.poll(request->value(), 0ms);
+    CHECK(!closed && closed.error().code() == StatusCode::invalid_argument);
+  }
+  CHECK(EngineAccess::residency(eng).outstanding_leases == 0);
+  CHECK(EngineAccess::residency(eng).queued_count == 0);
+}
+
+// B and C are admitted together after A unblocks. B completes synchronously
+// after C's deadline, so the owner's next dispatch needs a fresh timestamp.
+void test_waiting_request_expires_before_next_dispatch() {
+  using namespace std::chrono_literals;
+  struct TimedSteps final : StepSource {
+    ControlledStepSource steps;
+    std::shared_ptr<ManualClock> clock = std::make_shared<ManualClock>();
+
+    Result<void> start(StepTicket ticket) override {
+      auto started = steps.start(ticket);
+      if (ticket.key.slot == 1)
+        clock->advance(100ms);
+      steps.release(finished_result(ticket, EndReason::eos));
+      return started;
+    }
+
+    std::optional<StepResult> poll() override { return steps.poll(); }
+  };
+
+  auto source = std::make_unique<TimedSteps>();
+  auto *src = source.get();
+  auto engine = build_engine(test_limits(), src->clock, std::move(source));
+  CHECK(engine.has_value());
+  if (!engine)
+    return;
+  Engine &eng = *engine.value();
+  auto a = eng.submit(make_spec({1}, 1));
+  CHECK(src->steps.wait_entered(1s));
+  auto b = eng.submit(make_spec({2}, 1));
+  auto c = eng.submit(make_spec({3}, 1, src->clock->now() + 100ms));
+  src->steps.unblock();
+  CHECK(a && b && c);
+  if (!c)
+    return;
+  auto event = eng.poll(c.value(), 1s);
+  CHECK(event.has_value());
+  if (event) {
+    const auto *end = std::get_if<TerminalEvent>(&event.value());
+    CHECK(end && end->reason() == EndReason::deadline);
+  }
+  CHECK(eng.shutdown(1s).has_value());
+  CHECK(src->steps.ticket_for(1).has_value());
+  CHECK(!src->steps.ticket_for(2).has_value());
+}
+
 } // namespace
 
 int main() {
@@ -1646,6 +1823,10 @@ int main() {
   test_retired_id_cannot_cancel_new_engine();
   test_saturated_channels_single_terminal();
   test_handle_outlives_engine();
+  test_duplicate_epoch_does_not_publish();
+  test_malformed_completion_fails_without_token();
+  test_shutdown_during_dispatch_suppresses_result_and_redispatch();
+  test_waiting_request_expires_before_next_dispatch();
 
   if (edgellm::test::failures == 0) {
     std::printf("engine_queues: pass\n");

@@ -28,7 +28,7 @@ Result<Mailbox> Mailbox::from(std::uint32_t capacity) {
 }
 
 bool Mailbox::try_push(TokenEvent event) noexcept {
-  if (finished() || size_ == capacity_) {
+  if (!can_push()) {
     return false;
   }
   ring_[(head_ + size_) % capacity_] = event;
