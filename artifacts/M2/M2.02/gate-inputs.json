@@ -2,12 +2,12 @@
   "schema": 1,
   "work_package": "M2.02",
   "revision": "978ffee8a1a7c4ea04e36e41984573294dc0462b",
-  "evidence_revision": "978ffee8a1a7c4ea04e36e41984573294dc0462b",
-  "revision_state": "`revision`/`code_revision` name the round-2 fix code. `evidence_revision` names the commit that contains the regenerated macOS logs (a pin commit corrects it to that commit). The four Linux ARM64 rows remain NOT_RUN and the decision INCOMPLETE until CI runs on the final head.",
+  "evidence_revision": "734026cc488c57e9895dc446e8542b285fa5fb4b",
+  "revision_state": "`revision`/`code_revision` name the round-2 fix code; `evidence_revision` is the commit that contains the regenerated macOS logs. The four Linux ARM64 rows remain NOT_RUN and the decision INCOMPLETE until CI runs on the final head.",
   "reproduction": {
     "code": "git checkout 978ffee8a1a7c4ea04e36e41984573294dc0462b",
     "ci_tested": "pending (Linux ARM64 CI on the fixed head)",
-    "evidence": "see evidence_revision",
+    "evidence": "git checkout 734026cc488c57e9895dc446e8542b285fa5fb4b",
     "note": "The macOS logs were regenerated from `revision`. The Linux ARM64 rows and their historical logs describe earlier heads and must be re-earned by CI."
   },
   "generated": "2026-12-13T08:13:26Z",
@@ -282,8 +282,8 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/reproduce-evidence.txt",
-      "sha256": "8000c27112bbb890f58d20942e7c33a7d62feef3977e5089503c32e60280ac72",
-      "bytes": 938
+      "sha256": "bcffb14077309720b31dbd5b1281b914a40bb112170911b3f221a5e574f39a57",
+      "bytes": 917
     }
   ],
   "code_revision": "978ffee8a1a7c4ea04e36e41984573294dc0462b",

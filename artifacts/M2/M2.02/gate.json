@@ -8,7 +8,7 @@
     "linux-arm64"
   ],
   "revision": "978ffee8a1a7c4ea04e36e41984573294dc0462b",
-  "revision_state": "`revision`/`code_revision` name the round-2 fix code; the macOS rows were re-run from that tree. `evidence_revision` is corrected by the pin commit to the evidence commit holding the logs. The four Linux ARM64 rows remain NOT_RUN and the decision stays INCOMPLETE until CI runs on the final head.",
+  "revision_state": "`revision`/`code_revision` name the round-2 fix code; the macOS rows were re-run from that tree and committed at `evidence_revision`. The four Linux ARM64 rows remain NOT_RUN and the decision stays INCOMPLETE until CI runs on the final head.",
   "generated": "2026-12-13",
   "pins": {
     "catalog": "configs/gates/v0.1.json",
@@ -214,11 +214,11 @@
       "reason": "NOT_RUN until Linux ARM64 CI runs on the fixed head 978ffee8. Earlier logs are historical and are not evidence for this tree."
     }
   ],
-  "evidence_revision": "978ffee8a1a7c4ea04e36e41984573294dc0462b",
+  "evidence_revision": "734026cc488c57e9895dc446e8542b285fa5fb4b",
   "reproduction": {
     "code": "git checkout 978ffee8a1a7c4ea04e36e41984573294dc0462b",
     "ci_tested": "pending (Linux ARM64 CI on the fixed head)",
-    "evidence": "see evidence_revision",
+    "evidence": "git checkout 734026cc488c57e9895dc446e8542b285fa5fb4b",
     "note": "macOS logs were regenerated from `revision`. The Linux ARM64 rows and their historical logs describe earlier heads and must be re-earned by CI."
   },
   "code_revision": "978ffee8a1a7c4ea04e36e41984573294dc0462b",

@@ -1,12 +1,12 @@
 # M2.02 Task 7 evidence reproduction check
 # tested code revision: 978ffee8a1a7c4ea04e36e41984573294dc0462b
 # CI-tested tree:       pending (Linux ARM64 CI must re-earn the rows)
-# evidence revision:    978ffee8a1a7c4ea04e36e41984573294dc0462b (pin commit follows)
+# evidence revision:    734026cc488c57e9895dc446e8542b285fa5fb4b
 
 $ git show 978ffee8a1a7c4ea04e36e41984573294dc0462b:tests/integration/core_include_audit.cmake | shasum -a 256
 02c110777d24af051690057b4bb573326bc940c8c30062ceb05006485beb09e3  -
 
-$ git show 978ffee8a1a7c4ea04e36e41984573294dc0462b:artifacts/M2/M2.02/raw/core-audit.log | shasum -a 256
+$ git show 734026cc488c57e9895dc446e8542b285fa5fb4b:artifacts/M2/M2.02/raw/core-audit.log | shasum -a 256
 cc71d626dad5321335e47cdafa57a4395742ccd5593bcf5c5a73544139abd7c7  -
 
 # Match against artifacts/M2/M2.02/gate-inputs.json
