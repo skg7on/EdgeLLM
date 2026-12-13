@@ -1,14 +1,14 @@
 {
   "schema": 1,
   "work_package": "M2.02",
-  "status": "INCOMPLETE",
-  "decision": "INCOMPLETE",
+  "status": "PASS",
+  "decision": "PASS",
   "targets": [
     "apple-m5",
     "linux-arm64"
   ],
-  "revision": "2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
-  "revision_state": "`revision` is the tested Tasks 1-6 code plus the final and libstdc++ fix waves; `evidence_revision` is the same commit, whose tree contains the refreshed Mac raw logs and reproduce-evidence.txt generated after those fixes. Check out `evidence_revision` to reproduce the logs; this follow-up metadata commit pins the revision pair and updates environment.txt.",
+  "revision": "8b218bb5cff7077ebde1b120c10e080a909f8513",
+  "revision_state": "`revision` is the CI-tested tree; `code_revision` is the production code tip (docs/evidence commits follow it); `evidence_revision` is the commit that contains the refreshed Mac and Linux raw logs, pinned by the follow-up metadata commit. Check out `evidence_revision` to reproduce the logs.",
   "generated": "2026-12-13",
   "pins": {
     "catalog": "configs/gates/v0.1.json",
@@ -16,7 +16,7 @@
     "plan": "docs/superpowers/plans/2026-12-13-m2-02-backend-registry.md",
     "gate_inputs": "artifacts/M2/M2.02/gate-inputs.json",
     "workflow": ".github/workflows/linux-arm64-ci.yml",
-    "linux_ci_run": "not triggered; push pending"
+    "linux_ci_run": "https://github.com/skg7on/EdgeLLM/actions/runs/49071213336"
   },
   "rows": [
     {
@@ -186,42 +186,56 @@
       "target": "linux-arm64",
       "required_for": "T-M2-02 (portable)",
       "required": true,
-      "status": "NOT_RUN",
-      "evidence": "artifacts/M2/M2.02/README.md",
-      "reason": "no Linux ARM64 host in this session; CI updated, push pending"
+      "status": "PASS",
+      "evidence": [
+        "artifacts/M2/M2.02/raw/linux-arm64-debug-m2.02.log",
+        "artifacts/M2/M2.02/raw/linux-arm64-debug-m2.02-inventory.log"
+      ],
+      "reason": "8/8 portable T-M2-02 cases pass on Linux ARM64 debug in CI run 49071213336 (head 8b218bb5cff7077ebde1b120c10e080a909f8513); the inventory lists exactly eight portable cases and no MLX case"
     },
     {
       "id": "linux-arm64-release",
       "target": "linux-arm64",
       "required_for": "T-M2-02 (portable)",
       "required": true,
-      "status": "NOT_RUN",
-      "evidence": "artifacts/M2/M2.02/README.md",
-      "reason": "no Linux ARM64 host in this session; CI updated, push pending"
+      "status": "PASS",
+      "evidence": [
+        "artifacts/M2/M2.02/raw/linux-arm64-release-m2.02.log",
+        "artifacts/M2/M2.02/raw/linux-arm64-release-m2.02-inventory.log"
+      ],
+      "reason": "8/8 portable T-M2-02 cases pass on Linux ARM64 release in CI run 49071213336 (head 8b218bb5cff7077ebde1b120c10e080a909f8513); the inventory lists exactly eight portable cases and no MLX case"
     },
     {
       "id": "linux-arm64-asan",
       "target": "linux-arm64",
       "required_for": "T-M2-02 (portable)",
       "required": true,
-      "status": "NOT_RUN",
-      "evidence": "artifacts/M2/M2.02/README.md",
-      "reason": "no Linux ARM64 host in this session; CI updated, push pending"
+      "status": "PASS",
+      "evidence": [
+        "artifacts/M2/M2.02/raw/linux-arm64-asan-m2.02.log",
+        "artifacts/M2/M2.02/raw/linux-arm64-asan-m2.02-inventory.log"
+      ],
+      "reason": "8/8 portable T-M2-02 cases pass on Linux ARM64 asan in CI run 49071213336 (head 8b218bb5cff7077ebde1b120c10e080a909f8513); the inventory lists exactly eight portable cases and no MLX case"
     },
     {
       "id": "linux-arm64-tsan",
       "target": "linux-arm64",
       "required_for": "T-M2-02 (portable)",
       "required": true,
-      "status": "NOT_RUN",
-      "evidence": "artifacts/M2/M2.02/README.md",
-      "reason": "no Linux ARM64 host in this session; CI updated, push pending"
+      "status": "PASS",
+      "evidence": [
+        "artifacts/M2/M2.02/raw/linux-arm64-tsan-m2.02.log",
+        "artifacts/M2/M2.02/raw/linux-arm64-tsan-m2.02-inventory.log"
+      ],
+      "reason": "8/8 portable T-M2-02 cases pass on Linux ARM64 tsan in CI run 49071213336 (head 8b218bb5cff7077ebde1b120c10e080a909f8513); the inventory lists exactly eight portable cases and no MLX case"
     }
   ],
   "evidence_revision": "2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
   "reproduction": {
-    "tested_code": "git checkout 2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
-    "evidence": "git checkout 2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
-    "note": "check out evidence_revision, then run the commands below; raw/reproduce-evidence.txt (present in that tree) records the script and core-audit-log hashes via HEAD"
-  }
+    "code": "git checkout 2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
+    "ci_tested": "git checkout 8b218bb5cff7077ebde1b120c10e080a909f8513",
+    "evidence": "pinned by the follow-up metadata commit",
+    "note": "check out evidence_revision to reproduce the logs; raw/reproduce-evidence.txt records the script and core-audit-log hashes"
+  },
+  "code_revision": "2a3b1844dd5b1be4b8db7b381ab2c6278293cd08"
 }

@@ -1,13 +1,14 @@
 {
   "schema": 1,
   "work_package": "M2.02",
-  "revision": "2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
+  "revision": "8b218bb5cff7077ebde1b120c10e080a909f8513",
   "evidence_revision": "2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
-  "revision_state": "`revision` is the tested Tasks 1-6 code plus the final and libstdc++ fix waves; `evidence_revision` is the same commit, whose tree contains the refreshed Mac raw logs and reproduce-evidence.txt generated after those fixes. Check out `evidence_revision` to reproduce the logs; this follow-up metadata commit pins the revision pair and updates environment.txt.",
+  "revision_state": "`revision` is the CI-tested tree; `code_revision` is the production code tip (docs/evidence commits follow it); `evidence_revision` is the commit that contains the refreshed Mac and Linux raw logs, pinned by the follow-up metadata commit. Check out `evidence_revision` to reproduce the logs.",
   "reproduction": {
-    "tested_code": "git checkout 2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
-    "evidence": "git checkout 2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
-    "note": "check out evidence_revision, then run the commands below; raw/reproduce-evidence.txt (present in that tree) records the script and core-audit-log hashes via HEAD"
+    "code": "git checkout 2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
+    "ci_tested": "git checkout 8b218bb5cff7077ebde1b120c10e080a909f8513",
+    "evidence": "pinned by the follow-up metadata commit",
+    "note": "check out evidence_revision to reproduce the logs; raw/reproduce-evidence.txt records the script and core-audit-log hashes"
   },
   "generated": "2026-12-13T04:12:27Z",
   "algorithm": "sha256",
@@ -48,7 +49,15 @@
     "cmake -S . -B build/m202-portable -DEDGELLM_MLX=OFF -DEDGELLM_TESTS=OFF",
     "cmake --build build/m202-portable",
     "otool -L build/macos-arm64-debug/edgellm build/macos-arm64-debug/edgellm_m2_backend_headers",
-    "nm -u build/macos-arm64-debug/libedgellm_core.a"
+    "nm -u build/macos-arm64-debug/libedgellm_core.a",
+    "ctest --preset linux-arm64-debug -N -R '^T-M2-02[.]'",
+    "ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-02[.]'",
+    "ctest --preset linux-arm64-release -N -R '^T-M2-02[.]'",
+    "ctest --preset linux-arm64-release --no-tests=error --output-on-failure -R '^T-M2-02[.]'",
+    "ctest --preset linux-arm64-asan -N -R '^T-M2-02[.]'",
+    "ctest --preset linux-arm64-asan --no-tests=error --output-on-failure -R '^T-M2-02[.]'",
+    "ctest --preset linux-arm64-tsan -N -R '^T-M2-02[.]'",
+    "ctest --preset linux-arm64-tsan --no-tests=error --output-on-failure -R '^T-M2-02[.]'"
   ],
   "inputs": [
     {
@@ -167,6 +176,51 @@
       "bytes": 821
     },
     {
+      "path": "artifacts/M2/M2.02/raw/linux-arm64-asan-m2.02-inventory.log",
+      "sha256": "b3356a3f4e4c59f385fffd98266ad9dbbc9f404349b9920bde7e78fdd8925f93",
+      "bytes": 316
+    },
+    {
+      "path": "artifacts/M2/M2.02/raw/linux-arm64-asan-m2.02.log",
+      "sha256": "e9d8cf6f6a29ae74c4528ca55bd317c0c0d595fa2658b82ece17d940a424ff9f",
+      "bytes": 1064
+    },
+    {
+      "path": "artifacts/M2/M2.02/raw/linux-arm64-debug-m2.02-inventory.log",
+      "sha256": "abb0c79daf6df401ba1967bb0ffc06c91a29a1c4b789b18b819561fc9ea5a74c",
+      "bytes": 317
+    },
+    {
+      "path": "artifacts/M2/M2.02/raw/linux-arm64-debug-m2.02.log",
+      "sha256": "cfce3e56dbac9a33726d75f3bbab041b67edc969e6836009d0592bee8c794cee",
+      "bytes": 1065
+    },
+    {
+      "path": "artifacts/M2/M2.02/raw/linux-arm64-environment.txt",
+      "sha256": "38a224184311be6f97a314d3b12dfdd7675e17a8931a75a28fae1ecc4548442a",
+      "bytes": 503
+    },
+    {
+      "path": "artifacts/M2/M2.02/raw/linux-arm64-release-m2.02-inventory.log",
+      "sha256": "93125af10f45860fbd3a51fdb360bd86a47a600a73d3c32f1a7e17572ae314f8",
+      "bytes": 319
+    },
+    {
+      "path": "artifacts/M2/M2.02/raw/linux-arm64-release-m2.02.log",
+      "sha256": "a465cba7fa9c438f3ab4a699681b5e149fe712fdf4cab9b6b73639f0c08849c5",
+      "bytes": 1067
+    },
+    {
+      "path": "artifacts/M2/M2.02/raw/linux-arm64-tsan-m2.02-inventory.log",
+      "sha256": "5e7472bbd69f9687d9a5a8572a3364268d8f43366a0c78fbe4eb8d4fc02ac35a",
+      "bytes": 316
+    },
+    {
+      "path": "artifacts/M2/M2.02/raw/linux-arm64-tsan-m2.02.log",
+      "sha256": "337c56c1fd09166486037235dca22f97b6d628702dcd76e8b5d5b453a6c61767",
+      "bytes": 1064
+    },
+    {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-full-suite.log",
       "sha256": "a749204def7673b5eaea1e16f0d1d2bf55ad016f62e83a5bb19016d14590a8d3",
       "bytes": 7746
@@ -226,5 +280,50 @@
       "sha256": "2808f00556b70a3d0cc68906c054bff6d6f80ef8859f61285fce3cbdd1b936e0",
       "bytes": 968
     }
-  ]
+  ],
+  "code_revision": "2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
+  "linux_environment": {
+    "uname": "Linux runnervmhf5zu 7.0.0-1020-azure #21~24.04.2-Ubuntu SMP PREEMPT aarch64",
+    "cmake": "3.31.6",
+    "ninja": "1.13.2",
+    "compiler": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "clang_format": "20.1.8",
+    "file": "artifacts/M2/M2.02/raw/linux-arm64-environment.txt"
+  },
+  "ci": {
+    "provider": "github-actions",
+    "workflow": ".github/workflows/linux-arm64-ci.yml",
+    "run_id": 49071213336,
+    "run_url": "https://github.com/skg7on/EdgeLLM/actions/runs/49071213336",
+    "head_sha": "8b218bb5cff7077ebde1b120c10e080a909f8513",
+    "conclusion": "success",
+    "recorded_at": "2026-12-13T05:26:53Z",
+    "environment": "artifacts/M2/M2.02/raw/linux-arm64-environment.txt",
+    "presets": {
+      "linux-arm64-debug": {
+        "status": "PASS",
+        "tests": "8/8",
+        "log": "artifacts/M2/M2.02/raw/linux-arm64-debug-m2.02.log",
+        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-debug-m2.02-inventory.log"
+      },
+      "linux-arm64-release": {
+        "status": "PASS",
+        "tests": "8/8",
+        "log": "artifacts/M2/M2.02/raw/linux-arm64-release-m2.02.log",
+        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-release-m2.02-inventory.log"
+      },
+      "linux-arm64-asan": {
+        "status": "PASS",
+        "tests": "8/8",
+        "log": "artifacts/M2/M2.02/raw/linux-arm64-asan-m2.02.log",
+        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-asan-m2.02-inventory.log"
+      },
+      "linux-arm64-tsan": {
+        "status": "PASS",
+        "tests": "8/8",
+        "log": "artifacts/M2/M2.02/raw/linux-arm64-tsan-m2.02.log",
+        "inventory": "artifacts/M2/M2.02/raw/linux-arm64-tsan-m2.02-inventory.log"
+      }
+    }
+  }
 }

@@ -75,22 +75,23 @@ ran both tests on debug, release, ASan/UBSan and TSan.
 - [x] Validate fixed-width lengths, headers and selected result tag. Distinguish call status from pending/completed operation status. Each per-item result carries key, epoch, processed count, selected logits/token and preserved/replaced/invalid state. Implement allocating-side release and exception barriers.
 - [x] Register the platform's built-ins from an explicit list. Probe device, load model, then intersect limits for model, shape, dtype, context and layout. For unknown ID fail lookup. For unsupported requests return typed error or the explicitly permitted fallback with its actual profile.
 - [x] Wrap device/model/state/reservation/plan/event/result handles in move-only owners and enforce release order. Compile the header as C11. Run tiny CPU/mock requests through the same table. Audit exported core headers/dependencies for accelerator leakage.
-- [ ] Green — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-02'` and `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-02'`. Expect CPU/mock on both and native MLX registration on Mac, with explicit rejection of unsupported profiles.
+- [x] Green — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-02'` and `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-02'`. Expect CPU/mock on both and native MLX registration on Mac, with explicit rejection of unsupported profiles.
 - [x] Commit the registry and adapters. Archive negotiation matrix, include/link audits and C11 compile output.
 
-**Result (2026-12-13)** — `INCOMPLETE` at `162a31e`; see the
-[package evidence](../../../artifacts/M2/M2.02/README.md) and
-[gate](../../../artifacts/M2/M2.02/gate.json). On macOS all nine `T-M2-02`
+**Result (2026-12-13)** — `PASS` at `8b218bb` (CI-tested tree; production code
+`2a3b184`); see the [package evidence](../../../artifacts/M2/M2.02/README.md)
+and [gate](../../../artifacts/M2/M2.02/gate.json). On macOS all nine `T-M2-02`
 cases pass in debug and release (eight portable plus the Apple-only MLX
 registration), the full debug suite is 64/64, and the
 [negotiation matrix](../../../artifacts/M2/M2.02/README.md#negotiation-matrix)
 matches. The extended core audit rejects synthetic MLX include/link,
 missing-execution-TU, libmlx/Python dependency and accelerator-symbol inputs
-before its clean pass. The Linux ARM64 debug,
-release, ASan/UBSan and TSan rows are `NOT_RUN`: this session had no Linux
-host, and the workflow step is updated but not pushed. Those required rows hold
-the package at `INCOMPLETE`. MLX registration, probe and model caps are
-verified; execution is rejected before allocation and remains M2.03.
+before its clean pass. [Linux ARM64 CI run
+49071213336](https://github.com/skg7on/EdgeLLM/actions/runs/49071213336) ran the
+portable filter on debug, release, ASan/UBSan and TSan: 8/8 on each preset,
+with the inventory asserted at exactly eight portable cases and no MLX case on
+Linux. MLX registration, probe and model caps are verified; execution is
+rejected before allocation and remains M2.03.
 
 ### M2.03 — Completion adapter and transactional state
 
