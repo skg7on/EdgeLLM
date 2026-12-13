@@ -22,6 +22,16 @@
 
 namespace edgellm {
 
+// Every negotiated feature bit the core understands. Anything else is an
+// invented value and fails closed rather than being ignored. Shared by the
+// registry's dispatch-table validation and profile negotiation so the two
+// cannot drift.
+inline constexpr std::uint32_t kKnownFeatureMask =
+    ELLM_FEATURE_DENSE | ELLM_FEATURE_PAGED | ELLM_FEATURE_OPAQUE |
+    ELLM_FEATURE_RAGGED_BATCH | ELLM_FEATURE_SNAPSHOT |
+    ELLM_FEATURE_DEVICE_SAMPLING | ELLM_FEATURE_PREFIX_SHARING |
+    ELLM_FEATURE_COPY | ELLM_FEATURE_ROLLBACK;
+
 // Maps an arbitrary status value onto the documented ABI enum. A value a
 // backend invents (for example a vendor SDK code leaking through) becomes an
 // internal invariant failure rather than a status the core might retry.

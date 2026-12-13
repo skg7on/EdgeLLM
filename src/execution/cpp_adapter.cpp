@@ -19,6 +19,8 @@
 #include <new>
 #include <utility>
 
+#include <common/abi_guard.hpp>
+
 namespace edgellm {
 
 // The private constructor is reachable only through this public proxy, which
@@ -35,7 +37,7 @@ Result<std::shared_ptr<BackendDomain>>
 BackendDomain::create(ellm_backend_api api, std::uint32_t owner) noexcept {
   if (owner == 0 || owner >= (std::uint32_t{1} << ELLM_HANDLE_OWNER_BITS)) {
     return fail<std::shared_ptr<BackendDomain>>(
-        Error(StatusCode::invalid_argument, "owner out of range"));
+        Error(StatusCode::invalid_argument, "bad owner"));
   }
   try {
     std::shared_ptr<MakeShared> concrete =
@@ -46,7 +48,7 @@ BackendDomain::create(ellm_backend_api api, std::uint32_t owner) noexcept {
         Error(StatusCode::resource_exhausted, "cannot allocate"));
   } catch (...) {
     return fail<std::shared_ptr<BackendDomain>>(
-        Error(StatusCode::internal_invariant, "domain creation failed"));
+        Error(StatusCode::internal_invariant, "create failed"));
   }
 }
 
@@ -81,7 +83,11 @@ Result<void> BackendDomain::release(ellm_handle handle,
   desc.kind = static_cast<std::uint32_t>(kind);
   desc.flags = 0;
 
-  const ellm_status status = api_.release(&desc);
+  // A C++ backend whose release thunk throws must not escape this noexcept
+  // boundary; normalize the exception into the same typed status path as a
+  // returned failure.
+  const ellm_status status =
+      guard_thunk([&]() -> ellm_status { return api_.release(&desc); });
   if (status == ELLM_STATUS_OK) {
     return ok();
   }

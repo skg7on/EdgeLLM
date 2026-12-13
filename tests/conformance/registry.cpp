@@ -360,6 +360,44 @@ void test_optional_slot_beyond_declared_size_is_absent() {
   CHECK(registry.all().empty());
 }
 
+// A declared size can end inside the snapshot pointer. The copied low bytes
+// are nonzero, but the slot is not present, so advertising its feature must be
+// an ABI mismatch rather than being accepted from a truncated pointer.
+void test_optional_slot_ending_mid_pointer_is_absent() {
+  const std::size_t offset = offsetof(ellm_backend_api, snapshot);
+
+  {
+    BackendRegistry registry;
+    ellm_backend_api api = valid_api();
+    api.header.struct_size =
+        static_cast<uint32_t>(offset + sizeof(api.snapshot) / 2u);
+    api.snapshot = test_stub<ellm_snapshot_desc>;
+    api.provided_features = ELLM_FEATURE_SNAPSHOT;
+    const auto added = registry.add(make_descriptor("mid-pointer", api));
+    CHECK(!added.has_value());
+    if (!added.has_value()) {
+      CHECK(added.error().code() == StatusCode::abi_mismatch);
+    }
+    CHECK(registry.all().empty());
+  }
+
+  // Without the feature bit the partial pointer must not be retained either.
+  {
+    BackendRegistry registry;
+    ellm_backend_api api = valid_api();
+    api.header.struct_size =
+        static_cast<uint32_t>(offset + sizeof(api.snapshot) / 2u);
+    api.snapshot = test_stub<ellm_snapshot_desc>;
+    CHECK(registry.add(make_descriptor("mid-unused", api)).has_value());
+    const auto found = registry.find("mid-unused");
+    CHECK(found.has_value());
+    if (found.has_value()) {
+      CHECK(found.value().api.snapshot == nullptr);
+      CHECK(found.value().api.provided_features == 0);
+    }
+  }
+}
+
 // With no feature bit, the same out-of-prefix slot must not be retained: the
 // owned copy stops at the declared size.
 void test_tail_beyond_declared_size_is_not_retained() {
@@ -507,6 +545,7 @@ int main() {
   test_larger_compatible_minor_accepted();
   test_source_mutation_does_not_change_stored_copy();
   test_optional_slot_beyond_declared_size_is_absent();
+  test_optional_slot_ending_mid_pointer_is_absent();
   test_tail_beyond_declared_size_is_not_retained();
   test_feature_bits_require_matching_slots();
   test_register_mock_supplies_complete_table();

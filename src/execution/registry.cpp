@@ -22,6 +22,8 @@
 #include <string_view>
 #include <utility>
 
+#include <common/abi_guard.hpp>
+
 namespace edgellm {
 namespace {
 
@@ -41,14 +43,6 @@ namespace {
   return Error(StatusCode::abi_mismatch, std::move(context));
 }
 
-// Every negotiated feature bit a table may advertise. Anything else is an
-// invented value and fails closed rather than being ignored.
-constexpr std::uint32_t kKnownFeatureMask =
-    ELLM_FEATURE_DENSE | ELLM_FEATURE_PAGED | ELLM_FEATURE_OPAQUE |
-    ELLM_FEATURE_RAGGED_BATCH | ELLM_FEATURE_SNAPSHOT |
-    ELLM_FEATURE_DEVICE_SAMPLING | ELLM_FEATURE_PREFIX_SHARING |
-    ELLM_FEATURE_COPY | ELLM_FEATURE_ROLLBACK;
-
 struct NamedSlot {
   const char *name;
   bool present;
@@ -59,6 +53,33 @@ struct FeatureSlot {
   const char *name;
   bool present;
 };
+
+// A declared struct_size can end inside an optional pointer slot. The copy then
+// retains only the low bytes of that pointer, which are nonzero and would look
+// present to a raw null check. Clear every slot outside the declared range so
+// the owned table never exposes a truncated pointer.
+void clear_absent_optional_slots(ellm_backend_api &api) noexcept {
+  if (!api_field_present(api, offsetof(ellm_backend_api, snapshot),
+                         sizeof(api.snapshot))) {
+    api.snapshot = nullptr;
+  }
+  if (!api_field_present(api, offsetof(ellm_backend_api, share),
+                         sizeof(api.share))) {
+    api.share = nullptr;
+  }
+  if (!api_field_present(api, offsetof(ellm_backend_api, copy),
+                         sizeof(api.copy))) {
+    api.copy = nullptr;
+  }
+  if (!api_field_present(api, offsetof(ellm_backend_api, rollback),
+                         sizeof(api.rollback))) {
+    api.rollback = nullptr;
+  }
+  if (!api_field_present(api, offsetof(ellm_backend_api, device_sampling),
+                         sizeof(api.device_sampling))) {
+    api.device_sampling = nullptr;
+  }
+}
 
 // Validates the owned copy, never the caller's table, so a later mutation of
 // the source cannot change what was accepted. The header was already checked
@@ -96,13 +117,30 @@ validate_dispatch_slots(const ellm_backend_api &api) {
         "backend: dispatch table advertises an unknown feature bit"));
   }
 
+  // An optional slot is present only when it lies fully inside the declared
+  // range and holds a real pointer. A partially copied slot is absent even if
+  // its low bytes are nonzero.
   const std::array<FeatureSlot, 5> optional = {{
-      {ELLM_FEATURE_SNAPSHOT, "snapshot", api.snapshot != nullptr},
-      {ELLM_FEATURE_PREFIX_SHARING, "share", api.share != nullptr},
-      {ELLM_FEATURE_COPY, "copy", api.copy != nullptr},
-      {ELLM_FEATURE_ROLLBACK, "rollback", api.rollback != nullptr},
+      {ELLM_FEATURE_SNAPSHOT, "snapshot",
+       api_field_present(api, offsetof(ellm_backend_api, snapshot),
+                         sizeof(api.snapshot)) &&
+           api.snapshot != nullptr},
+      {ELLM_FEATURE_PREFIX_SHARING, "share",
+       api_field_present(api, offsetof(ellm_backend_api, share),
+                         sizeof(api.share)) &&
+           api.share != nullptr},
+      {ELLM_FEATURE_COPY, "copy",
+       api_field_present(api, offsetof(ellm_backend_api, copy),
+                         sizeof(api.copy)) &&
+           api.copy != nullptr},
+      {ELLM_FEATURE_ROLLBACK, "rollback",
+       api_field_present(api, offsetof(ellm_backend_api, rollback),
+                         sizeof(api.rollback)) &&
+           api.rollback != nullptr},
       {ELLM_FEATURE_DEVICE_SAMPLING, "device_sampling",
-       api.device_sampling != nullptr},
+       api_field_present(api, offsetof(ellm_backend_api, device_sampling),
+                         sizeof(api.device_sampling)) &&
+           api.device_sampling != nullptr},
   }};
   for (const FeatureSlot &slot : optional) {
     const bool advertised = (api.provided_features & slot.feature) != 0;
@@ -135,6 +173,7 @@ Result<void> BackendRegistry::add(BackendDescriptor descriptor) {
   const std::size_t declared = descriptor.api.header.struct_size;
   std::memcpy(&stored, &descriptor.api,
               std::min(declared, sizeof(ellm_backend_api)));
+  clear_absent_optional_slots(stored);
   descriptor.api = stored;
 
   if (auto valid = validate_dispatch_slots(stored); !valid) {

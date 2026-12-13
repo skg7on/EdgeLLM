@@ -1,6 +1,19 @@
+[  2%] Building CXX object CMakeFiles/edgellm_core.dir/src/execution/registry.cpp.o
+[  5%] Building CXX object CMakeFiles/edgellm_core.dir/src/execution/cpp_adapter.cpp.o
+[  8%] Building CXX object CMakeFiles/edgellm_core.dir/src/execution/capabilities.cpp.o
+[ 11%] Building CXX object CMakeFiles/edgellm_core.dir/src/execution/descriptors.cpp.o
+[ 13%] Linking CXX static library libedgellm_core.a
 [ 61%] Built target edgellm_core
+[ 63%] Building CXX object CMakeFiles/edgellm_mock.dir/backends/mock/registration.cpp.o
+[ 66%] Linking CXX static library libedgellm_mock.a
 [ 66%] Built target edgellm_mock
 [ 80%] Built target edgellm_cpu_ref
+[ 83%] Building CXX object CMakeFiles/edgellm_cpu_ref_registration.dir/backends/cpu_ref/registration.cpp.o
+[ 86%] Linking CXX static library libedgellm_cpu_ref_registration.a
 [ 86%] Built target edgellm_cpu_ref_registration
+[ 88%] Building CXX object CMakeFiles/edgellm_builtins_portable.dir/generated/builtins_portable.cpp.o
+[ 91%] Linking CXX static library libedgellm_builtins_portable.a
 [ 91%] Built target edgellm_builtins_portable
+[ 94%] Building CXX object CMakeFiles/edgellm_cli.dir/apps/cli/main.cpp.o
+[ 97%] Linking CXX executable edgellm
 [100%] Built target edgellm_cli

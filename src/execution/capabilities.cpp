@@ -27,14 +27,6 @@
 namespace edgellm {
 namespace {
 
-// Every negotiated feature bit a row or request may name. Anything else is an
-// invented value and fails closed rather than being ignored.
-constexpr std::uint32_t kKnownFeatureMask =
-    ELLM_FEATURE_DENSE | ELLM_FEATURE_PAGED | ELLM_FEATURE_OPAQUE |
-    ELLM_FEATURE_RAGGED_BATCH | ELLM_FEATURE_SNAPSHOT |
-    ELLM_FEATURE_DEVICE_SAMPLING | ELLM_FEATURE_PREFIX_SHARING |
-    ELLM_FEATURE_COPY | ELLM_FEATURE_ROLLBACK;
-
 [[nodiscard]] bool known_state_mode(std::uint32_t mode) noexcept {
   return mode == ELLM_STATE_MODE_DENSE || mode == ELLM_STATE_MODE_PAGED ||
          mode == ELLM_STATE_MODE_OPAQUE;
@@ -203,6 +195,24 @@ effective_memory_limit(std::uint64_t device, std::uint64_t model) noexcept {
          (request.required_features & ~merged.caps.feature_flags) == 0 &&
          (merged.exact_batch == 0 || merged.exact_batch == request.batch) &&
          (merged.exact_query == 0 || merged.exact_query == request.query);
+}
+
+// Releases a raw handle through the same validated dispatch table. Used only
+// on paths where no BackendDomain exists yet to own the handle; the thunk is
+// exception-guarded because a C++ backend may throw across the ABI.
+void release_raw(ellm_backend_api api, ellm_handle handle,
+                 HandleKind kind) noexcept {
+  if (api.release == nullptr) {
+    return;
+  }
+  ellm_release_desc desc{};
+  desc.header.abi_version = ELLM_ABI_VERSION;
+  desc.header.struct_size =
+      static_cast<std::uint32_t>(sizeof(ellm_release_desc));
+  desc.handle = handle;
+  desc.kind = static_cast<std::uint32_t>(kind);
+  desc.flags = 0;
+  (void)guard_thunk([&]() -> ellm_status { return api.release(&desc); });
 }
 
 template <typename Row, typename Call>
@@ -402,11 +412,11 @@ BackendSession::validate_batch(const ellm_batch_desc &batch) const noexcept {
     }
     if (item.prior_kv > profile_.actual.caps.max_context) {
       return fail<void>(
-          Error(StatusCode::unsupported_capability, "kv beyond context"));
+          Error(StatusCode::unsupported_capability, "kv over context"));
     }
     if (item.query_count > profile_.actual.caps.max_context - item.prior_kv) {
       return fail<void>(
-          Error(StatusCode::unsupported_capability, "window too small"));
+          Error(StatusCode::unsupported_capability, "window overflow"));
     }
     if (auto valid =
             domain_->validate(item.sequence_state, HandleKind::sequence);
@@ -447,11 +457,15 @@ BackendRegistry::open(std::string_view id, const ModelSource &source,
   // The backend allocates the owner; the core never fabricates one.
   const std::uint32_t owner = ellm_handle_owner(raw_device);
   if (owner == 0 || owner >= (std::uint32_t{1} << ELLM_HANDLE_OWNER_BITS)) {
+    // No domain can own the handle, so release it here rather than leaking it.
+    release_raw(api, raw_device, HandleKind::device);
     return fail<BackendSession>(
         Error(StatusCode::internal_invariant, "open_device owner"));
   }
   auto domain_result = BackendDomain::create(api, owner);
   if (!domain_result) {
+    // Ownership construction failed before the device was adopted.
+    release_raw(api, raw_device, HandleKind::device);
     return fail<BackendSession>(domain_result.error());
   }
   std::shared_ptr<BackendDomain> domain = std::move(domain_result).value();

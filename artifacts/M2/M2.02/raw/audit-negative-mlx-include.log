@@ -6,7 +6,7 @@
 -- core audit self-test: synthetic libmlx dependency rejected
 -- core audit self-test: synthetic Python dependency rejected
 -- core audit self-test: synthetic accelerator symbol rejected
-CMake Error at tests/integration/core_include_audit.cmake:550 (message):
+CMake Error at tests/integration/core_include_audit.cmake:551 (message):
   core include and linkage audit failed:
 
   core translation unit compiles against MLX:
@@ -14,6 +14,5 @@ CMake Error at tests/integration/core_include_audit.cmake:550 (message):
   /syn/src/execution/registry.cpp
 
   clang++ -c /syn/src/execution/registry.cpp -I/synthetic/mlx/include
-
 
 # exit=1 (expected nonzero)

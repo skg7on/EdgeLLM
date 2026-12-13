@@ -6,10 +6,9 @@
 -- core audit self-test: synthetic libmlx dependency rejected
 -- core audit self-test: synthetic Python dependency rejected
 -- core audit self-test: synthetic accelerator symbol rejected
-CMake Error at tests/integration/core_include_audit.cmake:550 (message):
+CMake Error at tests/integration/core_include_audit.cmake:551 (message):
   core include and linkage audit failed:
 
   missing execution translation units: compile_commands.json has no
-
 
 # exit=1 (expected nonzero)

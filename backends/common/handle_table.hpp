@@ -235,15 +235,14 @@ HandleTable::validate_impl(ellm_handle handle, std::uint32_t expected,
   }
   const std::uint32_t index = ellm_handle_index(handle);
   if (index >= slots_.size()) {
-    return fail<void>(
-        Error(StatusCode::invalid_argument, "index out of range"));
+    return fail<void>(Error(StatusCode::invalid_argument, "index range"));
   }
   const Slot &slot = slots_[index];
   if (!slot.live) {
-    return fail<void>(Error(StatusCode::invalid_argument, "slot is not live"));
+    return fail<void>(Error(StatusCode::invalid_argument, "slot not live"));
   }
   if (slot.generation != ellm_handle_generation(handle)) {
-    return fail<void>(Error(StatusCode::invalid_argument, "stale generation"));
+    return fail<void>(Error(StatusCode::invalid_argument, "stale handle"));
   }
   if (slot.kind != expected) {
     return fail<void>(Error(StatusCode::invalid_argument, "kind mismatch"));
@@ -265,8 +264,7 @@ inline Result<void> HandleTable::release(ellm_handle handle) noexcept {
   }
   for (const Slot &slot : slots_) {
     if (slot.live && slot.parent == handle) {
-      return fail<void>(
-          Error(StatusCode::resource_exhausted, "children are alive"));
+      return fail<void>(Error(StatusCode::resource_exhausted, "live children"));
     }
   }
   Slot &slot = slots_[ellm_handle_index(handle)];

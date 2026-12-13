@@ -130,7 +130,7 @@ public:
   adopt(std::shared_ptr<BackendDomain> domain, ellm_handle handle) noexcept {
     if (!domain) {
       return fail<OwnedHandle>(
-          Error(StatusCode::invalid_argument, "no backend domain"));
+          Error(StatusCode::invalid_argument, "no domain"));
     }
     if (auto valid = domain->validate(handle, K); !valid) {
       if (handle != ELLM_HANDLE_INVALID &&

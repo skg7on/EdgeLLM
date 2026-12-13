@@ -93,6 +93,7 @@ struct TestBackend {
   std::uint32_t read_result_calls = 0;
   std::uint32_t read_selection_calls = 0;
   std::uint32_t release_calls = 0;
+  std::uint32_t release_dispatches = 0;
   std::uint32_t telemetry_calls = 0;
   std::uint32_t drain_calls = 0;
 
@@ -103,6 +104,7 @@ struct TestBackend {
 
   bool probe_grow_once = false;
   bool caps_grow_once = false;
+  bool open_owner_zero = false;
 
   std::uint64_t last_manifest_size = 0;
   std::uint64_t last_fixture_size = 0;
@@ -145,6 +147,7 @@ template <std::size_t I> void reset() {
   b.read_result_calls = 0;
   b.read_selection_calls = 0;
   b.release_calls = 0;
+  b.release_dispatches = 0;
   b.telemetry_calls = 0;
   b.drain_calls = 0;
   b.open_status = ELLM_STATUS_OK;
@@ -153,6 +156,7 @@ template <std::size_t I> void reset() {
   b.caps_status = ELLM_STATUS_OK;
   b.probe_grow_once = false;
   b.caps_grow_once = false;
+  b.open_owner_zero = false;
   b.last_manifest_size = 0;
   b.last_fixture_size = 0;
 }
@@ -206,6 +210,14 @@ ellm_status open_device_thunk(const ellm_open_device_desc *desc) noexcept {
     }
     if (desc->device_out == nullptr) {
       return ELLM_STATUS_INVALID_ARGUMENT;
+    }
+    if (b.open_owner_zero) {
+      // A nonzero handle whose owner bits are zero: the core cannot build a
+      // domain for it and must release it through this table.
+      *desc->device_out = ellm_handle_make(ELLM_HANDLE_DEVICE, 0, 1, 0);
+      return *desc->device_out == ELLM_HANDLE_INVALID
+                 ? ELLM_STATUS_INTERNAL_INVARIANT
+                 : ELLM_STATUS_OK;
     }
     auto handle = b.table.allocate(HandleKind::device);
     if (!handle) {
@@ -281,7 +293,7 @@ ellm_status model_caps_thunk(const ellm_model_caps_desc *desc) noexcept {
 template <std::size_t I>
 ellm_status release_thunk(const ellm_release_desc *desc) noexcept {
   return guarded(backend<I>(), desc, [desc](TestBackend &b) -> ellm_status {
-    ++b.release_calls;
+    ++b.release_dispatches;
     if (desc->kind != ellm_handle_kind(desc->handle)) {
       return ELLM_STATUS_INVALID_ARGUMENT;
     }
@@ -289,6 +301,7 @@ ellm_status release_thunk(const ellm_release_desc *desc) noexcept {
     if (!released) {
       return edgellm::to_abi_status(released.error().code());
     }
+    ++b.release_calls;
     return ELLM_STATUS_OK;
   });
 }
@@ -764,6 +777,31 @@ void test_probe_failure_unwinds() {
   CHECK(!b.execution_dispatched());
 }
 
+// open_device can return a nonzero handle whose owner bits are zero. No domain
+// can be built for it, so the core must release that raw device exactly once
+// through the same dispatch table instead of leaking it.
+void test_invalid_owner_releases_device() {
+  reset_all();
+  auto &b = backend<0>();
+  b.open_owner_zero = true;
+  BackendRegistry registry = make_registry();
+  const ModelSource source = make_source();
+
+  const auto opened = open_single(registry, source, dense_request(1, 1, 64));
+  CHECK(!opened.has_value());
+  if (!opened) {
+    CHECK(opened.error().code() == StatusCode::internal_invariant);
+  }
+  CHECK(b.open_calls == 1);
+  CHECK(b.release_dispatches == 1);
+  CHECK(b.release_calls == 0);
+  CHECK(b.probe_calls == 0);
+  CHECK(b.load_calls == 0);
+  CHECK(b.caps_calls == 0);
+  CHECK(!b.execution_dispatched());
+  CHECK(b.table.live_count() == 0);
+}
+
 void test_load_failure_unwinds() {
   reset_all();
   auto &b = backend<0>();
@@ -1139,6 +1177,7 @@ int main() {
   test_memory_limit_merge();
   test_unknown_id_does_not_dispatch();
   test_probe_failure_unwinds();
+  test_invalid_owner_releases_device();
   test_load_failure_unwinds();
   test_inconsistent_rows_fail_invariant();
   test_no_cross_backend_retry();

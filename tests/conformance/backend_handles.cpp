@@ -26,6 +26,8 @@
 #include <exception>
 #include <functional>
 #include <memory>
+#include <new>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 
@@ -564,6 +566,56 @@ ellm_status submit_call(const ellm_backend_api &api, ellm_handle plan,
   desc.plan = plan;
   desc.event_out = event_out;
   return api.submit(&desc);
+}
+
+std::uint32_t throwing_release_calls = 0;
+
+ellm_status release_throws_runtime(const ellm_release_desc *) {
+  ++throwing_release_calls;
+  throw std::runtime_error("release boom");
+}
+
+ellm_status release_throws_bad_alloc(const ellm_release_desc *) {
+  ++throwing_release_calls;
+  throw std::bad_alloc();
+}
+
+// A C++ backend release thunk may throw. BackendDomain::release is noexcept,
+// so the exception must be normalized to a typed error instead of terminating.
+void test_release_exception_is_guarded() {
+  TestBackend &a = backend<0>();
+  const ellm_handle handle =
+      ellm_handle_make(ELLM_HANDLE_DEVICE, a.lease.owner, 1, 0);
+  CHECK(handle != ELLM_HANDLE_INVALID);
+
+  ellm_backend_api api = api_ref<0>();
+  api.release = &release_throws_runtime;
+  auto created = BackendDomain::create(api, a.lease.owner);
+  CHECK(created.has_value());
+  if (!created.has_value()) {
+    return;
+  }
+  const std::uint32_t before = throwing_release_calls;
+  const auto runtime = created.value()->release(handle, HandleKind::device);
+  CHECK(!runtime.has_value());
+  if (!runtime.has_value()) {
+    CHECK(runtime.error().code() == StatusCode::internal_invariant);
+  }
+  CHECK(throwing_release_calls == before + 1);
+
+  api.release = &release_throws_bad_alloc;
+  auto bad_created = BackendDomain::create(api, a.lease.owner);
+  CHECK(bad_created.has_value());
+  if (!bad_created.has_value()) {
+    return;
+  }
+  const auto exhausted =
+      bad_created.value()->release(handle, HandleKind::device);
+  CHECK(!exhausted.has_value());
+  if (!exhausted.has_value()) {
+    CHECK(exhausted.error().code() == StatusCode::resource_exhausted);
+  }
+  CHECK(throwing_release_calls == before + 2);
 }
 
 void test_domain_owner_range() {
@@ -1124,6 +1176,7 @@ void test_owner_exhaustion() {
 
 int main() {
   test_domain_owner_range();
+  test_release_exception_is_guarded();
   test_owner_id_reuse_and_retirement();
   test_generation_wrap_and_exhaustion();
   test_cross_scope_forwarding_rejected();
