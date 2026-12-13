@@ -5,15 +5,12 @@ Pull request [#87](https://github.com/skg7on/EdgeLLM/pull/87).
 
 ## Status
 
-Both review rounds are addressed. The first review's wakeup defects were fixed
-at `46a339d`; the second review's control-versus-completion race, cross-engine
-ID reuse and multi-lease dispatch are fixed here. macOS ARM64 debug and release
-pass, including 20 consecutive runs of each binary. Linux ARM64 debug, release,
-ASan/UBSan and TSan run in the
-[Linux ARM64 CI workflow](../../../.github/workflows/linux-arm64-ci.yml); rows
-are filled from the PR-triggered run for this revision.
+The owner checks completion identity, shutdown and deadlines before publishing
+output or claiming new work. The tests use scripted completions. Native fence
+qualification belongs to M2.03.
 
-- **Tested revision:** `d8c03209b1dbe3a44894b5a3dc61fcc55002df6a`
+- **Tested revision** `b0747b92c2cb35daad7466a8fb36aacf5424853d`
+- **Review-3 baseline** `7dadcec`
 - **Review-2 baseline:** `46a339d`
 - **Original defect baseline:** `e1a9ea5`
 - **Host:** Apple M5, macOS 27.2.1 (26B131), arm64, Apple clang 21, CMake 4.2.3,
@@ -21,7 +18,25 @@ are filled from the PR-triggered run for this revision.
 - **Inputs and digests:** [gate-inputs.json](gate-inputs.json)
 - **Gate:** [`gate.json`](gate.json)
 
-## Review-2 defects closed
+## Review 3
+
+Four regression tests in [engine_queues.cpp](../../../tests/integration/engine_queues.cpp)
+failed against `7dadcec` before the runtime changes. The [red log](raw/red-review-3.log)
+records nine failed assertions. All four cases pass in the debug and release runs below.
+
+| Case | Expected behavior |
+|---|---|
+| `test_duplicate_epoch_does_not_publish` | A repeated token and a stale error from the first step leave the next epoch intact. Only tokens 40 and 41 appear at positions 1 and 2, followed by one length terminal. |
+| `test_malformed_completion_fails_without_token` | A completion claiming one of two reserved tokens returns a single invariant failure, releases the matching lease and emits no token. |
+| `test_shutdown_during_dispatch_suppresses_result_and_redispatch` | Shutdown times out with the source paused. The original fence permits drain without another command. Both the in-flight and queued requests receive shutdown terminals and the queue empties. |
+| `test_waiting_request_expires_before_next_dispatch` | When the preceding step advances the clock to the waiting request's deadline, the waiting request expires without a dispatch. |
+
+The single active ticket binds slot, generation, epoch, prior KV and query count.
+The owner prepares the cursor update, checks mailbox capacity and verifies the
+table transition before exposing output. Shutdown shares the decision lock with
+claims and publication. Calls to the step source run outside that lock.
+
+## Review 2
 
 ### 1. A control could lose to a completion it was racing
 
@@ -33,8 +48,8 @@ still emit a token and replace the terminal.
 `apply_result` now rechecks the cancellation flag and the current clock at the
 commit decision, before mutating the cursor or mailbox. If a control wins, the
 candidate is suppressed: the owner applies the control, publishes its one
-terminal, and uses the matching fence only to release the lease. Duplicate
-results remain harmless because a later phase check rejects them.
+terminal, and uses the matching fence only to release the lease. The active ticket
+check also rejects a duplicate when a later epoch is already in flight.
 
 ### 2. A retired ID could cancel a new engine's request
 
@@ -61,9 +76,9 @@ Draining leases still count as outstanding until a real fence.
 | `T-M2-01.queues` | same | `PASS` | same |
 | Release preset | `ctest --preset macos-arm64-release -R '^T-M2-01[.]'` | `PASS` | [raw/macos-arm64-release-m2.01.log](raw/macos-arm64-release-m2.01.log) |
 | Full debug suite | `ctest --preset macos-arm64-debug` | `PASS` 55/55 | [raw/macos-arm64-debug-full-suite.log](raw/macos-arm64-debug-full-suite.log) |
-| 20-run stability | both binaries, 20 consecutive runs each | `PASS` | [raw/stress-20-runs.log](raw/stress-20-runs.log) |
+| 20-run stability | `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-01[.]' --repeat until-fail:20` | `PASS` | [raw/stress-20-runs.log](raw/stress-20-runs.log) |
 
-New review-2 regressions in `tests/integration/engine_queues.cpp`:
+Earlier regressions in `tests/integration/engine_queues.cpp`:
 
 - `test_control_wins_over_queued_completion` — with A paused inside its first
   dispatch and ingress filled by B and C, cancel-first and deadline-first both
@@ -129,7 +144,7 @@ The concurrent submit/cancel race, including duplicate cancellation, passed all
 
 ## Linux ARM64 and sanitizers
 
-[CI run 49051632495](https://github.com/skg7on/EdgeLLM/actions/runs/49051632495)
+[CI run 49053367141](https://github.com/skg7on/EdgeLLM/actions/runs/49053367141)
 ran `T-M2-01.lifecycle` and `T-M2-01.queues` on all four Linux ARM64 presets;
 both tests pass 2/2 on each.
 

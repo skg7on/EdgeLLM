@@ -4,15 +4,15 @@
   "status": "complete",
   "decision": "PASS",
   "target": "apple-m5",
-  "revision": "d8c03209b1dbe3a44894b5a3dc61fcc55002df6a",
+  "revision": "b0747b92c2cb35daad7466a8fb36aacf5424853d",
   "generated": "2026-12-13",
   "pins": {
     "catalog": "configs/gates/v0.1.json",
     "issue": 18,
     "pull_request": 87,
-    "defect_baseline": "46a339d",
+    "defect_baseline": "7dadcec",
     "gate_inputs": "artifacts/M2/M2.01/gate-inputs.json",
-    "linux_ci_run": "https://github.com/skg7on/EdgeLLM/actions/runs/49051632495"
+    "linux_ci_run": "https://github.com/skg7on/EdgeLLM/actions/runs/49053367141"
   },
   "rows": [
     {
@@ -30,6 +30,38 @@
       "required": true,
       "evidence": "artifacts/M2/M2.01/raw/macos-arm64-debug-m2.01.log",
       "reason": "macOS debug and release both 2/2; each binary passed 20 consecutive runs"
+    },
+    {
+      "id": "completion-identity",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M2/M2.01/raw/macos-arm64-debug-m2.01.log",
+      "reason": "Only the active epoch can publish. A duplicate token and stale error leave the next step intact. A mismatched processed count fails without emitting."
+    },
+    {
+      "id": "shutdown-during-dispatch",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M2/M2.01/raw/macos-arm64-debug-m2.01.log",
+      "reason": "After a timeout, the outstanding fence completes shutdown without emitting another token or starting another step. Queued credits return to zero."
+    },
+    {
+      "id": "expiry-before-dispatch",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M2/M2.01/raw/macos-arm64-debug-m2.01.log",
+      "reason": "An earlier synchronous step advances time to the next deadline. The waiting request expires without a backend call."
+    },
+    {
+      "id": "red-probes-review-3",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M2/M2.01/raw/red-review-3.log",
+      "reason": "Four tests failed nine assertions on 7dadcec before the runtime changes."
     },
     {
       "id": "control-wins-over-raced-completion",
@@ -117,7 +149,7 @@
       "status": "PASS",
       "required": true,
       "evidence": "artifacts/M2/M2.01/raw/linux-arm64-debug-m2.01.log",
-      "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 debug in CI run 49051632495"
+      "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 debug in CI run 49053367141"
     },
     {
       "id": "linux-arm64-release",
@@ -125,7 +157,7 @@
       "status": "PASS",
       "required": true,
       "evidence": "artifacts/M2/M2.01/raw/linux-arm64-release-m2.01.log",
-      "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 release in CI run 49051632495"
+      "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 release in CI run 49053367141"
     },
     {
       "id": "linux-arm64-asan",
@@ -133,7 +165,7 @@
       "status": "PASS",
       "required": true,
       "evidence": "artifacts/M2/M2.01/raw/linux-arm64-asan-m2.01.log",
-      "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 asan in CI run 49051632495"
+      "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 asan in CI run 49053367141"
     },
     {
       "id": "linux-arm64-tsan",
@@ -141,7 +173,7 @@
       "status": "PASS",
       "required": true,
       "evidence": "artifacts/M2/M2.01/raw/linux-arm64-tsan-m2.01.log",
-      "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 tsan in CI run 49051632495"
+      "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 tsan in CI run 49053367141"
     },
     {
       "id": "macos-sanitizers",

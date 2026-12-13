@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "work_package": "M2.01",
-  "revision": "d8c03209b1dbe3a44894b5a3dc61fcc55002df6a",
+  "revision": "b0747b92c2cb35daad7466a8fb36aacf5424853d",
   "algorithm": "sha256",
   "inputs": [
     {
@@ -18,11 +18,31 @@
     },
     {
       "path": "tests/integration/engine_queues.cpp",
-      "sha256": "a354632188dc57cbda699a504a2db5db6d75892f26c3b2c1b1195d2f8a2cd765"
+      "sha256": "208e2ffeedd1e7dd8b407b4c719a702fc04bcd9b52c771fab427f1da2c2a9e6b"
     },
     {
       "path": "cmake/tests/Portable.cmake",
       "sha256": "7c6cc721f4d9f69b36ecbd632f073d3c0c7bca09bd34b7bc5b9ee96bbe853148"
+    },
+    {
+      "path": "cmake/dependencies.lock.json",
+      "sha256": "3974d9c0cffbee4371cb521b2784e4c9fdbdbe74a7396dbae4d3d2d34419233d"
+    },
+    {
+      "path": "src/runtime/engine.cpp",
+      "sha256": "2efcb042e9576e2c8d073680c0403dfa886fe793cbbb6639f42247c1b9f21e42"
+    },
+    {
+      "path": "src/runtime/queue.cpp",
+      "sha256": "66c2baba3b48786d9a8731420574f43b61f3b4159c5e9854ac4dba3b560d883a"
+    },
+    {
+      "path": "src/runtime/queue.hpp",
+      "sha256": "546d22f3f2abdbf11aca09421495299bd2ccda42dca18d158289a021a4e4eb83"
+    },
+    {
+      "path": "tests/unit/request_lifecycle.cpp",
+      "sha256": "60653dd54cdf7ae5da2975fdf99a46749c32357a5ccf13a8db40df0c73960dfe"
     }
   ]
 }

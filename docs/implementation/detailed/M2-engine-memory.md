@@ -54,13 +54,13 @@
 - [x] Green — rerun `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-01'`. Expect each accepted request to reach one terminal event after drain, bounded queue bytes/count and identical virtual-time replay.
 - [x] Commit the public contract and lifecycle tests together. Attach transition matrix, queue watermarks and seeded race trace.
 
-**Result (2026-12-13)** — `PASS` at `d8c0320`; see
-[`artifacts/M2/M2.01/`](../../../artifacts/M2/M2.01/README.md). Both #18
-acceptance reviews are closed: the wakeup defects at `e1a9ea5`, and the
-control-versus-completion race, cross-engine ID reuse and multi-lease dispatch
-at `46a339d`. Dispatch now holds one outstanding device command (RFC §14.6),
-and default request IDs come from a process-wide counter. Red probes and
-macOS/Linux ARM64 evidence, including TSan, are recorded per revision.
+**Result (2026-12-13)** — `PASS` at `b0747b9`. The
+[package evidence](../../../artifacts/M2/M2.01/README.md) covers owner wakeups,
+cross-engine IDs, seeded replay, control races and single-command dispatch.
+The owner checks completion epochs before publishing, drains shutdown without
+redispatch and checks the deadline again before issuing the next command.
+[Linux ARM64 CI](https://github.com/skg7on/EdgeLLM/actions/runs/49053367141)
+ran both tests on debug, release, ASan/UBSan and TSan.
 
 ### M2.02 — Backend contract and registry
 
