@@ -123,8 +123,10 @@ public:
   [[nodiscard]] Result<ellm_completion> poll(Event &event,
                                              std::uint64_t timeout_ns) noexcept;
 
-  // The single checked transfer of a borrowed raw result. Rejects a second
-  // transfer for the same event and a non-OK completion. The recorded
+  // The single checked transfer of a borrowed raw result. The completion must
+  // be the terminal OK value that this same event produced, it must name that
+  // event's recorded raw result, and the event must not have been adopted yet.
+  // A completion from another event is `invalid_argument`. The recorded
   // operation status is what `read_result` later reports.
   [[nodiscard]] Result<ResultHandle>
   adopt_result(Event &event, const ellm_completion &completion) noexcept;
@@ -138,27 +140,36 @@ private:
   friend class BackendRegistry;
   friend class ExecutionResult;
 
-  // Bounded record of the raw result borrowed by each adopted event. FIFO
-  // eviction keeps a long-lived session from growing without limit. An
-  // evicted event loses duplicate-adoption detection, and an evicted result
-  // can no longer be read through this session; 64 in-flight results is well
-  // above the batch-1..8 envelope.
-  static constexpr std::size_t kMaxAdoptionRecords = 64;
+  // Transfer state is retained for the event's lifetime: a terminal poll binds
+  // the raw result to the event that produced it, and adoption marks that
+  // binding spent. A full table fails closed instead of evicting a live
+  // event's state, so a duplicate owner can never be minted.
+  static constexpr std::size_t kMaxTransferRecords = 1024;
 
-  struct AdoptionRecord {
+  struct TransferRecord {
     ellm_handle event = ELLM_HANDLE_INVALID;
     ellm_handle result = ELLM_HANDLE_INVALID;
+    std::uint32_t completion_state = ELLM_COMPLETION_PENDING;
     ellm_status operation_status = ELLM_STATUS_OK;
+    bool adopted = false;
   };
 
   BackendSession(std::shared_ptr<BackendDomain> domain, Device device,
                  Model model, NegotiatedProfile profile) noexcept;
 
+  // Inserts or replaces the event's terminal binding. A full table fails
+  // closed; an existing event's record is always updated in place.
+  [[nodiscard]] Result<void> record_transfer(ellm_handle event,
+                                             std::uint32_t completion_state,
+                                             ellm_status operation_status,
+                                             ellm_handle result) noexcept;
+  [[nodiscard]] TransferRecord *find_transfer(ellm_handle event) noexcept;
+
   std::shared_ptr<BackendDomain> domain_;
   Device device_;
   Model model_;
   NegotiatedProfile profile_;
-  std::vector<AdoptionRecord> adoptions_;
+  std::vector<TransferRecord> transfers_;
 };
 
 } // namespace edgellm

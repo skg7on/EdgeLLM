@@ -409,10 +409,11 @@ ellm_status estimate_thunk(const ellm_estimate_desc *desc) noexcept {
         static_cast<std::uint64_t>(kVocabSize) * sizeof(float) +
         query * kHidden * sizeof(float);
     ellm_memory_estimate &estimate = *desc->estimate_out;
-    estimate = ellm_memory_estimate{};
-    estimate.header.abi_version = ELLM_ABI_VERSION;
-    estimate.header.struct_size =
-        static_cast<std::uint32_t>(sizeof(ellm_memory_estimate));
+    if (ellm_check_header(&estimate.header, static_cast<std::uint32_t>(sizeof(
+                                                ellm_memory_estimate))) !=
+        ELLM_STATUS_OK) {
+      return ELLM_STATUS_ABI_MISMATCH;
+    }
     estimate.resident_delta = kv_bytes;
     estimate.temporary_peak = temporary;
     estimate.slots = 1;
@@ -479,7 +480,10 @@ ellm_status prepare_thunk(const ellm_prepare_desc *desc) noexcept {
       return batch_status;
     }
     const ellm_batch_item &item = desc->batch->items[0];
-    auto handle = state->table.allocate(HandleKind::plan, item.sequence_state);
+    // The plan depends directly on both the reservation and the sequence, so
+    // neither may be released while it is live.
+    auto handle = state->table.allocate(HandleKind::plan, desc->reservation,
+                                        item.sequence_state);
     if (!handle) {
       return abi_status(handle.error());
     }
@@ -536,6 +540,16 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
       return ELLM_STATUS_INVALID_ARGUMENT;
     }
     PlanState &plan = *plan_slot.plan;
+    // The reservation is a direct dependency of the plan; revalidate its
+    // identity and liveness before dispatch.
+    if (auto valid = state->table.validate(plan.reservation,
+                                           HandleKind::reservation, plan.model);
+        !valid) {
+      return abi_status(valid.error());
+    }
+    if (!slot_of(*state, plan.reservation).reservation) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
     if (auto valid = state->table.validate(plan.sequence, HandleKind::sequence,
                                            plan.model);
         !valid) {
@@ -657,12 +671,14 @@ ellm_status poll_thunk(const ellm_poll_desc *desc) noexcept {
     if (!event) {
       return ELLM_STATUS_INVALID_ARGUMENT;
     }
-    const MockEventPoll step = event->stream.poll();
     ellm_completion &completion = *desc->completion_out;
-    completion = ellm_completion{};
-    completion.header.abi_version = ELLM_ABI_VERSION;
-    completion.header.struct_size =
-        static_cast<std::uint32_t>(sizeof(ellm_completion));
+    // Validate before polling so a rejected call does not advance the script.
+    if (ellm_check_header(&completion.header, static_cast<std::uint32_t>(
+                                                  sizeof(ellm_completion))) !=
+        ELLM_STATUS_OK) {
+      return ELLM_STATUS_ABI_MISMATCH;
+    }
+    const MockEventPoll step = event->stream.poll();
     completion.operation_status = to_abi_status(step.operation_status);
     switch (step.state) {
     case CompletionState::ok:
@@ -701,9 +717,11 @@ ellm_status read_result_thunk(const ellm_read_result_desc *desc) noexcept {
       return ELLM_STATUS_INVALID_ARGUMENT;
     }
     ellm_result_desc &out = *desc->items_out;
-    out.header.abi_version = ELLM_ABI_VERSION;
-    out.header.struct_size =
-        static_cast<std::uint32_t>(sizeof(ellm_result_desc));
+    if (ellm_check_header(&out.header, static_cast<std::uint32_t>(
+                                           sizeof(ellm_result_desc))) !=
+        ELLM_STATUS_OK) {
+      return ELLM_STATUS_ABI_MISMATCH;
+    }
     out.model = result->model;
     out.selection_mode = result->selection_mode;
     const std::size_t count = result->rows.size();
@@ -808,10 +826,18 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
       return abi_status(valid.error());
     }
     ellm_telemetry &out = *desc->telemetry_out;
-    out = ellm_telemetry{};
-    out.header.abi_version = ELLM_ABI_VERSION;
-    out.header.struct_size = static_cast<std::uint32_t>(sizeof(ellm_telemetry));
+    if (ellm_check_header(&out.header,
+                          static_cast<std::uint32_t>(sizeof(ellm_telemetry))) !=
+        ELLM_STATUS_OK) {
+      return ELLM_STATUS_ABI_MISMATCH;
+    }
     out.live_devices = 1;
+    out.live_models = 0;
+    out.live_sequences = 0;
+    out.live_reservations = 0;
+    out.live_plans = 0;
+    out.live_events = 0;
+    out.live_results = 0;
     for (const Slot &slot : state->slots) {
       out.live_models += slot.model ? 1u : 0u;
       out.live_sequences += slot.sequence ? 1u : 0u;

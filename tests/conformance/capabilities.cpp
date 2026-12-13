@@ -38,6 +38,7 @@
 #include <edgellm/backend/capabilities.hpp>
 #include <edgellm/backend/registry.hpp>
 #include <edgellm/types.hpp>
+#include <execution/descriptors.hpp>
 
 namespace {
 
@@ -55,6 +56,7 @@ void check(bool condition, const char *expression, int line) {
 using edgellm::BackendDescriptor;
 using edgellm::BackendRegistry;
 using edgellm::BackendSession;
+using edgellm::CheckedBatch;
 using edgellm::HandleKind;
 using edgellm::ModelSource;
 using edgellm::NegotiatedProfile;
@@ -1012,6 +1014,150 @@ ellm_batch_desc make_batch(ellm_handle model, std::uint32_t mode,
   return batch;
 }
 
+// A device or model row may not advertise an optional operation the validated
+// dispatch table cannot provide. The session must never be exposed.
+void test_unprovided_optional_rows_reject_open() {
+  reset_all();
+  auto &b = backend<0>();
+  BackendRegistry registry = make_registry();
+  const ModelSource source = make_source();
+  const std::array<std::uint32_t, 5> optional = {
+      ELLM_FEATURE_SNAPSHOT, ELLM_FEATURE_PREFIX_SHARING, ELLM_FEATURE_COPY,
+      ELLM_FEATURE_ROLLBACK, ELLM_FEATURE_DEVICE_SAMPLING};
+  for (const std::uint32_t feature : optional) {
+    // Device row advertises an operation the table lacks.
+    b.device_rows = {
+        dense_caps(1, 8, 64, ELLM_DTYPE_F16, ELLM_FEATURE_DENSE | feature)};
+    b.model_rows = {make_row(dense_caps(1, 8, 64))};
+    auto opened = open_single(registry, source, dense_request(1, 8, 64));
+    CHECK(!opened.has_value());
+    if (!opened) {
+      CHECK(opened.error().code() == StatusCode::internal_invariant);
+    }
+    CHECK(!b.execution_dispatched());
+    CHECK(b.table.live_count() == 0);
+
+    // Model row advertises it instead; the device row stays plain.
+    b.device_rows = {dense_caps(1, 8, 64)};
+    b.model_rows = {make_row(
+        dense_caps(1, 8, 64, ELLM_DTYPE_F16, ELLM_FEATURE_DENSE | feature))};
+    auto model_side = open_single(registry, source, dense_request(1, 8, 64));
+    CHECK(!model_side.has_value());
+    if (!model_side) {
+      CHECK(model_side.error().code() == StatusCode::internal_invariant);
+    }
+    CHECK(!b.execution_dispatched());
+    CHECK(b.table.live_count() == 0);
+  }
+}
+
+// Replacing a session must transfer ownership without closing the destination's
+// old model/device in the wrong order. The moved-from source owns the old
+// session and its destructor releases model then device; repeated replacement
+// must not leak an owner ID.
+void test_session_move_assignment_releases_source() {
+  reset_all();
+  auto &b = backend<0>();
+  b.device_rows = {dense_caps(2, 8, 64)};
+  b.model_rows = {make_row(dense_caps(2, 8, 64))};
+  BackendRegistry registry = make_registry();
+  const ModelSource source = make_source();
+
+  for (int round = 0; round < 4; ++round) {
+    auto first = open_single(registry, source, dense_request(2, 8, 64));
+    auto second = open_single(registry, source, dense_request(2, 8, 64));
+    CHECK(first.has_value());
+    CHECK(second.has_value());
+    if (!first || !second) {
+      return;
+    }
+    BackendSession destination = std::move(first).value();
+    BackendSession source_session = std::move(second).value();
+    const ellm_handle replacement_model = source_session.model();
+    const ellm_handle replacement_device = source_session.device();
+    const ellm_handle original_model = destination.model();
+    const ellm_handle original_device = destination.device();
+    CHECK(replacement_model != original_model);
+    CHECK(replacement_device != original_device);
+
+    destination = std::move(source_session);
+    CHECK(destination.model() == replacement_model);
+    CHECK(destination.device() == replacement_device);
+    // Both sessions are still live: the moved-from source owns the original
+    // handles until its destructor runs at the end of this iteration.
+    CHECK(b.table.live_count() == 4);
+  }
+  CHECK(b.table.live_count() == 0);
+
+  {
+    auto reopened = open_single(registry, source, dense_request(2, 8, 64));
+    CHECK(reopened.has_value());
+  }
+  CHECK(b.table.live_count() == 0);
+}
+
+// The negotiated exact batch/query ceilings survive selection and are enforced
+// by both the profile-level and full-batch validators.
+void test_exact_shapes_enforced_after_negotiation() {
+  reset_all();
+  auto &b = backend<0>();
+  b.device_rows = {dense_caps(4, 32, 128)};
+  b.model_rows = {make_row(dense_caps(4, 32, 128), 0, 8)};
+  BackendRegistry registry = make_registry();
+  const ModelSource source = make_source();
+
+  {
+    auto opened = open_single(registry, source, dense_request(1, 8, 64));
+    CHECK(opened.has_value());
+    if (!opened) {
+      return;
+    }
+    BackendSession &session = opened.value();
+    CHECK(session.profile().actual.exact_query == 8);
+
+    auto sequence = b.table.allocate(HandleKind::sequence, session.model());
+    CHECK(sequence.has_value());
+    if (!sequence) {
+      return;
+    }
+    const ellm_handle sequence_handle = sequence.value();
+
+    ellm_batch_item item{};
+    item.request.slot = 1;
+    item.request.generation = 1;
+    item.epoch = 1;
+    item.query_count = 1; // fits max_query 32 but violates exact_query 8
+    item.emit_policy = ELLM_EMIT_NEXT_TOKEN;
+    item.token_range = {0, 1};
+    item.position_range = {0, 1};
+    item.sequence_state = sequence_handle;
+    std::int32_t tokens[1] = {11};
+    std::uint32_t positions[1] = {0};
+    auto batch = make_batch(session.model(), ELLM_STATE_MODE_DENSE,
+                            ELLM_LAYOUT_DENSE, &item, 1);
+    batch.tokens = tokens;
+    batch.token_count = 1;
+    batch.positions = positions;
+    batch.position_count = 1;
+
+    auto profile = session.validate_batch(batch);
+    CHECK(!profile.has_value());
+    if (!profile) {
+      CHECK(profile.error().code() == StatusCode::unsupported_capability);
+    }
+    auto checked = CheckedBatch::from(session, batch);
+    CHECK(!checked.has_value());
+    if (!checked) {
+      CHECK(checked.error().code() == StatusCode::unsupported_capability);
+    }
+    CHECK(!b.execution_dispatched());
+
+    CHECK(b.table.release(sequence_handle).has_value());
+  }
+  CHECK(b.table.live_count() == 0);
+  CHECK(b.release_calls == 2);
+}
+
 void test_validate_batch_profile_level() {
   reset_all();
   auto &b = backend<0>();
@@ -1171,6 +1317,7 @@ int main() {
   test_shape_failures_through_open_dispatch_nothing();
   test_categorical_fields_match_pairwise();
   test_exact_shapes();
+  test_exact_shapes_enforced_after_negotiation();
   test_unsupported_capabilities_dispatch_nothing();
   test_page_span_must_match();
   test_paged_falls_through_to_explicit_dense_choice();
@@ -1185,6 +1332,8 @@ int main() {
   test_bounded_row_growth_retries_once();
   test_empty_device_rows_unsupported();
   test_model_source_ownership();
+  test_unprovided_optional_rows_reject_open();
+  test_session_move_assignment_releases_source();
   test_validate_batch_profile_level();
   test_no_leaks();
   if (failures != 0) {

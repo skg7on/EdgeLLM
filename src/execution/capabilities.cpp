@@ -104,6 +104,16 @@ namespace {
                "profile row " + std::to_string(index) + ": " + what);
 }
 
+// A caps row that advertises an optional operation the validated dispatch
+// table cannot provide is a backend contract violation, not a reason to pick
+// another row.
+[[nodiscard]] Error unprovided_optional(std::size_t index, const char *kind) {
+  return Error(StatusCode::internal_invariant,
+               std::string("profile ") + kind + " row " +
+                   std::to_string(index) +
+                   " advertises an operation the table does not provide");
+}
+
 // Validates one caller request. Categorical values must be known; the page
 // span must match the mode; shape ceilings are positive; required features
 // carry no unknown bit and include the mode's own feature.
@@ -372,7 +382,22 @@ BackendSession::BackendSession(std::shared_ptr<BackendDomain> domain,
       model_(std::move(model)), profile_(profile) {}
 
 BackendSession::BackendSession(BackendSession &&) noexcept = default;
-BackendSession &BackendSession::operator=(BackendSession &&) noexcept = default;
+
+// A member swap hands the destination's old session to the rvalue source. Its
+// destructor then releases the old model before its device in declaration
+// order. Default member-wise assignment would close the old device first, fail
+// while the old model is still live, and discard the failed close.
+BackendSession &BackendSession::operator=(BackendSession &&other) noexcept {
+  if (this != &other) {
+    domain_.swap(other.domain_);
+    device_.swap(other.device_);
+    model_.swap(other.model_);
+    std::swap(profile_, other.profile_);
+    transfers_.swap(other.transfers_);
+  }
+  return *this;
+}
+
 BackendSession::~BackendSession() noexcept = default;
 
 Result<void>
@@ -401,6 +426,10 @@ BackendSession::validate_batch(const ellm_batch_desc &batch) const noexcept {
     return fail<void>(
         Error(StatusCode::unsupported_capability, "batch too wide"));
   }
+  if (profile_.actual.exact_batch != 0 &&
+      batch.item_count != profile_.actual.exact_batch) {
+    return fail<void>(Error(StatusCode::unsupported_capability, "batch shape"));
+  }
   if (batch.item_count != 0 && batch.items == nullptr) {
     return fail<void>(Error(StatusCode::invalid_argument, "batch items"));
   }
@@ -409,6 +438,11 @@ BackendSession::validate_batch(const ellm_batch_desc &batch) const noexcept {
     if (item.query_count > profile_.actual.caps.max_query) {
       return fail<void>(
           Error(StatusCode::unsupported_capability, "query too wide"));
+    }
+    if (profile_.actual.exact_query != 0 &&
+        item.query_count != profile_.actual.exact_query) {
+      return fail<void>(
+          Error(StatusCode::unsupported_capability, "query shape"));
     }
     if (item.prior_kv > profile_.actual.caps.max_context) {
       return fail<void>(
@@ -498,6 +532,19 @@ BackendRegistry::open(std::string_view id, const ModelSource &source,
         Error(StatusCode::unsupported_capability, "device has no profiles"));
   }
 
+  // A row may only promise an optional operation the validated table provides.
+  // This check runs before the model is loaded and before any profile is
+  // exposed, so a lying device row costs nothing downstream.
+  const std::uint32_t provided_optional =
+      api.provided_features & kOptionalFeatureMask;
+  for (std::size_t index = 0; index < device_rows.value().size(); ++index) {
+    const std::uint32_t unprovided = device_rows.value()[index].feature_flags &
+                                     kOptionalFeatureMask & ~provided_optional;
+    if (unprovided != 0) {
+      return fail<BackendSession>(unprovided_optional(index, "device"));
+    }
+  }
+
   // 3. Load the model from the owned sized views.
   const ellm_model_source abi_source = source.to_abi();
   ellm_handle raw_model = ELLM_HANDLE_INVALID;
@@ -539,6 +586,14 @@ BackendRegistry::open(std::string_view id, const ModelSource &source,
       });
   if (!model_rows) {
     return fail<BackendSession>(model_rows.error());
+  }
+  for (std::size_t index = 0; index < model_rows.value().size(); ++index) {
+    const std::uint32_t unprovided =
+        model_rows.value()[index].caps.feature_flags & kOptionalFeatureMask &
+        ~provided_optional;
+    if (unprovided != 0) {
+      return fail<BackendSession>(unprovided_optional(index, "model"));
+    }
   }
 
   auto profile = NegotiatedProfile::select(

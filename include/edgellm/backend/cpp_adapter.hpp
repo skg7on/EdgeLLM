@@ -150,6 +150,18 @@ public:
     return handle_ != ELLM_HANDLE_INVALID;
   }
 
+  // Exchanges ownership without releasing either handle. A containing object
+  // can thus swap two owners safely: no close is attempted while a sibling
+  // record is still live, and each side keeps exactly what it had.
+  void swap(OwnedHandle &other) noexcept {
+    std::swap(handle_, other.handle_);
+    domain_.swap(other.domain_);
+  }
+
+  friend void swap(OwnedHandle &left, OwnedHandle &right) noexcept {
+    left.swap(right);
+  }
+
   // Empty or already-closed is success. A validation failure clears the
   // handle: there is nothing safe to release. Any other failure (for example
   // resource_exhausted because live children pin the record) keeps the handle

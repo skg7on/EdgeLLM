@@ -33,6 +33,12 @@ inline constexpr std::uint32_t kKnownFeatureMask =
     ELLM_FEATURE_DEVICE_SAMPLING | ELLM_FEATURE_PREFIX_SHARING |
     ELLM_FEATURE_COPY | ELLM_FEATURE_ROLLBACK;
 
+// Feature bits that require a matching optional dispatch entry. A caps row may
+// advertise one of these only when the validated table provides it.
+inline constexpr std::uint32_t kOptionalFeatureMask =
+    ELLM_FEATURE_SNAPSHOT | ELLM_FEATURE_PREFIX_SHARING | ELLM_FEATURE_COPY |
+    ELLM_FEATURE_ROLLBACK | ELLM_FEATURE_DEVICE_SAMPLING;
+
 // Maps an arbitrary status value onto the documented ABI enum. A value a
 // backend invents (for example a vendor SDK code leaking through) becomes an
 // internal invariant failure rather than a status the core might retry.

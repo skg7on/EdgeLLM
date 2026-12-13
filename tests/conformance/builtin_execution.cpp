@@ -81,6 +81,13 @@ template <typename Desc> Desc make_desc() {
   return desc;
 }
 
+// Caller-side initialization of a versioned output header, exactly as a real
+// consumer must do before dispatching a backend that validates it.
+template <typename T> void init_output_header(T &value) {
+  value.header.abi_version = ELLM_ABI_VERSION;
+  value.header.struct_size = static_cast<std::uint32_t>(sizeof(T));
+}
+
 [[nodiscard]] ProfileRequest dense_request() {
   ProfileRequest request;
   request.state_mode = ELLM_STATE_MODE_DENSE;
@@ -189,6 +196,7 @@ domain_of(const BackendSession &session) {
 [[nodiscard]] ellm_telemetry query_telemetry(BackendSession &session) {
   const ellm_backend_api &api = session.domain().api();
   ellm_telemetry telemetry{};
+  init_output_header(telemetry);
   ellm_telemetry_desc desc = make_desc<ellm_telemetry_desc>();
   desc.device = session.device();
   desc.telemetry_out = &telemetry;
@@ -234,6 +242,7 @@ execute_step(BackendSession &session, ellm_handle sequence, std::uint64_t epoch,
   CHECK(session.validate_batch(batch.desc).has_value());
 
   ellm_memory_estimate estimate{};
+  init_output_header(estimate);
   ellm_estimate_desc estimate_desc = make_desc<ellm_estimate_desc>();
   estimate_desc.model = session.model();
   estimate_desc.batch = &batch.desc;
@@ -325,6 +334,222 @@ execute_step(BackendSession &session, ellm_handle sequence, std::uint64_t epoch,
   return output;
 }
 
+// Every versioned output must be validated before it is written. A caller that
+// declares only `sizeof(ellm_header)` (or a different major) must receive
+// `abi_mismatch`, keep its header, and see zero trailing writes. The probe is a
+// direct raw-thunk call so the core adapter is not hiding the defect.
+void run_abi_output_guards(BackendSession &session) {
+  const ellm_backend_api &api = session.domain().api();
+  const ellm_handle sequence = create_sequence(session, session.model());
+  CHECK(sequence != ELLM_HANDLE_INVALID);
+  if (sequence == ELLM_HANDLE_INVALID) {
+    return;
+  }
+
+  const std::int32_t token = 256;
+  const std::uint32_t position = 0;
+  BatchFixture batch = make_batch(session.model(), sequence, 1, 0,
+                                  std::span<const std::int32_t>(&token, 1),
+                                  std::span<const std::uint32_t>(&position, 1));
+
+  const std::uint64_t sentinel = 98765;
+  const std::uint32_t short_size =
+      static_cast<std::uint32_t>(sizeof(ellm_header));
+  const std::uint32_t wrong_major = (std::uint32_t{2} << 16) | 1u;
+
+  // estimate: short header, then wrong major.
+  {
+    ellm_memory_estimate estimate{};
+    estimate.header.abi_version = ELLM_ABI_VERSION;
+    estimate.header.struct_size = short_size;
+    estimate.resident_delta = sentinel;
+    estimate.temporary_peak = sentinel + 1;
+    estimate.slots = sentinel + 2;
+    estimate.margin = sentinel + 3;
+    ellm_estimate_desc desc = make_desc<ellm_estimate_desc>();
+    desc.model = session.model();
+    desc.batch = &batch.desc;
+    desc.estimate_out = &estimate;
+
+    CHECK(api.estimate(&desc) == ELLM_STATUS_ABI_MISMATCH);
+    CHECK(estimate.resident_delta == sentinel);
+    CHECK(estimate.temporary_peak == sentinel + 1);
+    CHECK(estimate.slots == sentinel + 2);
+    CHECK(estimate.margin == sentinel + 3);
+    CHECK(estimate.header.abi_version == ELLM_ABI_VERSION);
+    CHECK(estimate.header.struct_size == short_size);
+
+    estimate.header.abi_version = wrong_major;
+    estimate.header.struct_size =
+        static_cast<std::uint32_t>(sizeof(ellm_memory_estimate));
+    CHECK(api.estimate(&desc) == ELLM_STATUS_ABI_MISMATCH);
+    CHECK(estimate.resident_delta == sentinel);
+    CHECK(estimate.header.abi_version == wrong_major);
+  }
+
+  // telemetry: short header, then wrong major.
+  {
+    ellm_telemetry telemetry{};
+    telemetry.header.abi_version = ELLM_ABI_VERSION;
+    telemetry.header.struct_size = short_size;
+    telemetry.live_devices = sentinel;
+    telemetry.live_models = sentinel + 1;
+    telemetry.resident_bytes = sentinel + 2;
+    ellm_telemetry_desc desc = make_desc<ellm_telemetry_desc>();
+    desc.device = session.device();
+    desc.telemetry_out = &telemetry;
+
+    CHECK(api.telemetry(&desc) == ELLM_STATUS_ABI_MISMATCH);
+    CHECK(telemetry.live_devices == sentinel);
+    CHECK(telemetry.live_models == sentinel + 1);
+    CHECK(telemetry.resident_bytes == sentinel + 2);
+    CHECK(telemetry.header.abi_version == ELLM_ABI_VERSION);
+    CHECK(telemetry.header.struct_size == short_size);
+
+    telemetry.header.abi_version = wrong_major;
+    telemetry.header.struct_size =
+        static_cast<std::uint32_t>(sizeof(ellm_telemetry));
+    CHECK(api.telemetry(&desc) == ELLM_STATUS_ABI_MISMATCH);
+    CHECK(telemetry.live_devices == sentinel);
+  }
+
+  // A well-formed estimate is now required to reserve, prepare and submit.
+  ellm_memory_estimate estimate{};
+  init_output_header(estimate);
+  ellm_estimate_desc estimate_desc = make_desc<ellm_estimate_desc>();
+  estimate_desc.model = session.model();
+  estimate_desc.batch = &batch.desc;
+  estimate_desc.estimate_out = &estimate;
+  CHECK(api.estimate(&estimate_desc) == ELLM_STATUS_OK);
+
+  ellm_handle reservation = ELLM_HANDLE_INVALID;
+  ellm_reserve_desc reserve = make_desc<ellm_reserve_desc>();
+  reserve.model = session.model();
+  reserve.batch = &batch.desc;
+  reserve.estimate = &estimate;
+  reserve.reservation_out = &reservation;
+  CHECK(api.reserve(&reserve) == ELLM_STATUS_OK);
+
+  ellm_handle plan = ELLM_HANDLE_INVALID;
+  ellm_prepare_desc prepare = make_desc<ellm_prepare_desc>();
+  prepare.model = session.model();
+  prepare.reservation = reservation;
+  prepare.batch = &batch.desc;
+  prepare.epoch = 1;
+  prepare.plan_out = &plan;
+  CHECK(api.prepare(&prepare) == ELLM_STATUS_OK);
+
+  ellm_handle raw_event = ELLM_HANDLE_INVALID;
+  ellm_submit_desc submit = make_desc<ellm_submit_desc>();
+  submit.plan = plan;
+  submit.event_out = &raw_event;
+  CHECK(api.submit(&submit) == ELLM_STATUS_OK);
+
+  // poll: short header, then wrong major. Neither may advance the event and
+  // neither may touch any completion field.
+  {
+    ellm_completion completion{};
+    completion.header.abi_version = ELLM_ABI_VERSION;
+    completion.header.struct_size = short_size;
+    completion.completion_state = 0x5a5a5a5au;
+    completion.operation_status = 0x5a5a5a5a;
+    completion.result = sentinel;
+    ellm_poll_desc desc = make_desc<ellm_poll_desc>();
+    desc.event = raw_event;
+    desc.completion_out = &completion;
+
+    CHECK(api.poll(&desc) == ELLM_STATUS_ABI_MISMATCH);
+    CHECK(completion.completion_state == 0x5a5a5a5au);
+    CHECK(completion.operation_status == 0x5a5a5a5a);
+    CHECK(completion.result == sentinel);
+    CHECK(completion.header.abi_version == ELLM_ABI_VERSION);
+    CHECK(completion.header.struct_size == short_size);
+
+    completion.header.abi_version = wrong_major;
+    completion.header.struct_size =
+        static_cast<std::uint32_t>(sizeof(ellm_completion));
+    CHECK(api.poll(&desc) == ELLM_STATUS_ABI_MISMATCH);
+    CHECK(completion.completion_state == 0x5a5a5a5au);
+    CHECK(completion.result == sentinel);
+  }
+
+  // Obtain a terminal completion through the checked core path, so the mock
+  // script must still be at its pending step after the rejected raw polls.
+  auto event = Event::adopt(domain_of(session), raw_event);
+  CHECK(event.has_value());
+  if (!event) {
+    return;
+  }
+  Event owner = std::move(event).value();
+
+  ellm_completion completion{};
+  bool terminal = false;
+  for (int attempt = 0; attempt < 8; ++attempt) {
+    auto polled = session.poll(owner, 0);
+    CHECK(polled.has_value());
+    if (!polled) {
+      break;
+    }
+    completion = polled.value();
+    if (completion.completion_state != ELLM_COMPLETION_PENDING) {
+      terminal = true;
+      break;
+    }
+  }
+  CHECK(terminal);
+  CHECK(completion.completion_state == ELLM_COMPLETION_OK);
+  CHECK(completion.result != ELLM_HANDLE_INVALID);
+
+  // read_result: short header, then wrong major. The caller's row sentinel and
+  // descriptor fields must survive unchanged.
+  {
+    std::array<ellm_result_item, 2> rows{};
+    rows[0].request.slot = 0x11111111u;
+    rows[0].processed_count = 0x22222222u;
+    rows[1].request.slot = 0x33333333u;
+    ellm_result_desc out{};
+    out.header.abi_version = ELLM_ABI_VERSION;
+    out.header.struct_size = short_size;
+    out.model = 0x4444444444444444ULL;
+    out.selection_mode = 0x55555555u;
+    out.item_count = sentinel;
+    out.item_capacity = static_cast<std::uint32_t>(rows.size());
+    out.items = rows.data();
+    ellm_read_result_desc read = make_desc<ellm_read_result_desc>();
+    read.result = completion.result;
+    read.items_out = &out;
+
+    CHECK(api.read_result(&read) == ELLM_STATUS_ABI_MISMATCH);
+    CHECK(out.header.abi_version == ELLM_ABI_VERSION);
+    CHECK(out.header.struct_size == short_size);
+    CHECK(out.model == 0x4444444444444444ULL);
+    CHECK(out.selection_mode == 0x55555555u);
+    CHECK(out.item_count == sentinel);
+    CHECK(rows[0].request.slot == 0x11111111u);
+    CHECK(rows[0].processed_count == 0x22222222u);
+    CHECK(rows[1].request.slot == 0x33333333u);
+
+    out.header.abi_version = wrong_major;
+    out.header.struct_size =
+        static_cast<std::uint32_t>(sizeof(ellm_result_desc));
+    CHECK(api.read_result(&read) == ELLM_STATUS_ABI_MISMATCH);
+    CHECK(out.item_count == sentinel);
+    CHECK(rows[0].request.slot == 0x11111111u);
+  }
+
+  // Release leaf-first: result, event, plan, reservation, sequence.
+  CHECK(domain_of(session)
+            ->release(completion.result, HandleKind::result)
+            .has_value());
+  CHECK(owner.close().has_value());
+  CHECK(domain_of(session)->release(plan, HandleKind::plan).has_value());
+  CHECK(domain_of(session)
+            ->release(reservation, HandleKind::reservation)
+            .has_value());
+  CHECK(
+      domain_of(session)->release(sequence, HandleKind::sequence).has_value());
+}
+
 void run_portable_composition(BackendRegistry &registry) {
   CHECK(registry.all().size() == 2);
   CHECK(registry.find("mock").has_value());
@@ -356,6 +581,8 @@ void run_driver(const Expectations &expected) {
   CHECK(session.profile().actual.caps.max_context == 64);
   CHECK(session.profile().actual.exact_batch == 1);
   CHECK(session.profile().actual.exact_query == 0);
+
+  run_abi_output_guards(session);
 
   const std::shared_ptr<BackendDomain> domain = domain_of(session);
   const ellm_handle sequence = create_sequence(session, session.model());
@@ -465,6 +692,7 @@ void run_failure_injection(const Expectations &expected) {
   CHECK(checked.has_value());
 
   ellm_memory_estimate estimate{};
+  init_output_header(estimate);
   ellm_estimate_desc estimate_desc = make_desc<ellm_estimate_desc>();
   estimate_desc.model = session.model();
   estimate_desc.batch = &batch.desc;
@@ -524,6 +752,16 @@ void run_failure_injection(const Expectations &expected) {
   prepare.epoch = 1;
   prepare.plan_out = &plan;
   CHECK(api.prepare(&prepare) == ELLM_STATUS_OK);
+  // The plan pins both the reservation and the sequence, so releasing the
+  // reservation before the plan retires must fail closed.
+  {
+    ellm_release_desc release = make_desc<ellm_release_desc>();
+    release.handle = reservation;
+    release.kind = ELLM_HANDLE_RESERVATION;
+    CHECK(api.release(&release) == ELLM_STATUS_RESOURCE_EXHAUSTED);
+  }
+  CHECK(query_telemetry(session).live_plans == 1);
+  CHECK(query_telemetry(session).live_reservations == 1);
   {
     ellm_submit_desc submit = make_desc<ellm_submit_desc>();
     submit.plan = plan;
@@ -587,6 +825,8 @@ void run_mock_cases() {
     auto checked = CheckedBatch::from(session, batch.desc);
     CHECK(checked.has_value());
     ellm_memory_estimate estimate{};
+    init_output_header(estimate);
+    init_output_header(estimate);
     ellm_estimate_desc estimate_desc = make_desc<ellm_estimate_desc>();
     estimate_desc.model = session.model();
     estimate_desc.batch = &batch.desc;
@@ -656,6 +896,8 @@ void run_mock_cases() {
     auto checked = CheckedBatch::from(session, batch.desc);
     CHECK(checked.has_value());
     ellm_memory_estimate estimate{};
+    init_output_header(estimate);
+    init_output_header(estimate);
     ellm_estimate_desc estimate_desc = make_desc<ellm_estimate_desc>();
     estimate_desc.model = session.model();
     estimate_desc.batch = &batch.desc;
@@ -723,6 +965,8 @@ void run_mock_cases() {
     auto checked = CheckedBatch::from(session, batch.desc);
     CHECK(checked.has_value());
     ellm_memory_estimate estimate{};
+    init_output_header(estimate);
+    init_output_header(estimate);
     ellm_estimate_desc estimate_desc = make_desc<ellm_estimate_desc>();
     estimate_desc.model = session.model();
     estimate_desc.batch = &batch.desc;

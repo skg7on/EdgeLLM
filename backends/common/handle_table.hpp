@@ -121,7 +121,7 @@ OwnerIdAllocator::release(std::uint32_t owner,
 // One backend instance's live records. Slots are bounded by `max_slots`; a
 // slot whose next generation would not fit the 20-bit field is retired rather
 // than wrapped, so a stale handle can never name a reused record. `release`
-// refuses while a live record names the handle as its direct parent.
+// refuses while a live record names the handle as either direct parent.
 class HandleTable {
 public:
   HandleTable(std::uint32_t owner, std::uint32_t generation_base,
@@ -131,7 +131,8 @@ public:
   HandleTable &operator=(const HandleTable &) = delete;
 
   [[nodiscard]] Result<ellm_handle>
-  allocate(HandleKind kind, ellm_handle parent = ELLM_HANDLE_INVALID);
+  allocate(HandleKind kind, ellm_handle parent = ELLM_HANDLE_INVALID,
+           ellm_handle parent2 = ELLM_HANDLE_INVALID);
 
   [[nodiscard]] Result<void> validate(ellm_handle handle,
                                       HandleKind expected) const noexcept;
@@ -146,6 +147,7 @@ public:
 private:
   struct Slot {
     ellm_handle parent = ELLM_HANDLE_INVALID;
+    ellm_handle parent2 = ELLM_HANDLE_INVALID;
     std::uint32_t kind = ELLM_HANDLE_NONE;
     std::uint32_t generation = 0;
     bool live = false;
@@ -179,7 +181,8 @@ inline HandleTable::HandleTable(std::uint32_t owner,
 }
 
 inline Result<ellm_handle> HandleTable::allocate(HandleKind kind,
-                                                 ellm_handle parent) {
+                                                 ellm_handle parent,
+                                                 ellm_handle parent2) {
   const std::uint32_t raw_kind = static_cast<std::uint32_t>(kind);
   for (std::size_t index = 0; index < slots_.size(); ++index) {
     Slot &slot = slots_[index];
@@ -201,6 +204,7 @@ inline Result<ellm_handle> HandleTable::allocate(HandleKind kind,
     slot.kind = raw_kind;
     slot.live = true;
     slot.parent = parent;
+    slot.parent2 = parent2;
     return ok(handle);
   }
   return fail<ellm_handle>(
@@ -247,7 +251,11 @@ HandleTable::validate_impl(ellm_handle handle, std::uint32_t expected,
   if (slot.kind != expected) {
     return fail<void>(Error(StatusCode::invalid_argument, "kind mismatch"));
   }
-  if (check_parent && slot.parent != parent) {
+  // A second parent matches only when it is a real handle; an absent parent2
+  // must not satisfy a caller asking for `ELLM_HANDLE_INVALID`.
+  const bool parent2_matches =
+      slot.parent2 != ELLM_HANDLE_INVALID && slot.parent2 == parent;
+  if (check_parent && slot.parent != parent && !parent2_matches) {
     return fail<void>(Error(StatusCode::invalid_argument, "parent mismatch"));
   }
   return ok();
@@ -263,7 +271,7 @@ inline Result<void> HandleTable::release(ellm_handle handle) noexcept {
     return valid;
   }
   for (const Slot &slot : slots_) {
-    if (slot.live && slot.parent == handle) {
+    if (slot.live && (slot.parent == handle || slot.parent2 == handle)) {
       return fail<void>(Error(StatusCode::resource_exhausted, "live children"));
     }
   }
@@ -271,6 +279,7 @@ inline Result<void> HandleTable::release(ellm_handle handle) noexcept {
   slot.live = false;
   slot.kind = ELLM_HANDLE_NONE;
   slot.parent = ELLM_HANDLE_INVALID;
+  slot.parent2 = ELLM_HANDLE_INVALID;
   ++slot.generation;
   if (slot.generation >= kGenerationLimit) {
     slot.retired = true;

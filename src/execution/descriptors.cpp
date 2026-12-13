@@ -141,6 +141,13 @@ copy_elements(const T *source, std::uint64_t count, const char *context) {
 
 Result<CheckedBatch> CheckedBatch::from(const BackendSession &session,
                                         const ellm_batch_desc &batch) {
+  // Share the profile-level checks, including the negotiated exact batch and
+  // query shapes, so the two entry points cannot drift. This also fails closed
+  // on a moved-from session before the domain is dereferenced.
+  if (auto valid = session.validate_batch(batch); !valid) {
+    return fail<CheckedBatch>(valid.error());
+  }
+
   const BackendDomain &domain = session.domain();
   const ellm_model_caps &caps = session.profile().actual.caps;
 
@@ -351,9 +358,9 @@ Result<ExecutionResult> ExecutionResult::from(const BackendSession &session,
     return fail<ExecutionResult>(valid.error());
   }
 
-  const BackendSession::AdoptionRecord *adoption = nullptr;
-  for (const BackendSession::AdoptionRecord &record : session.adoptions_) {
-    if (record.result == result.get()) {
+  const BackendSession::TransferRecord *adoption = nullptr;
+  for (const BackendSession::TransferRecord &record : session.transfers_) {
+    if (record.adopted && record.result == result.get()) {
       adoption = &record;
       break;
     }
@@ -520,6 +527,33 @@ Result<ExecutionResult> ExecutionResult::from(const BackendSession &session,
     const ellm_result_item &row = rows[static_cast<std::size_t>(row_index)];
     Item &item = items[row_item[static_cast<std::size_t>(row_index)]];
 
+    // The emission policy the caller requested must match what the backend
+    // published. A NEXT_TOKEN step needs a usable selection; a NONE step must
+    // not carry one.
+    const ellm_batch_item &batch_item =
+        batch_items[row_item[static_cast<std::size_t>(row_index)]];
+    if (batch_item.emit_policy == ELLM_EMIT_NONE) {
+      if (desc.selection_mode != ELLM_SELECTION_NONE) {
+        return fail<ExecutionResult>(
+            invariant("selection on a no-emission step"));
+      }
+    } else {
+      if (desc.selection_mode == ELLM_SELECTION_NONE) {
+        return fail<ExecutionResult>(
+            invariant("missing output on an emitting step"));
+      }
+      if (desc.selection_mode == ELLM_SELECTION_LOGITS &&
+          row.selected_count < 1) {
+        return fail<ExecutionResult>(
+            invariant("empty logits on an emitting step"));
+      }
+      if (desc.selection_mode == ELLM_SELECTION_TOKEN &&
+          row.selected_count != 1) {
+        return fail<ExecutionResult>(
+            invariant("bad token count on an emitting step"));
+      }
+    }
+
     if (desc.selection_mode == ELLM_SELECTION_NONE) {
       if (row.selected.length != 0 || row.selected_count != 0) {
         return fail<ExecutionResult>(
@@ -659,6 +693,43 @@ Result<ExecutionResult> ExecutionResult::from(const BackendSession &session,
   return ok(std::move(output));
 }
 
+Result<void> BackendSession::record_transfer(ellm_handle event,
+                                             std::uint32_t completion_state,
+                                             ellm_status operation_status,
+                                             ellm_handle result) noexcept {
+  for (TransferRecord &record : transfers_) {
+    if (record.event == event) {
+      record.completion_state = completion_state;
+      record.operation_status = operation_status;
+      record.result = result;
+      return ok();
+    }
+  }
+  if (transfers_.size() >= kMaxTransferRecords) {
+    return fail<void>(
+        Error(StatusCode::resource_exhausted, "transfer table full"));
+  }
+  try {
+    transfers_.push_back(TransferRecord{event, result, completion_state,
+                                        operation_status, false});
+  } catch (const std::bad_alloc &) {
+    return fail<void>(Error(StatusCode::resource_exhausted, "transfer record"));
+  } catch (...) {
+    return fail<void>(Error(StatusCode::internal_invariant, "transfer record"));
+  }
+  return ok();
+}
+
+BackendSession::TransferRecord *
+BackendSession::find_transfer(ellm_handle event) noexcept {
+  for (TransferRecord &record : transfers_) {
+    if (record.event == event) {
+      return &record;
+    }
+  }
+  return nullptr;
+}
+
 Result<ellm_completion>
 BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
   if (!domain_) {
@@ -710,6 +781,12 @@ BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
   switch (completion.completion_state) {
   case ELLM_COMPLETION_PENDING:
     // Pending grants no result and no release; every other field is ignored.
+    // It still binds this event to the polling progress.
+    if (auto recorded = record_transfer(event.get(), ELLM_COMPLETION_PENDING,
+                                        ELLM_STATUS_OK, ELLM_HANDLE_INVALID);
+        !recorded) {
+      return fail<ellm_completion>(recorded.error());
+    }
     return ok(completion);
   case ELLM_COMPLETION_OK:
     if (completion.result == ELLM_HANDLE_INVALID) {
@@ -726,6 +803,14 @@ BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
       return fail<ellm_completion>(
           Error(StatusCode::internal_invariant, "bad completion"));
     }
+    // Bind the raw result to the event that produced it. Replacing this
+    // event's prior record keeps repeated terminal polls stable.
+    if (auto recorded =
+            record_transfer(event.get(), ELLM_COMPLETION_OK,
+                            completion.operation_status, completion.result);
+        !recorded) {
+      return fail<ellm_completion>(recorded.error());
+    }
     return ok(completion);
   case ELLM_COMPLETION_ERROR:
     if (normalize_status(completion.operation_status) !=
@@ -734,6 +819,12 @@ BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
           Error(StatusCode::internal_invariant, "bad completion"));
     }
     // A completed error may carry no result; nothing is adopted.
+    if (auto recorded =
+            record_transfer(event.get(), ELLM_COMPLETION_ERROR,
+                            completion.operation_status, ELLM_HANDLE_INVALID);
+        !recorded) {
+      return fail<ellm_completion>(recorded.error());
+    }
     return ok(completion);
   default:
     return fail<ellm_completion>(
@@ -768,32 +859,34 @@ BackendSession::adopt_result(Event &event,
     return fail<ResultHandle>(
         Error(StatusCode::internal_invariant, "bad completion"));
   }
-  for (const AdoptionRecord &record : adoptions_) {
-    if (record.event == event.get()) {
-      return fail<ResultHandle>(
-          Error(StatusCode::invalid_argument, "already adopted"));
-    }
+
+  // The completion must be the terminal OK value this event produced. A
+  // completion from another event names a different raw result and is
+  // rejected rather than becoming a second owner of that result.
+  TransferRecord *record = find_transfer(event.get());
+  if (record == nullptr) {
+    return fail<ResultHandle>(
+        Error(StatusCode::invalid_argument,
+              "completion was not produced by this event"));
+  }
+  if (record->completion_state != ELLM_COMPLETION_OK) {
+    return fail<ResultHandle>(
+        Error(StatusCode::invalid_argument, "event is not terminal ok"));
+  }
+  if (record->result != completion.result) {
+    return fail<ResultHandle>(Error(StatusCode::invalid_argument,
+                                    "completion belongs to another event"));
+  }
+  if (record->adopted) {
+    return fail<ResultHandle>(
+        Error(StatusCode::invalid_argument, "already adopted"));
   }
 
   auto adopted = ResultHandle::adopt(domain_, completion.result);
   if (!adopted) {
     return fail<ResultHandle>(adopted.error());
   }
-  // FIFO eviction bounds the record. The vector has already reached its cap,
-  // so this erase keeps the following push_back from reallocating.
-  if (adoptions_.size() >= kMaxAdoptionRecords) {
-    adoptions_.erase(adoptions_.begin());
-  }
-  try {
-    adoptions_.push_back(AdoptionRecord{event.get(), completion.result,
-                                        completion.operation_status});
-  } catch (const std::bad_alloc &) {
-    return fail<ResultHandle>(
-        Error(StatusCode::resource_exhausted, "adoption record"));
-  } catch (...) {
-    return fail<ResultHandle>(
-        Error(StatusCode::internal_invariant, "adoption record"));
-  }
+  record->adopted = true;
   return ok(std::move(adopted).value());
 }
 
