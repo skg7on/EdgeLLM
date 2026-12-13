@@ -667,7 +667,7 @@ BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
   }
   if (event.get() == ELLM_HANDLE_INVALID) {
     return fail<ellm_completion>(
-        Error(StatusCode::invalid_argument, "event handle is zero"));
+        Error(StatusCode::invalid_argument, "event is zero"));
   }
   if (auto valid = domain_->validate(event.get(), HandleKind::event); !valid) {
     return fail<ellm_completion>(valid.error());
@@ -697,15 +697,14 @@ BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
   case ELLM_STATUS_TIMEOUT:
     break;
   default:
-    return fail<ellm_completion>(
-        Error(to_status_code(status), "poll call failed"));
+    return fail<ellm_completion>(Error(to_status_code(status), "poll failed"));
   }
 
   if (ellm_check_header(&completion.header,
                         static_cast<std::uint32_t>(sizeof(ellm_completion))) !=
       ELLM_STATUS_OK) {
     return fail<ellm_completion>(
-        Error(StatusCode::internal_invariant, "completion header"));
+        Error(StatusCode::internal_invariant, "completion hdr"));
   }
 
   switch (completion.completion_state) {
@@ -715,30 +714,30 @@ BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
   case ELLM_COMPLETION_OK:
     if (completion.result == ELLM_HANDLE_INVALID) {
       return fail<ellm_completion>(
-          Error(StatusCode::internal_invariant, "completion has no result"));
+          Error(StatusCode::internal_invariant, "missing result"));
     }
     if (auto valid = domain_->validate(completion.result, HandleKind::result);
         !valid) {
       return fail<ellm_completion>(
-          Error(StatusCode::internal_invariant, "completion result scope"));
+          Error(StatusCode::internal_invariant, "result scope"));
     }
     if (normalize_status(completion.operation_status) !=
         completion.operation_status) {
       return fail<ellm_completion>(
-          Error(StatusCode::internal_invariant, "completion status"));
+          Error(StatusCode::internal_invariant, "bad completion"));
     }
     return ok(completion);
   case ELLM_COMPLETION_ERROR:
     if (normalize_status(completion.operation_status) !=
         completion.operation_status) {
       return fail<ellm_completion>(
-          Error(StatusCode::internal_invariant, "completion status"));
+          Error(StatusCode::internal_invariant, "bad completion"));
     }
     // A completed error may carry no result; nothing is adopted.
     return ok(completion);
   default:
     return fail<ellm_completion>(
-        Error(StatusCode::internal_invariant, "unknown completion state"));
+        Error(StatusCode::internal_invariant, "bad state"));
   }
 }
 
@@ -751,28 +750,28 @@ BackendSession::adopt_result(Event &event,
   }
   if (event.get() == ELLM_HANDLE_INVALID) {
     return fail<ResultHandle>(
-        Error(StatusCode::invalid_argument, "event handle is zero"));
+        Error(StatusCode::invalid_argument, "event is zero"));
   }
   if (auto valid = domain_->validate(event.get(), HandleKind::event); !valid) {
     return fail<ResultHandle>(valid.error());
   }
   if (completion.completion_state != ELLM_COMPLETION_OK) {
     return fail<ResultHandle>(
-        Error(StatusCode::invalid_argument, "completion is not terminal OK"));
+        Error(StatusCode::invalid_argument, "not terminal ok"));
   }
   if (completion.result == ELLM_HANDLE_INVALID) {
     return fail<ResultHandle>(
-        Error(StatusCode::invalid_argument, "completion result is zero"));
+        Error(StatusCode::invalid_argument, "result is zero"));
   }
   if (normalize_status(completion.operation_status) !=
       completion.operation_status) {
     return fail<ResultHandle>(
-        Error(StatusCode::internal_invariant, "completion status"));
+        Error(StatusCode::internal_invariant, "bad completion"));
   }
   for (const AdoptionRecord &record : adoptions_) {
     if (record.event == event.get()) {
       return fail<ResultHandle>(
-          Error(StatusCode::invalid_argument, "event already adopted"));
+          Error(StatusCode::invalid_argument, "already adopted"));
     }
   }
 

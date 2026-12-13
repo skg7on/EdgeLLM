@@ -1,11 +1,15 @@
 # M2.02 Task 7 evidence reproduction check
-# tested code revision: 6f305d29b45d6acffd33894813243ca68cc541c8
-# evidence revision:    6f305d29b45d6acffd33894813243ca68cc541c8
+# tested code revision: this commit (the code+logs commit)
+# evidence revision:    this commit (the code+logs commit)
+#
+# A commit cannot contain its own SHA. Run these commands at the evidence
+# revision (git checkout <evidence_revision>); HEAD resolves it there. The
+# literal revision pair is pinned in gate-inputs.json.
 
-$ git show 6f305d29b45d6acffd33894813243ca68cc541c8:tests/integration/core_include_audit.cmake | shasum -a 256
+$ git show HEAD:tests/integration/core_include_audit.cmake | shasum -a 256
 02c110777d24af051690057b4bb573326bc940c8c30062ceb05006485beb09e3  -
 
-$ git show 6f305d29b45d6acffd33894813243ca68cc541c8:artifacts/M2/M2.02/raw/core-audit.log | shasum -a 256
+$ git show HEAD:artifacts/M2/M2.02/raw/core-audit.log | shasum -a 256
 6f534e6468363c13e5e44f0d6dd839e98353a08d466c047634527d8e2d4c7edd  -
 
 # Match against artifacts/M2/M2.02/gate-inputs.json

@@ -44,8 +44,8 @@ The following tests passed:
 100% tests passed, 0 tests failed out of 4
 
 Label Time Summary:
-conformance    =   0.09 sec*proc (4 tests)
+conformance    =   0.08 sec*proc (4 tests)
 mlx            =   0.06 sec*proc (1 test)
 unit           =   0.08 sec*proc (3 tests)
 
-Total Test time (real) =   0.09 sec
+Total Test time (real) =   0.08 sec
