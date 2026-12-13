@@ -130,8 +130,19 @@ void RequestHandle::reset() noexcept {
   id_ = 0;
 }
 
-IdSource::IdSource()
-    : counter_(std::make_shared<std::atomic<std::uint64_t>>(1)) {}
+namespace {
+
+// External request IDs are process-wide. A retired ID must never address a
+// request in a later engine, so default construction shares one checked
+// counter; tests that exercise wrap or exhaustion inject their own.
+std::shared_ptr<std::atomic<std::uint64_t>> process_id_counter() {
+  static const auto counter = std::make_shared<std::atomic<std::uint64_t>>(1);
+  return counter;
+}
+
+} // namespace
+
+IdSource::IdSource() : counter_(process_id_counter()) {}
 
 IdSource::IdSource(std::shared_ptr<std::atomic<std::uint64_t>> counter)
     : counter_(std::move(counter)) {}
@@ -624,6 +635,28 @@ void apply_result(EngineImpl &impl, const StepResult &result) {
     return;
   }
 
+  // A control can arrive while the dispatched step is outstanding, after the
+  // turn's control scan but before its completion is applied. Recheck at the
+  // commit decision, with the current clock: if a cancel or expiry won, the
+  // candidate is suppressed and the matching fence only resolves the lease.
+  auto control_wins = [&](ActionKind kind, EndReason reason,
+                          StatusCode status) {
+    (void)impl.table->apply(key, Action{kind, 0, reason});
+    publish_terminal(impl, key.slot, id, reason, status);
+    (void)impl.table->apply(
+        key, Action{ActionKind::Fence, result.epoch, EndReason::max_tokens});
+  };
+  if (control->cancel_requested.load(std::memory_order_acquire)) {
+    control_wins(ActionKind::Cancel, EndReason::cancelled,
+                 StatusCode::cancelled);
+    return;
+  }
+  if (state.deadline <= impl.clock->now()) {
+    control_wins(ActionKind::Deadline, EndReason::deadline,
+                 StatusCode::deadline_exceeded);
+    return;
+  }
+
   if (result.error != StatusCode::ok) {
     (void)impl.table->apply(
         key, Action{ActionKind::Error, result.epoch, EndReason::failed});
@@ -761,8 +794,15 @@ void run_turn(EngineImpl &impl) {
   while (progressed) {
     progressed = false;
     process_controls(impl, now);
-    for (std::size_t slot = 0; slot < impl.states.size(); ++slot) {
-      progressed |= dispatch_if_runnable(impl, slot, now);
+    // One device owner, one outstanding command (RFC §14.6). Controls still
+    // progress while B and C wait: only the step dispatch is gated.
+    if (impl.table->outstanding_leases() == 0) {
+      for (std::size_t slot = 0; slot < impl.states.size(); ++slot) {
+        if (dispatch_if_runnable(impl, slot, now)) {
+          progressed = true;
+          break;
+        }
+      }
     }
     while (auto result = impl.source->poll()) {
       apply_result(impl, *result);
@@ -958,6 +998,19 @@ EngineAccess::Residency EngineAccess::residency(Engine &engine) {
   residency.queued_count = engine.impl_->ingress->queued_count();
   residency.queued_bytes = engine.impl_->ingress->queued_bytes();
   return residency;
+}
+
+void EngineAccess::set_record_transitions(Engine &engine, bool enabled) {
+  if (engine.impl_) {
+    engine.impl_->table->set_record_transitions_for_test(enabled);
+  }
+}
+
+std::vector<TransitionRecord> EngineAccess::take_transitions(Engine &engine) {
+  if (!engine.impl_) {
+    return {};
+  }
+  return engine.impl_->table->take_transitions_for_test();
 }
 
 bool EngineAccess::wait_owner_idle(Engine &engine,

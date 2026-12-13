@@ -206,6 +206,10 @@ public:
   static Residency residency(Engine &engine);
   static bool wait_owner_idle(Engine &engine,
                               std::chrono::milliseconds timeout);
+
+  // Test-only lifecycle tracing used by the seeded replay.
+  static void set_record_transitions(Engine &engine, bool enabled);
+  static std::vector<TransitionRecord> take_transitions(Engine &engine);
 };
 
 } // namespace edgellm

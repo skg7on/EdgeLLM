@@ -22,6 +22,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <string>
 #include <thread>
 #include <variant>
@@ -249,6 +250,13 @@ StepResult token_result(const StepTicket &ticket, TokenId token) {
   return result;
 }
 
+StepResult terminal_token_result(const StepTicket &ticket, TokenId token) {
+  StepResult result = token_result(ticket, token);
+  result.finished = true;
+  result.finish_reason = EndReason::max_tokens;
+  return result;
+}
+
 // Waits until the observed residency satisfies `predicate`. The timeout is a
 // watchdog only; ordering comes from the owner-idle barrier or a table state.
 template <typename Predicate>
@@ -437,13 +445,23 @@ void test_slow_reader_overflow() {
   CHECK(engine.value()->shutdown(std::chrono::milliseconds(100)).has_value());
 }
 
-std::string describe(const Event &event) {
+// Admission-order normalization: external IDs are process-wide, so two fresh
+// engines replaying the same script see different raw IDs. The trace records
+// the ordinal assigned at admission instead.
+using IdOrdinal = std::map<edgellm::RequestId, int>;
+
+std::string ordinal_label(const IdOrdinal &order, edgellm::RequestId id) {
+  const auto it = order.find(id);
+  return it == order.end() ? std::string("?") : std::to_string(it->second);
+}
+
+std::string describe(const Event &event, const IdOrdinal &order) {
   if (const TokenEvent *token = std::get_if<TokenEvent>(&event)) {
-    return "tok " + std::to_string(token->id) + " " +
+    return "tok " + ordinal_label(order, token->id) + " " +
            std::to_string(token->token) + " " + std::to_string(token->position);
   }
   const TerminalEvent &end = std::get<TerminalEvent>(event);
-  return "term " + std::to_string(end.id()) + " " +
+  return "term " + ordinal_label(order, end.id()) + " " +
          std::to_string(static_cast<int>(end.reason()));
 }
 
@@ -453,6 +471,8 @@ std::string describe(const Event &event) {
 // clock and step source use, so two runs must normalize identically.
 std::vector<std::string> run_replay_script() {
   std::vector<std::string> trace;
+  IdOrdinal order;
+  int next_ordinal = 0;
   auto clock = std::make_shared<ManualClock>();
   auto source = std::make_unique<ReleasableStepSource>();
   ReleasableStepSource *src = source.get();
@@ -466,7 +486,7 @@ std::vector<std::string> run_replay_script() {
       auto event = eng.poll(handle, std::chrono::milliseconds(250));
       if (!event)
         return;
-      trace.push_back(describe(event.value()));
+      trace.push_back(describe(event.value(), order));
     }
   };
 
@@ -474,6 +494,7 @@ std::vector<std::string> run_replay_script() {
   auto ha = eng.submit(make_spec({1, 2}, 2));
   if (!ha)
     return trace;
+  order[ha.value().id()] = ++next_ordinal;
   auto ta1 = src->wait_ticket(std::chrono::milliseconds(300));
   if (ta1)
     src->release(token_result(*ta1, 50));
@@ -488,6 +509,7 @@ std::vector<std::string> run_replay_script() {
       eng.submit(make_spec({3}, 2, base + std::chrono::milliseconds(100)));
   if (!hb)
     return trace;
+  order[hb.value().id()] = ++next_ordinal;
   auto tb = src->wait_ticket(std::chrono::milliseconds(300));
   if (tb) {
     (void)EngineAccess::wait_owner_idle(eng, std::chrono::milliseconds(300));
@@ -502,6 +524,7 @@ std::vector<std::string> run_replay_script() {
   auto hc = eng.submit(make_spec({4, 5}, 1));
   if (!hc)
     return trace;
+  order[hc.value().id()] = ++next_ordinal;
   auto tc = src->wait_ticket(std::chrono::milliseconds(300));
   if (tc)
     src->release(finished_result(*tc, EndReason::max_tokens));
@@ -542,6 +565,239 @@ void test_deterministic_replay() {
     };
     dump("replay-a", first);
     dump("replay-b", second);
+  }
+  CHECK(first.size() > 0);
+  CHECK(first == second);
+}
+
+const char *phase_name(edgellm::Phase phase) {
+  using edgellm::Phase;
+  switch (phase) {
+  case Phase::Free:
+    return "Free";
+  case Phase::Queued:
+    return "Queued";
+  case Phase::Runnable:
+    return "Runnable";
+  case Phase::InFlight:
+    return "InFlight";
+  case Phase::Draining:
+    return "Draining";
+  case Phase::Preempted:
+    return "Preempted";
+  case Phase::Finished:
+    return "Finished";
+  case Phase::Cancelled:
+    return "Cancelled";
+  case Phase::Failed:
+    return "Failed";
+  }
+  return "?";
+}
+
+const char *action_name(edgellm::ActionKind action) {
+  using edgellm::ActionKind;
+  switch (action) {
+  case ActionKind::Admit:
+    return "Admit";
+  case ActionKind::ZeroOutput:
+    return "ZeroOutput";
+  case ActionKind::Dispatch:
+    return "Dispatch";
+  case ActionKind::Preempt:
+    return "Preempt";
+  case ActionKind::Replay:
+    return "Replay";
+  case ActionKind::Progress:
+    return "Progress";
+  case ActionKind::LastStep:
+    return "LastStep";
+  case ActionKind::Error:
+    return "Error";
+  case ActionKind::Overflow:
+    return "Overflow";
+  case ActionKind::Fence:
+    return "Fence";
+  case ActionKind::Cancel:
+    return "Cancel";
+  case ActionKind::Detach:
+    return "Detach";
+  case ActionKind::Shutdown:
+    return "Shutdown";
+  case ActionKind::Deadline:
+    return "Deadline";
+  }
+  return "?";
+}
+
+std::string describe_transition(const edgellm::TransitionRecord &record,
+                                const IdOrdinal &order) {
+  return "tr " + ordinal_label(order, record.id) + " " +
+         phase_name(record.from) + " " + action_name(record.action) + " " +
+         phase_name(record.to);
+}
+
+struct SeededRequest {
+  std::vector<TokenId> prompt;
+  std::uint32_t max_new = 1;
+  std::uint32_t outcome = 0; // 0 complete, 1 cancel, 2 expire
+  std::uint64_t deadline_ms = 100;
+};
+
+// The seed determines every request's prompt, length, outcome and deadline.
+// Execution is sequential and barrier-driven, so the normalized trace must be
+// identical across fresh engines.
+std::vector<SeededRequest> seed_request_script(std::uint64_t seed, int count) {
+  std::mt19937_64 rng(seed);
+  std::vector<SeededRequest> script;
+  for (int i = 0; i < count; ++i) {
+    SeededRequest request;
+    const std::uint32_t length = 1 + static_cast<std::uint32_t>(rng() % 3);
+    for (std::uint32_t j = 0; j < length; ++j) {
+      request.prompt.push_back(static_cast<TokenId>(1 + rng() % 200));
+    }
+    request.max_new = 1 + static_cast<std::uint32_t>(rng() % 3);
+    request.outcome = static_cast<std::uint32_t>(rng() % 3);
+    request.deadline_ms = 50 + rng() % 200;
+    script.push_back(std::move(request));
+  }
+  return script;
+}
+
+std::vector<std::string> run_seeded_replay(std::uint64_t seed) {
+  std::vector<std::string> trace;
+  IdOrdinal order;
+  int next_ordinal = 0;
+  const std::vector<SeededRequest> script = seed_request_script(seed, 4);
+
+  trace.push_back("seed " + std::to_string(seed));
+  for (const SeededRequest &request : script) {
+    std::string action = "action prompt=";
+    for (TokenId token : request.prompt) {
+      action += std::to_string(token) + ",";
+    }
+    action += " max=" + std::to_string(request.max_new) +
+              " outcome=" + std::to_string(request.outcome) +
+              " deadline_ms=" + std::to_string(request.deadline_ms);
+    trace.push_back(action);
+  }
+
+  auto clock = std::make_shared<ManualClock>();
+  auto source = std::make_unique<ReleasableStepSource>();
+  ReleasableStepSource *src = source.get();
+  auto engine = build_engine(test_limits(), clock, std::move(source));
+  if (!engine)
+    return trace;
+  Engine &eng = *engine.value();
+  EngineAccess::set_record_transitions(eng, true);
+
+  for (const SeededRequest &request : script) {
+    Deadline deadline = Deadline::max();
+    if (request.outcome == 2) {
+      deadline = clock->now() + std::chrono::milliseconds(request.deadline_ms);
+    }
+    auto handle =
+        eng.submit(make_spec(request.prompt, request.max_new, deadline));
+    CHECK(handle.has_value());
+    if (!handle)
+      return trace;
+    const edgellm::RequestId id = handle.value().id();
+    order[id] = ++next_ordinal;
+    trace.push_back("admit #" + std::to_string(next_ordinal));
+
+    auto ticket = src->wait_ticket(std::chrono::milliseconds(500));
+    CHECK(ticket.has_value());
+    if (!ticket)
+      return trace;
+
+    if (request.outcome == 0) {
+      for (std::uint32_t step = 1; step <= request.max_new; ++step) {
+        StepResult result = token_result(
+            *ticket, static_cast<TokenId>(500 + next_ordinal * 10 + step));
+        if (step == request.max_new) {
+          result.finished = true;
+          result.finish_reason = EndReason::max_tokens;
+        }
+        src->release(result);
+        if (step < request.max_new) {
+          ticket = src->wait_ticket(std::chrono::milliseconds(500));
+          CHECK(ticket.has_value());
+          if (!ticket)
+            return trace;
+        }
+      }
+    } else if (request.outcome == 1) {
+      eng.cancel(id);
+      eng.cancel(id);
+    } else {
+      clock->advance(std::chrono::milliseconds(request.deadline_ms + 50));
+    }
+
+    std::size_t terminals = 0;
+    while (true) {
+      auto event = eng.poll(handle.value(), std::chrono::milliseconds(500));
+      CHECK(event.has_value());
+      if (!event)
+        break;
+      trace.push_back(describe(event.value(), order));
+      if (std::holds_alternative<TerminalEvent>(event.value())) {
+        ++terminals;
+        break;
+      }
+    }
+    CHECK(terminals == 1);
+
+    // A control-terminated request keeps its lease until a real fence.
+    if (request.outcome != 0) {
+      src->release(finished_result(*ticket, EndReason::max_tokens));
+    }
+    CHECK(wait_for_residency(
+        eng,
+        [](const EngineAccess::Residency &r) {
+          return r.outstanding_leases == 0;
+        },
+        std::chrono::milliseconds(500)));
+    handle.value().reset();
+    CHECK(wait_for_residency(
+        eng, [](const EngineAccess::Residency &r) { return r.live_slots == 0; },
+        std::chrono::milliseconds(500)));
+  }
+
+  const EngineAccess::Residency final_counts = EngineAccess::residency(eng);
+  trace.push_back("final " + std::to_string(final_counts.live_slots) + " " +
+                  std::to_string(final_counts.outstanding_clients) + " " +
+                  std::to_string(final_counts.outstanding_leases) + " " +
+                  std::to_string(final_counts.queued_count) + " " +
+                  std::to_string(final_counts.queued_bytes));
+  CHECK(final_counts.live_slots == 0);
+  CHECK(final_counts.outstanding_clients == 0);
+  CHECK(final_counts.outstanding_leases == 0);
+  CHECK(final_counts.queued_count == 0);
+  CHECK(final_counts.queued_bytes == 0);
+
+  for (const edgellm::TransitionRecord &record :
+       EngineAccess::take_transitions(eng)) {
+    trace.push_back(describe_transition(record, order));
+  }
+
+  CHECK(eng.shutdown(std::chrono::milliseconds(1000)).has_value());
+  return trace;
+}
+
+void test_seeded_replay() {
+  constexpr std::uint64_t kSeed = 0x5eed2026ULL;
+  const std::vector<std::string> first = run_seeded_replay(kSeed);
+  const std::vector<std::string> second = run_seeded_replay(kSeed);
+  if (std::getenv("EDGELLM_M2_DUMP_REPLAY") != nullptr) {
+    auto dump = [](const char *label, const std::vector<std::string> &trace) {
+      std::printf("%s", label);
+      for (const std::string &line : trace) {
+        std::printf("|%s", line.c_str());
+      }
+      std::printf("\n");
+    };
+    dump("seeded-a", first);
+    dump("seeded-b", second);
   }
   CHECK(first.size() > 0);
   CHECK(first == second);
@@ -1045,10 +1301,165 @@ void test_handle_outlives_engine() {
   survivor.reset();
 }
 
+// Review regression: a control that wins while the first dispatch is still
+// outstanding must suppress the queued completion. The completion may only
+// resolve the lease; it must not emit a token or replace the terminal.
+void test_control_wins_over_queued_completion() {
+  for (const bool cancel_case : {true, false}) {
+    RawLimits raw = test_limits();
+    raw.slots = 3;
+    raw.ingress_count = 2;
+    raw.ingress_bytes = 12;
+    raw.mailbox_tokens = 1;
+    auto source = std::make_unique<ControlledStepSource>();
+    ControlledStepSource *src = source.get();
+    auto clock = std::make_shared<ManualClock>();
+    const Deadline base = clock->now();
+    auto engine = build_engine(raw, clock, std::move(source));
+    CHECK(engine.has_value());
+    if (!engine)
+      return;
+    Engine &eng = *engine.value();
+
+    const Deadline a_deadline =
+        cancel_case ? Deadline::max() : base + std::chrono::milliseconds(100);
+    auto ha = eng.submit(make_spec({1, 2}, 4, a_deadline));
+    CHECK(ha.has_value());
+    if (!ha)
+      return;
+    const edgellm::RequestId id_a = ha.value().id();
+    CHECK(src->wait_entered(std::chrono::milliseconds(300)));
+    auto ticket_a = src->ticket_for(0);
+    CHECK(ticket_a.has_value());
+
+    // Two more admissions fill ingress. They stay queued or runnable behind
+    // A's single outstanding command.
+    auto hb =
+        eng.submit(make_spec({3}, 2, base + std::chrono::milliseconds(200)));
+    auto hc =
+        eng.submit(make_spec({4, 5}, 2, base + std::chrono::milliseconds(300)));
+    CHECK(hb.has_value());
+    CHECK(hc.has_value());
+    if (!hb || !hc)
+      return;
+    const EngineAccess::Residency blocked = EngineAccess::residency(eng);
+    CHECK(blocked.outstanding_leases == 1);
+    CHECK(blocked.queued_count == 2);
+
+    // The control wins before the completion is published.
+    if (cancel_case) {
+      eng.cancel(id_a);
+      eng.cancel(id_a);
+    } else {
+      clock->advance(std::chrono::milliseconds(150));
+    }
+    if (ticket_a) {
+      src->release(terminal_token_result(*ticket_a, 41));
+    }
+    src->unblock();
+
+    auto event = eng.poll(ha.value(), std::chrono::milliseconds(250));
+    CHECK(event.has_value());
+    if (event) {
+      const TerminalEvent *end = std::get_if<TerminalEvent>(&event.value());
+      CHECK(end != nullptr); // no late token ahead of the terminal
+      if (end) {
+        CHECK(end->reason() ==
+              (cancel_case ? EndReason::cancelled : EndReason::deadline));
+      }
+    }
+    auto after = eng.poll(ha.value(), std::chrono::milliseconds(10));
+    CHECK(!after.has_value());
+    if (!after)
+      CHECK(after.error().code() == StatusCode::invalid_argument);
+
+    // Controls progressed while B and C waited, and the engine never held
+    // more than one device lease.
+    CHECK(EngineAccess::residency(eng).outstanding_leases <= 1);
+
+    // Finish B and C in dispatch order, then shut down.
+    for (std::pair<std::uint32_t, Result<RequestHandle> *> item :
+         {std::pair<std::uint32_t, Result<RequestHandle> *>{1, &hb},
+          std::pair<std::uint32_t, Result<RequestHandle> *>{2, &hc}}) {
+      auto ticket =
+          src->wait_ticket_after(item.first, 0, std::chrono::milliseconds(500));
+      CHECK(ticket.has_value());
+      if (ticket) {
+        src->release(finished_result(*ticket, EndReason::max_tokens));
+      }
+      auto terminal =
+          eng.poll(item.second->value(), std::chrono::milliseconds(500));
+      CHECK(terminal.has_value());
+      if (terminal)
+        CHECK(std::holds_alternative<TerminalEvent>(terminal.value()));
+    }
+    CHECK(eng.shutdown(std::chrono::milliseconds(500)).has_value());
+  }
+}
+
+// Review regression: request IDs are process-wide, so a retired ID from a
+// destroyed engine cannot cancel a request in a new engine.
+void test_retired_id_cannot_cancel_new_engine() {
+  edgellm::RequestId old_id = 0;
+  {
+    auto engine = build_engine(test_limits(), std::make_shared<SteadyClock>(),
+                               std::make_unique<DeterministicStepSource>(1));
+    CHECK(engine.has_value());
+    if (!engine)
+      return;
+    auto handle = engine.value()->submit(make_spec({1, 2}, 1));
+    CHECK(handle.has_value());
+    if (!handle)
+      return;
+    old_id = handle.value().id();
+    (void)engine.value()->poll(handle.value(), std::chrono::milliseconds(100));
+    (void)engine.value()->poll(handle.value(), std::chrono::milliseconds(100));
+    handle.value().reset();
+    (void)wait_for_residency(
+        *engine.value(),
+        [](const EngineAccess::Residency &r) { return r.live_slots == 0; },
+        std::chrono::milliseconds(300));
+    CHECK(engine.value()->shutdown(std::chrono::milliseconds(100)).has_value());
+  }
+
+  auto source = std::make_unique<ReleasableStepSource>();
+  ReleasableStepSource *src = source.get();
+  auto engine = build_engine(test_limits(), std::make_shared<SteadyClock>(),
+                             std::move(source));
+  CHECK(engine.has_value());
+  if (!engine)
+    return;
+  Engine &eng = *engine.value();
+
+  auto handle = eng.submit(make_spec({3, 4}, 4));
+  CHECK(handle.has_value());
+  if (!handle)
+    return;
+  const edgellm::RequestId new_id = handle.value().id();
+  CHECK(new_id != old_id);
+  auto ticket = src->wait_ticket(std::chrono::milliseconds(300));
+  CHECK(ticket.has_value());
+
+  eng.cancel(old_id);
+
+  if (ticket)
+    src->release(finished_result(*ticket, EndReason::max_tokens));
+  auto event = eng.poll(handle.value(), std::chrono::milliseconds(250));
+  CHECK(event.has_value());
+  if (event) {
+    const TerminalEvent *end = std::get_if<TerminalEvent>(&event.value());
+    CHECK(end != nullptr);
+    if (end)
+      CHECK(end->reason() == EndReason::max_tokens);
+  }
+  CHECK(eng.shutdown(std::chrono::milliseconds(100)).has_value());
+}
+
 // Acceptance 1: one controlled scenario that saturates ingress and a
 // one-token mailbox, duplicates a cancellation, advances a second request's
 // deadline, delays a fence, and wakes a blocked shutdown poller while an
-// outstanding lease preserves the timeout-and-retry path.
+// outstanding lease preserves the timeout-and-retry path. Exactly one device
+// command is outstanding at a time; B and C wait without blocking controls.
 void test_saturated_channels_single_terminal() {
   RawLimits raw = test_limits();
   raw.slots = 3;
@@ -1079,7 +1490,7 @@ void test_saturated_channels_single_terminal() {
   auto hb =
       eng.submit(make_spec({3}, 4, base + std::chrono::milliseconds(100)));
   auto hc =
-      eng.submit(make_spec({4, 5}, 4, base + std::chrono::milliseconds(200)));
+      eng.submit(make_spec({4, 5}, 4, base + std::chrono::milliseconds(300)));
   CHECK(hb.has_value());
   CHECK(hc.has_value());
   if (!hb || !hc)
@@ -1097,10 +1508,12 @@ void test_saturated_channels_single_terminal() {
     CHECK(hd.error().code() == StatusCode::backpressure);
 
   src->unblock();
+  // Admission still progresses while A's command is outstanding, but only one
+  // command may be leased at a time.
   CHECK(wait_for_residency(
       eng,
       [](const EngineAccess::Residency &r) {
-        return r.outstanding_leases == 3;
+        return r.queued_count == 0 && r.outstanding_leases == 1;
       },
       std::chrono::milliseconds(500)));
 
@@ -1109,7 +1522,8 @@ void test_saturated_channels_single_terminal() {
     std::printf("watermarks slots_cap=%u ingress_count_cap=%u "
                 "ingress_bytes_cap=%llu queued_count_peak=%zu "
                 "queued_bytes_peak=%llu mailbox_tokens_cap=%u "
-                "leases_peak=%u accepted=3 terminals_per_id=1\n",
+                "leases_peak=%u single_outstanding=1 accepted=3 "
+                "terminals_per_id=1\n",
                 raw.slots, raw.ingress_count,
                 static_cast<unsigned long long>(raw.ingress_bytes),
                 saturated.queued_count,
@@ -1146,6 +1560,12 @@ void test_saturated_channels_single_terminal() {
       CHECK(end->reason() == EndReason::cancelled);
   }
 
+  // The delayed fence resolves A's Draining lease; only then may B dispatch.
+  if (ticket_a_2)
+    src->release(finished_result(*ticket_a_2, EndReason::max_tokens));
+  auto ticket_b = src->wait_ticket_after(1, 0, std::chrono::milliseconds(500));
+  CHECK(ticket_b.has_value());
+
   // Advancing virtual time expires B; C's later deadline stays live.
   clock->advance(std::chrono::milliseconds(150));
   auto terminal_b = eng.poll(hb.value(), std::chrono::milliseconds(250));
@@ -1157,19 +1577,11 @@ void test_saturated_channels_single_terminal() {
       CHECK(end->reason() == EndReason::deadline);
   }
 
-  // Delayed fences resolve A's and B's Draining leases exactly once.
-  auto ticket_b = src->ticket_for(1);
-  CHECK(ticket_b.has_value());
-  if (ticket_a_2)
-    src->release(finished_result(*ticket_a_2, EndReason::max_tokens));
+  // B's delayed fence releases the single outstanding command; C dispatches.
   if (ticket_b)
     src->release(finished_result(*ticket_b, EndReason::max_tokens));
-  CHECK(wait_for_residency(
-      eng,
-      [](const EngineAccess::Residency &r) {
-        return r.outstanding_leases == 1;
-      },
-      std::chrono::milliseconds(300)));
+  auto ticket_c = src->wait_ticket_after(2, 0, std::chrono::milliseconds(500));
+  CHECK(ticket_c.has_value());
 
   // A blocked poller on C wakes on shutdown even though C's fence is late.
   std::optional<Event> observed;
@@ -1196,8 +1608,6 @@ void test_saturated_channels_single_terminal() {
   CHECK(!late.has_value());
   if (!late)
     CHECK(late.error().code() == StatusCode::cancelled);
-  auto ticket_c = src->ticket_for(2);
-  CHECK(ticket_c.has_value());
   if (ticket_c)
     src->release(finished_result(*ticket_c, EndReason::max_tokens));
   CHECK(eng.shutdown(std::chrono::milliseconds(1000)).has_value());
@@ -1226,11 +1636,14 @@ int main() {
   test_past_deadline_expires_before_dispatch();
   test_slow_reader_overflow();
   test_deterministic_replay();
+  test_seeded_replay();
   test_submit_cancel_race();
   test_blocked_poll_shutdown();
   test_idle_release_recycles_last_slot();
   test_idle_release_orders_recycle();
   test_delayed_eos_wakes_idle_owner();
+  test_control_wins_over_queued_completion();
+  test_retired_id_cannot_cancel_new_engine();
   test_saturated_channels_single_terminal();
   test_handle_outlives_engine();
 

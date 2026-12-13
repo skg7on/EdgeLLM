@@ -96,6 +96,15 @@ struct Effects {
 // transitions explicitly while letting repeated controls stay idempotent.
 std::optional<Phase> next_phase(Phase from, ActionKind action);
 
+// One applied lifecycle transition. Tests enable recording so a seeded replay
+// can compare owner decisions, not only observable events.
+struct TransitionRecord {
+  RequestId id = 0;
+  Phase from = Phase::Free;
+  ActionKind action = ActionKind::Cancel;
+  Phase to = Phase::Free;
+};
+
 // Owner-only request table. Allocation assigns a free slot and an advanced
 // generation under the ingress mutex (Task 3); `apply` is the single mutable
 // reducer that publishes, dispatches or releases exactly one effect per call.
@@ -143,6 +152,10 @@ public:
   void set_generation_for_test(std::uint32_t slot, std::uint32_t generation);
   void set_epoch_for_test(RequestKey key, std::uint64_t epoch);
 
+  // Test-only transition recording. Disabling clears any pending records.
+  void set_record_transitions_for_test(bool enabled) noexcept;
+  std::vector<TransitionRecord> take_transitions_for_test();
+
 private:
   struct Slot {
     std::uint32_t generation = 0; // 0 == never allocated; advanced on reuse
@@ -166,6 +179,8 @@ private:
   // so the table stays movable.
   std::unique_ptr<std::mutex> mutex_;
   std::vector<Slot> slots_;
+  bool record_transitions_ = false;
+  std::vector<TransitionRecord> transitions_;
 };
 
 } // namespace edgellm
