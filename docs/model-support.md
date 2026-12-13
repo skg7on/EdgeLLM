@@ -33,15 +33,22 @@ nonidentity weights applied before RoPE, and an attention width (128) that
 differs from the hidden size (64). The test fails when the Q/K norm is removed
 or misplaced. Evidence: `artifacts/M1/M1.07/`.
 
-The real Qwen2.5-1.5B-Instruct checkpoint runs natively with FP16 KV and exact
-greedy token-ID parity against MLX-LM; warm batch-1 prefill/decode throughput is
-measured at ratios 0.827/0.687 versus the 0.90 target (shortfall preserved for
-M5). See `artifacts/M1/M1.07/`.
+The native Qwen2.5 benchmark matches the reference greedy IDs. The
+[standalone generator](../artifacts/M1/M1.07/native-generate-dense-parity.md)
+exercises bounded dense commits with token IDs. The installed `edgellm`
+command currently accepts only `tiny-gqa`.
 
-The real Qwen3-4B checkpoint uses BF16 scales/biases. `AffineConfig` accepts
-every floating-point scale/bias dtype MLX itself can lower (float32, float16,
-bfloat16), so the checkpoint binds; real-checkpoint Qwen3 parity is still
-`NOT_RUN` until that bfloat16 path is numerically verified against MLX-LM.
+### Planned native CLI support
+
+| Locked snapshot | Native MLX evidence today | Native text | Required checks |
+|---|---|---|---|
+| Qwen2.5-1.5B-Instruct, FP16 KV | Token-ID control available | `NOT_RUN` | [M1.09](implementation/detailed/M1-native-inference.md#m109--native-qwen25-text-generation), `T-M2-06.qwen25`, `T-M7-05.qwen25` |
+| Qwen3-4B, BF16 KV | Real prefill matches, [greedy decode fails at a near-tie](../artifacts/M1/M1.07/README.md) | `NOT_RUN` | [M1.10](implementation/detailed/M1-native-inference.md#m110--native-qwen3-4b-inference-and-text-generation), `T-M2-06.qwen3`, `T-M7-05.qwen3` |
+
+The [acceptance commands](implementation/detailed/M1-native-inference.md#native-cli-acceptance)
+use the original checkpoint directories with no extra manifest. An installed
+build must pass the model's own text and ID checks before advertising it.
+Qwen3-8B has no lock or native support.
 
 ## Locked model definitions
 
@@ -137,7 +144,7 @@ generation time.
 - Both pinned tokenizers use byte-level BPE with NFC and with `byte_fallback: false`. The lock includes the pretokenizer, decoder, added-token options and a digest of the chat template.
 - `<|endoftext|>` is 151643 (pad), `<|im_start|>` is 151644, and `<|im_end|>` is 151645 (effective EOS). Config BOS is 151643. The pinned tokenizer has no tokenizer BOS and the oracle encodes with `add_special_tokens=false`.
 - The oracle records exact input and rendered UTF-8 bytes, token IDs and streaming detokenization. Qwen3 records both explicit `enable_thinking` values. The locked chat policy defaults to `false`.
-- Token-ID input is mandatory even if a text adapter is delayed. M1 must accept and return token IDs with the locked tokenizer semantics.
+- Both ID input and native text are required for each planned Qwen CLI profile. Plain IDs without text output or string stops bypass tokenizer I/O.
 
 ## Oracle fixture contract
 

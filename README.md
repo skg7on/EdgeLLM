@@ -31,15 +31,18 @@ benchmarks, [set up MLX-LM in the repository's `.venv/`](docs/building.md#mlx-lm
 
 | Path | Evidence on Apple M5 |
 | --- | --- |
-| Qwen2.5-1.5B-Instruct, FP16 KV | The [native benchmark](artifacts/M1/M1.07/README.md) matched all 257 greedy IDs from MLX-LM in each of three runs. The load and KV memory bounds still need verification. |
-| Qwen3 | The synthetic fixture passes head dimension and pre-RoPE Q/K normalization checks. Real Qwen3-4B BF16 prefill matches, but greedy decode diverges at a near-tie. |
+| Qwen2.5-1.5B-Instruct, FP16 KV | [Native token-ID generation](artifacts/M1/M1.07/native-generate-dense-parity.md) runs through a separate MLX executable. |
+| Qwen3-4B, BF16 KV | The synthetic fixture passes. Real prefill matches, but greedy decode diverges at a near-tie. |
 
-The [recorded batch-1 ratios](artifacts/M1/M1.07/comparison-qwen2.5-batch1.json)
-were **0.827 for prefill** and **0.687 for decode**, both below the 0.90 target.
-These are preliminary measurements. The runs used different timing boundaries
-and fewer samples than the [benchmark protocol](docs/adr/0006-benchmark.md) requires.
-[Issue #80](https://github.com/skg7on/EdgeLLM/issues/80) tracks the remaining
-[M1 acceptance work](docs/implementation/detailed/M1-native-inference.md#gate-and-handoff).
+[Native text generation](docs/model-support.md#planned-native-cli-support) is
+planned in [M1.09](https://github.com/skg7on/EdgeLLM/issues/92) for Qwen2.5
+and [M1.10](https://github.com/skg7on/EdgeLLM/issues/93) for Qwen3-4B.
+[M2.06](https://github.com/skg7on/EdgeLLM/issues/23) will verify the same
+installed command through the engine.
+
+The [M1.07 batch-1 comparison](artifacts/M1/M1.07/README.md) reports
+Qwen2.5 throughput ratios of **0.800 for prefill** and **0.645 for decode**
+against MLX-LM. Both miss the 0.90 target and carry forward to M5.
 
 ## Planned runtime
 

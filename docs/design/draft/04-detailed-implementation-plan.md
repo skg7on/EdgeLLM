@@ -29,8 +29,8 @@ Each milestone has ordered work packages (WP). A WP is the unit of implementatio
 | Milestone | Output | Release use |
 |---|---|---|
 | M0 | Feasibility, locks and regression reference | All stable profiles |
-| M1 | Real Qwen2.5 inference, atomic dense KV and installed CLI | All stable profiles |
-| M2 | Embedding, lifecycle, budget and built-in conformance | All stable profiles |
+| M1 | Qwen2.5 and Qwen3-4B text and token IDs, atomic dense KV and installed CLI | Qwen2.5 required for stable Mac profiles, separate Qwen3 qualification |
+| M2 | Embedding, lifecycle, budget, built-in conformance and engine-backed CLI | All stable profiles |
 | M3 | Compatible batching, chunking, local daemon and service benchmarks | Serving profiles |
 | M4 | Direct pages and exact prefix sharing | Paged stable |
 | M5 | Matched benchmarks and profile-directed optimization | Run relevant cases per profile |
@@ -158,7 +158,7 @@ Primary references: [MLX C++ install](https://ml-explore.github.io/mlx/build/htm
 
 **Weeks 2–4 | Required | Depends M0.01–04 | A loader/API, B model execution, C oracle**
 
-Demonstrate installed real-checkpoint Qwen2.5-1.5B generation with the same model and quantized weights as MLX-LM. Start from the existing tiny oracle, native forward and dense KV gates.
+Demonstrate offline text and token-ID generation from unchanged Qwen2.5-1.5B-Instruct and Qwen3-4B snapshots. Verify each model against its own MLX-LM reference and capacity limits.
 
 ## M1.01 — Types, status and model schema (A)
 
@@ -210,13 +210,29 @@ Provide token-ID JSON input first, then exact supported tokenizer adapter valida
 
 ## M1.07 — Real Qwen2.5 integration and benchmark (B/C; M1.04–06)
 
-Qualify real Qwen2.5 logits, cursor progression and streamed token IDs against the pinned oracle. Profile warm prefill/decode, cold startup and peak memory on the installed runtime. Qualify Qwen3-4B separately with Q/K norms, explicit head dimension, tokenizer/template parity and capacity evidence.
+Qualify real Qwen2.5 logits, cursor progression and streamed token IDs against the pinned oracle. Profile warm prefill/decode, cold startup and peak memory on the installed runtime. Preserve the Qwen3 synthetic test and real BF16 failure for M1.10.
 
 **T-M1-07** Require real Qwen2.5 parity and report each batch-1 prefill/decode ratio against the ≥90% matched MLX-LM target. Include raw runs, sample counts and peak memory.
 
+## M1.08 — Native MLX GPU trace (B/C, M1.04)
+
+**T-M1-08.trace** records kernel attribution on the tiny packed projection fixture. Preserve its historical evidence separately from real-model qualification.
+
+## M1.09 — Native Qwen2.5 text generation (A/B/C, M0.03, M1.02, M1.06–07)
+
+Resolve the unmodified local snapshot against the pinned locks. Verify native NFC, BPE, added tokens, chat template and incremental UTF-8 rendering. Run the installed CLI through native MLX with the original 4-bit weights and FP16 KV.
+
+**T-M1-09** requires exact prompt and generated IDs, output bytes and finish reason for text and token input. Test relocation without Python, altered resources, cancellation and load/KV bounds.
+
+## M1.10 — Native Qwen3-4B inference and text generation (A/B/C, M0.03, M1.07, M1.09)
+
+Reuse the verified interfaces with the Qwen3 template and BF16 profile. Preserve the explicit head dimension and pre-RoPE Q/K normalization. Reproduce and fix the divergent greedy decode with the original inputs and frozen tolerances.
+
+**T-M1-10** requires independent real-checkpoint logits, KV, exact greedy and rendered output parity, both template variants, default thinking off, installed CLI and capacity evidence. A synthetic fixture alone cannot qualify this model.
+
 ### Gate M1
 
-Required: native Qwen2.5 inference, verified logits/cache semantics, safe weight loading, token-ID CLI, memory telemetry and no Python runtime. Text tokenizer and Qwen3 support only advertised where tested. Performance target reported separately from correctness; if missed, corrective M5 work and release exception decision required. Deliver model mapping docs, golden report, benchmark CSV and runnable native binary.
+Require verified logits and cache semantics, safe weight loading, native installed text and token-ID generation, measured memory and no Python runtime. Require M1.09 for Qwen2.5 and M1.10 for Qwen3-4B. Preserve independent model decisions and hand measured performance misses to M5. Deliver model mappings, goldens, benchmark data and the native binary.
 
 ---
 
@@ -266,11 +282,13 @@ Virtual clock, programmable durations based on query/context/batch, finite devic
 
 **T-M2-05:** zero invariant failures across fixed seed set and random nightly seed; ASan/UBSan, TSan on native CPU/mock separately; deterministic replay produces same state transitions with injected clock. No leaked live handles after drain.
 
-## M2.06 — ARM64 portability and embedding API (A/C; M2.01–05)
+## M2.06 — ARM64 portability and embedding API (A/B/C, M2.01–05 and M1 model controls)
 
 Build/test on native Linux ARM64 with MLX disabled; verify dependency closure and C++20 compiler baseline. Provide embedded example creating engine, loading model, submitting token IDs, polling and cancellation; CLI uses engine rather than direct backend after parity. Test graceful shutdown timeout: return timeout without freeing live GPU state, retain engine until drain or explicit device destruction with proof; process termination policy documented. Publish minimal headers and CMake export. Avoid mandatory server/network dependency.
 
-**T-M2-06:** independent downstream CMake consumer, native Linux CPU-ref tiny model, macOS MLX through engine equals M1 direct result; no baseline performance claim until M3/M5. 100 repeated init/shutdown cycles on mock, real-device sample cycles as feasible.
+Require the installed CLI to route prompt and token-ID requests through the engine. Compare Qwen2.5 FP16 against M1.09 and Qwen3-4B BF16 against M1.10. Verify the actual MLX profile and reject mismatches before generation. Keep tiny CPU/mock coverage on Linux ARM64.
+
+**T-M2-06** requires a downstream CMake consumer, native Linux CPU-reference tiny generation and 100 mock init/shutdown cycles. Record real-device cycle counts separately. Require `T-M2-06.qwen25` and `T-M2-06.qwen3` for their respective models, including exact IDs, UTF-8 bytes, one terminal event and bounded cancellation and drain. Defer performance claims to M3/M5.
 
 ### Gate M2
 
@@ -512,7 +530,7 @@ Goal: ship a reproducible native runtime with an explicit support matrix, eviden
 
 Freeze commits, dependency locks, model hashes, compiler/SDK and release profiles; make all optional flags explicit. Enumerate tested combinations of model family/revision, weight/KV format, context, batch, hardware/OS, dense/paged, tokenizer, speculation and server; unsupported combinations return typed error. Label `stable`, `experimental opt-in`, `unsupported` separately. Review previous gates and blockers; no mandatory NOT_RUN accepted. Validate the required gates for the selected profile. Freeze absolute service and footprint limits and record allowed comparative deviations without changing measured status. Confirm model licenses and redistribution boundaries.
 
-**T-M7-01:** clean checkout with frozen lock reproduces build; feature matrix matches runtime probe; invalid feature configurations fail with explanation; trace shows actual selected path.
+**T-M7-01** requires a clean build from frozen inputs, agreement between the capability matrix and runtime probe, typed rejection of invalid configurations and evidence of the selected execution path. Freeze per-model M1 and M2.06 evidence in a versioned release catalog. Preserve historical M0 receipts. Reject missing Qwen2.5 evidence on stable Mac profiles and Qwen3 claims backed only by another model's results.
 
 ## M7.02 — Correctness, security and fault regression (C/A; M7.01)
 
@@ -534,13 +552,13 @@ Run matched MLX-LM and same-host vLLM Metal comparisons where the profiles overl
 
 **T-M7-04:** raw data reproducible and schema valid, matched baseline and results with limitations, no unexplained regression vs candidate stable path. Report SLO definition and denominator. Independent reviewer reruns representative profile.
 
-## M7.05 — Packaging, SDK integration and deployment docs (A/B; M7.02)
+## M7.05 — Packaging, SDK integration and deployment docs (A/B, M2.06 and M7.02)
 
 **Targets:** `cmake/Install.cmake`, `packaging/`, `examples/`, `README.md`, `docs/operations.md`.
 
 Install library, headers, CMake config, CLI and optional server, MLX/Metal resources as required, license notices, dependency manifest, checksums; do not bundle unlicensed model weights. Test clean macOS ARM64 environment with no Python runtime and non-build working directory; verify dylib/metallib lookup and offline execution after model download. Linux ARM64 package/core-only build and CPU-ref demo. Require the plugin example only for the external SDK profile. Verify package bytes, startup, idle/ready/peak and post-unload footprint on the lowest supported physical RAM tier. Provide model acquisition/checksum instructions, sample budget config, capability probe command, CLI token input/text example, embedding example, profiler/benchmark commands, troubleshooting unsupported dtype/shape/pressure. Document config and compatibility, how to disable experimental features and rollback previous release.
 
-**T-M7-05:** clean install/downstream consumer tests, package checksums, no accidental absolute build paths or Python dependency, CLI reproducible golden, external plugin loaded from trusted path; docs commands executed or marked platform-specific.
+**T-M7-05** requires clean installation, downstream consumers, package checksums, portable paths, Python-free execution and reproducible CLI goldens. Verify trusted plugin loading for the external SDK. Run documented commands on their applicable platforms. Run `T-M7-05.qwen25` for the dense Mac profile and its descendants, and `T-M7-05.qwen3` for Qwen3 releases. Require both for a combined claim. Repeat prompt and token-ID parity on a relocated, offline installation with external read-only snapshots.
 
 ## M7.06 — Release decision and follow-up (A/B/C; M7.01–05)
 

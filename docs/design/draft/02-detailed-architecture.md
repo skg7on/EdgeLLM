@@ -14,13 +14,14 @@ Section 14 governs ownership, execution, and release contracts. Section 15 maps 
 | FR-04 | Bounded memory; no unsafe page reuse; exact prefix reuse when paging/snapshot capability is enabled | Property tests, peak memory traces |
 | FR-05 | Built-in registry with native MLX and independent CPU/mock implementations. External plugin SDK gated separately | Native ARM64 build, built-in conformance, optional plugin conformance |
 | FR-06 | Native 4-bit affine weights, FP16/BF16 activation and KV where supported | MLX-LM parity tests |
+| FR-07 | Generate text offline from a pinned Qwen snapshot using the installed C++ CLI | Per-model prompt, token, UTF-8 and relocation checks |
 | NFR-01 | C++20, no Python/GC or MLX headers in portable core | Dependency and build checks |
 | NFR-02 | Bounded queues, configurable cache and workspace budget, graceful memory pressure | Fault injection and pressure tests |
 | NFR-03 | Same-model MLX-LM performance parity and profile-specific latency, capacity and footprint limits | Frozen benchmarks and release budgets on each supported device tier |
 | NFR-04 | No silent precision/context/semantic changes | Capability validation and error tests |
 | NFR-05 | Deterministic scheduler replay, per-request observability | Trace replay and regression tests |
 
-The initial scope is text generation on one device with one resident model. Exercise 1–8 active sequences and 2K–16K contexts where capacity permits. The first required model is the pinned Qwen2.5-1.5B-Instruct recipe. Qwen3-4B is a separately qualified follow-on. Add larger models or other families with their own checkpoint, tokenizer, template, parity, and capacity evidence. Unsupported model, attention, precision, and tokenizer combinations fail closed. Training, distributed inference, multimodal input, and standalone ANE support are outside the first product scope.
+The initial scope is text generation on one device with one resident model. Exercise 1–8 active sequences and 2K–16K contexts where capacity permits. The first required model is the pinned Qwen2.5-1.5B-Instruct recipe. Qwen3-4B follows under the same command with separate BF16 qualification. Add larger models or other families with their own checkpoint, tokenizer, template, parity, and capacity evidence. Unsupported model, attention, precision, and tokenizer combinations fail closed. Training, distributed inference, multimodal input, and standalone ANE support are outside the first product scope.
 
 ## 2. Package architecture and dependency rules
 
@@ -203,7 +204,9 @@ ModelSpec contains vocabulary, layers, hidden size, attention head count, KV hea
 
 Model recipe is small and declarative, not ONNX/MLIR replacement. Portable operators: Embed, Linear, QuantLinear, RMSNorm, RoPE, Attention, GatedMLP, Add, Logits; backend can choose per-op lowering or fused/full-model graph. A recipe describes exact Qwen3 Q/K normalization, GQA mapping, mask, positional offsets and logits projection; compare layer boundaries against reference. Different architectures registered through factories. Backend owns actual arrays and plan. A vendor that supports only fixed shapes or opaque state can compile separate prefill/decode profiles and advertise limitations; no forcing arbitrary tensor ops into a fixed-graph SDK.
 
-Tokenizer: offline export or support tokenizer.json with exact normalization/pretokenizer/added-token/BPE behavior, plus chat template. v0 CLI accepts token IDs or approved tokenizer/template adapter. Test multilingual, whitespace, special tokens, BOS/EOS, incremental byte boundaries and stop strings crossing token boundaries. Sampling reference greedy + temperature/top-k/top-p with stable tie-breaking, deterministic per-request RNG; no RNG dependency on batching order. For sampling parity compare distributions with identical processing; do not expect identical RNG across libraries. Device sampling avoids full vocab transfers; initially CPU sampling is allowed and profiled. Do not implement approximate top-k without disclosure.
+The [native Qwen contract](#148-product-profiles-and-operating-envelope) requires both token IDs and text for each qualified model. Other recipes may expose token IDs alone. Verify exact normalization, pretokenization, added tokens, BPE and template behavior. Test multilingual text, whitespace, BOS/EOS, UTF-8 boundaries and stop strings spanning tokens.
+
+Use stable tie-breaking for greedy sampling and deterministic request-local randomness for temperature, top-k and top-p sampling. Compare processed distributions across libraries. Profile CPU sampling and avoid full vocabulary transfers when device sampling is available. Disclose any approximation.
 
 ## 7. Batch IR and execution planner
 
@@ -523,11 +526,15 @@ Required statuses: invalid argument/model, unsupported capability, resource exha
 
 | Profile | Supported surface | Qualification dependencies |
 |---|---|---|
-| `dense-stable` | Native library and CLI, dense single-sequence execution, bounded admission/cancel/drain, installed CMake consumer | M0, required Qwen2.5 M1, M2, batch-1 M5, profile-specific M7 |
+| `dense-stable` | Native library and CLI, dense single-sequence execution, bounded admission/cancel/drain, installed CMake consumer | M0, M1 including M1.09 (also M1.10 for Qwen3), M2, batch-1 M5, profile-specific M7 |
 | `serve-stable` | Dense embedded contract plus compatible continuous batching, chunked prefill, local HTTP streaming, readiness and metrics | Dense gates plus M3, concurrent M5 and serving M7 |
 | `paged-stable` | Serving contract with direct paged decode and exact, isolated shared-prefix reuse | Serving gates plus M4 and paged M5/M7 |
 
 M2 owns the supported embedding API and internal backend contract. M6's public plugin SDK, `vendor-ready` conformance and `spec-experimental` are independent capabilities. Freeze the public backend ABI after learning from a real second backend. Stable embedded and serving builds may use built-in backends. An independently safe paged path can be offered as `paged-experimental` while its stable performance evidence is pending.
+
+**Native Qwen CLI (FR-07).** On Apple silicon the installed `edgellm generate --model <snapshot> --prompt <text> --max-new-tokens 256 --text` must work offline against an unmodified local snapshot. Require Qwen2.5-1.5B-Instruct for the dense profile and its descendants. Qualify Qwen3-4B independently through the same command. A release claiming both must pass both rows. A Qwen3 failure blocks that model and remains visible on a Qwen2.5-only release. It must never trigger a fallback.
+
+The CLI resolves pinned model files by content and owns text conversion. The portable engine receives token IDs and returns token and terminal events. The Apple backend runs native MLX with the negotiated model and KV dtype. Compare the M1 direct result, M2.06 engine path and M7.05 relocated installation against the same locked oracle. Require exact input and generated IDs, rendered UTF-8 and finish reason. [ADR 0007](../../adr/0007-native-qwen-text.md) defines file verification, text policy and ownership.
 
 **Serving contract.** Keep HTTP and serialization outside the portable library. The local daemon supports `GET /v1/models`, `POST /v1/chat/completions` with documented SSE streaming, `GET /health/ready` and `GET /metrics`. Pin supported request fields, templates, finish reasons, usage, and error behavior. Bound request body, parsing/tokenization work, queue bytes, deadlines and stream buffers. Report transient admission limits as HTTP 429 and unavailable/draining state as 503 before streaming. After streaming starts, report a terminal outcome when the connection permits it and record disconnects in engine accounting. A stalled or disconnected client never owns device leases. Bind loopback by default. Shared deployments require auth/TLS at the deployment boundary and isolation derived from authenticated identity. Client-provided session IDs cannot grant cross-domain reuse. JSON schema constraints and model-specific tool-call streaming require separate conformance if offered.
 
@@ -545,6 +552,7 @@ M2 owns the supported embedding API and internal backend contract. M6's public p
 | FR-04 memory/cache | M1.06, M2.04, M4.01–06 | atomic commit, ledger and fence invariants; direct paging and exact prefix reuse for `paged-stable` |
 | FR-05 backend SDK | M2.02/06, M6.01–04, M8 | installed built-in engine; public plugin conformance and real second-backend validation for ABI freeze |
 | FR-06 quantization | M0.02, M1.02/04, M5.05 | same-format parity, no silent dequant/precision fallback |
+| FR-07 native Qwen CLI | M0.03, M1.09, M1.10, M2.06, M7.01/05 | pinned snapshots, per-model oracle parity, Python-free installed text and ID paths |
 | NFR-01 dependencies | M0.01, M2.06, M7.05 | no Python or accelerator headers in core; clean install |
 | NFR-02 bounded resources | M2.01/04/05, M7.03 | queue caps, reserve/rollback, pressure and soak |
 | NFR-03 performance | M0.04, M1.07, M3.06, M5.06, M7.04/05 | matched baselines, frozen absolute latency and footprint limits, operating envelope |

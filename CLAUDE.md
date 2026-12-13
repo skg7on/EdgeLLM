@@ -4,12 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-M0 feasibility is recorded. The [M1 rollup](artifacts/M1/gate.json) reports
-`PASS` at `cc33118`. At the 2026-12-12 review of `6cfd814`, its M1.07 digest
-matched the earlier revision only, and M1.03 and M1.06 lacked package gates.
-Use [#80](https://github.com/skg7on/EdgeLLM/issues/80) and the
-[M1 handoff](docs/implementation/detailed/M1-native-inference.md#gate-and-handoff)
-to check what remains before relying on the gate for M2 or M5.
+M0 feasibility is recorded. The [M1 rollup](artifacts/M1/gate.json)
+predates the [native Qwen CLI checks](docs/implementation/detailed/M1-native-inference.md#native-cli-acceptance).
+Preserve M1.08 GPU trace evidence. M1.09 covers Qwen2.5 text and M1.10
+covers native Qwen3-4B. Verify each through the installed engine in
+M2.06 and after relocation in M7.05. See [ADR 0007](docs/adr/0007-native-qwen-text.md).
 
 - **Installed CLI** — [M1.06](artifacts/M1/M1.06/README.md) uses the CPU
   reference decoder and locked `tiny-gqa` recipe. Plain token IDs bypass
@@ -21,16 +20,14 @@ to check what remains before relying on the gate for M2 or M5.
   using this path for native generation, check allocation products and stale
   reservations, fence the replacement roots and retain the transient charge
   until obsolete roots are released.
-- **Native Qwen2.5** — [M1.07](artifacts/M1/M1.07/README.md) runs
-  `edgellm-native-bench` with `MlxPast` directly. The installed CLI rejects
-  Qwen2.5. Verify full and chunked prefill, selected logits, streamed IDs and
-  modeled load/KV bounds through the installed path. Report MLX allocator
-  peak and process footprint separately.
-- **Batch 1** — The three saved FP16 KV pairs match on 257 greedy IDs each
-  (first token plus 256 decode steps). Prefill/decode ratios of 0.827/0.687
-  miss 0.90. Preserve them as preliminary observations. Match the locked
-  workload, warmup and timing boundaries and collect at least ten independent
-  warmed runs per side under [ADR 0006](docs/adr/0006-benchmark.md).
+- **Native Qwen2.5** — The [standalone generator](artifacts/M1/M1.07/native-generate-dense-parity.md)
+  takes token IDs. The installed CLI rejects Qwen2.5. Test the real prompt,
+  full and supported chunked prefill, streamed IDs and rendered bytes on
+  the installed path. Report modeled load/KV bounds, MLX allocator peak
+  and process footprint separately.
+- **Batch 1** — [M1.07](artifacts/M1/M1.07/README.md) reports ten warmed
+  FP16 KV comparisons at 0.800/0.645 prefill/decode, below the 0.90 target.
+  Preserve the shortfall for M5 and follow [ADR 0006](docs/adr/0006-benchmark.md).
 - **Qwen3** — The synthetic fixture covers explicit head dimensions and
   per-head Q/K normalization before RoPE. Real Qwen3-4B BF16 prefill matches
   MLX-LM, but decode diverges at a near-tie. Keep real parity at `FAIL`
@@ -97,8 +94,8 @@ The embedded profile follows **M0 → M1 → M2 → batch-1 M5 → M7**. Dense l
 | Milestone | Outcome |
 |---|---|
 | M0 | Reproducible build, oracle and benchmark locks, MLX feasibility and draft ABI |
-| M1 | Atomic dense KV commit, installed Qwen2.5 generation and matched batch-1 evidence |
-| M2 | Portable embedding API, built-in conformance, bounded request and memory lifecycle |
+| M1 | Atomic dense KV commit, separate Qwen2.5 and Qwen3-4B native text gates and batch-1 evidence |
+| M2 | Portable embedding API, engine-backed CLI, built-in conformance and bounded request and memory lifecycle |
 | M3 | Compatible batching, chunked prefill, local SSE daemon and operating SLOs |
 | M4 | Direct physical paged KV and exact isolated prefix reuse |
 | M5 | Performance qualification and measured optimization for each profile |

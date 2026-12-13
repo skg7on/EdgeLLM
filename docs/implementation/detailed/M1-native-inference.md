@@ -2,7 +2,7 @@
 
 > **For agentic workers** Use `superpowers:subagent-driven-development` or `superpowers:executing-plans` for task-by-task implementation. Track each step with its checkbox.
 
-**Goal** Generate from local token IDs on an M5 using the original affine 4-bit Qwen2.5-1.5B-Instruct weights, with per-layer numerical parity, bounded dense KV and measured batch-1 performance.
+**Goal** Generate from text and token IDs on Apple M5 using the pinned 4-bit Qwen2.5-1.5B-Instruct and Qwen3-4B checkpoints. Qualify each model independently against its oracle, dense KV budget and installed command.
 
 **Architecture** A portable model recipe and checked manifest feed an independent tiny CPU decoder and a native MLX decoder. The MLX path returns owned candidate cache roots and selected logits. A single-request driver commits a completed step and streams the sampled token. M2 reuses these components behind the engine.
 
@@ -114,7 +114,7 @@
 - [x] For logits `[2,2,1]` assert greedy token 0. Interleave two seeded requests and assert each matches its solo sequence. Split both a UTF-8 character and a stop string across tokens. With max-new=0 assert zero forward calls, zero emitted tokens and a successful terminal status.
 - [x] Run `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-06'`. The test should expose the missing token-ID entry point, unstable tie or premature text flush.
 - [x] Validate input bytes, array length, token IDs, prompt context and output caps before loading request state. Apply explicit model BOS policy to an empty prompt, otherwise reject. For n>0 outputs, a prompt of p tokens needs at most p+n−1 processed positions. Test p=16 at a 16-position model cap with n=1 (legal) and n=2 (reject under the proposed upfront context policy). Keep this semantic check separate from physical memory admission.
-- [x] Implement `--prompt` with the validated normalization, pretokenizer, BPE/added tokens and template. Return an unsupported status for an unrecognized text configuration. `--tokens` bypasses the tokenizer.
+- [x] Implement `--prompt` for the verified tiny byte tokenizer and template. Reject unrecognized text configurations. Plain `--tokens` bypasses the tokenizer. [M1.06 evidence](../../../artifacts/M1/M1.06/README.md) leaves real BPE support to M1.09 and M1.10.
 - [x] Specify greedy ties by lowest ID. For stochastic sampling validate finite positive temperature, top-k bounds and `0 < top_p <= 1`. Implement temperature → stable top-k → normalized probabilities → smallest prefix reaching top-p → renormalize → request-local RNG draw. Define NaN/+infinity and all-masked rows as errors and allow masked negative infinity alongside finite logits. Publish the chosen RNG/seed mapping with reproducible test vectors. Transfer only the selected row for this reference sampler.
 - [x] Retain incomplete UTF-8 and the longest suffix that could begin a stop string until it is resolved. The proposed policy preserves the entire terminal token in history and the token-ID stream. Text ends immediately before the matched stop string and suppresses EOS special text. Lock the tokenizer's end-of-stream handling for incomplete bytes to its reference fixture. Test overlapping stops, cancellation and typed error exit codes.
 - [x] Rerun T-M1-06. Require exact token/text fixture parity for each advertised tokenizer, bounded output, expected EOS/length, deterministic sampling per seed and top-p frequency sanity on synthetic logits. Smoke-test the token-ID CLI from the install prefix with Python absent.
@@ -132,8 +132,44 @@
 - [ ] Rerun T-M1-07. Divide native prefill throughput by reference prefill throughput and repeat for decode. Each ratio has a proposed target of ≥0.90 on each nominated configuration. Preserve shortfalls, name the limiting stage and pass corrective work to M5. Model correctness and memory rows have their own evidence.
 - [ ] Commit the verified recipe, support rows and runner. Store raw runs, first-divergence reports, sample counts, ratios and exceptions under `artifacts/M1/M1.07/`.
 
-Qwen3-4B is a separate model qualification after the Qwen2.5 gate. Use a fixture with nonidentity Q/K head norms before rotary, explicit head dimensions and supported attention semantics. Require real-checkpoint parity, tokenizer/template coverage and its own capacity row. Record 8B and other families as unsupported until they pass separate evidence.
+The real Qwen3 case moves to M1.10. Keep the M1.07 synthetic result and the [real BF16 decode failure](../../../artifacts/M1/M1.07/README.md) as distinct regression inputs.
+
+### M1.08 — Native MLX GPU trace
+
+[Issue #70](https://github.com/skg7on/EdgeLLM/issues/70) and [T-M1-08.trace](../../../artifacts/M1/M1.08/README.md) cover packed projection kernel attribution on the tiny model. Preserve this ID and its existing evidence.
+
+### M1.09 — Native Qwen2.5 text generation
+
+**Owners** A/B/C. [Issue #92](https://github.com/skg7on/EdgeLLM/issues/92) depends on M0.03, M1.02, M1.06 and M1.07. Apply [ADR 0007](../../adr/0007-native-qwen-text.md) to the locked Qwen2.5-1.5B-Instruct affine 4-bit checkpoint with FP16 scales, biases and KV. See the [implementation steps](../../superpowers/plans/2026-12-13-native-qwen-cli.md).
+
+- [ ] Register `T-M1-09.resolve`, `T-M1-09.tokenizer`, `T-M1-09.native` and `T-M1-09.installed`. Capture today's failure on the unmodified snapshot and the unsupported architecture with a staged manifest. Both must disappear without changing the snapshot.
+- [ ] Resolve the lock by verified content, including under a renamed directory with a trailing slash. Reject unknown, ambiguous or mismatched recipes and corrupt shards before generation. Preserve the tiny layout and token-only bypass.
+- [ ] Compare the C++ chat template, NFC, pretokenization, BPE, added tokens and incremental rendering with the [M0.03 oracle](../../model-support.md#qwen-profiles). Cover empty and multilingual input, whitespace, special literals, split UTF-8, overlapping stops and final flush.
+- [ ] Bind the native decoder to the installed CLI. Validate Q/K/V biases, selected logits, dense roots and generated IDs for full and each supported split prefill, then decode. Verify the shared acceptance cases below. Save the direct control and `gate.json` under `artifacts/M1/M1.09/`.
+
+### M1.10 — Native Qwen3-4B inference and text generation
+
+**Owners** A/B/C. [Issue #93](https://github.com/skg7on/EdgeLLM/issues/93) depends on M0.03, M1.07 and M1.09. Reproduce the numerical failure in parallel with M1.09. Reuse its verified resolver and CLI contract with the **Qwen3** lock and independent capacity measurements. Qwen3-8B remains unsupported.
+
+- [ ] Register `T-M1-10.tokenizer`, `T-M1-10.bf16`, `T-M1-10.native` and `T-M1-10.installed`. Reproduce the first divergent decode step with the real 4-bit checkpoint. Record the input digest, position, prior KV, top candidates, margin and reference version. A passing synthetic fixture cannot close this case.
+- [ ] Verify 36 layers, 32 query and 8 KV heads, explicit head dimension 128, tied output and per-head Q/K RMSNorm before split-half RoPE. Keep scales, affine biases and KV in BF16. Use fixed reference inputs at each decode step to locate the first numerical difference, then rerun free greedy decoding including the near-tie. Require exact generated IDs and unchanged M0.03 tolerances for logits and KV. Keep the row `FAIL` while divergence persists.
+- [ ] Match the Qwen3 template with thinking off by default and both explicit template variants in the oracle tests. Verify special IDs and the shared acceptance cases. Save the independent capacity row, divergence report, direct control and `gate.json` under `artifacts/M1/M1.10/`.
+
+### Native CLI acceptance
+
+These are **planned acceptance commands**. Point each variable at the corresponding [locked snapshot](../../model-support.md#qwen25-15b-instruct-and-qwen3-4b). Use a clean installation on Apple silicon, an unrelated working directory, read-only snapshots and no checkout, network, Python or helper executable. Use the same inputs in M2.06 and M7.05.
+
+```sh
+edgellm generate --model "$QWEN25_MODEL_ROOT" \
+  --prompt "explain how kv cache works" --max-new-tokens 256 --text
+edgellm generate --model "$QWEN3_MODEL_ROOT" \
+  --prompt "explain how kv cache works" --max-new-tokens 256 --text
+```
+
+- [ ] Require exit zero, streamed UTF-8 on stdout and diagnostics only on stderr. Verify the default matches explicit `--greedy` and compare against the pinned oracle through EOS or 256 emitted IDs. Run the same prompt without `--text` and replay the exact templated input IDs via `--tokens`. Compare IDs, bytes and finish reason. Verify the selected MLX model and each layer's committed KV dtype from actual roots. Reject a CPU or mock substitution.
+- [ ] Check zero output, EOS, stop strings, cancellation and the `p+n−1` context boundary. Exercise a dense growth step and reject one byte below the combined load or growth reservation without partial publication. Separate modeled bytes, MLX peaks and process footprint.
+- [ ] Run each registered suite with `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-09[.]'` and the corresponding `^T-M1-10[.]` filter. Repeat installation on Release. Record each case, revision, target, locks, invocation and comparison digest. Missing hardware or checkpoint evidence is `NOT_RUN`. Keep raw prompts and tokens out of ordinary logs.
 
 ## Gate and handoff
 
-Write `artifacts/M1/gate.json` from T-M1-01 through T-M1-07. The mandatory path loads the locked Qwen2.5 model, executes in native C++, streams token IDs, matches the oracle and respects its modeled load/KV peak. Qualify tokenizer and Qwen3 rows only where exercised. Any measured throughput miss stays visible for M5 and the release decision. M2 takes the stable CLI behavior, CPU oracle, MLX model, dense append/cursor and fence contract. M3 and M5 receive the unchanged M1 batch-1 comparison cohort. [M2 plan](M2-engine-memory.md) · [M3 plan](M3-scheduler-batching.md) · [M5 plan](M5-performance-runtime.md)
+The [existing M1 rollup](../../../artifacts/M1/gate.json) covers M1.01–08. Preserve its history. For the next candidate require T-M1-09 for Qwen2.5 and T-M1-10 for Qwen3-4B. Report each model separately. The two-model scope requires both. Use the installed binary for real-model evidence. Include a `gate.json` per package and the model-specific checks in the next `artifacts/M1/gate.json`. Retain measured throughput misses for M5. [M2.06](M2-engine-memory.md#m206--arm64-portability-and-embedding-api) consumes the verified direct controls and fence contract. M3 and M5 retain the original batch-1 comparison cohort.

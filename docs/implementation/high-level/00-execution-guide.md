@@ -9,8 +9,8 @@ Each milestone has ordered work packages (WP). A WP is the unit of implementatio
 | Milestone | Output | Release use |
 |---|---|---|
 | M0 | Feasibility, locks and regression reference | All stable profiles |
-| M1 | Real Qwen2.5 inference, atomic dense KV and installed CLI | All stable profiles |
-| M2 | Embedding, lifecycle, budget and built-in conformance | All stable profiles |
+| M1 | Qwen2.5 and Qwen3-4B text and token IDs, atomic dense KV and installed CLI | Qwen2.5 required for stable Mac profiles, separate Qwen3 qualification |
+| M2 | Embedding, lifecycle, budget, built-in conformance and engine-backed CLI | All stable profiles |
 | M3 | Compatible batching, chunking, local daemon and service benchmarks | Serving profiles |
 | M4 | Direct pages and exact prefix sharing | Paged stable |
 | M5 | Matched benchmarks and profile-directed optimization | Run relevant cases per profile |
