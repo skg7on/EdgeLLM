@@ -449,7 +449,8 @@ void test_register_mock_supplies_complete_table() {
   CHECK(api.copy == nullptr);
   CHECK(api.rollback == nullptr);
   CHECK(api.device_sampling == nullptr);
-  CHECK(api.open_device(nullptr) == ELLM_STATUS_UNSUPPORTED_CAPABILITY);
+  // The real backend guards a null descriptor before touching state.
+  CHECK(api.open_device(nullptr) == ELLM_STATUS_INVALID_ARGUMENT);
 }
 
 void test_normalize_status_rejects_unknown_values() {

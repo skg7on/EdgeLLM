@@ -136,6 +136,30 @@ set_tests_properties(T-M2-02.descriptors PROPERTIES
   LABELS "conformance;unit"
   TIMEOUT 60)
 
+# The shared built-in driver runs the same protocol against cpu_ref and mock
+# through the generated portable composition target.
+add_executable(edgellm_m2_builtin_execution
+  tests/conformance/builtin_execution.cpp)
+edgellm_configure_cxx(edgellm_m2_builtin_execution PRIVATE)
+target_link_libraries(edgellm_m2_builtin_execution PRIVATE
+  edgellm_builtins_portable)
+target_include_directories(edgellm_m2_builtin_execution PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_compile_definitions(edgellm_m2_builtin_execution PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
+add_test(NAME T-M2-02.cpu_ref
+  COMMAND edgellm_m2_builtin_execution cpu_ref)
+set_tests_properties(T-M2-02.cpu_ref PROPERTIES
+  LABELS "conformance;unit"
+  TIMEOUT 300)
+
+add_test(NAME T-M2-02.mock
+  COMMAND edgellm_m2_builtin_execution mock)
+set_tests_properties(T-M2-02.mock PROPERTIES
+  LABELS "conformance;unit"
+  TIMEOUT 60)
+
 edgellm_add_fixture_test(edgellm_m2_lifecycle T-M2-01.lifecycle
   tests/unit/request_lifecycle.cpp edgellm_core unit 60)
 edgellm_use_json(edgellm_m2_lifecycle)

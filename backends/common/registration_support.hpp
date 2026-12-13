@@ -1,0 +1,105 @@
+// Copyright 2026 EdgeLLM contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <new>
+#include <string>
+#include <utility>
+
+#include <common/abi_guard.hpp>
+#include <edgellm/types.hpp>
+
+// Helpers shared by the built-in backend registration translation units. They
+// stay backend-side: the portable core never depends on this header.
+
+namespace edgellm::backend {
+
+// Rejects a null descriptor and a mismatched header before invoking the body,
+// then converts every C++ escape into an ellm_status. A body that returns a
+// typed backend status is normalized exactly like a hand-written thunk.
+template <typename Desc, typename Body>
+ellm_status guarded_thunk(const Desc *desc, Body &&body) noexcept {
+  return guard_thunk([&]() -> ellm_status {
+    if (desc == nullptr) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
+    if (ellm_check_header(&desc->header, static_cast<std::uint32_t>(
+                                             sizeof(Desc))) != ELLM_STATUS_OK) {
+      return ELLM_STATUS_ABI_MISMATCH;
+    }
+    return std::invoke(std::forward<Body>(body));
+  });
+}
+
+// Publishes a fixed row array through the count/capacity protocol used by
+// probe and model_caps. A null count or a null profile buffer with a nonzero
+// capacity is rejected; a too-small capacity reports the required count with
+// resource_exhausted so the bounded collector can retry once.
+template <typename Row>
+ellm_status write_rows(const Row *source, std::size_t count, Row *out,
+                       std::uint64_t capacity, std::uint64_t *count_out) {
+  if (count_out == nullptr) {
+    return ELLM_STATUS_INVALID_ARGUMENT;
+  }
+  if (capacity != 0 && out == nullptr) {
+    return ELLM_STATUS_INVALID_ARGUMENT;
+  }
+  if (capacity < count) {
+    *count_out = count;
+    return count == 0 ? ELLM_STATUS_OK : ELLM_STATUS_RESOURCE_EXHAUSTED;
+  }
+  for (std::size_t index = 0; index < count; ++index) {
+    out[index] = source[index];
+  }
+  *count_out = count;
+  return ELLM_STATUS_OK;
+}
+
+// Copies a sized ABI byte view into an owning string. A null pointer with a
+// nonzero size is rejected by the caller before this is reached.
+inline std::string sized_string(const char *data, std::uint64_t size) {
+  if (data == nullptr || size == 0) {
+    return std::string{};
+  }
+  return std::string(data, static_cast<std::size_t>(size));
+}
+
+// Reads a whole file into memory. The caller owns the resulting string.
+inline Result<std::string> read_whole_file(const std::string &path) {
+  std::ifstream input(path, std::ios::binary);
+  if (!input) {
+    return fail<std::string>(
+        Error(StatusCode::io_error, "cannot open " + path));
+  }
+  try {
+    std::string bytes((std::istreambuf_iterator<char>(input)),
+                      std::istreambuf_iterator<char>());
+    if (!input.eof() && input.fail()) {
+      return fail<std::string>(
+          Error(StatusCode::io_error, "cannot read " + path));
+    }
+    return ok(std::move(bytes));
+  } catch (const std::bad_alloc &) {
+    return fail<std::string>(
+        Error(StatusCode::resource_exhausted, "cannot read " + path));
+  }
+}
+
+} // namespace edgellm::backend
