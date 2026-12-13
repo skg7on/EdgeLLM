@@ -9,7 +9,7 @@
   ],
   "revision": "bf592e085b2d3e32d4108e3bf2ad54cdf9fef482",
   "code_revision": "bf592e085b2d3e32d4108e3bf2ad54cdf9fef482",
-  "evidence_revision": "__EVIDENCE_REVISION__",
+  "evidence_revision": "c88b3536db9407ceb6af56bf175abe71022e724c",
   "revision_state": "`revision` is the tree built and tested on both hosts; `code_revision` adds a dedicated retained-charge mutex (bf592e0) that synchronizes the residency seam with the scripted and device owner paths. `evidence_revision` is the commit whose tree contains the refreshed raw logs and traces; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
   "generated": "2026-12-13T13:31:19Z",
   "reviewer": "independent task review pending",
