@@ -135,6 +135,10 @@ fence_trace_record(const FenceObservation &observation) {
   record.slot = observation.request_slot;
   record.generation = observation.request_generation;
   record.epoch = observation.plan_epoch;
+  // A native engine destination carries the plan epoch of the step that
+  // produced it. The direct destination tests have no engine step (plan epoch
+  // 0), so they are control rows with no producing step.
+  record.produced = observation.plan_epoch != 0 ? 1U : 0U;
   // One fenced destination is the terminal of one command.
   record.phase = observation.published ? "committed" : "aborted";
   record.terminal_count = 1;

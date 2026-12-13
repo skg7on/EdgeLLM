@@ -582,18 +582,22 @@ void set_control(EngineImpl &impl, std::size_t slot,
   impl.controls[slot] = std::move(control);
 }
 
-// Records the step that produced an event before the mailbox push, so the
-// consumer that pops it observes the producing plan epoch and KV commit range.
-void record_event_identity(RequestControl &control, std::uint64_t epoch,
-                           std::uint64_t cursor_before,
-                           std::uint64_t cursor_after) noexcept {
-  control.event_epoch.store(epoch, std::memory_order_release);
-  control.event_cursor_before.store(cursor_before, std::memory_order_release);
-  control.event_cursor_after.store(cursor_after, std::memory_order_release);
+// Stores the claimed step's identity as one snapshot. The owner is the only
+// writer; the test-only trace seam reads it under the same mutex.
+void record_dispatch_identity(RequestControl &control, std::uint64_t epoch,
+                              std::uint64_t cursor_before,
+                              std::uint64_t cursor_after) noexcept {
+  std::lock_guard<std::mutex> lock(control.dispatch_mutex);
+  control.dispatch_identity =
+      DispatchIdentity{epoch, cursor_before, cursor_after};
 }
 
+// Stamps and publishes one terminal. A producing step passes its own
+// provenance; a control terminal with no producing step leaves the default
+// {0,0,0}, which the trace writer renders with the claimed dispatch identity.
 void publish_terminal(EngineImpl &impl, std::size_t slot, RequestId id,
-                      EndReason reason, StatusCode status) {
+                      EndReason reason, StatusCode status,
+                      EventProvenance provenance = {}) {
   auto control = control_at(impl, slot);
   if (!control || !control->mailbox) {
     return;
@@ -601,17 +605,21 @@ void publish_terminal(EngineImpl &impl, std::size_t slot, RequestId id,
   auto &mailbox = control->mailbox;
   {
     std::lock_guard<std::mutex> lock(mailbox->mutex);
-    record_event_identity(
-        *control, control->dispatch_epoch.load(std::memory_order_acquire),
-        control->dispatch_cursor_before.load(std::memory_order_acquire),
-        control->dispatch_cursor_after.load(std::memory_order_acquire));
-    if (mailbox->mailbox.finish(terminal_for(id, reason, status))) {
+    TerminalEvent terminal = terminal_for(id, reason, status);
+    terminal.set_provenance(provenance);
+    if (mailbox->mailbox.finish(terminal)) {
       mailbox->cv.notify_all();
     } else {
       // A second terminal is a protocol defect, never a second outcome.
       impl.duplicate_terminals.fetch_add(1, std::memory_order_relaxed);
     }
   }
+}
+
+// The provenance of the step named by a claimed ticket.
+[[nodiscard]] EventProvenance provenance_of(const StepTicket &ticket) noexcept {
+  return EventProvenance{ticket.epoch, ticket.prior_kv,
+                         ticket.prior_kv + ticket.query_count};
 }
 
 // The single owner control decision shared by the scripted and device paths.
@@ -703,11 +711,8 @@ std::optional<StepTicket> claim_runnable(EngineImpl &impl, std::size_t slot) {
     return std::nullopt;
   const StepTicket ticket{key, dispatch.value().epoch, cursor.committed_kv,
                           query_count, 0};
-  control->dispatch_epoch.store(ticket.epoch, std::memory_order_release);
-  control->dispatch_cursor_before.store(ticket.prior_kv,
-                                        std::memory_order_release);
-  control->dispatch_cursor_after.store(ticket.prior_kv + ticket.query_count,
-                                       std::memory_order_release);
+  record_dispatch_identity(*control, ticket.epoch, ticket.prior_kv,
+                           ticket.prior_kv + ticket.query_count);
   return ticket;
 }
 
@@ -745,7 +750,8 @@ void apply_result(EngineImpl &impl, const StepResult &result) {
     impl.active_step.reset();
     if (impl.table->apply(
             key, Action{ActionKind::Error, ticket.epoch, EndReason::failed})) {
-      publish_terminal(impl, key.slot, id, EndReason::failed, status);
+      publish_terminal(impl, key.slot, id, EndReason::failed, status,
+                       provenance_of(ticket));
     }
   };
   if (reply.processed_count != ticket.query_count ||
@@ -842,8 +848,6 @@ void apply_result(EngineImpl &impl, const StepResult &result) {
   }
   execution::PreparedPublication publication = std::move(prepared).value();
   const execution::PublicationKind kind = publication.kind();
-  record_event_identity(*control, ticket.epoch, ticket.prior_kv,
-                        ticket.prior_kv + ticket.query_count);
   std::move(publication).publish();
   reader_lock.unlock();
   mailbox.cv.notify_all();
@@ -1046,7 +1050,8 @@ void fail_device_step(EngineImpl &impl, std::size_t slot,
     auto applied = impl.table->apply(
         ticket.key, Action{ActionKind::Error, ticket.epoch, EndReason::failed});
     if (applied) {
-      publish_terminal(impl, slot, control->id, EndReason::failed, status);
+      publish_terminal(impl, slot, control->id, EndReason::failed, status,
+                       provenance_of(ticket));
     }
   } else if (phase.value() == Phase::Draining) {
     (void)impl.table->apply(
@@ -1585,8 +1590,6 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   // Publication populates `displaced_`; take it only after publish, so the
   // replaced owner is routed back to the worker instead of being destroyed on
   // the owner thread.
-  record_event_identity(*control, ticket.epoch, ticket.prior_kv,
-                        ticket.prior_kv + ticket.query_count);
   std::move(publication).publish();
   std::optional<SequenceHandle> displaced = publication.take_displaced();
   reader_lock.unlock();
@@ -1710,11 +1713,8 @@ bool run_turn_device(EngineImpl &impl) {
       StepTicket ticket{control->key, dispatch.value().epoch,
                         state.device->cursor().committed_kv,
                         query.value()->query_count, 0};
-      control->dispatch_epoch.store(ticket.epoch, std::memory_order_release);
-      control->dispatch_cursor_before.store(ticket.prior_kv,
-                                            std::memory_order_release);
-      control->dispatch_cursor_after.store(ticket.prior_kv + ticket.query_count,
-                                           std::memory_order_release);
+      record_dispatch_identity(*control, ticket.epoch, ticket.prior_kv,
+                               ticket.prior_kv + ticket.query_count);
       run_device_step(impl, slot, ticket, std::move(*query.value()));
       did = true;
       break;
@@ -2120,14 +2120,12 @@ EngineAccess::request_trace_identity(const RequestHandle &handle) {
   }
   identity.slot = handle.control_->key.slot;
   identity.generation = handle.control_->key.generation;
-  identity.dispatch_epoch =
-      handle.control_->dispatch_epoch.load(std::memory_order_acquire);
-  identity.event_epoch =
-      handle.control_->event_epoch.load(std::memory_order_acquire);
-  identity.event_cursor_before =
-      handle.control_->event_cursor_before.load(std::memory_order_acquire);
-  identity.event_cursor_after =
-      handle.control_->event_cursor_after.load(std::memory_order_acquire);
+  std::lock_guard<std::mutex> lock(handle.control_->dispatch_mutex);
+  identity.dispatch_epoch = handle.control_->dispatch_identity.epoch;
+  identity.dispatch_cursor_before =
+      handle.control_->dispatch_identity.cursor_before;
+  identity.dispatch_cursor_after =
+      handle.control_->dispatch_identity.cursor_after;
   return identity;
 }
 

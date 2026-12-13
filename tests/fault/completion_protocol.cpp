@@ -685,31 +685,141 @@ void test_trace_writer_bounds(const std::string &path) {
   std::remove((path + ".bounded").c_str());
 }
 
-// Regression for the mock trace's epoch semantics: every token or committed
-// terminal row must carry the producing step's dispatch/plan epoch, never the
-// admission epoch. The canonical first two token rows pin the two-step shape.
-void check_mock_epochs(const std::string &path,
-                       const std::vector<TraceRecord> &records) {
-  if (path.find("mock.jsonl") == std::string::npos) {
-    return;
-  }
-  std::vector<std::uint64_t> token_epochs;
-  for (const TraceRecord &record : records) {
-    const bool produced_output =
-        record.disposition == "token" ||
-        (record.terminal_count == 1 && record.phase == "committed");
-    if (!produced_output) {
+// The mailbox-overflow shape: a previously published token fills the ring, so
+// the next step publishes a `slow_reader` terminal instead of its token. The
+// surviving token must be the one the prior step produced (its KV range ends
+// where the overflow step begins) and the terminal must name that later step.
+// This is content-driven, never keyed on a filename, so it also guards the
+// exact serial-38 regression when the emitted evidence is validated.
+bool check_overflow_continuity(const std::vector<TraceRecord> &records,
+                               std::string &reason) {
+  for (const TraceRecord &terminal : records) {
+    if (terminal.terminal_count != 1 || terminal.disposition != "slow_reader") {
       continue;
     }
-    CHECK(record.epoch >= 2);
-    if (record.disposition == "token") {
-      token_epochs.push_back(record.epoch);
+    const TraceRecord *token = nullptr;
+    for (const TraceRecord &record : records) {
+      if (record.serial < terminal.serial &&
+          record.instance == terminal.instance &&
+          record.slot == terminal.slot &&
+          record.generation == terminal.generation &&
+          record.disposition == "token") {
+        token = &record;
+      }
+    }
+    if (token == nullptr) {
+      reason = "slow_reader terminal has no preceding produced token";
+      return false;
+    }
+    if (token->cursor_after != terminal.cursor_before) {
+      reason = "overflow token ends at KV " +
+               std::to_string(token->cursor_after) +
+               " but the terminal begins at KV " +
+               std::to_string(terminal.cursor_before);
+      return false;
+    }
+    if (token->epoch >= terminal.epoch) {
+      reason = "overflow token epoch " + std::to_string(token->epoch) +
+               " is not older than the terminal epoch " +
+               std::to_string(terminal.epoch);
+      return false;
+    }
+    if (terminal.cursor_after < terminal.cursor_before ||
+        token->cursor_after < token->cursor_before) {
+      reason = "overflow KV range is backwards";
+      return false;
     }
   }
-  CHECK(token_epochs.size() >= 2);
-  if (token_epochs.size() >= 2) {
-    CHECK(token_epochs[0] == 2 && token_epochs[1] == 3);
+  return true;
+}
+
+// Pins the canonical mailbox-overflow evidence: serial 38 is the prefill token
+// (epoch 2, KV 0 -> 2) and serial 39 the decode-step overflow terminal
+// (epoch 3, KV 2 -> 3). Applied only when the trace contains that shape.
+void check_overflow_pin(const std::vector<TraceRecord> &records) {
+  bool has_overflow = false;
+  for (const TraceRecord &record : records) {
+    if (record.terminal_count == 1 && record.disposition == "slow_reader") {
+      has_overflow = true;
+    }
   }
+  if (!has_overflow) {
+    return;
+  }
+  const TraceRecord *token = nullptr;
+  const TraceRecord *terminal = nullptr;
+  for (const TraceRecord &record : records) {
+    if (record.serial == 38 && record.disposition == "token") {
+      token = &record;
+    }
+    if (record.serial == 39 && record.terminal_count == 1 &&
+        record.disposition == "slow_reader") {
+      terminal = &record;
+    }
+  }
+  CHECK(token != nullptr && terminal != nullptr);
+  if (token == nullptr || terminal == nullptr) {
+    return;
+  }
+  CHECK(token->produced == 1 && token->epoch == 2);
+  CHECK(token->cursor_before == 0 && token->cursor_after == 2);
+  CHECK(terminal->produced == 1 && terminal->epoch == 3);
+  CHECK(terminal->cursor_before == 2 && terminal->cursor_after == 3);
+}
+
+// Registered regression: the pre-fix trace stamped the prefill token with the
+// later overflow step's epoch, so a single mutable request-level identity was
+// read after the fact. The canonical prefix is accepted and every mislabel is
+// rejected by the produced-epoch rules.
+void test_trace_produced_epochs() {
+  const auto produced_record =
+      [](std::uint64_t serial, std::uint64_t epoch, std::uint64_t before,
+         std::uint64_t after, const char *disposition, std::uint32_t terminal) {
+        TraceRecord record;
+        record.serial = serial;
+        record.slot = 1;
+        record.phase = "committed";
+        record.epoch = epoch;
+        record.produced = 1;
+        record.cursor_before = before;
+        record.cursor_after = after;
+        record.disposition = disposition;
+        record.terminal_count = terminal;
+        return record;
+      };
+
+  const std::vector<TraceRecord> canonical{
+      produced_record(1, 2, 0, 2, "token", 0),
+      produced_record(2, 3, 2, 3, "slow_reader", 1),
+  };
+  std::string reason;
+  CHECK(accepts(canonical));
+  CHECK(check_overflow_continuity(canonical, reason));
+
+  // The exact pre-fix bug: the token is stamped with the overflow step's epoch
+  // and KV range, and the terminal overwrote the identity.
+  std::vector<TraceRecord> overwritten = canonical;
+  overwritten[0] = produced_record(1, 3, 2, 3, "token", 0);
+  CHECK(!accepts(overwritten));
+  CHECK(!check_overflow_continuity(overwritten, reason));
+
+  // A token can never name the admission epoch or carry no producing step.
+  std::vector<TraceRecord> admission = canonical;
+  admission[0] = produced_record(1, 1, 0, 2, "token", 0);
+  CHECK(!accepts(admission));
+  std::vector<TraceRecord> unproduced = canonical;
+  unproduced[0].produced = 0;
+  CHECK(!accepts(unproduced));
+
+  // A produced terminal must carry a claimed step epoch.
+  std::vector<TraceRecord> control_terminal = canonical;
+  control_terminal[1] = produced_record(2, 0, 2, 3, "max_tokens", 1);
+  CHECK(!accepts(control_terminal));
+
+  // A step that skips to a newer epoch without continuing the KV is rejected.
+  std::vector<TraceRecord> discontinuity = canonical;
+  discontinuity[1] = produced_record(2, 4, 1, 2, "max_tokens", 1);
+  CHECK(!accepts(discontinuity));
 }
 
 // Reads and validates one emitted JSONL trace. Used by the evidence capture to
@@ -720,16 +830,31 @@ void test_trace_validate_file(const std::string &path) {
       edgellm::test::trace::read_jsonl(path, read_ok);
   const edgellm::test::trace::Verdict verdict =
       edgellm::test::trace::validate(records);
+  std::string overflow_reason;
+  const bool overflow_ok = read_ok && verdict.ok &&
+                           check_overflow_continuity(records, overflow_reason);
+  const int failures_before = failures;
+  if (read_ok && verdict.ok) {
+    check_overflow_pin(records);
+  }
+  const bool accepted =
+      read_ok && verdict.ok && overflow_ok && failures == failures_before;
   CHECK(read_ok);
   CHECK(verdict.ok);
-  if (read_ok && verdict.ok) {
-    check_mock_epochs(path, records);
-  }
+  CHECK(overflow_ok);
   std::printf("trace %s: %s (%zu records)\n", path.c_str(),
-              verdict.ok && read_ok ? "accepted" : "REJECTED", records.size());
+              accepted ? "accepted" : "REJECTED", records.size());
   if (!verdict.ok) {
     std::fprintf(stderr, "trace %s rejected at record %zu: %s\n", path.c_str(),
                  verdict.record_index, verdict.reason.c_str());
+  }
+  if (read_ok && verdict.ok && !overflow_ok) {
+    std::fprintf(stderr, "trace %s rejected: %s\n", path.c_str(),
+                 overflow_reason.c_str());
+  }
+  if (!accepted) {
+    std::fprintf(stderr, "trace %s: produced-epoch regression failed\n",
+                 path.c_str());
   }
 }
 
@@ -739,6 +864,7 @@ int main(int argc, char **argv) {
   const std::string mode = argc > 1 ? argv[1] : "";
   if (mode == "trace") {
     test_trace_negative_controls();
+    test_trace_produced_epochs();
     test_trace_writer_bounds("m203-trace-control");
     CHECK(accepts(suppressed_value_root_trace()));
     if (failures != 0) {

@@ -85,22 +85,24 @@ TraceIdentity identity_for(const edgellm::RequestHandle &handle) {
 }
 
 // Builds one observation from the owner-visible state. `identity` carries the
-// real RequestKey; `epoch` is the step epoch that produced this observation;
-// `snapshot` is a charge/lease sample taken before the event (so completion
-// rows show the pre-publication timeline) and defaults to a fresh sample. The
-// residency seam is synchronized by the charge-mutex fix, so a sample is safe.
-edgellm::test::trace::Record
-make_trace_record(edgellm::Engine &engine, const TraceIdentity &identity,
-                  std::uint64_t epoch, const char *phase,
-                  std::uint64_t cursor_before, std::uint64_t cursor_after,
-                  const char *disposition, std::uint32_t terminal_count = 0,
-                  const Residency *snapshot = nullptr) {
+// real RequestKey; `epoch`/`cursor_before`/`cursor_after` are either the
+// producing step's provenance (taken from the polled event) or the claimed
+// dispatch identity for a control row, as named by `produced`. `snapshot` is a
+// charge/lease sample taken before the event (so completion rows show the
+// pre-publication timeline) and defaults to a fresh sample. The residency seam
+// is synchronized by the charge-mutex fix, so a sample is safe.
+edgellm::test::trace::Record make_trace_record(
+    edgellm::Engine &engine, const TraceIdentity &identity, std::uint64_t epoch,
+    const char *phase, std::uint64_t cursor_before, std::uint64_t cursor_after,
+    const char *disposition, std::uint32_t terminal_count = 0,
+    const Residency *snapshot = nullptr, std::uint32_t produced = 0) {
   edgellm::test::trace::Record record;
   const auto instance = g_engine_instances.find(&engine);
   record.instance = instance != g_engine_instances.end() ? instance->second : 0;
   record.slot = identity.slot;
   record.generation = identity.generation;
   record.epoch = epoch;
+  record.produced = produced;
   record.phase = phase;
   record.cursor_before = cursor_before;
   record.cursor_after = cursor_after;
@@ -125,8 +127,9 @@ make_trace_record(edgellm::Engine &engine, const TraceIdentity &identity,
     }                                                                          \
   } while (0)
 
-// Control/pre-dispatch row: the claimed dispatch epoch is the only one that
-// exists. Gated so a disabled sink pays no identity lookup.
+// Control/pre-dispatch row: the claimed dispatch epoch and KV range are the
+// only identity that exists, and the row is explicitly not produced by a step.
+// Gated so a disabled sink pays no identity lookup.
 void trace_pause(edgellm::Engine &engine, const edgellm::RequestHandle &handle,
                  const char *phase, const char *disposition) {
   if (g_trace == nullptr) {
@@ -134,15 +137,8 @@ void trace_pause(edgellm::Engine &engine, const edgellm::RequestHandle &handle,
   }
   const TraceIdentity identity = identity_for(handle);
   trace_observe(make_trace_record(engine, identity, identity.dispatch_epoch,
-                                  phase, 0, 0, disposition));
-}
-
-// The producing epoch of a published event, or the claimed dispatch epoch for
-// a pre-dispatch control terminal. Admission epoch 1 never labels an event that
-// a step produced.
-[[nodiscard]] std::uint64_t producing_epoch(const TraceIdentity &identity) {
-  return identity.event_epoch != 0 ? identity.event_epoch
-                                   : identity.dispatch_epoch;
+                                  phase, identity.dispatch_cursor_before,
+                                  identity.dispatch_cursor_after, disposition));
 }
 
 const char *end_reason_name(edgellm::EndReason reason) noexcept {
@@ -697,11 +693,22 @@ bool wait_for(const std::function<bool()> &predicate,
   }
   const TraceIdentity identity =
       g_trace != nullptr ? identity_for(handle) : TraceIdentity{};
+  // Provenance comes from the polled terminal itself. Only a control terminal
+  // that genuinely has no producing step (epoch 0) falls back to the claimed
+  // dispatch identity, and is marked as not produced.
+  const edgellm::EventProvenance provenance = terminal->provenance();
+  const bool produced = provenance.epoch != 0;
+  const std::uint64_t epoch =
+      produced ? provenance.epoch : identity.dispatch_epoch;
+  const std::uint64_t cursor_before =
+      produced ? provenance.cursor_before : identity.dispatch_cursor_before;
+  const std::uint64_t cursor_after =
+      produced ? provenance.cursor_after : identity.dispatch_cursor_after;
   const bool committed = commits_on_terminal(terminal->reason());
-  TRACE_OBSERVE(engine, identity, producing_epoch(identity),
-                committed ? "committed" : "aborted",
-                identity.event_cursor_before, identity.event_cursor_after,
-                end_reason_name(terminal->reason()), 1, &snapshot);
+  TRACE_OBSERVE(engine, identity, epoch, committed ? "committed" : "aborted",
+                cursor_before, cursor_after,
+                end_reason_name(terminal->reason()), 1, &snapshot,
+                produced ? 1U : 0U);
   return terminal->reason() == reason;
 }
 
@@ -722,9 +729,19 @@ poll_token(Engine &engine, RequestHandle &handle,
   }
   const TraceIdentity identity =
       g_trace != nullptr ? identity_for(handle) : TraceIdentity{};
-  TRACE_OBSERVE(engine, identity, producing_epoch(identity), "committed",
-                identity.event_cursor_before, identity.event_cursor_after,
-                "token", 0, &snapshot);
+  // A token always carries the provenance of the step that produced it. An
+  // absent provenance is a regression: fall back to the dispatch identity and
+  // mark the row unproduced so the validator rejects it.
+  const edgellm::EventProvenance provenance = token->provenance;
+  const bool produced = provenance.epoch != 0;
+  const std::uint64_t epoch =
+      produced ? provenance.epoch : identity.dispatch_epoch;
+  const std::uint64_t cursor_before =
+      produced ? provenance.cursor_before : identity.dispatch_cursor_before;
+  const std::uint64_t cursor_after =
+      produced ? provenance.cursor_after : identity.dispatch_cursor_after;
+  TRACE_OBSERVE(engine, identity, epoch, "committed", cursor_before,
+                cursor_after, "token", 0, &snapshot, produced ? 1U : 0U);
   return token->token;
 }
 
@@ -1190,9 +1207,9 @@ void check_ambiguous_quarantine(Engine &eng, MockBarrier &barrier,
   const ellm_telemetry telemetry = backend_telemetry(eng);
   if (g_trace != nullptr) {
     const TraceIdentity identity = identity_for(handle);
-    TRACE_OBSERVE(eng, identity, producing_epoch(identity), "quarantined",
-                  identity.event_cursor_before, identity.event_cursor_after,
-                  "ambiguous");
+    TRACE_OBSERVE(eng, identity, identity.dispatch_epoch, "quarantined",
+                  identity.dispatch_cursor_before,
+                  identity.dispatch_cursor_after, "ambiguous");
   }
   CHECK(telemetry.live_sequences == 2);
   auto rejected = eng.submit(make_spec({4}, 1));
@@ -1223,9 +1240,9 @@ void test_event_lost_after_write() {
   (void)EngineAccess::wait_owner_idle(eng, 5s);
   if (g_trace != nullptr) {
     const TraceIdentity identity = identity_for(live.value());
-    TRACE_OBSERVE(eng, identity, producing_epoch(identity), "quarantined",
-                  identity.event_cursor_before, identity.event_cursor_after,
-                  "event_lost");
+    TRACE_OBSERVE(eng, identity, identity.dispatch_epoch, "quarantined",
+                  identity.dispatch_cursor_before,
+                  identity.dispatch_cursor_after, "event_lost");
   }
 
   auto rejected = eng.submit(make_spec({4}, 1));

@@ -108,6 +108,15 @@ struct MailboxControl {
   bool closed = false;
 };
 
+// The claimed step's dispatch identity, written by the owner and read by the
+// test-only trace seam. All three fields are one snapshot: a concurrent
+// publication can never produce a mixed epoch/range pair.
+struct DispatchIdentity {
+  std::uint64_t epoch = 0;
+  std::uint64_t cursor_before = 0;
+  std::uint64_t cursor_after = 0;
+};
+
 // Shared per-request control block. The handle keeps this alive so a dropped
 // or moved-from handle can signal cancellation and release its client credit
 // safely even after the owner has recycled the slot.
@@ -118,18 +127,12 @@ struct RequestControl {
   // client handle can still name its physical plan after the slot is recycled.
   std::uint64_t epoch = 0;
   // The per-step dispatch epoch and KV commit range of the command currently
-  // claimed for this request (0 before the first dispatch). The owner stores
-  // them with release ordering; the test-only trace seam reads them with
-  // acquire ordering.
-  std::atomic<std::uint64_t> dispatch_epoch{0};
-  std::atomic<std::uint64_t> dispatch_cursor_before{0};
-  std::atomic<std::uint64_t> dispatch_cursor_after{0};
-  // The epoch and KV commit range of the step that produced the most recently
-  // published token/terminal. Written before the mailbox push under the
-  // mailbox lock, so a consumer that pops the event observes it.
-  std::atomic<std::uint64_t> event_epoch{0};
-  std::atomic<std::uint64_t> event_cursor_before{0};
-  std::atomic<std::uint64_t> event_cursor_after{0};
+  // claimed for this request (0 before the first dispatch), guarded by
+  // `dispatch_mutex` so a reader sees one consistent snapshot. Published
+  // events carry their own provenance instead; this identity is only for
+  // control/pre-dispatch trace rows.
+  std::mutex dispatch_mutex;
+  DispatchIdentity dispatch_identity{};
   std::atomic<bool> cancel_requested{false};
   std::shared_ptr<RequestTable> table;
   std::shared_ptr<MailboxControl> mailbox;
@@ -230,20 +233,19 @@ public:
 
   static Residency residency(Engine &engine);
 
-  // Test-only observation: the physical slot, generation, current dispatch
-  // epoch and the producing epoch/KV range of the last published event. The
-  // slot/generation are the admitted RequestKey. `event_epoch` is the epoch of
-  // the step that produced the token/terminal the consumer just popped;
-  // `dispatch_epoch` is the claimed step's epoch (0 before the first claim).
-  // Stable for the handle lifetime, so a trace can name the real plan even
-  // after the slot is recycled, and matches the MLX plan epoch semantics.
+  // Test-only observation: the physical slot, generation and the claimed
+  // dispatch identity. The slot/generation are the admitted RequestKey;
+  // `dispatch_epoch` and the cursor range are the command currently claimed for
+  // this request (0 before the first claim). Published events carry their own
+  // provenance, so this snapshot is only for control/pre-dispatch rows. It is
+  // stable for the handle lifetime, so a trace can name the real plan even
+  // after the slot is recycled.
   struct RequestTraceIdentity {
     std::uint64_t slot = 0;
     std::uint64_t generation = 0;
     std::uint64_t dispatch_epoch = 0;
-    std::uint64_t event_epoch = 0;
-    std::uint64_t event_cursor_before = 0;
-    std::uint64_t event_cursor_after = 0;
+    std::uint64_t dispatch_cursor_before = 0;
+    std::uint64_t dispatch_cursor_after = 0;
   };
   static RequestTraceIdentity
   request_trace_identity(const RequestHandle &handle);

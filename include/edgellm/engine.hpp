@@ -32,12 +32,28 @@ using RequestId = std::uint64_t;
 // Monotonic deadline, compared against the owner's injected clock.
 using Deadline = std::chrono::steady_clock::time_point;
 
+// Provenance of the execution step that produced a published event. `epoch` is
+// the per-step dispatch/plan epoch of the ticket or plan that created the
+// observation; the cursors are its KV commit range (`prior_kv` ->
+// `prior_kv + query_count`). A zero `epoch` means "no producing step": a
+// control terminal published before any claim, or a driver-level observation.
+// The fields travel with the event itself, so a reader cannot observe the
+// identity of a later publication in place of the step that produced it.
+struct EventProvenance {
+  std::uint64_t epoch = 0;
+  std::uint64_t cursor_before = 0;
+  std::uint64_t cursor_after = 0;
+};
+
 // One emitted token. `position` is zero-based in the complete history, so the
-// first generated token is at position == prompt length.
+// first generated token is at position == prompt length. `provenance` is
+// stamped at publication from the producing step; the default keeps aggregate
+// construction source-compatible.
 struct TokenEvent {
   RequestId id;
   TokenId token;
   std::uint32_t position;
+  EventProvenance provenance{};
 };
 
 // Why a request reached a terminal outcome. Distinct from the status code the
@@ -70,6 +86,13 @@ public:
   RequestId id() const noexcept { return id_; }
   EndReason reason() const noexcept { return reason_; }
   StatusCode status() const noexcept { return status_; }
+  const EventProvenance &provenance() const noexcept { return provenance_; }
+
+  // Publication stamps the producing step before the mailbox push. Named
+  // factories leave the default {0,0,0}, which means "no producing step".
+  void set_provenance(EventProvenance provenance) noexcept {
+    provenance_ = provenance;
+  }
 
 private:
   TerminalEvent(RequestId id, EndReason reason, StatusCode status) noexcept;
@@ -77,6 +100,7 @@ private:
   RequestId id_ = 0;
   EndReason reason_ = EndReason::cancelled;
   StatusCode status_ = StatusCode::cancelled;
+  EventProvenance provenance_{};
 };
 
 // One poll outcome: a token or a terminal. A poll timeout is a failed

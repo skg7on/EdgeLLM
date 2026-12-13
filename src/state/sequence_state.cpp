@@ -221,6 +221,11 @@ SequenceState::apply_completion(ExecutionPlan &plan, ExecutionResult result,
         invalid("commit: incomplete owner commit context"));
   }
   const StepIntent &intent = plan.intent();
+  // Provenance travels with every event this decision creates, so a consumer
+  // that pops it names the step that produced it even if a later step publishes
+  // on the same request.
+  const EventProvenance provenance{intent.epoch, intent.prior_kv,
+                                   intent.prior_kv + intent.query_count};
   const CommandLease &lease = *context.lease;
 
   // 1. The trusted command identity: the fenced lease, the live table entry and
@@ -297,6 +302,11 @@ SequenceState::apply_completion(ExecutionPlan &plan, ExecutionResult result,
     publication.mailbox_ = context.mailbox;
     publication.kind_ = PublicationKind::Suppressed;
     publication.effects_ = effects;
+    if (terminal) {
+      // The suppression decision belongs to this step: it ran to a fence and a
+      // control won before publication. It still names the producing step.
+      terminal->set_provenance(provenance);
+    }
     publication.terminal_event_ = std::move(terminal);
     publication.mark_finished_ = true;
     return publication;
@@ -515,7 +525,9 @@ SequenceState::apply_completion(ExecutionPlan &plan, ExecutionResult result,
     publication.mailbox_ = context.mailbox;
     publication.kind_ = PublicationKind::Overflow;
     publication.effects_ = overflow.value();
-    publication.terminal_event_ = TerminalEvent::slow_reader(id_);
+    TerminalEvent terminal = TerminalEvent::slow_reader(id_);
+    terminal.set_provenance(provenance);
+    publication.terminal_event_ = terminal;
     publication.mark_finished_ = true;
     return ok(std::move(publication));
   }
@@ -545,10 +557,13 @@ SequenceState::apply_completion(ExecutionPlan &plan, ExecutionResult result,
   }
   if (emitted) {
     publication.history_token_ = token;
-    publication.token_event_ = TokenEvent{id_, token, live.history_len};
+    publication.token_event_ =
+        TokenEvent{id_, token, live.history_len, provenance};
   }
   if (terminal) {
-    publication.terminal_event_ = terminal_for(id_, reason);
+    TerminalEvent event = terminal_for(id_, reason);
+    event.set_provenance(provenance);
+    publication.terminal_event_ = event;
   }
   publication.mark_finished_ = terminal;
   return ok(std::move(publication));
@@ -609,7 +624,10 @@ Result<PreparedPublication> SequenceState::prepare_invalidation(
   publication.effects_ = failed.value();
   publication.invalidation_ = std::move(invalidation);
   publication.retire_owner_ = true;
-  publication.terminal_event_ = failed_for(id_, status);
+  TerminalEvent failure = failed_for(id_, status);
+  failure.set_provenance(EventProvenance{intent.epoch, intent.prior_kv,
+                                         intent.prior_kv + intent.query_count});
+  publication.terminal_event_ = failure;
   publication.mark_finished_ = true;
   return ok(std::move(publication));
 }

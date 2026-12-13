@@ -53,11 +53,15 @@ struct Record {
   std::uint64_t instance = 0;
   // Command identity. `slot`/`generation` are the real RequestKey and
   // `generation` advances when a slot is reused. `epoch` is the per-step
-  // dispatch/plan epoch (the admission epoch before the first dispatch), the
-  // same meaning the native MLX observation carries.
+  // dispatch/plan epoch, the same meaning the native MLX observation carries.
   std::uint64_t slot = 0;
   std::uint64_t generation = 0;
   std::uint64_t epoch = 0;
+  // 1 when the observation was produced by a claimed execution step and
+  // therefore carries that step's epoch and KV range. 0 for a control,
+  // pre-dispatch or direct-API row, where `epoch` is the current dispatch epoch
+  // (possibly 0) and "no producing step" is the only legal reading.
+  std::uint32_t produced = 0;
   // Transaction phase label: reserved/prepared/submitted/completed/committed/
   // aborted/quarantined.
   std::string phase;
@@ -128,6 +132,17 @@ inline bool is_terminal_phase(const std::string &phase) noexcept {
 inline Verdict validate(std::span<const Record> records) {
   Verdict verdict;
   std::vector<std::array<std::uint64_t, 4>> terminal_commands;
+  // The last produced observation of each command, used to prove that a
+  // produced row carries the step that actually produced it: at most one epoch
+  // per KV range, contiguous KV when the epoch advances, and a restart only
+  // from the beginning of the history.
+  struct ProducedStep {
+    std::array<std::uint64_t, 3> command{};
+    std::uint64_t epoch = 0;
+    std::uint64_t cursor_before = 0;
+    std::uint64_t cursor_after = 0;
+  };
+  std::vector<ProducedStep> produced_steps;
   for (std::size_t index = 0; index < records.size(); ++index) {
     const Record &record = records[index];
     const auto fail = [&](std::string reason) {
@@ -139,6 +154,72 @@ inline Verdict validate(std::span<const Record> records) {
     if (record.serial != index + 1) {
       return fail("observation serial " + std::to_string(record.serial) +
                   " is not contiguous at index " + std::to_string(index));
+    }
+    // A produced observation names the claimed step that created it. Epoch 0
+    // is reserved for "no producing step"; the admission epoch 1 never labels
+    // a produced output.
+    const bool token_row = record.disposition == "token";
+    if (token_row && record.produced == 0) {
+      return fail("token row claims no producing step");
+    }
+    if (record.produced != 0) {
+      if (record.epoch < 2) {
+        return fail("produced observation names step epoch " +
+                    std::to_string(record.epoch) + ", not a claimed step");
+      }
+      if (record.cursor_after < record.cursor_before) {
+        return fail("produced observation has a backwards KV range " +
+                    std::to_string(record.cursor_before) + " -> " +
+                    std::to_string(record.cursor_after));
+      }
+      const std::array<std::uint64_t, 3> command{record.instance, record.slot,
+                                                 record.generation};
+      ProducedStep *previous = nullptr;
+      for (auto &seen : produced_steps) {
+        if (seen.command == command) {
+          previous = &seen;
+          break;
+        }
+      }
+      if (previous == nullptr) {
+        // The first produced step of a command begins at the admitted prefix.
+        if (record.cursor_before != 0) {
+          return fail("first produced step starts at KV " +
+                      std::to_string(record.cursor_before) +
+                      ", not the admitted prefix 0");
+        }
+        produced_steps.push_back(ProducedStep{
+            command, record.epoch, record.cursor_before, record.cursor_after});
+      } else {
+        if (record.epoch < previous->epoch) {
+          return fail("produced step epoch " + std::to_string(record.epoch) +
+                      " is older than an observed epoch " +
+                      std::to_string(previous->epoch));
+        }
+        if (record.epoch == previous->epoch) {
+          // Two observations for one step share the step's exact KV range.
+          if (record.cursor_before != previous->cursor_before ||
+              record.cursor_after != previous->cursor_after) {
+            return fail("produced step epoch " + std::to_string(record.epoch) +
+                        " mixes KV ranges " +
+                        std::to_string(record.cursor_before) + " -> " +
+                        std::to_string(record.cursor_after) + " and " +
+                        std::to_string(previous->cursor_before) + " -> " +
+                        std::to_string(previous->cursor_after));
+          }
+        } else if (record.cursor_before != 0 &&
+                   record.cursor_before != previous->cursor_after) {
+          // A later step continues the committed KV, unless a replay restarts
+          // from the beginning of the retained history.
+          return fail("produced step epoch " + std::to_string(record.epoch) +
+                      " starts at KV " + std::to_string(record.cursor_before) +
+                      ", not at the previous commit " +
+                      std::to_string(previous->cursor_after));
+        }
+        previous->epoch = record.epoch;
+        previous->cursor_before = record.cursor_before;
+        previous->cursor_after = record.cursor_after;
+      }
     }
     if (detail::is_live_phase(record.phase) && record.leased == 0) {
       return fail("early release: phase " + record.phase +
@@ -253,11 +334,12 @@ inline std::optional<Record> parse_line(std::string_view line) {
   auto slot = detail::json_u64(line, "slot");
   auto generation = detail::json_u64(line, "generation");
   auto epoch = detail::json_u64(line, "epoch");
+  auto produced = detail::json_u64(line, "produced");
   auto phase = detail::json_string(line, "phase");
   auto disposition = detail::json_string(line, "disposition");
   auto path = detail::json_string(line, "path");
-  if (!serial || !instance || !slot || !generation || !epoch || !phase ||
-      !disposition || !path) {
+  if (!serial || !instance || !slot || !generation || !epoch || !produced ||
+      !phase || !disposition || !path) {
     return std::nullopt;
   }
   Record record;
@@ -266,6 +348,7 @@ inline std::optional<Record> parse_line(std::string_view line) {
   record.slot = *slot;
   record.generation = *generation;
   record.epoch = *epoch;
+  record.produced = static_cast<std::uint32_t>(*produced);
   record.phase = std::string(*phase);
   record.disposition = std::string(*disposition);
   record.path = std::string(*path);
@@ -419,6 +502,7 @@ private:
     out += ",\"slot\":" + std::to_string(record.slot);
     out += ",\"generation\":" + std::to_string(record.generation);
     out += ",\"epoch\":" + std::to_string(record.epoch);
+    out += ",\"produced\":" + std::to_string(record.produced);
     out += ",\"phase\":\"" + record.phase + "\"";
     out += ",\"cursor_before\":" + std::to_string(record.cursor_before);
     out += ",\"cursor_after\":" + std::to_string(record.cursor_after);
