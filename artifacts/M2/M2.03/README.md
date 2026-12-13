@@ -18,7 +18,7 @@ race, the per-step dispatch identity and per-event provenance.
 - **Tested code revision (`revision`)** `c73df80d8ea77df1631214c22e2d772a0f574a1f`.
   This is the tree built and tested on both hosts. It adds per-event provenance
   on top of the residency-seam and dispatch-epoch fixes.
-- **Evidence revision (`evidence_revision`)** `__EVIDENCE_REVISION__` — the
+- **Evidence revision (`evidence_revision`)** `722e132bbcb34b2b600392edffb4b532ff7ab3d5` — the
   commit whose tree adds the refreshed raw logs, traces and metadata. A later
   metadata commit pins this value; the raw files did not change between the
   evidence and pin commits, so every `raw[]` digest matches `evidence_revision`.
