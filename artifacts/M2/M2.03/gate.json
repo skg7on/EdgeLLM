@@ -9,7 +9,7 @@
   ],
   "revision": "1d124f3e0b367edcf0a329f76f80beaad3e2a8fc",
   "code_revision": "1d124f3e0b367edcf0a329f76f80beaad3e2a8fc",
-  "evidence_revision": "__EVIDENCE_REVISION__",
+  "evidence_revision": "92783dfb8d02ee023b15e5eda8a4a31db399e9ee",
   "revision_state": "`revision` is the tree built and tested on both hosts; `code_revision` adds the retained-charge mutex (bf592e0) and the per-step producing epoch/KV range recorded on the request control (2653455), both synchronized with the scripted and device owner paths. `evidence_revision` is the commit whose tree contains the refreshed raw logs and traces; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
   "generated": "2026-12-13T14:14:10Z",
   "reviewer": "independent task review pending",
