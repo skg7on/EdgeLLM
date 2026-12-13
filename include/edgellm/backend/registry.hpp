@@ -19,16 +19,19 @@
 #include <string_view>
 #include <vector>
 
+#include <edgellm/backend/abi.h>
 #include <edgellm/types.hpp>
 
 namespace edgellm {
 
-// A built-in backend identity. The descriptor owns its strings, so a value
-// returned by lookup stays valid after the source registry, or the temporary
-// that produced the ID, goes away.
+// A built-in backend identity. The descriptor owns its strings and an owned
+// copy of the backend's dispatch table, so a value returned by lookup stays
+// valid after the source registry, the temporary that produced the ID, or the
+// caller's table goes away.
 struct BackendDescriptor {
   std::string id;
   std::string device;
+  ellm_backend_api api;
 };
 
 // Explicit, case-sensitive built-in backend registry. IDs are unique. An

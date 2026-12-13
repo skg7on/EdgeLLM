@@ -114,6 +114,35 @@ carries the per-item `{request, epoch, processed_count, state_disposition}` and
 a tagged selection handle. Poll status is distinct from completion status and
 from the operation error.
 
+### 4.1 M2.02 draft dispatch table
+
+ABI 1.1 gains the complete backend dispatch table `ellm_backend_api`. Every
+entry returns `ellm_status` and takes a pointer to a const, header-first
+operation descriptor with caller-provided output pointers. The first fifteen
+slots (`open_device` through `drain`) are required;
+`ELLM_BACKEND_API_V1_REQUIRED_SIZE` measures the prefix through the first
+optional slot. The trailing `snapshot`, `share`, `copy`, `rollback` and
+`device_sampling` slots are optional: they are present only when the table's
+`header.struct_size` covers them and the matching feature bit is advertised.
+The table reuses the M0.06 `estimate`, `prepare`, `submit`, `poll` and
+`release` descriptors unchanged.
+
+`BackendDescriptor` owns a validated copy of the table. Registration rejects a
+wrong major version, a prefix shorter than the required size, a missing
+required slot, an unknown feature bit, or a feature bit whose optional slot is
+absent (and the reverse) with `abi_mismatch`, leaving the registry unchanged.
+A larger compatible minor is accepted: at most `header.struct_size` bytes are
+copied after zero-initialization, unknown tail bytes are never read or
+retained, and mutating the source table after registration cannot change the
+stored copy. The new fixed constants are `ELLM_DTYPE_*`, `ELLM_LAYOUT_*` and
+`ELLM_FEATURE_{COPY,ROLLBACK}`.
+
+`backends/common/abi_guard.hpp` wraps C entry points: `guard_thunk` maps
+`std::bad_alloc` to `resource_exhausted` and any other exception to
+`internal_invariant`, `normalize_status` rejects undocumented status values,
+and `api_field_present` checks an optional field against the declared byte size
+before it is inspected. No existing struct field or layout changed.
+
 ### 5. M2 and M6 ownership
 
 | Item | M0.06 locks | M2 may change | M6 freezes |
@@ -154,3 +183,7 @@ completion from enqueue.
   `include/edgellm/backend/mock_events.hpp`
 - `tests/conformance/abi_contract_c11.c`, `tests/conformance/abi_contract_cpp.cpp`,
   `tests/conformance/mock_events.cpp`
+- M2.02 draft table: `include/edgellm/backend/registry.hpp`,
+  `src/execution/registry.cpp`, `backends/common/abi_guard.hpp`,
+  `tests/conformance/registry.cpp`, and `tests/conformance/abi_c11.c`
+  (T-M0-01 smoke and T-M2-02 table recompilation)

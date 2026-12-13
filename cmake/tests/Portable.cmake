@@ -39,6 +39,12 @@ edgellm_add_c11_test(edgellm_abi_c11 T-M0-01.abi_c11
 edgellm_add_c11_test(edgellm_abi_contract_c11 T-M0-06.abi_c11
   tests/conformance/abi_contract_c11.c)
 
+# The same C11 source compiled a second time with the M2 table asserts and
+# callbacks; the M0-01 smoke target above stays unchanged.
+edgellm_add_c11_test(edgellm_m2_abi_table T-M2-02.abi_c11
+  tests/conformance/abi_c11.c)
+target_compile_definitions(edgellm_m2_abi_table PRIVATE EDGELLM_M2_ABI_TABLE=1)
+
 add_executable(edgellm_abi_contract_cpp
   tests/conformance/abi_contract_cpp.cpp)
 edgellm_configure_cxx(edgellm_abi_contract_cpp PRIVATE)
@@ -93,6 +99,8 @@ edgellm_add_fixture_test(edgellm_m1_sequence_cursor T-M1-05.cursor
 add_executable(edgellm_m2_registry tests/conformance/registry.cpp)
 edgellm_configure_cxx(edgellm_m2_registry PRIVATE)
 target_link_libraries(edgellm_m2_registry PRIVATE edgellm_mock)
+target_include_directories(edgellm_m2_registry PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
 add_test(NAME T-M2-02.registry COMMAND edgellm_m2_registry)
 set_tests_properties(T-M2-02.registry PROPERTIES
   LABELS "conformance;unit"

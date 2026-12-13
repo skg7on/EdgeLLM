@@ -83,7 +83,28 @@ enum {
   ELLM_FEATURE_RAGGED_BATCH = 1u << 3,
   ELLM_FEATURE_SNAPSHOT = 1u << 4,
   ELLM_FEATURE_DEVICE_SAMPLING = 1u << 5,
-  ELLM_FEATURE_PREFIX_SHARING = 1u << 6
+  ELLM_FEATURE_PREFIX_SHARING = 1u << 6,
+  ELLM_FEATURE_COPY = 1u << 7,
+  ELLM_FEATURE_ROLLBACK = 1u << 8
+};
+
+// Element dtypes advertised by a model profile. A value the core does not
+// recognize is not silently treated as FP32 or dequantized.
+enum {
+  ELLM_DTYPE_UNSPECIFIED = 0,
+  ELLM_DTYPE_F32 = 1,
+  ELLM_DTYPE_F16 = 2,
+  ELLM_DTYPE_BF16 = 3,
+  ELLM_DTYPE_Q4_AFFINE = 4
+};
+
+// Physical state layout advertised by a model profile. Dense, paged and
+// opaque layouts are distinct negotiated capabilities.
+enum {
+  ELLM_LAYOUT_UNSPECIFIED = 0,
+  ELLM_LAYOUT_DENSE = 1,
+  ELLM_LAYOUT_PAGED = 2,
+  ELLM_LAYOUT_OPAQUE = 3
 };
 
 // Result selection and state disposition. A preserved state is still valid;
@@ -337,6 +358,190 @@ typedef struct ellm_mock_event_script {
   const ellm_mock_event_step *steps;
   uint64_t step_count;
 } ellm_mock_event_script;
+
+// ---------------------------------------------------------------------------
+// M2.02 draft dispatch table. ABI 1.1; every structure is header-first and
+// every output pointer is caller-provided. M6 freezes the public offsets.
+// ---------------------------------------------------------------------------
+
+// One selectable execution profile. `caps` carries its own header and must be
+// validated too. `exact_batch`/`exact_query` pin a fixed shape; zero means
+// "any value up to the caps ceiling".
+typedef struct ellm_profile_row {
+  ellm_header header;
+  ellm_model_caps caps;
+  uint32_t exact_batch;
+  uint32_t exact_query;
+} ellm_profile_row;
+
+typedef struct ellm_open_device_desc {
+  ellm_header header;
+  uint32_t device_ordinal;
+  uint32_t reserved;
+  ellm_handle *device_out;
+} ellm_open_device_desc;
+
+typedef struct ellm_probe_desc {
+  ellm_header header;
+  ellm_handle device;
+  ellm_model_caps *profiles; /* capacity rows */
+  uint64_t capacity;
+  uint64_t *count_out; /* required count; > capacity => resource_exhausted */
+} ellm_probe_desc;
+
+// A sized model reference. Paths are byte views, not NUL-terminated strings.
+typedef struct ellm_model_source {
+  ellm_header header;
+  const char *manifest_path;
+  uint64_t manifest_path_size;
+  const char *fixture_path;
+  uint64_t fixture_path_size;
+} ellm_model_source;
+
+typedef struct ellm_load_model_desc {
+  ellm_header header;
+  ellm_handle device;
+  const ellm_model_source *source;
+  ellm_handle *model_out;
+} ellm_load_model_desc;
+
+typedef struct ellm_model_caps_desc {
+  ellm_header header;
+  ellm_handle model;
+  ellm_profile_row *profiles; /* capacity rows */
+  uint64_t capacity;
+  uint64_t *count_out;
+} ellm_model_caps_desc;
+
+typedef struct ellm_create_sequence_desc {
+  ellm_header header;
+  ellm_handle model;
+  const ellm_profile_row *profile;
+  ellm_handle *sequence_out;
+} ellm_create_sequence_desc;
+
+typedef struct ellm_reserve_desc {
+  ellm_header header;
+  ellm_handle model;
+  const ellm_batch_desc *batch;
+  const ellm_memory_estimate *estimate;
+  ellm_handle *reservation_out;
+} ellm_reserve_desc;
+
+typedef struct ellm_read_result_desc {
+  ellm_header header;
+  ellm_handle result;
+  ellm_result_desc *items_out;
+} ellm_read_result_desc;
+
+// Reads one selected range. Exactly one of `logits`/`tokens` is used, chosen
+// by `selection_mode`; `capacity` is in elements and `written_out` reports the
+// count actually copied.
+typedef struct ellm_read_selection_desc {
+  ellm_header header;
+  ellm_handle result;
+  uint32_t selection_mode;
+  uint32_t reserved;
+  ellm_range range;
+  float *logits;
+  int32_t *tokens;
+  uint64_t capacity;
+  uint64_t *written_out;
+} ellm_read_selection_desc;
+
+typedef struct ellm_telemetry {
+  ellm_header header;
+  uint64_t live_devices;
+  uint64_t live_models;
+  uint64_t live_sequences;
+  uint64_t live_reservations;
+  uint64_t live_plans;
+  uint64_t live_events;
+  uint64_t live_results;
+  uint64_t resident_bytes;
+  uint64_t peak_bytes;
+} ellm_telemetry;
+
+typedef struct ellm_telemetry_desc {
+  ellm_header header;
+  ellm_handle device;
+  ellm_telemetry *telemetry_out;
+} ellm_telemetry_desc;
+
+typedef struct ellm_drain_desc {
+  ellm_header header;
+  ellm_handle device;
+  uint64_t timeout_ns;
+} ellm_drain_desc;
+
+// Optional extension descriptors. Their dispatch slots are present only when
+// the corresponding feature bit is advertised and lies inside struct_size.
+typedef struct ellm_snapshot_desc {
+  ellm_header header;
+  ellm_handle sequence;
+  ellm_handle *snapshot_out;
+} ellm_snapshot_desc;
+
+typedef struct ellm_share_desc {
+  ellm_header header;
+  ellm_handle snapshot;
+  uint64_t token_count;
+  ellm_handle *sequence_out;
+} ellm_share_desc;
+
+typedef struct ellm_copy_desc {
+  ellm_header header;
+  ellm_handle source;
+  ellm_handle *copy_out;
+} ellm_copy_desc;
+
+typedef struct ellm_rollback_desc {
+  ellm_header header;
+  ellm_handle sequence;
+  uint64_t committed_kv;
+} ellm_rollback_desc;
+
+typedef struct ellm_device_sampling_desc {
+  ellm_header header;
+  ellm_handle model;
+  ellm_handle *sampler_out;
+} ellm_device_sampling_desc;
+
+// The complete backend dispatch table. Each entry returns `ellm_status` and
+// takes a pointer to a const, header-first operation descriptor. The first
+// fifteen slots are required; the trailing optional slots are present only
+// within `header.struct_size` and only when their feature bit is advertised.
+typedef struct ellm_backend_api {
+  ellm_header header;
+  uint32_t provided_features;
+  uint32_t reserved;
+  ellm_status (*open_device)(const ellm_open_device_desc *);
+  ellm_status (*probe)(const ellm_probe_desc *);
+  ellm_status (*load_model)(const ellm_load_model_desc *);
+  ellm_status (*model_caps)(const ellm_model_caps_desc *);
+  ellm_status (*create_sequence)(const ellm_create_sequence_desc *);
+  ellm_status (*reserve)(const ellm_reserve_desc *);
+  ellm_status (*estimate)(const ellm_estimate_desc *);
+  ellm_status (*prepare)(const ellm_prepare_desc *);
+  ellm_status (*submit)(const ellm_submit_desc *);
+  ellm_status (*poll)(const ellm_poll_desc *);
+  ellm_status (*read_result)(const ellm_read_result_desc *);
+  ellm_status (*read_selection)(const ellm_read_selection_desc *);
+  ellm_status (*release)(const ellm_release_desc *);
+  ellm_status (*telemetry)(const ellm_telemetry_desc *);
+  ellm_status (*drain)(const ellm_drain_desc *);
+  /* optional trailing slots; present only within header.struct_size */
+  ellm_status (*snapshot)(const ellm_snapshot_desc *);
+  ellm_status (*share)(const ellm_share_desc *);
+  ellm_status (*copy)(const ellm_copy_desc *);
+  ellm_status (*rollback)(const ellm_rollback_desc *);
+  ellm_status (*device_sampling)(const ellm_device_sampling_desc *);
+} ellm_backend_api;
+
+// Byte size of the required prefix, measured to the first optional slot. A
+// table whose header reports less than this is truncated and must be rejected.
+#define ELLM_BACKEND_API_V1_REQUIRED_SIZE                                      \
+  ((uint32_t)offsetof(ellm_backend_api, snapshot))
 
 // Initializer for the leading header of any versioned structure. Remaining
 // members must be zero-initialized by the caller.
