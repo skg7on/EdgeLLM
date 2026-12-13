@@ -2,8 +2,14 @@
   "schema": 1,
   "work_package": "M2.02",
   "revision": "162a31eb6960c2973c9f2559d2bf1541cdf8e87a",
-  "revision_state": "Tasks 1-6; Task 7 audit/CI/docs changes are the evidence commit produced from this working tree",
-  "generated": "2026-12-13T03:45:33Z",
+  "evidence_revision": "9070c7033149e99e73772f595bb9e50fbfdccff1",
+  "revision_state": "`revision` is the tested Tasks 1-6 code; `evidence_revision` is the audit/consumer/CI/evidence commit that produced the raw logs. The fix round adds dependency-scanner controls and regenerates the logs from the follow-up fix commit.",
+  "reproduction": {
+    "tested_code": "git checkout 162a31eb6960c2973c9f2559d2bf1541cdf8e87a",
+    "evidence": "git checkout 9070c7033149e99e73772f595bb9e50fbfdccff1",
+    "note": "check out evidence_revision, then run the commands below"
+  },
+  "generated": "2026-12-13T03:51:13Z",
   "algorithm": "sha256",
   "targets": [
     "apple-m5",
@@ -40,7 +46,9 @@
     "cmake --build --preset macos-arm64-release",
     "ctest --preset macos-arm64-release --no-tests=error --output-on-failure -R '^T-M2-02[.]'",
     "cmake -S . -B build/m202-portable -DEDGELLM_MLX=OFF -DEDGELLM_TESTS=OFF",
-    "cmake --build build/m202-portable"
+    "cmake --build build/m202-portable",
+    "otool -L build/macos-arm64-debug/edgellm build/macos-arm64-debug/edgellm_m2_backend_headers",
+    "nm -u build/macos-arm64-debug/libedgellm_core.a"
   ],
   "inputs": [
     {
@@ -81,7 +89,7 @@
     },
     {
       "path": "tests/integration/core_include_audit.cmake",
-      "sha256": "4ee41b99ffa8433c058f3623cad47a37ac3621762329c4099987aa5fe756972c"
+      "sha256": "02c110777d24af051690057b4bb573326bc940c8c30062ceb05006485beb09e3"
     },
     {
       "path": "tests/conformance/backend_headers.cpp",
@@ -95,18 +103,18 @@
   "raw": [
     {
       "path": "artifacts/M2/M2.02/raw/audit-negative-missing-tu.log",
-      "sha256": "cb6245ce2a6bfec54959e80e6f3080925b3585c8d5ffa349e103b651e265ed01",
-      "bytes": 904
+      "sha256": "a1c08a2ecf17c1fff9fff2ece533c4b3e1441ef28ba3756be3349f36fd1b4bbb",
+      "bytes": 1224
     },
     {
       "path": "artifacts/M2/M2.02/raw/audit-negative-mlx-include.log",
-      "sha256": "86f7eb03a341106b7112ecaf32ea7d2a4a41cca3eae30343d82e5886193ce696",
-      "bytes": 1028
+      "sha256": "9aa33baadc54beb5bfb6c4acd94302f31cd034aa06edbe0942fea4c834d5a9a0",
+      "bytes": 1348
     },
     {
       "path": "artifacts/M2/M2.02/raw/audit-negative-mlx-link.log",
-      "sha256": "393071971cd1d1c9104b0f4bcf3ca36c6e192e9e74a6324239b6698b48e8499a",
-      "bytes": 952
+      "sha256": "b34b8a8bc98fdf48686672fe8d2128dd5c9c560ae24d3663838131e80cdf81b4",
+      "bytes": 1272
     },
     {
       "path": "artifacts/M2/M2.02/raw/build-debug.log",
@@ -135,13 +143,23 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/core-audit-m0.log",
-      "sha256": "1dbb14392f6156750753b963a99d21c2c635100f880316929c96676a5aeda25e",
-      "bytes": 2050
+      "sha256": "0b70c1c9b1317eace262b0e73caa67f50193ad473cb0dec1f93bd783875a3626",
+      "bytes": 2249
     },
     {
       "path": "artifacts/M2/M2.02/raw/core-audit.log",
-      "sha256": "0a0d95fce9c69ca91fe8cecbcf4a81901d86ffa8e6d5b859dabeacf5aaf52591",
-      "bytes": 2588
+      "sha256": "4b1a4ebce85b2ca2eee305e356031f6224669e823c69cd46e895587ad5c74454",
+      "bytes": 2787
+    },
+    {
+      "path": "artifacts/M2/M2.02/raw/dependency-audit-nm.txt",
+      "sha256": "2abd3ce553bb50624e71fe37212fee1008ce7d63d06249a71b65c6fbf5a60876",
+      "bytes": 32484
+    },
+    {
+      "path": "artifacts/M2/M2.02/raw/dependency-audit-otool.txt",
+      "sha256": "313243641f72163aadef17487f0e3755c2f763e90c50af156555b85b1746154f",
+      "bytes": 613
     },
     {
       "path": "artifacts/M2/M2.02/raw/environment.txt",
@@ -150,7 +168,7 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-full-suite.log",
-      "sha256": "2040aa903c33f65fe0ee9d06e7198d8dac9626be7e7974e55b2f4e1ebc3f66bf",
+      "sha256": "0a5239e4a023d3ca08c82ae6eadf83d06c2245f3012ed9b39b425c5249e533dd",
       "bytes": 7746
     },
     {
@@ -160,7 +178,7 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-debug-m2.02.log",
-      "sha256": "4ba9ed2e50d65c730c7558857026b986e9f29b7ef4cdfdc33e799f374ac8bdcf",
+      "sha256": "aed35a7f1d6bfbe947761c3ca52a3ceead6015734e01d7d8bdaae985be9c320e",
       "bytes": 1269
     },
     {
@@ -180,8 +198,8 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-release-core-audit.log",
-      "sha256": "250994924af2ce3c32a77b16823e0cb8e32ede82eafff2ea30a34d422f730966",
-      "bytes": 2604
+      "sha256": "e52e6bc1e5bddbdaa27fda503c348b23757e2b2170fd41c20ecbe9c8db200e01",
+      "bytes": 2803
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-release-inventory.log",
@@ -190,7 +208,7 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/macos-arm64-release-m2.02.log",
-      "sha256": "6ee437d834e38cc179e4c7c5336602ce1b70f9fd3e026adff07a9a19e3365327",
+      "sha256": "ac2ef50e2c736ac040f54bc226c7ff8eacb9abeedfbfa91b460d00d225e949df",
       "bytes": 1271
     },
     {

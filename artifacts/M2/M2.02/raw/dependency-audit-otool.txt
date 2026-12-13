@@ -1,0 +1,11 @@
+# otool -L on the portable CLI (Apple)
+$ otool -L build/macos-arm64-debug/edgellm
+build/macos-arm64-debug/edgellm:
+	/usr/lib/libc++.1.dylib (compatibility version 1.0.0, current version 2200.32.0)
+	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.40.3)
+
+# otool -L on the public-header consumer (Apple)
+$ otool -L build/macos-arm64-debug/edgellm_m2_backend_headers
+build/macos-arm64-debug/edgellm_m2_backend_headers:
+	/usr/lib/libc++.1.dylib (compatibility version 1.0.0, current version 2200.32.0)
+	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.40.3)

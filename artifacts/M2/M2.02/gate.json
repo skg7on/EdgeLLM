@@ -1,14 +1,14 @@
 {
   "schema": 1,
   "work_package": "M2.02",
-  "status": "incomplete",
+  "status": "INCOMPLETE",
   "decision": "INCOMPLETE",
   "targets": [
     "apple-m5",
     "linux-arm64"
   ],
   "revision": "162a31eb6960c2973c9f2559d2bf1541cdf8e87a",
-  "revision_state": "Tasks 1-6; Task 7 audit/CI/docs changes are the evidence commit produced from this working tree",
+  "revision_state": "`revision` is the tested Tasks 1-6 code; `evidence_revision` is the audit/consumer/CI/evidence commit that produced the raw logs. The fix round adds dependency-scanner controls and regenerates the logs from the follow-up fix commit.",
   "generated": "2026-12-13",
   "pins": {
     "catalog": "configs/gates/v0.1.json",
@@ -91,7 +91,7 @@
       "required": true,
       "status": "PASS",
       "evidence": "artifacts/M2/M2.02/raw/core-audit.log",
-      "reason": "115 compile units; four execution TUs present; consumer deps only libc++/libSystem; core and consumer nm -u clean of MLX/Metal/Accelerate/Python; three negative controls rejected first"
+      "reason": "115 compile units; four execution TUs present; consumer compile command carries only include/; consumer deps only libc++/libSystem; core and consumer nm -u clean of MLX/Metal/Accelerate/Python; six negative controls (three compile-command, three dependency/symbol) rejected first"
     },
     {
       "id": "t-m2-02-mlx-registration",
@@ -145,8 +145,13 @@
       "required_for": "T-M2-02",
       "required": true,
       "status": "PASS",
-      "evidence": "artifacts/M2/M2.02/raw/audit-negative-mlx-include.log",
-      "reason": "synthetic MLX include, synthetic MLX link and missing execution TU each exit nonzero with the expected reason before the clean case; link and missing-TU logs sit beside the include log"
+      "evidence": [
+        "artifacts/M2/M2.02/raw/audit-negative-mlx-include.log",
+        "artifacts/M2/M2.02/raw/audit-negative-mlx-link.log",
+        "artifacts/M2/M2.02/raw/audit-negative-missing-tu.log",
+        "artifacts/M2/M2.02/raw/core-audit.log"
+      ],
+      "reason": "compile-command controls (synthetic MLX include, synthetic MLX link, missing execution TU) and dependency/symbol controls (synthetic libmlx link text, synthetic Python runtime text, synthetic accelerator nm -u symbol) each fail with the intended reason before the clean case; the inline self-test prints all six rejections"
     },
     {
       "id": "t-m0-01-core-audit-preserved",
@@ -212,5 +217,6 @@
       "evidence": "artifacts/M2/M2.02/README.md",
       "reason": "no Linux ARM64 host in this session; CI updated, push pending"
     }
-  ]
+  ],
+  "evidence_revision": "9070c7033149e99e73772f595bb9e50fbfdccff1"
 }

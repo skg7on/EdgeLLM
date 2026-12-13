@@ -84,8 +84,9 @@ ran both tests on debug, release, ASan/UBSan and TSan.
 cases pass in debug and release (eight portable plus the Apple-only MLX
 registration), the full debug suite is 64/64, and the
 [negotiation matrix](../../../artifacts/M2/M2.02/README.md#negotiation-matrix)
-matches. The extended core audit rejects synthetic MLX include/link and
-missing-execution-TU inputs before its clean pass. The Linux ARM64 debug,
+matches. The extended core audit rejects synthetic MLX include/link,
+missing-execution-TU, libmlx/Python dependency and accelerator-symbol inputs
+before its clean pass. The Linux ARM64 debug,
 release, ASan/UBSan and TSan rows are `NOT_RUN`: this session had no Linux
 host, and the workflow step is updated but not pushed. Those required rows hold
 the package at `INCOMPLETE`. MLX registration, probe and model caps are

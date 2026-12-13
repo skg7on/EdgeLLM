@@ -15,6 +15,9 @@ test 49
 49: -- core audit self-test: synthetic MLX include entry rejected
 49: -- core audit self-test: synthetic MLX link entry rejected
 49: -- core audit self-test: missing execution translation unit rejected
+49: -- core audit self-test: synthetic libmlx dependency rejected
+49: -- core audit self-test: synthetic Python dependency rejected
+49: -- core audit self-test: synthetic accelerator symbol rejected
 49: -- core include and linkage audit passed (115 compile units)
 1/1 Test #49: T-M2-02.core_audit ...............   Passed    0.17 sec
 

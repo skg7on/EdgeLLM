@@ -10,9 +10,15 @@ Evidence for Task 7 of the
 rows did not run because this session has no Linux host. The workflow step is
 updated but not pushed.
 
-- **Tested revision** `162a31eb6960c2973c9f2559d2bf1541cdf8e87a` (Tasks 1–6).
-  Task 7's audit, consumer, CI step and evidence are the changes recorded by the
-  evidence commit; the logs below were produced from that working tree.
+- **Tested code revision** `162a31eb6960c2973c9f2559d2bf1541cdf8e87a`
+  (Tasks 1–6).
+- **Evidence revision** `9070c7033149e99e73772f595bb9e50fbfdccff1` — the
+  audit, consumer, CI, docs and raw logs. To reproduce, check out the evidence
+  revision and run the commands below. The fix round
+  (`fix: [M2.02] prove audit dependency controls and pin evidence revision`)
+  adds dependency-scanner controls and regenerates the logs.
+- **Reproduction pair:** `revision` is the tested code; `evidence_revision` is
+  the tree that produced the logs ([gate-inputs.json](gate-inputs.json)).
 - **Host:** Apple M5, macOS 27.2.1 (26B131), arm64, Apple clang 21.0.0,
   CMake 4.2.3, Ninja 1.13.2, MLX 0.30.5. See [raw/environment.txt](raw/environment.txt).
 - **CMake flags:** macOS presets use `EDGELLM_MLX=ON`, `EDGELLM_TESTS=ON`,
@@ -129,22 +135,31 @@ removing any check:
   is likewise clean.
 - The portable CLI link is inspected with the same forbidden set (MLX, Metal,
   Accelerate, Python).
+- The raw tool output is retained:
+  [raw/dependency-audit-otool.txt](raw/dependency-audit-otool.txt) and
+  [raw/dependency-audit-nm.txt](raw/dependency-audit-nm.txt).
 
 Result: `PASS` over 115 compile units
 ([raw/core-audit.log](raw/core-audit.log), [raw/macos-arm64-release-core-audit.log](raw/macos-arm64-release-core-audit.log)).
 
 ### Negative controls (expected failure)
 
-The audit failed closed before the clean case in three explicit runs:
+The audit failed closed before the clean case in six controls. The first three
+drive the compile-command scanner; the last three drive the same
+dependency/undefined-symbol scanners the clean case uses.
 
-| Control | Synthetic input | Expected reason | Log |
+| Control | Synthetic input | Expected reason | Evidence |
 |---|---|---|---|
 | MLX include | core TU compiled with `-I/synthetic/mlx/include` | `core translation unit compiles against MLX` | [raw/audit-negative-mlx-include.log](raw/audit-negative-mlx-include.log) |
 | MLX link | core TU compiled with `-lmlx` | `core translation unit links MLX` | [raw/audit-negative-mlx-link.log](raw/audit-negative-mlx-link.log) |
 | Missing execution TU | `descriptors.cpp` omitted | `missing execution translation units` | [raw/audit-negative-missing-tu.log](raw/audit-negative-missing-tu.log) |
+| libmlx dependency | otool/readelf text naming `libmlx.dylib` | `links MLX` | inline, [raw/core-audit.log](raw/core-audit.log) |
+| Python dependency | otool/readelf text naming `libpython3.14.dylib` | `links a Python runtime` | inline, [raw/core-audit.log](raw/core-audit.log) |
+| Accelerator symbol | `nm -u` text with `_cblas_sgemm`/`_vDSP_vadd` | `undefined accelerator symbol` | inline, [raw/core-audit.log](raw/core-audit.log) |
 
-Each run exits nonzero. The audit's inline self-test repeats the same three
-controls on every invocation and only then runs the clean case.
+Each explicit run exits nonzero. The audit's inline self-test repeats all six
+controls on every invocation and only then runs the clean case; the six
+"rejected" lines are in the audit log.
 
 ## Linux ARM64 and CI
 

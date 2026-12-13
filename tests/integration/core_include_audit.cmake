@@ -35,13 +35,70 @@ macro(_edgellm_audit_fail message)
   return()
 endmacro()
 
+# Scan dependency-list text (the output of `otool -L`, `readelf -d` or `ldd`).
+# The scanner is a pure function of its input so the negative controls can feed
+# synthetic text through the same code the clean case uses. Sets `_DEP_OK` and
+# `_DEP_REASON` in the parent scope.
+function(_edgellm_scan_dependencies links label)
+  set(_DEP_OK FALSE PARENT_SCOPE)
+  set(_DEP_REASON "not inspected" PARENT_SCOPE)
+  if("${links}" MATCHES "[Ll]ibmlx|/mlx")
+    set(_DEP_REASON "${label} links MLX:\n${links}" PARENT_SCOPE)
+    return()
+  endif()
+  if("${links}" MATCHES "[Mm]etal")
+    set(_DEP_REASON "${label} links Metal:\n${links}" PARENT_SCOPE)
+    return()
+  endif()
+  if("${links}" MATCHES "[Aa]ccelerate")
+    set(_DEP_REASON "${label} links Accelerate:\n${links}" PARENT_SCOPE)
+    return()
+  endif()
+  if("${links}" MATCHES "[Pp]ython")
+    set(_DEP_REASON "${label} links a Python runtime:\n${links}" PARENT_SCOPE)
+    return()
+  endif()
+  set(_DEP_OK TRUE PARENT_SCOPE)
+  set(_DEP_REASON "ok" PARENT_SCOPE)
+endfunction()
+
+# Scan undefined-symbol text (the output of `nm -u`). Pure for the same reason.
+# Sets `_SYM_OK` and `_SYM_REASON` in the parent scope.
+function(_edgellm_scan_undefined undefined label)
+  set(_SYM_OK FALSE PARENT_SCOPE)
+  set(_SYM_REASON "not inspected" PARENT_SCOPE)
+  if("${undefined}" MATCHES "mlx|MLX")
+    set(_SYM_REASON "${label} has an undefined MLX symbol:\n${undefined}"
+      PARENT_SCOPE)
+    return()
+  endif()
+  if("${undefined}" MATCHES "[Mm]etal")
+    set(_SYM_REASON "${label} has an undefined Metal symbol:\n${undefined}"
+      PARENT_SCOPE)
+    return()
+  endif()
+  if("${undefined}" MATCHES "[Aa]ccelerate|cblas|vDSP|BNNS")
+    set(_SYM_REASON
+      "${label} has an undefined accelerator symbol:\n${undefined}"
+      PARENT_SCOPE)
+    return()
+  endif()
+  if("${undefined}" MATCHES "[Pp]ython|_Py")
+    set(_SYM_REASON "${label} has an undefined Python symbol:\n${undefined}"
+      PARENT_SCOPE)
+    return()
+  endif()
+  set(_SYM_OK TRUE PARENT_SCOPE)
+  set(_SYM_REASON "ok" PARENT_SCOPE)
+endfunction()
+
 # Inspect the dynamic dependencies of `binary`. Sets `_DEP_OK` and
 # `_DEP_REASON` in the parent scope.
 function(_edgellm_check_dependencies binary label)
   set(_DEP_OK FALSE PARENT_SCOPE)
   set(_DEP_REASON "not inspected" PARENT_SCOPE)
   if(NOT EXISTS "${binary}")
-    set(_DEP_REASON "${label} is missing at ${binary}")
+    set(_DEP_REASON "${label} is missing at ${binary}" PARENT_SCOPE)
     return()
   endif()
 
@@ -68,24 +125,13 @@ function(_edgellm_check_dependencies binary label)
     endif()
   endif()
   if(NOT _link_rc EQUAL 0)
-    set(_DEP_REASON "cannot inspect ${label}: ${_link_err}")
+    set(_DEP_REASON "cannot inspect ${label}: ${_link_err}" PARENT_SCOPE)
     return()
   endif()
 
-  if(_links MATCHES "[Ll]ibmlx|/mlx")
-    set(_DEP_REASON "${label} links MLX:\n${_links}")
-    return()
-  endif()
-  if(_links MATCHES "[Mm]etal")
-    set(_DEP_REASON "${label} links Metal:\n${_links}")
-    return()
-  endif()
-  if(_links MATCHES "[Aa]ccelerate")
-    set(_DEP_REASON "${label} links Accelerate:\n${_links}")
-    return()
-  endif()
-  if(_links MATCHES "[Pp]ython")
-    set(_DEP_REASON "${label} links a Python runtime:\n${_links}")
+  _edgellm_scan_dependencies("${_links}" "${label}")
+  if(NOT _DEP_OK)
+    set(_DEP_REASON "${_DEP_REASON}" PARENT_SCOPE)
     return()
   endif()
 
@@ -95,23 +141,14 @@ function(_edgellm_check_dependencies binary label)
     OUTPUT_VARIABLE _undefined
     ERROR_VARIABLE _nm_err)
   if(NOT _nm_rc EQUAL 0)
-    set(_DEP_REASON "cannot inspect undefined symbols of ${label}: ${_nm_err}")
+    set(_DEP_REASON "cannot inspect undefined symbols of ${label}: ${_nm_err}"
+      PARENT_SCOPE)
     return()
   endif()
-  if(_undefined MATCHES "mlx|MLX")
-    set(_DEP_REASON "${label} has an undefined MLX symbol:\n${_undefined}")
-    return()
-  endif()
-  if(_undefined MATCHES "Metal")
-    set(_DEP_REASON "${label} has an undefined Metal symbol:\n${_undefined}")
-    return()
-  endif()
-  if(_undefined MATCHES "Accelerate")
-    set(_DEP_REASON "${label} has an undefined Accelerate symbol:\n${_undefined}")
-    return()
-  endif()
-  if(_undefined MATCHES "Python|_Py")
-    set(_DEP_REASON "${label} has an undefined Python symbol:\n${_undefined}")
+
+  _edgellm_scan_undefined("${_undefined}" "${label}")
+  if(NOT _SYM_OK)
+    set(_DEP_REASON "${_SYM_REASON}" PARENT_SCOPE)
     return()
   endif()
 
@@ -126,7 +163,7 @@ function(_edgellm_check_undefined_symbols archive label)
   set(_SYM_OK FALSE PARENT_SCOPE)
   set(_SYM_REASON "not inspected" PARENT_SCOPE)
   if(NOT EXISTS "${archive}")
-    set(_SYM_REASON "${label} is missing at ${archive}")
+    set(_SYM_REASON "${label} is missing at ${archive}" PARENT_SCOPE)
     return()
   endif()
   execute_process(
@@ -135,23 +172,13 @@ function(_edgellm_check_undefined_symbols archive label)
     OUTPUT_VARIABLE _undefined
     ERROR_VARIABLE _nm_err)
   if(NOT _nm_rc EQUAL 0)
-    set(_SYM_REASON "cannot inspect undefined symbols of ${label}: ${_nm_err}")
+    set(_SYM_REASON "cannot inspect undefined symbols of ${label}: ${_nm_err}"
+      PARENT_SCOPE)
     return()
   endif()
-  if(_undefined MATCHES "mlx|MLX")
-    set(_SYM_REASON "${label} has an undefined MLX symbol:\n${_undefined}")
-    return()
-  endif()
-  if(_undefined MATCHES "Metal")
-    set(_SYM_REASON "${label} has an undefined Metal symbol:\n${_undefined}")
-    return()
-  endif()
-  if(_undefined MATCHES "Accelerate")
-    set(_SYM_REASON "${label} has an undefined Accelerate symbol:\n${_undefined}")
-    return()
-  endif()
-  if(_undefined MATCHES "Python|_Py")
-    set(_SYM_REASON "${label} has an undefined Python symbol:\n${_undefined}")
+  _edgellm_scan_undefined("${_undefined}" "${label}")
+  if(NOT _SYM_OK)
+    set(_SYM_REASON "${_SYM_REASON}" PARENT_SCOPE)
     return()
   endif()
   set(_SYM_OK TRUE PARENT_SCOPE)
@@ -168,9 +195,10 @@ function(edgellm_core_audit_run)
   set(_AUDIT_OK FALSE PARENT_SCOPE)
   set(_AUDIT_REASON "audit did not complete" PARENT_SCOPE)
 
-  foreach(_var IN ITEMS COMPILE_COMMANDS EDGELLM_MLX)
-    if(NOT DEFINED A_${_var})
-      _edgellm_audit_fail("core_include_audit: ${_var} must be defined")
+  foreach(_var IN ITEMS COMPILE_COMMANDS EDGELLM_CLI EDGELLM_MLX)
+    if(NOT DEFINED A_${_var} OR "${A_${_var}}" STREQUAL "")
+      _edgellm_audit_fail(
+        "core_include_audit: ${_var} must be defined and non-empty")
     endif()
   endforeach()
 
@@ -327,11 +355,9 @@ function(edgellm_core_audit_run)
       "EDGELLM_MLX=OFF but compile_commands.json contains an MLX smoke entry")
   endif()
 
-  if(DEFINED A_EDGELLM_CLI AND NOT "${A_EDGELLM_CLI}" STREQUAL "")
-    _edgellm_check_dependencies("${A_EDGELLM_CLI}" "portable CLI")
-    if(NOT _DEP_OK)
-      _edgellm_audit_fail("${_DEP_REASON}")
-    endif()
+  _edgellm_check_dependencies("${A_EDGELLM_CLI}" "portable CLI")
+  if(NOT _DEP_OK)
+    _edgellm_audit_fail("${_DEP_REASON}")
   endif()
 
   if(DEFINED A_PORTABLE_CONSUMER AND NOT "${A_PORTABLE_CONSUMER}" STREQUAL "")
@@ -395,6 +421,7 @@ _edgellm_write_synthetic_compile_commands(
   "-I/synthetic/mlx/include")
 edgellm_core_audit_run(
   COMPILE_COMMANDS "${_control_include}"
+  EDGELLM_CLI "${EDGELLM_CLI}"
   EDGELLM_MLX OFF
   EDGELLM_MLX_INCLUDE_DIR "/synthetic/mlx/include")
 if(_AUDIT_OK)
@@ -415,6 +442,7 @@ _edgellm_write_synthetic_compile_commands(
   "${_control_link}" "" "src/execution/cpp_adapter.cpp" "-lmlx")
 edgellm_core_audit_run(
   COMPILE_COMMANDS "${_control_link}"
+  EDGELLM_CLI "${EDGELLM_CLI}"
   EDGELLM_MLX OFF)
 if(_AUDIT_OK)
   message(FATAL_ERROR
@@ -434,6 +462,7 @@ _edgellm_write_synthetic_compile_commands(
   "${_control_missing}" "src/execution/descriptors.cpp" "" "")
 edgellm_core_audit_run(
   COMPILE_COMMANDS "${_control_missing}"
+  EDGELLM_CLI "${EDGELLM_CLI}"
   EDGELLM_MLX OFF)
 if(_AUDIT_OK)
   message(FATAL_ERROR
@@ -445,6 +474,53 @@ if(NOT _AUDIT_REASON MATCHES "missing execution translation units")
     "${_AUDIT_REASON}")
 endif()
 message(STATUS "core audit self-test: missing execution translation unit rejected")
+
+# Negative control 4: a dependency list naming libmlx must be rejected. This
+# exercises the same scanner the clean case uses for otool -L/readelf -d.
+_edgellm_scan_dependencies(
+  "  /opt/homebrew/lib/libmlx.dylib (compatibility version 0.0.0)"
+  "synthetic dependency list")
+if(_DEP_OK)
+  message(FATAL_ERROR
+    "core audit self-test: a synthetic libmlx dependency list was accepted")
+endif()
+if(NOT _DEP_REASON MATCHES "links MLX")
+  message(FATAL_ERROR
+    "core audit self-test: libmlx dependency control failed for the wrong "
+    "reason:\n${_DEP_REASON}")
+endif()
+message(STATUS "core audit self-test: synthetic libmlx dependency rejected")
+
+# Negative control 5: a dependency list naming a Python runtime must fail.
+_edgellm_scan_dependencies(
+  "  /usr/lib/libpython3.14.dylib (compatibility version 3.14.0)"
+  "synthetic dependency list")
+if(_DEP_OK)
+  message(FATAL_ERROR
+    "core audit self-test: a synthetic Python dependency list was accepted")
+endif()
+if(NOT _DEP_REASON MATCHES "Python")
+  message(FATAL_ERROR
+    "core audit self-test: Python dependency control failed for the wrong "
+    "reason:\n${_DEP_REASON}")
+endif()
+message(STATUS "core audit self-test: synthetic Python dependency rejected")
+
+# Negative control 6: an undefined accelerator symbol must fail. This exercises
+# the `nm -u` scanner used for the consumer, CLI and core archive.
+_edgellm_scan_undefined(
+  "                 U _cblas_sgemm\n                 U _vDSP_vadd"
+  "synthetic undefined symbols")
+if(_SYM_OK)
+  message(FATAL_ERROR
+    "core audit self-test: a synthetic accelerator symbol was accepted")
+endif()
+if(NOT _SYM_REASON MATCHES "accelerator")
+  message(FATAL_ERROR
+    "core audit self-test: accelerator-symbol control failed for the wrong "
+    "reason:\n${_SYM_REASON}")
+endif()
+message(STATUS "core audit self-test: synthetic accelerator symbol rejected")
 
 # Clean case: only runs after every negative control failed as expected.
 set(_audit_args
