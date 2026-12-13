@@ -96,6 +96,25 @@ StepReservation &StepReservation::operator=(StepReservation &&other) noexcept {
 
 StepReservation::~StepReservation() noexcept { rollback(); }
 
+std::optional<MemoryEstimate> StepReservation::commit() noexcept {
+  if (!active_) {
+    return std::nullopt;
+  }
+  active_ = false;
+  const MemoryEstimate retained = estimate_;
+  // The resident delta stays charged for the published prefix; only the held
+  // peak and the exclusive writer slot are returned here.
+  if (budget_ != nullptr) {
+    budget_->commit(estimate_);
+  }
+  if (writer_ != nullptr) {
+    writer_->occupied_ = false;
+  }
+  budget_ = nullptr;
+  writer_ = nullptr;
+  return retained;
+}
+
 void StepReservation::rollback() noexcept {
   if (!active_) {
     return;

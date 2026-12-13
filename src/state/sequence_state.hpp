@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <edgellm/backend/abi.h>
@@ -183,6 +184,13 @@ public:
     return sequence_.cursor();
   }
   [[nodiscard]] ellm_handle owner_handle() const noexcept;
+
+  // Hands the current opaque destination to the caller for worker-side close.
+  // Only terminal or replacement paths call this; the state is left without an
+  // owner, so no further query may be issued.
+  [[nodiscard]] std::optional<SequenceHandle> take_owner() noexcept {
+    return std::exchange(owner_, std::nullopt);
+  }
   [[nodiscard]] const RequestRng &rng() const noexcept { return rng_; }
   [[nodiscard]] RequestId id() const noexcept { return id_; }
   [[nodiscard]] bool finished() const noexcept { return finished_; }

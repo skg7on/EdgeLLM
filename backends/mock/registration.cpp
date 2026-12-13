@@ -928,9 +928,10 @@ ellm_status drain_thunk(const ellm_drain_desc *desc) noexcept {
       return abi_status(valid.error());
     }
     if (tx_status == backend::TxRecordStatus::present) {
-      // This backend has no quarantined context to destroy. An explicit
-      // teardown request reports that destruction is not proven; an ordinary
-      // drain stays nondestructive.
+      // This backend cannot by itself prove that a quarantined context is
+      // destroyed, so it reports no proof. Task 5's engine-level test wrapper
+      // supplies the real destruction script that withholds proof until all
+      // work stops; the production table never asserts a proof it cannot make.
       *backend::tx_teardown_of(desc)->destroyed_out = 0;
     }
     return ELLM_STATUS_OK;

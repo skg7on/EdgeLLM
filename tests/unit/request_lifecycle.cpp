@@ -214,6 +214,30 @@ std::optional<Phase> expected_next(Phase from, ActionKind action) {
     return from == P::InFlight ? std::optional{P::Cancelled} : std::nullopt;
   case A::Fence:
     return from == P::Draining ? std::optional{P::Cancelled} : std::nullopt;
+  case A::Quarantine:
+    switch (from) {
+    case P::Queued:
+    case P::Runnable:
+    case P::Preempted:
+      return std::optional{P::Failed};
+    case P::InFlight:
+      return std::optional{P::Draining};
+    case P::Draining:
+    case P::Finished:
+    case P::Failed:
+    case P::Cancelled:
+      return std::optional{from};
+    default:
+      return std::nullopt;
+    }
+  case A::TeardownVerified:
+    if (from == P::Draining) {
+      return std::optional{P::Failed};
+    }
+    if (from == P::Finished || from == P::Failed || from == P::Cancelled) {
+      return std::optional{from};
+    }
+    return std::nullopt;
   case A::Cancel:
   case A::Detach:
   case A::Shutdown:

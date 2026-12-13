@@ -23,6 +23,7 @@ add_library(edgellm_core STATIC
   src/execution/cpp_adapter.cpp
   src/execution/capabilities.cpp
   src/execution/completion.cpp
+  src/execution/device_worker.cpp
   src/execution/descriptors.cpp
   src/execution/plan.cpp
   src/execution/reservation.cpp

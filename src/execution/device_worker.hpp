@@ -1,0 +1,294 @@
+// Copyright 2026 EdgeLLM contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#pragma once
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <vector>
+
+#include <edgellm/backend/capabilities.hpp>
+#include <edgellm/backend/cpp_adapter.hpp>
+#include <edgellm/backend/registry.hpp>
+#include <edgellm/types.hpp>
+
+#include "execution/completion.hpp"
+#include "execution/descriptors.hpp"
+#include "execution/plan.hpp"
+#include "runtime/event_loop.hpp"
+#include "runtime/request_table.hpp"
+#include "state/local_budget.hpp"
+#include "state/sequence_cursor.hpp"
+
+namespace edgellm::execution {
+
+// Engine-bound backend configuration. It owns the registry, the explicit
+// backend ID, the model source, the requested profile and the application
+// limits so the engine can open the session without a second owning layer.
+class BackendConfig {
+public:
+  [[nodiscard]] static Result<BackendConfig>
+  make(BackendRegistry registry, std::string backend_id, ModelSource model,
+       ProfileRequest profile, std::uint64_t application_bytes,
+       std::uint32_t query_limit, std::optional<TokenId> eos);
+
+  BackendConfig(BackendConfig &&) noexcept = default;
+  BackendConfig &operator=(BackendConfig &&) noexcept = default;
+  BackendConfig(const BackendConfig &) = delete;
+  BackendConfig &operator=(const BackendConfig &) = delete;
+  ~BackendConfig() = default;
+
+  [[nodiscard]] const std::string &backend_id() const noexcept {
+    return backend_id_;
+  }
+  [[nodiscard]] const ModelSource &model() const noexcept { return model_; }
+  [[nodiscard]] const ProfileRequest &profile() const noexcept {
+    return profile_;
+  }
+  [[nodiscard]] std::uint64_t application_bytes() const noexcept {
+    return application_bytes_;
+  }
+  [[nodiscard]] std::uint32_t query_limit() const noexcept {
+    return query_limit_;
+  }
+  [[nodiscard]] const std::optional<TokenId> &eos() const noexcept {
+    return eos_;
+  }
+  [[nodiscard]] BackendRegistry &registry() noexcept { return registry_; }
+  [[nodiscard]] const BackendRegistry &registry() const noexcept {
+    return registry_;
+  }
+
+private:
+  BackendConfig(BackendRegistry registry, std::string backend_id,
+                ModelSource model, ProfileRequest profile,
+                std::uint64_t application_bytes, std::uint32_t query_limit,
+                std::optional<TokenId> eos);
+
+  BackendRegistry registry_;
+  std::string backend_id_;
+  ModelSource model_;
+  ProfileRequest profile_;
+  std::uint64_t application_bytes_ = 0;
+  std::uint32_t query_limit_ = 0;
+  std::optional<TokenId> eos_;
+};
+
+// The typed control that won before a physical submit. The worker reports it
+// so the owner can apply the matching terminal instead of guessing.
+enum class WorkerControl : std::uint8_t { none, cancel, deadline, shutdown };
+
+enum class SubmissionKind : std::uint8_t {
+  none,        // reserve/prepare failed before any submit
+  rejected,    // a documented pre-transfer failure with zero event
+  accepted,    // a validated owning event exists
+  unproven,    // ambiguity: the write may have transferred
+  device_lost, // the device was lost after acceptance
+};
+
+struct StageRequest {
+  std::uint64_t step_id = 0;
+  StepIntent intent{};
+  Cursor cursor{};
+  ellm_handle source = ELLM_HANDLE_INVALID;
+  std::vector<TokenId> tokens;
+};
+
+struct StageReply {
+  MemoryEstimate estimate{};
+};
+
+struct AdvanceRequest {
+  std::uint64_t step_id = 0;
+  std::uint64_t serial = 0;
+  std::uint32_t negotiated_features = 0;
+};
+
+// The fenced outcome of one advance. `plan`, `candidate` and `result` are
+// returned by move so the owner holds the immutable batch, the private
+// destination and the validated payload; the worker keeps the physical plan,
+// reservation and event pinned until the owner acknowledges retirement.
+struct FencedReply {
+  SubmissionKind submission = SubmissionKind::none;
+  StatusCode status = StatusCode::ok;
+  WorkerControl control = WorkerControl::none;
+  execution::EventHandle event{};
+  std::optional<ExecutionPlan> plan;
+  std::optional<SequenceHandle> candidate;
+  std::optional<ExecutionResult> result;
+  bool has_result = false;
+  StatusCode read_status = StatusCode::ok;
+};
+
+struct TeardownReply {
+  bool drained = false;
+  bool destroyed = false;
+};
+
+// One typed worker reply. Everything a fenced step transfers by move lives
+// here; the worker never keeps a second owning copy.
+struct WorkerReply {
+  enum class Kind : std::uint8_t {
+    source,        // a fresh empty sequence was created
+    staged,        // the checked batch and its estimate are ready
+    fenced,        // a submit/abort/poll outcome
+    aborted,       // the pre-submit control won; cleanup completed
+    retired,       // the owner acknowledged a fenced decision
+    closed,        // a sequence was released (or is already gone)
+    close_refused, // live children pin the sequence; retry later
+    teardown,      // drain/teardown result
+    error,         // a typed local failure
+    stopped,
+  };
+
+  Kind kind = Kind::error;
+  StatusCode status = StatusCode::ok;
+  std::uint64_t step_id = 0;
+  // source
+  std::optional<SequenceHandle> source;
+  // staged
+  MemoryEstimate estimate{};
+  // fenced
+  FencedReply fenced{};
+  // close_refused
+  std::optional<SequenceHandle> refused;
+  // teardown
+  TeardownReply teardown{};
+};
+
+// One command/reply cell driven by a single std::jthread. The owner posts at
+// most one command at a time; the worker executes sequence creation, estimate,
+// physical reserve, prepare, submit, bounded poll, readback and cleanup on its
+// own thread. A reply is published before the owner wake signal, after the
+// worker lock is dropped.
+class DeviceWorker {
+public:
+  // Opens the session synchronously; sequence creation and every later device
+  // operation run on the worker thread.
+  [[nodiscard]] static Result<std::unique_ptr<DeviceWorker>>
+  open(BackendConfig config);
+
+  DeviceWorker(const DeviceWorker &) = delete;
+  DeviceWorker &operator=(const DeviceWorker &) = delete;
+  ~DeviceWorker();
+
+  // Binds the engine wake handle. Called before the owner thread starts.
+  void set_wake_signal(std::shared_ptr<WakeSignal> signal) noexcept;
+
+  // Owner -> worker commands. Each returns after the command was posted; the
+  // reply is taken with `try_take_reply`.
+  [[nodiscard]] Result<void> post_create_source(std::uint64_t step_id);
+  [[nodiscard]] Result<void> post_stage(StageRequest request);
+  [[nodiscard]] Result<void> post_advance(AdvanceRequest request);
+  void post_abort(std::uint64_t step_id);
+  void post_decide(std::uint64_t step_id, bool commit);
+  [[nodiscard]] Result<void> post_close(SequenceHandle sequence);
+  void post_teardown();
+  [[nodiscard]] Result<void> post_plain_drain();
+
+  // Waits at most `timeout` for the next reply. `nullopt` means the worker is
+  // still busy; the caller may process owner controls and retry.
+  [[nodiscard]] std::optional<WorkerReply>
+  try_take_reply(std::chrono::milliseconds timeout);
+
+  [[nodiscard]] bool busy() const noexcept;
+
+  // Records the control snapshot the worker must recheck at the serialized
+  // prepared-to-submit decision.
+  void set_control(WorkerControl control) noexcept;
+
+  // Stops the worker, releasing every retained handle on the worker thread
+  // before the session is destroyed.
+  void shutdown() noexcept;
+
+  [[nodiscard]] std::uint32_t negotiated_features() const noexcept {
+    return negotiated_features_;
+  }
+  [[nodiscard]] const NegotiatedProfile &profile() const noexcept {
+    return session_.profile();
+  }
+
+private:
+  enum class CommandKind : std::uint8_t {
+    create_source,
+    stage,
+    advance,
+    abort_step,
+    decide,
+    close_sequence,
+    teardown,
+    plain_drain,
+    stop,
+  };
+
+  struct Command {
+    CommandKind kind = CommandKind::stop;
+    std::uint64_t step_id = 0;
+    StageRequest stage{};
+    AdvanceRequest advance{};
+    bool commit = false;
+    std::optional<SequenceHandle> sequence;
+  };
+
+  struct Staged {
+    std::uint64_t step_id = 0;
+    ExecutionPlan plan;
+    Cursor cursor{};
+  };
+
+  DeviceWorker(BackendConfig config, BackendSession session);
+
+  void loop(std::stop_token token);
+
+  [[nodiscard]] WorkerReply execute(Command command);
+  [[nodiscard]] WorkerReply execute_stage(StageRequest &request);
+  [[nodiscard]] WorkerReply execute_advance(AdvanceRequest &request);
+  void cleanup_unsubmitted() noexcept;
+  [[nodiscard]] WorkerControl control_snapshot() const noexcept;
+  [[nodiscard]] Result<SequenceHandle> create_sequence();
+
+  mutable std::mutex mutex_;
+  std::condition_variable command_cv_;
+  std::condition_variable reply_cv_;
+  std::optional<Command> command_;
+  std::optional<WorkerReply> reply_;
+  bool stop_ = false;
+  bool stopping_ = false;
+
+  std::shared_ptr<WakeSignal> wake_;
+
+  std::shared_ptr<BackendDomain> domain_;
+  BackendSession session_;
+  std::uint32_t negotiated_features_ = 0;
+
+  // Worker-thread-only state.
+  std::optional<Staged> staged_;
+  std::optional<SequenceHandle> live_candidate_;
+  std::optional<Plan> live_plan_;
+  std::optional<Reservation> live_reservation_;
+  std::optional<edgellm::EventHandle> live_event_;
+  std::uint64_t live_step_ = 0;
+  std::vector<SequenceHandle> deferred_closes_;
+
+  std::atomic<WorkerControl> control_{WorkerControl::none};
+  std::jthread thread_;
+};
+
+} // namespace edgellm::execution

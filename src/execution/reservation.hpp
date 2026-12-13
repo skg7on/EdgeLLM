@@ -66,6 +66,13 @@ public:
   // call once; a second call is a no-op.
   void rollback() noexcept;
 
+  // Hand the resident charge off to the caller instead of rolling it back.
+  // The writer slot is freed and the held transient peak released; the
+  // returned estimate names the resident bytes still charged in the budget,
+  // which the caller must release once the physical prefix is reclaimed. A
+  // reservation that already rolled back or committed returns nullopt.
+  std::optional<MemoryEstimate> commit() noexcept;
+
   [[nodiscard]] bool active() const noexcept { return active_; }
   [[nodiscard]] const MemoryEstimate &estimate() const noexcept {
     return estimate_;

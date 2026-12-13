@@ -223,6 +223,32 @@ set_tests_properties(T-M2-03.submission PROPERTIES
   LABELS "fault;conformance"
   TIMEOUT 120)
 
+# The fence-backed device worker through the real owner loop. The mock table is
+# wrapped with a test-only barrier and fault script; a manual clock and bounded
+# condition waits order every pause. The engine and quarantine cases run the
+# same binary with separate arguments.
+add_executable(edgellm_m2_engine_transaction
+  tests/integration/engine_transaction.cpp)
+edgellm_configure_cxx(edgellm_m2_engine_transaction PRIVATE)
+target_link_libraries(edgellm_m2_engine_transaction PRIVATE
+  edgellm_builtins_portable)
+target_include_directories(edgellm_m2_engine_transaction PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+target_compile_definitions(edgellm_m2_engine_transaction PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
+add_test(NAME T-M2-03.engine
+  COMMAND edgellm_m2_engine_transaction engine)
+set_tests_properties(T-M2-03.engine PROPERTIES
+  LABELS "integration;fault"
+  TIMEOUT 180)
+
+add_test(NAME T-M2-03.quarantine
+  COMMAND edgellm_m2_engine_transaction quarantine)
+set_tests_properties(T-M2-03.quarantine PROPERTIES
+  LABELS "integration;fault"
+  TIMEOUT 180)
+
 edgellm_add_fixture_test(edgellm_m1_tokenizer T-M1-06.tokenizer
   tests/golden/tokenizer.cpp edgellm_core "golden;unit" 60)
 edgellm_use_json(edgellm_m1_tokenizer)

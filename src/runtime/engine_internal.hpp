@@ -26,6 +26,7 @@
 
 #include <edgellm/engine.hpp>
 
+#include "execution/device_worker.hpp"
 #include "runtime/event_loop.hpp"
 #include "runtime/queue.hpp"
 #include "runtime/request_table.hpp"
@@ -192,6 +193,12 @@ public:
   start(EngineLimits limits, std::shared_ptr<Clock> clock,
         std::unique_ptr<StepSource> source);
 
+  // The fence-backed device path. The same owner loop and commit decision run
+  // for the scripted and real backends; only the transport differs.
+  static Result<std::unique_ptr<Engine>>
+  start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
+                execution::BackendConfig config);
+
   // Test seams. They observe the owner and the request table without changing
   // lifecycle behavior, so a regression can order a release against a truly
   // idle owner instead of racing a sleep.
@@ -201,9 +208,28 @@ public:
     std::uint32_t outstanding_leases = 0;
     std::size_t queued_count = 0;
     std::uint64_t queued_bytes = 0;
+    // Resident bytes still charged for a quarantined physical prefix.
+    std::uint64_t retained_bytes = 0;
   };
 
   static Residency residency(Engine &engine);
+
+  // Transaction diagnostics used by the M2.03 engine/quarantine evidence.
+  // They are observational only and never influence lifecycle behavior.
+  struct Diagnostics {
+    std::uint32_t dispatches_while_busy = 0;
+    std::uint32_t duplicate_terminals = 0;
+    std::uint32_t successful_restarts = 0;
+    bool quarantined = false;
+    StatusCode quarantine_status = StatusCode::ok;
+  };
+
+  static Diagnostics diagnostics(Engine &engine);
+
+  // Test seam for the ordinary-drain proof: runs a plain backend drain and
+  // reports whether any device lease was released. A plain drain never
+  // authorizes release, so this must be false.
+  static Result<bool> plain_drain(Engine &engine);
   static bool wait_owner_idle(Engine &engine,
                               std::chrono::milliseconds timeout);
 
