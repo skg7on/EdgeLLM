@@ -18,6 +18,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <vector>
 
 #include <edgellm/backend/abi.h>
 #include <edgellm/backend/cpp_adapter.hpp>
@@ -26,6 +27,8 @@
 namespace edgellm {
 
 class BackendRegistry;
+class CheckedBatch;
+class ExecutionResult;
 
 // Owns the manifest and fixture paths a backend reads through the sized C
 // views of `ellm_model_source`. The views returned by `to_abi()` point into
@@ -108,12 +111,38 @@ public:
 
   // Profile-level revalidation only: header, model identity, mode/layout,
   // batch/query ceilings and cursor bounds. Full descriptor validation is
-  // Task 5. No dispatch may occur before this check succeeds.
+  // `CheckedBatch::from`. No dispatch may occur before this check succeeds.
   [[nodiscard]] Result<void>
   validate_batch(const ellm_batch_desc &batch) const noexcept;
 
+  // Polls one event. `ELLM_STATUS_OK`, `ELLM_STATUS_PENDING` and
+  // `ELLM_STATUS_TIMEOUT` are successful call statuses; only other statuses
+  // are `Error`. Polling never creates an owner: a terminal completion borrows
+  // its raw result from the event and repeated polls return the same handle.
+  [[nodiscard]] Result<ellm_completion> poll(Event &event,
+                                             std::uint64_t timeout_ns) noexcept;
+
+  // The single checked transfer of a borrowed raw result. Rejects a second
+  // transfer for the same event and a non-OK completion. The recorded
+  // operation status is what `read_result` later reports.
+  [[nodiscard]] Result<ResultHandle>
+  adopt_result(Event &event, const ellm_completion &completion) noexcept;
+
+  // Reads and validates the adopted result against the batch it executed. The
+  // caller keeps the `ResultHandle` owner alive through the read.
+  [[nodiscard]] Result<ExecutionResult>
+  read_result(const ResultHandle &result, const CheckedBatch &batch) const;
+
 private:
   friend class BackendRegistry;
+  friend class ExecutionResult;
+
+  struct AdoptionRecord {
+    ellm_handle event = ELLM_HANDLE_INVALID;
+    ellm_handle result = ELLM_HANDLE_INVALID;
+    ellm_status operation_status = ELLM_STATUS_OK;
+  };
+
   BackendSession(std::shared_ptr<BackendDomain> domain, Device device,
                  Model model, NegotiatedProfile profile) noexcept;
 
@@ -121,6 +150,7 @@ private:
   Device device_;
   Model model_;
   NegotiatedProfile profile_;
+  std::vector<AdoptionRecord> adoptions_;
 };
 
 } // namespace edgellm

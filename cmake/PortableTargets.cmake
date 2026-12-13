@@ -22,6 +22,7 @@ add_library(edgellm_core STATIC
   src/execution/registry.cpp
   src/execution/cpp_adapter.cpp
   src/execution/capabilities.cpp
+  src/execution/descriptors.cpp
   src/model/json.cpp
   src/model/sha256.cpp
   src/model/canonical_json.cpp

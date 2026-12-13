@@ -126,6 +126,16 @@ set_tests_properties(T-M2-02.profiles PROPERTIES
   LABELS "conformance;unit"
   TIMEOUT 60)
 
+add_executable(edgellm_m2_descriptors tests/conformance/backend_descriptors.cpp)
+edgellm_configure_cxx(edgellm_m2_descriptors PRIVATE)
+target_link_libraries(edgellm_m2_descriptors PRIVATE edgellm_core)
+target_include_directories(edgellm_m2_descriptors PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+add_test(NAME T-M2-02.descriptors COMMAND edgellm_m2_descriptors)
+set_tests_properties(T-M2-02.descriptors PROPERTIES
+  LABELS "conformance;unit"
+  TIMEOUT 60)
+
 edgellm_add_fixture_test(edgellm_m2_lifecycle T-M2-01.lifecycle
   tests/unit/request_lifecycle.cpp edgellm_core unit 60)
 edgellm_use_json(edgellm_m2_lifecycle)
