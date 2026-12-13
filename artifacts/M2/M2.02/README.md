@@ -10,17 +10,23 @@ Evidence for Task 7 of the
 ARM64 rows pass on the fixed head, but all four Linux ARM64 rows are
 `NOT_RUN` until CI runs on that head.
 
-- **Fixed code (`revision` / `code_revision` / `evidence_revision`)**
+- **Fixed code (`revision` / `code_revision`)**
   `b0f48eda72e3d1e54f6610ed8c212c5577b737c5` — closes the seven PR #89 review
   defects (ABI output validation, session move assignment, premature
   reservation release, cross-event result adoption, unprovided optional
   operations, negotiated exact shapes and emit-policy output checks).
+- **Evidence revision** `3aceebaf05fb152aade1ca3e48f6f61cf87fb679` — the
+  commit that contains the regenerated macOS logs and `gate-inputs.json`.
+- **Follow-up** `209de221a7f464f7bcabeadadb906a2df7a8cd15` retires transfer
+  records after a successful read and adds an exact-batch regression. It is
+  tested locally but is not yet in the CI evidence; the gate stays
+  `INCOMPLETE`.
 - **CI-tested tree:** none yet for this head. The prior run
   ([49071213336](https://github.com/skg7on/EdgeLLM/actions/runs/49071213336))
   tested `8b218bb` and its Linux logs are historical.
-- **Reproduction:** the macOS logs were regenerated from `b0f48ed`.
-  [raw/reproduce-evidence.txt](raw/reproduce-evidence.txt) records the
-  `git show <revision>:<path>` hashes for the audit script and core audit log,
+- **Reproduction:** the macOS logs committed at `evidence_revision` were
+  produced from `revision`. [raw/reproduce-evidence.txt](raw/reproduce-evidence.txt)
+  records the `git show` hashes for the audit script and core audit log,
   confirming they match `gate-inputs.json`.
 - **Mac host:** Apple M5, macOS 27.2.1 (26B131), arm64, Apple clang 21.0.0,
   CMake 4.2.3, Ninja 1.13.2, MLX 0.30.5. See [raw/environment.txt](raw/environment.txt).
@@ -214,3 +220,8 @@ MLX execution remains `N/A` for M2.02 and belongs to M2.03.
   enforces negotiated exact shapes in both validation paths and checks the
   requested emit policy. No public C ABI layout changed. The macOS rows were
   regenerated; the Linux rows must be re-earned by CI on this head.
+- Follow-up `209de22` retires an event transfer record after a successful
+  read into a bounded recently-read ring, so sequential generation in one
+  session no longer accumulates to the 1024-record cap. Its local macOS runs
+  pass; the committed evidence package remains pinned to `b0f48ed` /
+  `3aceeba` until CI and a fresh evidence refresh cover the final head.

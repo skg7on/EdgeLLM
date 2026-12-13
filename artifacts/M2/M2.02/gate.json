@@ -8,7 +8,7 @@
     "linux-arm64"
   ],
   "revision": "b0f48eda72e3d1e54f6610ed8c212c5577b737c5",
-  "revision_state": "`revision`, `code_revision` and `evidence_revision` all name the fixed code commit that closes the PR #89 review defects. The macOS rows were re-run from that tree. The four Linux ARM64 rows are NOT_RUN until CI runs on this head; the decision stays INCOMPLETE until that run is green.",
+  "revision_state": "`revision` and `code_revision` name the fixed code tested by the macOS rows. `evidence_revision` names the commit that contains the regenerated macOS logs and this metadata. The follow-up commit 209de221 (transfer-record retirement and the exact-batch regression) is not yet in the CI evidence. The four Linux ARM64 rows remain NOT_RUN and the decision stays INCOMPLETE until CI runs on the final head.",
   "generated": "2026-12-13",
   "pins": {
     "catalog": "configs/gates/v0.1.json",
@@ -214,12 +214,12 @@
       "reason": "NOT_RUN until Linux ARM64 CI runs on the fixed head b0f48eda. The earlier 8b218bb logs are historical and are not evidence for this tree."
     }
   ],
-  "evidence_revision": "b0f48eda72e3d1e54f6610ed8c212c5577b737c5",
+  "evidence_revision": "3aceebaf05fb152aade1ca3e48f6f61cf87fb679",
   "reproduction": {
     "code": "git checkout b0f48eda72e3d1e54f6610ed8c212c5577b737c5",
-    "ci_tested": "pending",
-    "evidence": "git checkout b0f48eda72e3d1e54f6610ed8c212c5577b737c5",
-    "note": "macOS logs were regenerated from the fixed head. Linux ARM64 rows and their historical logs describe the superseded 8b218bb tree and must be re-earned by CI."
+    "ci_tested": "pending (Linux ARM64 CI on the fixed head)",
+    "evidence": "git checkout 3aceebaf05fb152aade1ca3e48f6f61cf87fb679",
+    "note": "macOS logs were regenerated from `revision` and committed at `evidence_revision`. The Linux ARM64 rows and their historical logs describe the superseded 8b218bb tree and must be re-earned by CI."
   },
   "code_revision": "b0f48eda72e3d1e54f6610ed8c212c5577b737c5"
 }

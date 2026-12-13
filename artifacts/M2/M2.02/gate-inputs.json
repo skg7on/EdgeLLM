@@ -2,15 +2,15 @@
   "schema": 1,
   "work_package": "M2.02",
   "revision": "b0f48eda72e3d1e54f6610ed8c212c5577b737c5",
-  "evidence_revision": "b0f48eda72e3d1e54f6610ed8c212c5577b737c5",
-  "revision_state": "Pending review-fix re-earn: `revision`/`code_revision`/`evidence_revision` point at the fixed code commit. The macOS raw logs were regenerated from that tree. The Linux ARM64 CI rows are NOT_RUN until a workflow run on this head is green.",
+  "evidence_revision": "3aceebaf05fb152aade1ca3e48f6f61cf87fb679",
+  "revision_state": "`revision` and `code_revision` are the fixed code tested by the macOS logs; `evidence_revision` is the commit that contains those logs and this metadata. A follow-up fix commit 209de221a7f464f7bcabeadadb906a2df7a8cd15 (transfer-record retirement) is not yet in the CI evidence; the Linux rows stay NOT_RUN and the decision INCOMPLETE.",
   "reproduction": {
-    "code": "git checkout 2a3b1844dd5b1be4b8db7b381ab2c6278293cd08",
-    "ci_tested": "git checkout 8b218bb5cff7077ebde1b120c10e080a909f8513",
-    "evidence": "git checkout f5b86f44faf9f647f8eb6f6888be80946fbdfce2",
-    "note": "check out evidence_revision to reproduce the logs; raw/reproduce-evidence.txt records the script and core-audit-log hashes"
+    "code": "git checkout b0f48eda72e3d1e54f6610ed8c212c5577b737c5",
+    "ci_tested": "pending (Linux ARM64 CI on the fixed head)",
+    "evidence": "git checkout 3aceebaf05fb152aade1ca3e48f6f61cf87fb679",
+    "note": "The macOS logs committed at `evidence_revision` were produced from `revision`. The four Linux ARM64 rows are NOT_RUN until CI runs on the fixed head."
   },
-  "generated": "2026-12-13T00:00:00Z",
+  "generated": "2026-12-13T06:04:30Z",
   "algorithm": "sha256",
   "targets": [
     "apple-m5",
@@ -282,8 +282,8 @@
     },
     {
       "path": "artifacts/M2/M2.02/raw/reproduce-evidence.txt",
-      "sha256": "68a805ddd3d65ebaa692d75dbd3ebef4faadf293929a99fc2e8df060ce580d9a",
-      "bytes": 1044
+      "sha256": "41cecd757a8c36aa59ed863e9daf244d55933c08f4ef48f6c6869b3d70fa4917",
+      "bytes": 917
     }
   ],
   "code_revision": "b0f48eda72e3d1e54f6610ed8c212c5577b737c5",
