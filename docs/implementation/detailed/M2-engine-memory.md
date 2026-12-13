@@ -54,11 +54,13 @@
 - [x] Green — rerun `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-01'`. Expect each accepted request to reach one terminal event after drain, bounded queue bytes/count and identical virtual-time replay.
 - [x] Commit the public contract and lifecycle tests together. Attach transition matrix, queue watermarks and seeded race trace.
 
-**Result (2026-12-13)** — `PASS` at `1ffd4c3`; see
-[`artifacts/M2/M2.01/`](../../../artifacts/M2/M2.01/README.md). The #18 acceptance
-review defects (idle-owner last-slot leak, delayed completion unread until
-shutdown) are closed, with red probes at `e1a9ea5` and Linux ARM64
-debug/release/ASan/TSan evidence from CI run 49047295380.
+**Result (2026-12-13)** — `PASS` at `d8c0320`; see
+[`artifacts/M2/M2.01/`](../../../artifacts/M2/M2.01/README.md). Both #18
+acceptance reviews are closed: the wakeup defects at `e1a9ea5`, and the
+control-versus-completion race, cross-engine ID reuse and multi-lease dispatch
+at `46a339d`. Dispatch now holds one outstanding device command (RFC §14.6),
+and default request IDs come from a process-wide counter. Red probes and
+macOS/Linux ARM64 evidence, including TSan, are recorded per revision.
 
 ### M2.02 — Backend contract and registry
 

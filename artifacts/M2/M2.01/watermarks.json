@@ -19,7 +19,8 @@
   "observed": {
     "queued_count_peak": 2,
     "queued_bytes_peak": 12,
-    "outstanding_leases_peak": 3,
+    "outstanding_leases_peak": 1,
+    "single_outstanding_command": true,
     "accepted": 3,
     "terminals_per_accepted_id": 1,
     "rejected_without_id": 1,

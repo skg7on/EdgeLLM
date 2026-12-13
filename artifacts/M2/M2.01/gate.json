@@ -1,17 +1,17 @@
 {
   "schema": 1,
   "work_package": "M2.01",
-  "status": "complete",
-  "decision": "PASS",
+  "status": "verification-in-progress",
+  "decision": "NOT_RUN",
   "target": "apple-m5",
-  "revision": "1ffd4c3718517db9e7b30907569632b889e4b312",
+  "revision": "d8c03209b1dbe3a44894b5a3dc61fcc55002df6a",
   "generated": "2026-12-13",
   "pins": {
     "catalog": "configs/gates/v0.1.json",
     "issue": 18,
     "pull_request": 87,
-    "defect_baseline": "e1a9ea5",
-    "linux_ci_run": "https://github.com/skg7on/EdgeLLM/actions/runs/49047295380"
+    "defect_baseline": "46a339d",
+    "gate_inputs": "artifacts/M2/M2.01/gate-inputs.json"
   },
   "rows": [
     {
@@ -31,6 +31,22 @@
       "reason": "macOS debug and release both 2/2; each binary passed 20 consecutive runs"
     },
     {
+      "id": "control-wins-over-raced-completion",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M2/M2.01/raw/macos-arm64-debug-m2.01.log",
+      "reason": "cancel-first and deadline-first both suppress a queued token completion while the first dispatch is outstanding; red run recorded 3 failures in each ordering at 46a339d"
+    },
+    {
+      "id": "cross-engine-id-isolation",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M2/M2.01/raw/macos-arm64-debug-m2.01.log",
+      "reason": "default request IDs are process-wide; a retired ID from a destroyed engine cannot cancel a request in a new engine"
+    },
+    {
       "id": "idle-release-recycles-last-slot",
       "target": "apple-m5",
       "status": "PASS",
@@ -44,7 +60,7 @@
       "status": "PASS",
       "required": true,
       "evidence": "artifacts/M2/M2.01/raw/macos-arm64-debug-m2.01.log",
-      "reason": "EOS is readable before shutdown for parked and dispatch-adjacent completions; cancel-first and deadline-first late fences emit no token and no second terminal"
+      "reason": "EOS is readable before shutdown for parked and dispatch-adjacent completions; late fences emit no token and no second terminal"
     },
     {
       "id": "acceptance-1-saturated-single-terminal",
@@ -52,7 +68,7 @@
       "status": "PASS",
       "required": true,
       "evidence": "artifacts/M2/M2.01/watermarks.json",
-      "reason": "full ingress (2/2 commands, 12/12 bytes), one-token mailbox, duplicate cancel, second deadline on an advancing clock, delayed fences and a blocked shutdown poller in one scenario; FIFO token then exactly one terminal per accepted ID"
+      "reason": "full ingress (2/2 commands, 12/12 bytes), one-token mailbox, duplicate cancellation, a second deadline on an advancing clock, delayed fences and a blocked shutdown poller; at most one device lease while B and C wait; FIFO token then exactly one terminal per accepted ID"
     },
     {
       "id": "acceptance-2-bounded-identity",
@@ -60,15 +76,15 @@
       "status": "PASS",
       "required": true,
       "evidence": "artifacts/M2/M2.01/watermarks.json",
-      "reason": "count and byte peaks equal their caps; a retired external ID cannot reach its successor; stale internal keys, generation retirement, ID exhaustion and both release orders are covered by T-M2-01.lifecycle"
+      "reason": "count and byte peaks equal their caps; stale external IDs after reuse and across engines, stale internal keys, generation retirement, ID exhaustion and both release orders are covered by the two registered tests"
     },
     {
-      "id": "deterministic-replay",
+      "id": "seeded-replay",
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
       "evidence": "artifacts/M2/M2.01/replay.json",
-      "reason": "two fresh engines replay the same seeded actions under an injected clock and compare normalized events and final resource counts"
+      "reason": "seed 1592598566 generates four requests; two fresh engines compare admission-order-normalized events, terminal reasons, 15 lifecycle transitions and the expected all-zero final counts"
     },
     {
       "id": "race-stability",
@@ -76,7 +92,7 @@
       "status": "PASS",
       "required": true,
       "evidence": "artifacts/M2/M2.01/raw/stress-20-runs.log",
-      "reason": "20 consecutive runs of each binary, including the concurrent submit/cancel race, without a missing terminal"
+      "reason": "20 consecutive runs of each binary, including the concurrent submit/cancel race with a single outstanding command, without a missing terminal"
     },
     {
       "id": "red-probes",
@@ -84,39 +100,47 @@
       "status": "PASS",
       "required": true,
       "evidence": "artifacts/M2/M2.01/raw/red-probes-run1.log",
-      "reason": "8 assertion failures in each of three independent runs at e1a9ea5 with only the observer seams added"
+      "reason": "original defects: 8 assertion failures in each of three independent runs at e1a9ea5 with only the observer seams added"
+    },
+    {
+      "id": "red-probes-review-2",
+      "target": "apple-m5",
+      "status": "PASS",
+      "required": true,
+      "evidence": "artifacts/M2/M2.01/raw/red-control-and-id.log",
+      "reason": "review-2 defects: late token in both control orderings, more than one lease, and a reused ID at 46a339d; the reviewer reproduced each ordering 3/3"
     },
     {
       "id": "linux-arm64-debug",
       "target": "linux-arm64",
-      "status": "PASS",
+      "status": "NOT_RUN",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/linux-arm64-debug-m2.01.log",
-      "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 debug in CI run 49047295380"
+      "evidence": "",
+      "reason": "PR #87 CI rerun pending for revision d8c0320"
     },
     {
       "id": "linux-arm64-release",
       "target": "linux-arm64",
-      "status": "PASS",
+      "status": "NOT_RUN",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/linux-arm64-release-m2.01.log",
-      "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 release in CI run 49047295380"
+      "evidence": "",
+      "reason": "PR #87 CI rerun pending for revision d8c0320"
     },
     {
       "id": "linux-arm64-asan",
       "target": "linux-arm64",
-      "status": "PASS",
+      "status": "NOT_RUN",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/linux-arm64-asan-m2.01.log",
-      "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 asan in CI run 49047295380"
+      "evidence": "",
+      "reason": "PR #87 CI rerun pending for revision d8c0320"
     },
     {
       "id": "linux-arm64-tsan",
       "target": "linux-arm64",
-      "status": "PASS",
+      "status": "NOT_RUN",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/linux-arm64-tsan-m2.01.log",
-      "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 tsan in CI run 49047295380"
+      "evidence": "",
+      "reason": "PR #87 CI rerun pending for revision d8c0320"
     },
     {
       "id": "macos-sanitizers",
@@ -124,7 +148,7 @@
       "status": "NOT_RUN",
       "required": false,
       "evidence": "artifacts/M2/M2.01/raw/sanitizer-host-probe.log",
-      "reason": "the Apple Clang 21 ASan/UBSan and TSan runtimes fault on a trivial program on this host; sanitizer coverage is delegated to Linux ARM64 CI"
+      "reason": "the Apple clang 21 ASan/UBSan and TSan runtimes fault on a trivial program on this host; sanitizer coverage is delegated to Linux ARM64 CI"
     }
   ]
 }

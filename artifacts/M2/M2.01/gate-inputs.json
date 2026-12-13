@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "work_package": "M2.01",
+  "revision": "d8c03209b1dbe3a44894b5a3dc61fcc55002df6a",
+  "algorithm": "sha256",
+  "inputs": [
+    {
+      "path": "configs/gates/v0.1.json",
+      "sha256": "ab9e871ce233ad4f085d62278ac9a5b35415aa04da5e29dcb93967e56d6c29ee"
+    },
+    {
+      "path": "configs/test_profiles/m2-01.json",
+      "sha256": "ea016141ae5d23c5de921aeca743056d83df0724947161a5cbe6f4a66dd6fbc4"
+    },
+    {
+      "path": "tests/unit/engine_fixture.hpp",
+      "sha256": "1d031019fbbfcdc531023bb9e486997bb3e8b90dd1be639cbb860267f12266ca"
+    },
+    {
+      "path": "tests/integration/engine_queues.cpp",
+      "sha256": "a354632188dc57cbda699a504a2db5db6d75892f26c3b2c1b1195d2f8a2cd765"
+    },
+    {
+      "path": "cmake/tests/Portable.cmake",
+      "sha256": "7c6cc721f4d9f69b36ecbd632f073d3c0c7bca09bd34b7bc5b9ee96bbe853148"
+    }
+  ]
+}

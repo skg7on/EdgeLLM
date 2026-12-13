@@ -5,48 +5,53 @@ Pull request [#87](https://github.com/skg7on/EdgeLLM/pull/87).
 
 ## Status
 
-The two defects from the [acceptance review](https://github.com/skg7on/EdgeLLM/issues/18#issuecomment-7662536202)
-at `e1a9ea5` are closed. Their regressions pass on macOS ARM64 debug and
-release and on Linux ARM64 debug, release, ASan/UBSan and TSan in
-[CI run 49047295380](https://github.com/skg7on/EdgeLLM/actions/runs/49047295380)
-(the [Linux ARM64 workflow](../../../.github/workflows/linux-arm64-ci.yml)
-now runs `T-M2-01` explicitly on every preset).
+Both review rounds are addressed. The first review's wakeup defects were fixed
+at `46a339d`; the second review's control-versus-completion race, cross-engine
+ID reuse and multi-lease dispatch are fixed here. macOS ARM64 debug and release
+pass, including 20 consecutive runs of each binary. Linux ARM64 debug, release,
+ASan/UBSan and TSan run in the
+[Linux ARM64 CI workflow](../../../.github/workflows/linux-arm64-ci.yml); rows
+are filled from the PR-triggered run for this revision.
 
-- **Tested revision:** `1ffd4c3718517db9e7b30907569632b889e4b312`
-- **Defect baseline:** `e1a9ea5`
+- **Tested revision:** `d8c03209b1dbe3a44894b5a3dc61fcc55002df6a`
+- **Review-2 baseline:** `46a339d`
+- **Original defect baseline:** `e1a9ea5`
 - **Host:** Apple M5, macOS 27.2.1 (26B131), arm64, Apple clang 21, CMake 4.2.3,
   Ninja 1.13.2. See [raw/environment.txt](raw/environment.txt).
+- **Inputs and digests:** [gate-inputs.json](gate-inputs.json)
 - **Gate:** [`gate.json`](gate.json)
 
-## Defects closed
+## Review-2 defects closed
 
-### 1. An idle owner could leave its last slot unavailable
+### 1. A control could lose to a completion it was racing
 
-`RequestHandle::reset` released the client reference without waking the owner,
-and recycling only ran at the end of an owner turn. With every slot terminal
-but not yet recycled, a rejected `submit` could not trigger another turn.
+The owner sampled time and scanned controls once per turn, then dispatched. A
+completion polled in the same iteration was applied with no further check, so a
+cancel or expiry that arrived while the first dispatch was outstanding could
+still emit a token and replace the terminal.
 
-The engine now shares a weak `OwnerWake` state with each request. A live
-release sets the persistent work flag under the owner's mutex and signals, so
-an idle owner recycles the slot with no submit, cancel or shutdown. Recycling
-stays on the owner under the control-publication lock, requires a terminal
-phase with zero client references and zero execution leases, and clears the
-control and request state before the lock is released. `submit` also wakes on
-rejection as a fallback.
+`apply_result` now rechecks the cancellation flag and the current clock at the
+commit decision, before mutating the cursor or mailbox. If a control wins, the
+candidate is suppressed: the owner applies the control, publishes its one
+terminal, and uses the matching fence only to release the lease. Duplicate
+results remain harmless because a later phase check rejects them.
 
-### 2. A delayed completion could remain unread until shutdown
+### 2. A retired ID could cancel a new engine's request
 
-The step source had no notification path into the owner wait. The engine now
-binds the same lifetime-safe wake handle to the step source and the injected
-clock. An asynchronous source publishes into bounded storage, releases its own
-lock, then signals. A manual-clock advance signals the same way. The owner
-re-samples the clock on wake, processes cancellation and expiry, and resolves
-a Draining lease exactly once without publishing another terminal. Resolved
-deadlines are excluded from the next wait, so an expired request cannot spin
-the owner.
+Each default `Ingress` started its ID source at 1, so request 1 of a new engine
+reused the ID of a destroyed engine's request.
 
-The control vector is read only through locked helpers, and `cancel` wakes
-after dropping the control lock, keeping the lock order acyclic.
+Default `IdSource` construction now shares one process-wide checked counter; the
+injectable counter remains for wrap and exhaustion tests. The replay normalizes
+IDs by admission order, because raw IDs are globally unique.
+
+### 3. One outstanding device command
+
+The owner dispatched every runnable slot. RFC §14.6 specifies a single
+outstanding command by default. Dispatch is now gated on zero outstanding
+leases, while admission and control processing continue: B and C become
+runnable and their cancels/deadlines progress without a device command.
+Draining leases still count as outstanding until a real fence.
 
 ## Tests
 
@@ -58,92 +63,83 @@ after dropping the control lock, keeping the lock order acyclic.
 | Full debug suite | `ctest --preset macos-arm64-debug` | `PASS` 55/55 | [raw/macos-arm64-debug-full-suite.log](raw/macos-arm64-debug-full-suite.log) |
 | 20-run stability | both binaries, 20 consecutive runs each | `PASS` | [raw/stress-20-runs.log](raw/stress-20-runs.log) |
 
-New regressions in `tests/integration/engine_queues.cpp`:
+New review-2 regressions in `tests/integration/engine_queues.cpp`:
 
-- `idle_release_recycles_last_slot` — a barrier confirms the owner is parked;
-  dropping the last handle must free the only slot before any replacement
-  submit. Both release orders are covered, and a submit is rejected while
-  either the lease or the client reference remains.
-- `delayed_eos_wakes_idle_owner` — EOS published while the owner is parked and
-  immediately after dispatch is readable before shutdown; cancel-first and
-  deadline-first fences emit no late token and no second terminal.
-- `test_handle_outlives_engine` — a surviving handle is destroyed after the
-  owner is gone; its wake reference is weak.
-- `test_saturated_channels_single_terminal` — acceptance 1 below.
-- `run_replay_script` — acceptance replay below; two fresh engines compare
-  normalized events and final resource counts under an injected clock.
-
-`tests/unit/engine_fixture.hpp` now tracks emitted tokens per slot generation,
-so a recycled slot never inherits its predecessor's progress.
+- `test_control_wins_over_queued_completion` — with A paused inside its first
+  dispatch and ingress filled by B and C, cancel-first and deadline-first both
+  suppress the queued token completion. The reader sees only the control's
+  terminal; at most one lease is ever outstanding.
+- `test_retired_id_cannot_cancel_new_engine` — engine A completes request 1 and
+  is destroyed; engine B's request has a different ID, and `cancel(old_id)` does
+  not touch it.
+- `test_seeded_replay` — a seed generates the prompt, length, outcome and
+  deadline of four requests. Two fresh engines compare normalized events,
+  terminal reasons, lifecycle transitions and expected final counts.
 
 ## Acceptance 1 — saturated channels, one terminal
 
 [`test_saturated_channels_single_terminal`](../../../tests/integration/engine_queues.cpp)
-holds the first dispatch inside the step source, then fills the ingress to both
-its count and byte caps (`2/2` commands, `12/12` bytes), submits a third
-request that is rejected with `backpressure` and no ID, fills A's one-token
-mailbox, cancels A twice, advances the clock past B's deadline, delays the
-fences for A and B, and blocks a poller on C during shutdown.
+holds A's first dispatch inside the step source, fills ingress to both caps
+(`2/2` commands, `12/12` bytes), rejects a third request with `backpressure`
+and no ID, then unblocks. Admission progresses while A's single command is
+outstanding; B and C wait without a lease. A's one-token mailbox delivers its
+token FIFO before exactly one `cancelled` terminal. After A's delayed fence, B
+dispatches and its advancing deadline produces exactly one `deadline` terminal.
+After B's fence, C dispatches; a blocked poller wakes with `shutdown`, the first
+drain times out with C's lease outstanding, and the retry succeeds after the
+delayed fence.
 
-Observed: A delivers its queued token FIFO before exactly one `cancelled`
-terminal; B delivers exactly one `deadline` terminal; C's blocked poller wakes
-with the `shutdown` terminal; the first shutdown times out while C's lease is
-outstanding and the retry succeeds only after the delayed fence. Every accepted
-ID has exactly one terminal and a closed stream afterwards.
-
-Measured peaks and caps are in [watermarks.json](watermarks.json).
+Measured peaks and caps are in [watermarks.json](watermarks.json): queued
+`2/2` commands, `12/12` bytes, and `1` outstanding lease.
 
 ## Acceptance 2 — bounds and identity
 
 - Count and byte peaks equal their configured caps; a rejected submission
   exposes no ID (`watermarks.json`).
-- A retired external ID cannot reach the slot's successor
-  (`idle_release_recycles_last_slot`); stale internal `{slot, generation}`
-  keys, generation retirement before wrap, epoch exhaustion, ID exhaustion and
-  both release orders are pinned by `T-M2-01.lifecycle`
-  (`tests/unit/request_lifecycle.cpp`).
+- A retired external ID cannot reach a same-engine successor
+  (`idle_release_recycles_last_slot`) or a request in a new engine
+  (`test_retired_id_cannot_cancel_new_engine`).
+- Stale internal `{slot, generation}` keys, generation retirement before wrap,
+  epoch exhaustion, ID exhaustion and both release orders are pinned by
+  `T-M2-01.lifecycle` (`tests/unit/request_lifecycle.cpp`).
 - The full transition matrix is recorded in [transitions.csv](transitions.csv).
 
-## Replay and race
+## Seeded replay and race
 
-Two independent runs of a fixed script under `ManualClock` and a released step
-source produce the identical normalized trace
-`tok 1 50 2 | term 1 1 | term 2 4 | term 3 0 | res 3 3 0 0 | final 0 0 0 0`
-and identical final counts ([replay.json](replay.json)). The concurrent
-submit/cancel race, including duplicate cancellation, passed every one of the
-20 stress runs without a missing terminal.
+The seed `1592598566` deterministically generates four requests: one completes,
+one is cancelled and two expire. Two fresh engines produce identical traces:
+`final 0 0 0 0 0`, one terminal per request, and the same 15 lifecycle
+transitions (`Queued → Runnable → InFlight → terminal`, with `Draining` and
+`Fence` for the control outcomes). The full action sequence, event trace,
+transition trace and expected counts are in [replay.json](replay.json). The
+fixed three-request script remains as a second replay.
+
+The concurrent submit/cancel race, including duplicate cancellation, passed all
+20 stress runs with the single-outstanding policy.
 
 ## Red to green
 
-The two named regressions were run at `e1a9ea5` with only the observer seams
-(idle flag and residency snapshot) added: each of three independent runs
-recorded 8 assertion failures covering both release orders, the parked and
-dispatch-adjacent EOS wakes, and the fence-first lease drain.
-
-- [raw/red-probes-run1.log](raw/red-probes-run1.log)
-- [raw/red-probes-run2.log](raw/red-probes-run2.log)
-- [raw/red-probes-run3.log](raw/red-probes-run3.log)
+- **Review 1** at `e1a9ea5` with observer seams only: 8 assertion failures in
+  each of three runs for the idle-release and delayed-completion probes
+  ([raw/red-probes-run1.log](raw/red-probes-run1.log) and runs 2–3).
+- **Review 2** at `46a339d`: 7 assertion failures covering a late token in both
+  control orderings, more than one outstanding lease, and the reused ID
+  ([raw/red-control-and-id.log](raw/red-control-and-id.log)); the reviewer
+  reproduced each ordering 3/3.
 
 ## Linux ARM64 and sanitizers
 
-[CI run 49047295380](https://github.com/skg7on/EdgeLLM/actions/runs/49047295380)
-ran `T-M2-01.lifecycle` and `T-M2-01.queues` on all four Linux ARM64 presets;
-both tests pass 2/2 on each.
-
-| Preset | Status | Evidence |
-| --- | --- | --- |
-| `linux-arm64-debug` | `PASS` | [raw/linux-arm64-debug-m2.01.log](raw/linux-arm64-debug-m2.01.log) |
-| `linux-arm64-release` | `PASS` | [raw/linux-arm64-release-m2.01.log](raw/linux-arm64-release-m2.01.log) |
-| `linux-arm64-asan` | `PASS` | [raw/linux-arm64-asan-m2.01.log](raw/linux-arm64-asan-m2.01.log) |
-| `linux-arm64-tsan` | `PASS` | [raw/linux-arm64-tsan-m2.01.log](raw/linux-arm64-tsan-m2.01.log) |
+The PR-triggered Linux ARM64 CI run executes `T-M2-01.lifecycle` and
+`T-M2-01.queues` on the debug, release, ASan/UBSan and TSan presets and
+uploads each log. Results are recorded in `gate.json` when the run completes.
 
 Local macOS sanitizer runs are `NOT_RUN`: the Apple clang 21 ASan/UBSan and
 TSan runtimes fault on a trivial program on this host
 ([raw/sanitizer-host-probe.log](raw/sanitizer-host-probe.log)); the Linux TSan
-row above supplies the race evidence.
+row supplies the race evidence.
 
 ## Handoff
 
-- Preemption decision and detach accounting remain with the M3 scheduler; M2.01
-  only pins the `Preempted → Queued` transitions at the table level.
+- Preemption/replay scheduling remains with the M3 scheduler; M2.01 pins the
+  `Preempted → Queued` transitions at the table level.
 - Real device fences belong to M2.03; the step source here is scripted.

@@ -1,1 +1,1 @@
-watermarks slots_cap=3 ingress_count_cap=2 ingress_bytes_cap=12 queued_count_peak=2 queued_bytes_peak=12 mailbox_tokens_cap=1 leases_peak=3 accepted=3 terminals_per_id=1
+watermarks slots_cap=3 ingress_count_cap=2 ingress_bytes_cap=12 queued_count_peak=2 queued_bytes_peak=12 mailbox_tokens_cap=1 leases_peak=1 single_outstanding=1 accepted=3 terminals_per_id=1
