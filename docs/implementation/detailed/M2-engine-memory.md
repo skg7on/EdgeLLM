@@ -116,7 +116,7 @@ rejected before allocation and remains M2.03.
 - [ ] Commit transaction and completion changes with backend-owner review. Save transition fault matrix and a Mac fence trace.
 
 **Result (2026-12-14)** — `PASS` at the tested revision `40fadc6`, evidence
-revision `__EVIDENCE_REVISION__`; see the
+revision `c6968c28b086936d68fb57698dd776c74ce7537e`; see the
 [package evidence](../../../artifacts/M2/M2.03/README.md) and
 [gate](../../../artifacts/M2/M2.03/gate.json). Production code is `19e739a`
 (Tasks 1–6) plus the review fixes `bf592e0` (dedicated leaf charge mutex for

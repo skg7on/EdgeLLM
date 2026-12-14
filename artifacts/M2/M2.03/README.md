@@ -21,7 +21,7 @@ replay.
   This is the tree built and tested on both hosts. It adds the guarded
   quarantine charge and the strengthened recycle test on top of the
   lease/charge, atomic-budget and provenance fixes.
-- **Evidence revision (`evidence_revision`)** `__EVIDENCE_REVISION__` — the
+- **Evidence revision (`evidence_revision`)** `c6968c28b086936d68fb57698dd776c74ce7537e` — the
   commit whose tree adds the refreshed raw logs, traces and metadata. A later
   metadata commit pins this value; the raw files did not change between the
   evidence and pin commits, so every `raw[]` digest matches `evidence_revision`.
