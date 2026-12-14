@@ -20,8 +20,8 @@ artifacts, not a version range, define the comparison baseline.
 
 ## Decision
 
-1. **ARM64-only configuration.** `cmake/Platform.cmake` rejects non-ARM64
-   processors. The macOS presets target `arm64` with deployment target 26.0,
+1. **ARM64 baseline.** M0.01 originally restricted configuration to ARM64.
+   The macOS presets target `arm64` with deployment target 26.0,
    matching the minimum OS recorded by the tested `libmlx.dylib`.
 2. **Explicit compiler selection.** The macOS presets use `/usr/bin/clang` and
    `/usr/bin/clang++` (Apple Clang 21) rather than resolving whichever `clang`
@@ -54,6 +54,14 @@ artifacts, not a version range, define the comparison baseline.
    `ubuntu-24.04-arm` runner. The run is a virtualized ARM64 VM, not physical
    hardware, and the raw logs stay in a 14-day Actions artifact rather than the
    repository.
+
+## Amendment on 2026-12-14 — Ubuntu x86_64
+
+Allow Linux x86_64 for portable development and testing. The
+[Ubuntu presets](../building.md#ubuntu-x86_64) share the Linux ARM64 build
+settings and keep MLX disabled. CMake checks the toolchain target against
+the selected Linux preset so that an x86_64 build cannot stand in for ARM64
+evidence. The original M0.01 qualification targets remain unchanged.
 
 ## Consequences
 
