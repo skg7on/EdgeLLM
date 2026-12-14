@@ -127,6 +127,15 @@
       "inherits": ["linux-x86_64-base", "linux-debug"]
     },
     {
+      "name": "linux-x86_64-relwithdebinfo",
+      "displayName": "Ubuntu x86_64 RelWithDebInfo (VS Code)",
+      "description": "Optimized CPU build with debug symbols and portable tests.",
+      "inherits": "linux-x86_64-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      }
+    },
+    {
       "name": "linux-x86_64-release",
       "displayName": "Ubuntu x86_64 Release",
       "inherits": ["linux-x86_64-base", "linux-release"]
@@ -170,6 +179,10 @@
     {
       "name": "linux-x86_64-debug",
       "configurePreset": "linux-x86_64-debug"
+    },
+    {
+      "name": "linux-x86_64-relwithdebinfo",
+      "configurePreset": "linux-x86_64-relwithdebinfo"
     },
     {
       "name": "linux-x86_64-release",
@@ -229,6 +242,11 @@
     {
       "name": "linux-x86_64-debug",
       "configurePreset": "linux-x86_64-debug",
+      "inherits": "test-base"
+    },
+    {
+      "name": "linux-x86_64-relwithdebinfo",
+      "configurePreset": "linux-x86_64-relwithdebinfo",
       "inherits": "test-base"
     },
     {

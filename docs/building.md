@@ -247,6 +247,17 @@ UndefinedBehaviorSanitizer, or `linux-x86_64-tsan` for ThreadSanitizer.
 Linux presets check the target reported by the toolchain. They do not
 select a cross-compiler.
 
+### VS Code on Ubuntu x86_64
+
+Install the build tools above and open the repository root on the Ubuntu
+host. Install the recommended [CMake Tools extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode.cmake-tools).
+
+Press `Ctrl+Shift+P`, run **CMake: Select Configure Preset** and choose
+**Ubuntu x86_64 RelWithDebInfo (VS Code)** for an optimized build with
+debug symbols. Run **CMake: Configure** and **CMake: Build**. The matching
+build and test presets are both named `linux-x86_64-relwithdebinfo`.
+For unoptimized stepping, select **Ubuntu x86_64 Debug** instead.
+
 ## Linux ARM64
 
 The `linux-arm64-debug`, `linux-arm64-release`, `linux-arm64-asan`, and
