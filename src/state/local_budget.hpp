@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 
 #include <edgellm/types.hpp>
@@ -47,19 +48,24 @@ public:
   [[nodiscard]] std::uint64_t application_limit() const noexcept {
     return limit_;
   }
+  // The owner is the only writer, but test-only observation may read the
+  // counters concurrently. Atomics make the snapshot well defined without
+  // giving the owner a lock it could nest under an ingress/owner lock.
   [[nodiscard]] std::uint64_t charged_resident_bytes() const noexcept {
-    return charged_resident_;
+    return charged_resident_.load(std::memory_order_acquire);
   }
   [[nodiscard]] std::uint64_t reserved_peak_bytes() const noexcept {
-    return reserved_peak_;
+    return reserved_peak_.load(std::memory_order_acquire);
   }
 
   Status reserve(const MemoryEstimate &estimate) {
-    auto total =
-        detail::checked_add(charged_resident_, estimate.extra_resident_bytes,
-                            "local budget: resident");
+    const std::uint64_t charged =
+        charged_resident_.load(std::memory_order_relaxed);
+    const std::uint64_t peak = reserved_peak_.load(std::memory_order_relaxed);
+    auto total = detail::checked_add(charged, estimate.extra_resident_bytes,
+                                     "local budget: resident");
     if (total) {
-      total = detail::checked_add(total.value(), reserved_peak_,
+      total = detail::checked_add(total.value(), peak,
                                   "local budget: outstanding peak");
     }
     if (total) {
@@ -79,8 +85,9 @@ public:
                               "limit"));
     }
     // The checked sum above proves both increments cannot wrap.
-    charged_resident_ += estimate.extra_resident_bytes;
-    reserved_peak_ += held_peak(estimate);
+    charged_resident_.store(charged + estimate.extra_resident_bytes,
+                            std::memory_order_release);
+    reserved_peak_.store(peak + held_peak(estimate), std::memory_order_release);
     return ok();
   }
 
@@ -92,8 +99,10 @@ public:
 
   // Called after owned arrays are physically freed (post-drain).
   void release(const MemoryEstimate &estimate) noexcept {
-    charged_resident_ =
-        subtract_floor(charged_resident_, estimate.extra_resident_bytes);
+    charged_resident_.store(
+        subtract_floor(charged_resident_.load(std::memory_order_relaxed),
+                       estimate.extra_resident_bytes),
+        std::memory_order_release);
   }
 
   // Reverses a reserve whose work never transferred: both the resident delta
@@ -116,12 +125,15 @@ private:
   }
 
   void release_held_peak(const MemoryEstimate &estimate) noexcept {
-    reserved_peak_ = subtract_floor(reserved_peak_, held_peak(estimate));
+    reserved_peak_.store(
+        subtract_floor(reserved_peak_.load(std::memory_order_relaxed),
+                       held_peak(estimate)),
+        std::memory_order_release);
   }
 
   std::uint64_t limit_;
-  std::uint64_t charged_resident_ = 0;
-  std::uint64_t reserved_peak_ = 0;
+  std::atomic<std::uint64_t> charged_resident_{0};
+  std::atomic<std::uint64_t> reserved_peak_{0};
 };
 
 } // namespace edgellm
