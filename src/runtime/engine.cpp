@@ -1486,7 +1486,9 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
                                ticket.epoch,
                                {}});
     if (reservation.active()) {
-      state.quarantine_charge = reservation.commit();
+      std::optional<MemoryEstimate> charge = reservation.commit();
+      std::lock_guard<std::mutex> lock(impl.charge_mutex);
+      state.quarantine_charge = std::move(charge);
     }
     enter_quarantine(impl, reply.status == StatusCode::ok
                                ? StatusCode::internal_invariant
@@ -1547,7 +1549,9 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     // The physical write may exist. Keep the source charge and hold the
     // candidate's reservation charge too; verified teardown releases both.
     if (reservation.active()) {
-      state.quarantine_charge = reservation.commit();
+      std::optional<MemoryEstimate> charge = reservation.commit();
+      std::lock_guard<std::mutex> lock(impl.charge_mutex);
+      state.quarantine_charge = std::move(charge);
     }
     enter_quarantine(impl, fenced.status == StatusCode::device_lost
                                ? StatusCode::device_lost
@@ -1568,7 +1572,9 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
                                ticket.epoch,
                                {}});
     if (reservation.active()) {
-      state.quarantine_charge = reservation.commit();
+      std::optional<MemoryEstimate> charge = reservation.commit();
+      std::lock_guard<std::mutex> lock(impl.charge_mutex);
+      state.quarantine_charge = std::move(charge);
     }
     if (fenced.candidate && *fenced.candidate) {
       route_close(impl, slot, std::move(fenced.candidate));
@@ -1584,7 +1590,9 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
         execution::Observation{execution::ObservationKind::Unproven,
                                lease.serial(), ticket.epoch, fenced.event});
     if (reservation.active()) {
-      state.quarantine_charge = reservation.commit();
+      std::optional<MemoryEstimate> charge = reservation.commit();
+      std::lock_guard<std::mutex> lock(impl.charge_mutex);
+      state.quarantine_charge = std::move(charge);
     }
     if (fenced.candidate && *fenced.candidate) {
       route_close(impl, slot, std::move(fenced.candidate));

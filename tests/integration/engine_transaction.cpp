@@ -1142,25 +1142,37 @@ void test_replaced_charge_retained_until_close_ack() {
   Engine &eng = *rig.engine;
   rig.barrier->close_refuse_budget.store(1000);
   rig.barrier->set_pause(MockBarrier::before_retire);
-  auto handle = eng.submit(
-      make_spec(std::vector<TokenId>(kCanonical.begin(), kCanonical.end()), 2));
-  CHECK(handle.has_value());
-  if (!handle) {
-    return;
+  std::uint64_t first_estimate = 0;
+  {
+    auto handle = eng.submit(make_spec(
+        std::vector<TokenId>(kCanonical.begin(), kCanonical.end()), 2));
+    CHECK(handle.has_value());
+    if (!handle) {
+      return;
+    }
+    CHECK(rig.barrier->wait_entered(MockBarrier::before_retire, 5s));
+    first_estimate = rig.barrier->last_estimate_resident.load();
+    rig.barrier->release(MockBarrier::before_retire);
+    CHECK(poll_token(eng, handle.value()).has_value());
+    CHECK(poll_token(eng, handle.value()).has_value());
+    CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
   }
-  CHECK(rig.barrier->wait_entered(MockBarrier::before_retire, 5s));
-  const std::uint64_t first_estimate =
-      rig.barrier->last_estimate_resident.load();
-  rig.barrier->release(MockBarrier::before_retire);
-  CHECK(poll_token(eng, handle.value()).has_value());
-  CHECK(poll_token(eng, handle.value()).has_value());
-  CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
+  // The client handle is gone, so the slot is recyclable. Admit a zero-output
+  // successor to force an owner turn and exercise recycle_terminals; it takes
+  // no device charge, so the accounting below stays exact.
+  auto successor = eng.submit(make_spec({3}, 0));
+  CHECK(successor.has_value());
+  if (successor) {
+    CHECK(
+        poll_terminal(eng, successor.value(), edgellm::EndReason::max_tokens));
+  }
   CHECK(wait_for([&] { return rig.barrier->close_refusals.load() >= 1; }, 5s));
   const std::uint64_t second_estimate =
       rig.barrier->last_estimate_resident.load();
   CHECK(first_estimate > 0 && second_estimate > 0);
   // Both the replaced prefix and the final prefix stay charged while their
-  // closes are refused.
+  // closes are refused; if the recycle gate were absent, resetting the drained
+  // slot would already have dropped these charges.
   CHECK(EngineAccess::budget_resident_bytes(eng) ==
         kHostAllowance + first_estimate + second_estimate);
   CHECK(EngineAccess::residency(eng).retained_bytes > 0);
@@ -1321,7 +1333,8 @@ void finish_quarantine(Engine &eng, MockBarrier &barrier) {
 }
 
 void check_ambiguous_quarantine(Engine &eng, MockBarrier &barrier,
-                                const RequestHandle &handle) {
+                                const RequestHandle &handle,
+                                bool allow_resource_exhausted = false) {
   CHECK(
       wait_for([&] { return EngineAccess::diagnostics(eng).quarantined; }, 5s));
   (void)EngineAccess::wait_owner_idle(eng, 5s);
@@ -1338,9 +1351,14 @@ void check_ambiguous_quarantine(Engine &eng, MockBarrier &barrier,
   auto rejected = eng.submit(make_spec({4}, 1));
   CHECK(!rejected.has_value());
   if (!rejected) {
-    CHECK(rejected.error().code() == StatusCode::device_lost ||
-          rejected.error().code() == StatusCode::internal_invariant ||
-          rejected.error().code() == StatusCode::resource_exhausted);
+    const bool strict =
+        rejected.error().code() == StatusCode::device_lost ||
+        rejected.error().code() == StatusCode::internal_invariant;
+    // Only the injected host-side bad_alloc quarantines with resource
+    // exhaustion; every other scenario keeps the stricter expectation.
+    CHECK(strict ||
+          (allow_resource_exhausted &&
+           rejected.error().code() == StatusCode::resource_exhausted));
   }
   CHECK(EngineAccess::residency(eng).retained_bytes > 0);
   finish_quarantine(eng, barrier);
@@ -1433,7 +1451,8 @@ void test_post_accept_worker_exception_quarantines() {
     edgellm::execution::set_host_fault_hook_for_test(nullptr);
     return;
   }
-  check_ambiguous_quarantine(eng, *rig.barrier, live.value());
+  check_ambiguous_quarantine(eng, *rig.barrier, live.value(),
+                             /*allow_resource_exhausted=*/true);
   edgellm::execution::set_host_fault_hook_for_test(nullptr);
 }
 
