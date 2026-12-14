@@ -9,7 +9,9 @@ budget, concurrent sessions, and reuse of shared prompt prefixes.
 The installed `edgellm generate` command runs the checked-in `tiny-gqa` fixture
 on the CPU reference decoder. It needs no model download or Python at runtime.
 On Apple silicon, follow the [build prerequisites](docs/building.md#prerequisites)
-and run these commands from the repository root.
+and run these commands from the repository root. On
+[Ubuntu x86_64](docs/building.md#ubuntu-x86_64), replace `macos-arm64-debug`
+with `linux-x86_64-debug` in all three commands.
 
 ```sh
 cmake --preset macos-arm64-debug

@@ -14,9 +14,23 @@
 
 # Platform invariants and shared compile options for every EdgeLLM target.
 
-if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _edgellm_processor)
+if(_edgellm_processor MATCHES "^(arm64|aarch64)$")
+  set(_edgellm_arch arm64)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND _edgellm_processor MATCHES "^(x86_64|amd64)$")
+  set(_edgellm_arch x86_64)
+else()
   message(FATAL_ERROR
-    "EdgeLLM targets ARM64 only; CMAKE_SYSTEM_PROCESSOR=${CMAKE_SYSTEM_PROCESSOR}")
+    "EdgeLLM supports ARM64 and Linux x86_64. "
+    "Unsupported target: ${CMAKE_SYSTEM_NAME} ${CMAKE_SYSTEM_PROCESSOR}")
+endif()
+
+# Native presets select build settings and must agree with the actual toolchain.
+if(DEFINED EDGELLM_PRESET_TARGET AND
+    NOT EDGELLM_PRESET_TARGET STREQUAL "${CMAKE_SYSTEM_NAME}-${_edgellm_arch}")
+  message(FATAL_ERROR
+    "Preset requires ${EDGELLM_PRESET_TARGET}, but the toolchain targets "
+    "${CMAKE_SYSTEM_NAME}-${_edgellm_arch}")
 endif()
 
 function(edgellm_apply_warnings target)

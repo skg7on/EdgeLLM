@@ -40,7 +40,7 @@
       }
     },
     {
-      "name": "linux-arm64-base",
+      "name": "linux-base",
       "hidden": true,
       "generator": "Ninja",
       "cacheVariables": {
@@ -48,49 +48,98 @@
         "EDGELLM_MLX": "OFF",
         "EDGELLM_BUNDLE_MLX": "OFF",
         "EDGELLM_TESTS": "ON"
-      }
+      },
+      "binaryDir": "${sourceDir}/build/${presetName}"
     },
     {
-      "name": "linux-arm64-debug",
-      "displayName": "Linux ARM64 Debug",
-      "inherits": "linux-arm64-base",
-      "binaryDir": "${sourceDir}/build/${presetName}",
+      "name": "linux-debug",
+      "hidden": true,
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
       }
     },
     {
-      "name": "linux-arm64-release",
-      "displayName": "Linux ARM64 Release",
-      "inherits": "linux-arm64-base",
-      "binaryDir": "${sourceDir}/build/${presetName}",
+      "name": "linux-release",
+      "hidden": true,
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
       }
     },
     {
-      "name": "linux-arm64-asan",
-      "displayName": "Linux ARM64 AddressSanitizer + UndefinedBehaviorSanitizer",
-      "inherits": "linux-arm64-base",
-      "binaryDir": "${sourceDir}/build/${presetName}",
+      "name": "linux-asan",
+      "hidden": true,
+      "inherits": "linux-debug",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer",
         "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer",
         "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined"
       }
     },
     {
-      "name": "linux-arm64-tsan",
-      "displayName": "Linux ARM64 ThreadSanitizer",
-      "inherits": "linux-arm64-base",
-      "binaryDir": "${sourceDir}/build/${presetName}",
+      "name": "linux-tsan",
+      "hidden": true,
+      "inherits": "linux-debug",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_C_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer",
         "CMAKE_CXX_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer",
         "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=thread"
       }
+    },
+    {
+      "name": "linux-arm64-base",
+      "hidden": true,
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "EDGELLM_PRESET_TARGET": "Linux-arm64"
+      }
+    },
+    {
+      "name": "linux-arm64-debug",
+      "displayName": "Linux ARM64 Debug",
+      "inherits": ["linux-arm64-base", "linux-debug"]
+    },
+    {
+      "name": "linux-arm64-release",
+      "displayName": "Linux ARM64 Release",
+      "inherits": ["linux-arm64-base", "linux-release"]
+    },
+    {
+      "name": "linux-arm64-asan",
+      "displayName": "Linux ARM64 AddressSanitizer + UndefinedBehaviorSanitizer",
+      "inherits": ["linux-arm64-base", "linux-asan"]
+    },
+    {
+      "name": "linux-arm64-tsan",
+      "displayName": "Linux ARM64 ThreadSanitizer",
+      "inherits": ["linux-arm64-base", "linux-tsan"]
+    },
+    {
+      "name": "linux-x86_64-base",
+      "hidden": true,
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "EDGELLM_PRESET_TARGET": "Linux-x86_64"
+      }
+    },
+    {
+      "name": "linux-x86_64-debug",
+      "displayName": "Ubuntu x86_64 Debug",
+      "inherits": ["linux-x86_64-base", "linux-debug"]
+    },
+    {
+      "name": "linux-x86_64-release",
+      "displayName": "Ubuntu x86_64 Release",
+      "inherits": ["linux-x86_64-base", "linux-release"]
+    },
+    {
+      "name": "linux-x86_64-asan",
+      "displayName": "Ubuntu x86_64 AddressSanitizer + UndefinedBehaviorSanitizer",
+      "inherits": ["linux-x86_64-base", "linux-asan"]
+    },
+    {
+      "name": "linux-x86_64-tsan",
+      "displayName": "Ubuntu x86_64 ThreadSanitizer",
+      "inherits": ["linux-x86_64-base", "linux-tsan"]
     }
   ],
   "buildPresets": [
@@ -117,12 +166,28 @@
     {
       "name": "linux-arm64-tsan",
       "configurePreset": "linux-arm64-tsan"
+    },
+    {
+      "name": "linux-x86_64-debug",
+      "configurePreset": "linux-x86_64-debug"
+    },
+    {
+      "name": "linux-x86_64-release",
+      "configurePreset": "linux-x86_64-release"
+    },
+    {
+      "name": "linux-x86_64-asan",
+      "configurePreset": "linux-x86_64-asan"
+    },
+    {
+      "name": "linux-x86_64-tsan",
+      "configurePreset": "linux-x86_64-tsan"
     }
   ],
   "testPresets": [
     {
-      "name": "macos-arm64-debug",
-      "configurePreset": "macos-arm64-debug",
+      "name": "test-base",
+      "hidden": true,
       "execution": {
         "noTestsAction": "error",
         "stopOnFailure": true
@@ -130,61 +195,56 @@
       "output": {
         "outputOnFailure": true
       }
+    },
+    {
+      "name": "macos-arm64-debug",
+      "configurePreset": "macos-arm64-debug",
+      "inherits": "test-base"
     },
     {
       "name": "macos-arm64-release",
       "configurePreset": "macos-arm64-release",
-      "execution": {
-        "noTestsAction": "error",
-        "stopOnFailure": true
-      },
-      "output": {
-        "outputOnFailure": true
-      }
+      "inherits": "test-base"
     },
     {
       "name": "linux-arm64-debug",
       "configurePreset": "linux-arm64-debug",
-      "execution": {
-        "noTestsAction": "error",
-        "stopOnFailure": true
-      },
-      "output": {
-        "outputOnFailure": true
-      }
+      "inherits": "test-base"
     },
     {
       "name": "linux-arm64-release",
       "configurePreset": "linux-arm64-release",
-      "execution": {
-        "noTestsAction": "error",
-        "stopOnFailure": true
-      },
-      "output": {
-        "outputOnFailure": true
-      }
+      "inherits": "test-base"
     },
     {
       "name": "linux-arm64-asan",
       "configurePreset": "linux-arm64-asan",
-      "execution": {
-        "noTestsAction": "error",
-        "stopOnFailure": true
-      },
-      "output": {
-        "outputOnFailure": true
-      }
+      "inherits": "test-base"
     },
     {
       "name": "linux-arm64-tsan",
       "configurePreset": "linux-arm64-tsan",
-      "execution": {
-        "noTestsAction": "error",
-        "stopOnFailure": true
-      },
-      "output": {
-        "outputOnFailure": true
-      }
+      "inherits": "test-base"
+    },
+    {
+      "name": "linux-x86_64-debug",
+      "configurePreset": "linux-x86_64-debug",
+      "inherits": "test-base"
+    },
+    {
+      "name": "linux-x86_64-release",
+      "configurePreset": "linux-x86_64-release",
+      "inherits": "test-base"
+    },
+    {
+      "name": "linux-x86_64-asan",
+      "configurePreset": "linux-x86_64-asan",
+      "inherits": "test-base"
+    },
+    {
+      "name": "linux-x86_64-tsan",
+      "configurePreset": "linux-x86_64-tsan",
+      "inherits": "test-base"
     }
   ]
 }

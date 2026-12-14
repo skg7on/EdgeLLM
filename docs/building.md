@@ -11,7 +11,8 @@ scheduling, and the frozen backend ABI remain future work.
 | --- | --- | --- |
 | macOS 26.0 or newer, arm64 | Verified | Apple M5, macOS 27.2.1, Apple Clang 21, MLX 0.30.5 |
 | Linux ARM64 | Verified via GitHub Actions | `linux-arm64-*` presets build the portable core with MLX disabled |
-| Other architectures | Unsupported | Configuration fails on non-ARM64 processors |
+| Ubuntu x86_64 (amd64) | [Portable build](#ubuntu-x86_64) | `linux-x86_64-*` presets use the CPU reference and mock backends with MLX disabled |
+| Other architectures | Unsupported | CMake accepts ARM64 targets and Linux x86_64 targets |
 
 The M0.01 evidence was produced locally on the macOS row. Linux ARM64 was
 executed by GitHub Actions on `ubuntu-24.04-arm`, a virtualized ARM64 VM; see
@@ -223,6 +224,28 @@ The installed CLI cannot yet open a Qwen snapshot. Copying a manifest into
 the model directory still leaves the recipe unsupported. The
 [planned native CLI checks](implementation/detailed/M1-native-inference.md#native-cli-acceptance)
 require an unmodified model directory for both Qwen2.5 and Qwen3-4B.
+
+## Ubuntu x86_64
+
+On Ubuntu 24.04 x86_64, install the build tools and run the portable suite
+from the repository root.
+
+```sh
+sudo apt-get update
+sudo apt-get install -y build-essential cmake ninja-build python3
+cmake --preset linux-x86_64-debug
+cmake --build --preset linux-x86_64-debug
+ctest --preset linux-x86_64-debug
+```
+
+The CLI is `build/linux-x86_64-debug/edgellm`. Python enables the offline
+tests. The runtime has no Python or MLX dependency.
+
+Use `./ci/test-preset.sh linux-x86_64-release` for an optimized build and test
+run. The same script accepts `linux-x86_64-asan` for AddressSanitizer and
+UndefinedBehaviorSanitizer, or `linux-x86_64-tsan` for ThreadSanitizer.
+Linux presets check the target reported by the toolchain. They do not
+select a cross-compiler.
 
 ## Linux ARM64
 
