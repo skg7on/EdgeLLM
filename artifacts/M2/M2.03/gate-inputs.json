@@ -3,9 +3,9 @@
   "work_package": "M2.03",
   "revision": "cb42bf9ac5fea0f3774c46438227011588d0b3c5",
   "code_revision": "cb42bf9ac5fea0f3774c46438227011588d0b3c5",
-  "evidence_revision": "__EVIDENCE_REVISION__",
+  "evidence_revision": "52d21b9ba4ee4d4b3dc28351036c462470b32f75",
   "revision_state": "`revision` is the tree built and tested on both hosts; `code_revision` adds the retained-charge mutex (bf592e0), the claimed dispatch epoch/KV range (2653455), per-event provenance (c73df80), lease resolution and charge retirement after close (e597157), and atomically observable budget counters (cb42bf9); `1d124f3`'s request-level event identity is superseded by c73df80. `evidence_revision` is the commit whose tree contains the refreshed raw logs and traces; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
-  "generated": "2026-12-14T10:26:38Z",
+  "generated": "2026-12-14T10:26:57Z",
   "algorithm": "sha256",
   "targets": [
     "apple-m5",
@@ -378,11 +378,11 @@
   "metadata_files": [
     {
       "path": "artifacts/M2/M2.03/README.md",
-      "sha256": "57c390836f7908757a9e6bbcc9279daf3cb5df3e3803c3ed688c8de1bc41bbe6"
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
       "path": "artifacts/M2/M2.03/gate.json",
-      "sha256": "dcf3894f0c06d4ebfa7fa6e06d2050e56c99eaf988693acdee1dcebf26f4065d"
+      "sha256": "3573ba3e883d7e8aad1c71164eed44fe753d611ef1817bd87c6e6c6157efbfca"
     },
     {
       "path": "artifacts/M2/M2.03/parity.json",

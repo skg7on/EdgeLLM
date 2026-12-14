@@ -9,9 +9,9 @@
   ],
   "revision": "cb42bf9ac5fea0f3774c46438227011588d0b3c5",
   "code_revision": "cb42bf9ac5fea0f3774c46438227011588d0b3c5",
-  "evidence_revision": "__EVIDENCE_REVISION__",
+  "evidence_revision": "52d21b9ba4ee4d4b3dc28351036c462470b32f75",
   "revision_state": "`revision` is the tree built and tested on both hosts; `code_revision` adds the retained-charge mutex (bf592e0), the claimed dispatch epoch/KV range (2653455), per-event provenance (c73df80), lease resolution and charge retirement after close (e597157), and atomically observable budget counters (cb42bf9). `1d124f3`'s request-level event identity is superseded by c73df80. `evidence_revision` is the commit whose tree contains the refreshed raw logs and traces; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
-  "generated": "2026-12-14T10:26:35Z",
+  "generated": "2026-12-14T10:26:57Z",
   "reviewer": "Task 7 review and final whole-branch review completed; this evidence records the resulting fix wave",
   "resolved_issues": [
     {
