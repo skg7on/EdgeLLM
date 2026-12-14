@@ -115,8 +115,8 @@ rejected before allocation and remains M2.03.
 - [ ] Green — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-03'` and `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-03'`. Expect zero premature reuse/double terminals and materialized cache/output parity on real MLX.
 - [ ] Commit transaction and completion changes with backend-owner review. Save transition fault matrix and a Mac fence trace.
 
-**Result (2026-12-14)** — `PASS` at the tested revision `cb42bf9`, evidence
-revision `52d21b9ba4ee4d4b3dc28351036c462470b32f75`; see the
+**Result (2026-12-14)** — `PASS` at the tested revision `40fadc6`, evidence
+revision `__EVIDENCE_REVISION__`; see the
 [package evidence](../../../artifacts/M2/M2.03/README.md) and
 [gate](../../../artifacts/M2/M2.03/gate.json). Production code is `19e739a`
 (Tasks 1–6) plus the review fixes `bf592e0` (dedicated leaf charge mutex for
@@ -126,9 +126,10 @@ mutex-guarded dispatch snapshot), `e597157` (resolve every post-claim lease,
 fail the lease destructor closed, retire a replaced/discarded charge only after
 the close acknowledgement, never recycle a slot with a deferred close, charge
 the backend estimate as reported, and recognize the scripted mock's recoverable
-fault through the negotiated capability) and `cb42bf9` (atomically observable
-budget counters for the test seam); `1d124f3`'s request-level event identity is
-superseded. On macOS ARM64 all eight `T-M2-03` cases pass in debug and release
+fault through the negotiated capability), `cb42bf9` (atomically observable
+budget counters for the test seam) and `40fadc6` (guarded quarantine-charge
+publication and a recycle regression that actually exercises the terminal
+gate); `1d124f3`'s request-level event identity is superseded. On macOS ARM64 all eight `T-M2-03` cases pass in debug and release
 (seven portable plus the Apple-only `mlx_fence`), and the full debug suite is
 72/72. On native Linux ARM64 `debug`, `release`, `asan` (ASan+UBSan) and `tsan`
 the seven portable cases pass 7/7 each and the predecessor filter passes 17/17

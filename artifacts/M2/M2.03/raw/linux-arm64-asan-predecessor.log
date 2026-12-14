@@ -76,14 +76,14 @@ test 19
 19: Test command: /home/ubuntu/EdgeLLM/build/linux-arm64-asan/edgellm_m2_builtin_execution "cpu_ref"
 19: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-asan
 19: Test timeout computed to be: 300
-10/17 Test #19: T-M2-02.cpu_ref ..................   Passed    0.07 sec
+10/17 Test #19: T-M2-02.cpu_ref ..................   Passed    0.08 sec
 test 20
       Start 20: T-M2-02.mock
 
 20: Test command: /home/ubuntu/EdgeLLM/build/linux-arm64-asan/edgellm_m2_builtin_execution "mock"
 20: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-asan
 20: Test timeout computed to be: 60
-11/17 Test #20: T-M2-02.mock .....................   Passed    0.03 sec
+11/17 Test #20: T-M2-02.mock .....................   Passed    0.04 sec
 test 21
       Start 21: T-M2-01.lifecycle
 
@@ -99,7 +99,7 @@ test 22
 22: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-asan
 22: Test timeout computed to be: 60
 22: engine_queues: pass
-13/17 Test #22: T-M2-01.queues ...................   Passed    0.58 sec
+13/17 Test #22: T-M2-01.queues ...................   Passed    0.43 sec
 test 23
       Start 23: T-M1-06.sampler
 
@@ -107,7 +107,7 @@ test 23
 23: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-asan
 23: Test timeout computed to be: 60
 23: sampler: pass
-14/17 Test #23: T-M1-06.sampler ..................   Passed    0.05 sec
+14/17 Test #23: T-M1-06.sampler ..................   Passed    0.04 sec
 test 36
       Start 36: T-M2-02.core_audit
 
@@ -121,7 +121,7 @@ test 36
 36: -- core audit self-test: synthetic Python dependency rejected
 36: -- core audit self-test: synthetic accelerator symbol rejected
 36: -- core include and linkage audit passed (68 compile units)
-15/17 Test #36: T-M2-02.core_audit ...............   Passed    0.08 sec
+15/17 Test #36: T-M2-02.core_audit ...............   Passed    0.36 sec
 test 42
       Start 42: T-M0-06.catalog
 
@@ -159,7 +159,7 @@ test 43
 43: test_rollup_requires_selected_route (__main__.RollupContract.test_rollup_requires_selected_route) ... ok
 43: 
 43: ----------------------------------------------------------------------
-43: Ran 21 tests in 0.010s
+43: Ran 21 tests in 0.016s
 43: 
 43: OK
 17/17 Test #43: T-M0-06.contract .................   Passed    0.05 sec
@@ -186,8 +186,8 @@ The following tests passed:
 100% tests passed, 0 tests failed out of 17
 
 Label Time Summary:
-conformance    =   0.42 sec*proc (13 tests)
-integration    =   0.58 sec*proc (1 test)
-unit           =   0.48 sec*proc (14 tests)
+conformance    =   0.72 sec*proc (13 tests)
+integration    =   0.43 sec*proc (1 test)
+unit           =   0.78 sec*proc (14 tests)
 
-Total Test time (real) =   1.07 sec
+Total Test time (real) =   1.22 sec

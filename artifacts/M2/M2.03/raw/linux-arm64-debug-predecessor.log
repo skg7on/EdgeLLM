@@ -99,7 +99,7 @@ test 22
 22: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-debug
 22: Test timeout computed to be: 60
 22: engine_queues: pass
-13/17 Test #22: T-M2-01.queues ...................   Passed    0.49 sec
+13/17 Test #22: T-M2-01.queues ...................   Passed    0.73 sec
 test 23
       Start 23: T-M1-06.sampler
 
@@ -121,7 +121,7 @@ test 36
 36: -- core audit self-test: synthetic Python dependency rejected
 36: -- core audit self-test: synthetic accelerator symbol rejected
 36: -- core include and linkage audit passed (68 compile units)
-15/17 Test #36: T-M2-02.core_audit ...............   Passed    0.09 sec
+15/17 Test #36: T-M2-02.core_audit ...............   Passed    0.07 sec
 test 42
       Start 42: T-M0-06.catalog
 
@@ -159,7 +159,7 @@ test 43
 43: test_rollup_requires_selected_route (__main__.RollupContract.test_rollup_requires_selected_route) ... ok
 43: 
 43: ----------------------------------------------------------------------
-43: Ran 21 tests in 0.013s
+43: Ran 21 tests in 0.014s
 43: 
 43: OK
 17/17 Test #43: T-M0-06.contract .................   Passed    0.05 sec
@@ -186,8 +186,8 @@ The following tests passed:
 100% tests passed, 0 tests failed out of 17
 
 Label Time Summary:
-conformance    =   0.21 sec*proc (13 tests)
-integration    =   0.49 sec*proc (1 test)
-unit           =   0.25 sec*proc (14 tests)
+conformance    =   0.19 sec*proc (13 tests)
+integration    =   0.73 sec*proc (1 test)
+unit           =   0.23 sec*proc (14 tests)
 
-Total Test time (real) =   0.74 sec
+Total Test time (real) =   0.96 sec

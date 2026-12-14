@@ -7,11 +7,11 @@
     "apple-m5",
     "linux-arm64"
   ],
-  "revision": "cb42bf9ac5fea0f3774c46438227011588d0b3c5",
-  "code_revision": "cb42bf9ac5fea0f3774c46438227011588d0b3c5",
-  "evidence_revision": "52d21b9ba4ee4d4b3dc28351036c462470b32f75",
-  "revision_state": "`revision` is the tree built and tested on both hosts; `code_revision` adds the retained-charge mutex (bf592e0), the claimed dispatch epoch/KV range (2653455), per-event provenance (c73df80), lease resolution and charge retirement after close (e597157), and atomically observable budget counters (cb42bf9). `1d124f3`'s request-level event identity is superseded by c73df80. `evidence_revision` is the commit whose tree contains the refreshed raw logs and traces; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
-  "generated": "2026-12-14T10:26:57Z",
+  "revision": "40fadc6fa98d5d7614c1744e6de5e4d1d2a45c07",
+  "code_revision": "40fadc6fa98d5d7614c1744e6de5e4d1d2a45c07",
+  "evidence_revision": "__EVIDENCE_REVISION__",
+  "revision_state": "`revision` is the tree built and tested on both hosts; `code_revision` adds the retained-charge mutex (bf592e0), the claimed dispatch epoch/KV range (2653455), per-event provenance (c73df80), lease resolution and charge retirement after close (e597157), atomically observable budget counters (cb42bf9), and the guarded quarantine-charge write with a strengthened recycle regression (40fadc6). `1d124f3`'s request-level event identity is superseded by c73df80. `evidence_revision` is the commit whose tree contains the refreshed raw logs and traces; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
+  "generated": "2026-12-14T10:35:46Z",
   "reviewer": "Task 7 review and final whole-branch review completed; this evidence records the resulting fix wave",
   "resolved_issues": [
     {
@@ -60,6 +60,17 @@
         "artifacts/M2/M2.03/raw/linux-arm64-tsan-predecessor.log"
       ],
       "reason": "the test-only total-charge read raced the owner's budget writes under TSan. The resident and held-peak counters are atomics; the owner remains the only writer and the checked-reserve predicate is unchanged. TSan reports zero warnings in the M2.03 filter, the predecessor filter and three queue reruns."
+    },
+    {
+      "id": "scoped-review-charge-guard-and-recycle-test",
+      "severity": "resolved-important-scoped-review-finding",
+      "target": "apple-m5",
+      "fix": "40fadc6fa98d5d7614c1744e6de5e4d1d2a45c07",
+      "evidence": [
+        "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log",
+        "artifacts/M2/M2.03/transition-faults.csv"
+      ],
+      "reason": "the quarantined candidate charge is now published under charge_mutex like every other retained-charge write; the replaced-charge test releases the client handle and admits a zero-output successor so the terminal recycle gate actually runs while the close is refused; and resource exhaustion is accepted only for the injected post-acceptance bad_alloc quarantine, keeping the strict rejection expectation for the other quarantine scenarios. The scoped review also caught and restored the README truncated by the pin step; the restored 312-line summary is hashed from its real content."
     }
   ],
   "pins": {

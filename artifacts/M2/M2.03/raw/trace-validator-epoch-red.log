@@ -5,4 +5,4 @@ FAIL line 885: overflow_ok
 trace /tmp/m203-epoch-red.jsonl rejected at record 37: first produced step starts at KV 2, not the admitted prefix 0
 trace /tmp/m203-epoch-red.jsonl: produced-epoch regression failed
 completion_protocol validate: 2 failures
-trace /tmp/m203-epoch-red.jsonl: REJECTED (75 records)
+trace /tmp/m203-epoch-red.jsonl: REJECTED (76 records)
