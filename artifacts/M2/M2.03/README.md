@@ -16,7 +16,7 @@ passed on all four presets on the tested tree.
 - **Tested code revision (`revision`)** `6e47361ea785fe4dd57cafa5ae8d9c15c9dcd891`.
   This is the tree built and tested on both hosts. It contains the complete
   PR #96 review fix wave.
-- **Evidence revision (`evidence_revision`)** `__EVIDENCE_REVISION__` — the
+- **Evidence revision (`evidence_revision`)** `f4483933276b2d459ed729d89c1e010656e67638` — the
   commit whose tree adds the refreshed raw logs, traces and metadata. A later
   metadata commit pins this value; the raw files did not change between the
   evidence and pin commits, so every `raw[]` digest matches `evidence_revision`.

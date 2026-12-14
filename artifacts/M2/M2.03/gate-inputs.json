@@ -3,7 +3,7 @@
   "work_package": "M2.03",
   "revision": "6e47361ea785fe4dd57cafa5ae8d9c15c9dcd891",
   "code_revision": "6e47361ea785fe4dd57cafa5ae8d9c15c9dcd891",
-  "evidence_revision": "__EVIDENCE_REVISION__",
+  "evidence_revision": "f4483933276b2d459ed729d89c1e010656e67638",
   "revision_state": "`revision` and `code_revision` are the same tested tree 6e47361, containing the complete PR #96 review fix wave: gate-serialized live controls and publication recheck, approved-estimate binding and drift rejection, device loss through either status channel, child-first cleanup with retained refused owners/charges and telemetry-verified teardown, overflow charge retention through close ack, unbounded pending polling with bounded interval, worker-thread session ownership, legacy transaction negotiation rejection, separated MLX fence/decision/retirement tracing, strengthened trace validator negative controls, and the expanded fault matrix. `evidence_revision` is the commit whose tree contains the refreshed raw logs, traces and metadata; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
   "generated": "2026-12-14T12:15:15Z",
   "algorithm": "sha256",
@@ -409,11 +409,11 @@
   "metadata_files": [
     {
       "path": "artifacts/M2/M2.03/README.md",
-      "sha256": "27efa4fdd88dae3c4eb38a816c9721e3461d1852f83d61e9d0d82496c781a19c"
+      "sha256": "f607e5eb9d87b88f100070b2f41a22dbe00fad9b3004696bfdf9733af1e9489a"
     },
     {
       "path": "artifacts/M2/M2.03/gate.json",
-      "sha256": "7e09491bf7d5716d08bafa74694c872c2d25fdffe07972587b805ccdf18492ee"
+      "sha256": "381cee987ff22797e9e594f4aa10a57a7a9a4ab50a53baad136187afafd1cb55"
     },
     {
       "path": "artifacts/M2/M2.03/parity.json",

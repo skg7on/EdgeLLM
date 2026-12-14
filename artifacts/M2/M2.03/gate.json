@@ -9,7 +9,7 @@
   ],
   "revision": "6e47361ea785fe4dd57cafa5ae8d9c15c9dcd891",
   "code_revision": "6e47361ea785fe4dd57cafa5ae8d9c15c9dcd891",
-  "evidence_revision": "__EVIDENCE_REVISION__",
+  "evidence_revision": "f4483933276b2d459ed729d89c1e010656e67638",
   "revision_state": "`revision` and `code_revision` are the same tested tree 6e47361, containing the complete PR #96 review fix wave: gate-serialized live controls and publication recheck, approved-estimate binding and drift rejection, device loss through either status channel, child-first cleanup with retained refused owners/charges and telemetry-verified teardown, overflow charge retention through close ack, unbounded pending polling with bounded interval, worker-thread session ownership, legacy transaction negotiation rejection, separated MLX fence/decision/retirement tracing, strengthened trace validator negative controls, and the expanded fault matrix. `evidence_revision` is the commit whose tree contains the refreshed raw logs, traces and metadata; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
   "generated": "2026-12-14T12:15:15Z",
   "reviewer": "Backend-owner review: PR #96 review by @skg7on (review comment 7697364776, https://github.com/skg7on/EdgeLLM/pull/96#issuecomment-7697364776); all P1 and additional items closed in 6e47361.",
