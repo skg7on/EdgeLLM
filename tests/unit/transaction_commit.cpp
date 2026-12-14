@@ -48,9 +48,11 @@
 #include <edgellm/types.hpp>
 
 #include "execution/completion.hpp"
+#include "execution/control_gate.hpp"
 #include "execution/descriptors.hpp"
 #include "execution/plan.hpp"
 #include "mock/fault.hpp"
+#include "runtime/event_loop.hpp"
 #include "runtime/queue.hpp"
 #include "runtime/request_table.hpp"
 #include "sampling/reference.hpp"
@@ -1124,6 +1126,103 @@ void test_deadline_suppresses_publication() {
   CHECK(rig.table.phase_of(rig.key).value() == Phase::Cancelled);
 }
 
+struct PostSamplerAction {
+  edgellm::execution::ControlGate *gate = nullptr;
+  edgellm::ManualClock *clock = nullptr;
+  bool cancel = false;
+  bool expire = false;
+};
+
+PostSamplerAction *g_post_sampler_action = nullptr;
+
+void run_post_sampler_action() noexcept {
+  if (g_post_sampler_action == nullptr) {
+    return;
+  }
+  if (g_post_sampler_action->cancel && g_post_sampler_action->gate != nullptr) {
+    std::lock_guard<std::mutex> lock(g_post_sampler_action->gate->mutex);
+    g_post_sampler_action->gate->cancelled = true;
+  }
+  if (g_post_sampler_action->expire &&
+      g_post_sampler_action->clock != nullptr) {
+    g_post_sampler_action->clock->advance(std::chrono::milliseconds(1000));
+  }
+}
+
+// A control that arrives while sampling is computing its answer must win at
+// the final decision: no token, no cursor/history/RNG mutation, and exactly
+// one terminal. This reproduces the owner-snapshot defect by changing the
+// live control after sampling rather than before apply_completion.
+void test_live_control_after_sampling_suppresses(bool deadline_mode) {
+  auto rig_result = make_rig(/*output_cap=*/8, stochastic_options());
+  CHECK(rig_result.has_value());
+  if (!rig_result) {
+    return;
+  }
+  Rig &rig = *rig_result;
+  CHECK(run_valid_step(rig, 0, nullptr));
+  CHECK(run_valid_step(rig, 0, nullptr));
+  auto prepared = prepare_step(rig);
+  CHECK(prepared.has_value());
+  if (!prepared) {
+    return;
+  }
+  PreparedStep &step = *prepared;
+  CHECK(step.query.emit == EmitPolicy::next_token);
+  const LiveSnapshot captured = snapshot(rig.state);
+
+  edgellm::execution::ControlGate gate;
+  edgellm::ManualClock clock;
+  const edgellm::Deadline deadline = clock.now() + std::chrono::seconds(1);
+  PostSamplerAction action;
+  action.gate = &gate;
+  action.clock = &clock;
+  action.cancel = !deadline_mode;
+  action.expire = deadline_mode;
+  g_post_sampler_action = &action;
+  edgellm::execution::set_post_sampler_hook_for_test(&run_post_sampler_action);
+
+  CommitContext context;
+  context.table = &rig.table;
+  context.lease = &step.lease;
+  context.mailbox = &rig.mailbox;
+  context.id = rig.id;
+  context.candidate = &step.candidate;
+  context.control_gate = &gate;
+  context.deadline = &deadline;
+  context.clock = &clock;
+
+  auto decision = apply_completion(rig.state, step.plan,
+                                   logits_result(step.plan, 42), context);
+  edgellm::execution::set_post_sampler_hook_for_test(nullptr);
+  g_post_sampler_action = nullptr;
+  CHECK(decision.has_value());
+  if (!decision) {
+    if (step.candidate) {
+      CHECK(step.candidate.close().has_value());
+    }
+    return;
+  }
+  PreparedPublication publication = std::move(decision).value();
+  CHECK(publication.kind() == PublicationKind::Suppressed);
+  std::move(publication).publish();
+  release_displaced(publication);
+  CHECK(step.candidate.get() != ELLM_HANDLE_INVALID);
+  CHECK(step.candidate.close().has_value());
+  CHECK(unchanged(rig.state, captured));
+
+  const Drained drained = drain(rig.mailbox);
+  CHECK(drained.tokens.empty());
+  CHECK(drained.terminals.size() == 1);
+  if (drained.terminals.size() == 1) {
+    CHECK(drained.terminals[0].reason() ==
+          (deadline_mode ? EndReason::deadline : EndReason::cancelled));
+  }
+  CHECK(rig.table.phase_of(rig.key).value() == Phase::Cancelled);
+  CHECK(rig.table.terminal_count(rig.key).value() == 1);
+  CHECK(rig.table.outstanding_leases() == 0);
+}
+
 void test_mailbox_overflow_keeps_visible_tokens() {
   auto rig_result = make_rig(/*output_cap=*/8, stochastic_options(),
                              std::nullopt, /*mailbox_capacity=*/2);
@@ -1404,6 +1503,8 @@ int main() {
   test_reject_before_publication();
   test_control_suppresses_publication();
   test_deadline_suppresses_publication();
+  test_live_control_after_sampling_suppresses(false);
+  test_live_control_after_sampling_suppresses(true);
   test_mailbox_overflow_keeps_visible_tokens();
   test_eos_terminal_does_not_emit();
   test_output_cap_publishes_token_then_terminal();

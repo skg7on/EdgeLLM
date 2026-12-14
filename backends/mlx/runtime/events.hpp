@@ -34,12 +34,19 @@ namespace edgellm::mlx_backend {
 // purpose: enqueue return, synchronization return and root availability are
 // distinct facts, and a successful readback is never evidence that an earlier
 // observation succeeded.
+enum class FenceStage : std::uint8_t {
+  fenced,  // synchronization and every expected root were proven available
+  retired, // the event's roots were physically released
+};
+
 struct FenceObservation {
-  // Monotonic process-wide tickets. The good path satisfies
-  // submit_sequence < fence_sequence < decision_sequence.
+  // Monotonic process-wide tickets. Physical submit precedes the proven fence,
+  // which precedes retirement of the owned roots. The owner's commit or
+  // suppression decision is recorded separately by the driver; the backend
+  // never infers it from root availability.
   std::uint64_t submit_sequence = 0;
   std::uint64_t fence_sequence = 0;
-  std::uint64_t decision_sequence = 0;
+  std::uint64_t retirement_sequence = 0;
 
   // Physical plan identity of the step that produced this destination. A
   // direct destination test with no engine request leaves these zero; the
@@ -54,7 +61,8 @@ struct FenceObservation {
 
   bool submitted = false;
   bool synchronized = false;
-  bool published = false;
+  bool fence_proven = false;
+  bool retired = false;
   std::uint32_t early_releases = 0;
 
   // The independently counted expectation and the availability actually
@@ -93,6 +101,15 @@ public:
   // Called exactly once per event, when the event (and its roots) is released.
   // Implementations must not throw.
   virtual void on_fence(const FenceObservation &observation) noexcept = 0;
+
+  // Called at each distinct fence stage. Default no-op; test drivers use this
+  // to record fence proof and physical retirement separately from the owner's
+  // commit or suppression decision.
+  virtual void on_fence_stage(const FenceObservation &observation,
+                              FenceStage stage) noexcept {
+    (void)observation;
+    (void)stage;
+  }
 };
 
 // Installs `observer` and returns the previous one. Thread-safe.
@@ -166,7 +183,7 @@ public:
     return observation_;
   }
   [[nodiscard]] const MlxStep &step() const noexcept { return step_; }
-  [[nodiscard]] bool published() const noexcept { return published_; }
+  [[nodiscard]] bool fence_proven() const noexcept { return fence_proven_; }
   [[nodiscard]] const std::vector<float> &logits() const noexcept {
     return observation_.logits;
   }
@@ -174,6 +191,7 @@ public:
 private:
   void count_availability() noexcept;
   void notify_observer() noexcept;
+  void notify_stage(FenceStage stage) noexcept;
 
   MlxStep step_;
   // The submitted root list is counted per category; the missing-root control
@@ -184,7 +202,7 @@ private:
   std::optional<mlx::core::array> submit_output_;
   bool enqueued_ = false;
   bool observed_ = false;
-  bool published_ = false;
+  bool fence_proven_ = false;
   StatusCode status_ = StatusCode::ok;
   FenceObservation observation_;
 };

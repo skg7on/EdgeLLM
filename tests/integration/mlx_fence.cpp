@@ -32,12 +32,14 @@
 #include <cstdio>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -77,16 +79,20 @@ using edgellm::EngineAccess;
 using edgellm::ModelSource;
 using edgellm::ProfileRequest;
 using edgellm::RawLimits;
+using edgellm::RequestHandle;
 using edgellm::RequestSpec;
 using edgellm::StatusCode;
 using edgellm::TerminalEvent;
 using edgellm::TokenEvent;
 using edgellm::TokenId;
 using edgellm::execution::BackendConfig;
+using TraceIdentity = edgellm::EngineAccess::RequestTraceIdentity;
 using edgellm::mlx_backend::DenseEvent;
 using edgellm::mlx_backend::FenceObservation;
 using edgellm::mlx_backend::FenceObserver;
+using edgellm::mlx_backend::FenceStage;
 using edgellm::mlx_backend::FenceTestControls;
+using edgellm::mlx_backend::next_fence_sequence;
 
 using nlohmann::json;
 
@@ -120,49 +126,60 @@ const std::vector<TokenId> kCanonical{256, 259, 104, 101, 108, 108, 111, 257};
 
 // Installed only by the `--trace` qualification mode.
 edgellm::test::trace::Writer *g_trace = nullptr;
+std::mutex g_trace_mutex;
 
-// Maps one fenced destination observation to the bounded trace schema. Only
-// ordering, root availability and publication/suppression are recorded; the
-// host K/V and logits copies stay out of the trace.
+void trace_observe(edgellm::test::trace::Record record) {
+  if (g_trace == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(g_trace_mutex);
+  try {
+    g_trace->observe(std::move(record));
+  } catch (...) {
+  }
+}
+
 [[nodiscard]] edgellm::test::trace::Record
-fence_trace_record(const FenceObservation &observation) {
+fence_trace_record(const FenceObservation &observation, FenceStage stage) {
   edgellm::test::trace::Record record;
-  // The native engine path stamps the physical RequestKey and plan epoch on the
-  // destination; a direct destination test has no engine request and leaves
-  // them zero. The record is a terminal observation (published or suppressed),
-  // never a live lease phase.
   record.instance = active_instance();
   record.slot = observation.request_slot;
   record.generation = observation.request_generation;
   record.epoch = observation.plan_epoch;
-  // A native engine destination carries the plan epoch of the step that
-  // produced it. The direct destination tests have no engine step (plan epoch
-  // 0), so they are control rows with no producing step.
-  record.produced = observation.plan_epoch != 0 ? 1U : 0U;
-  // One fenced destination is the terminal of one command.
-  record.phase = observation.published ? "committed" : "aborted";
-  record.terminal_count = 1;
+  // Fence proof is a produced observation of the step; retirement is a
+  // physical release row describing the same geometry without claiming a
+  // producing step.
+  record.produced =
+      stage == FenceStage::fenced && observation.plan_epoch != 0 ? 1U : 0U;
   record.cursor_before = observation.prior_kv;
   record.cursor_after = observation.prior_kv + observation.q_len;
-  // The destination observation holds no engine command lease; the engine
-  // lease timeline is recorded by the mock driver.
   record.leased = 0;
   record.path = "mlx";
   record.submit_sequence = observation.submit_sequence;
   record.fence_sequence = observation.fence_sequence;
-  record.decision_sequence = observation.decision_sequence;
+  record.decision_sequence = 0;
+  record.retirement_sequence =
+      stage == FenceStage::retired ? observation.retirement_sequence : 0;
   record.expected_k = static_cast<std::uint32_t>(observation.expected_k);
   record.expected_v = static_cast<std::uint32_t>(observation.expected_v);
   record.available_k = static_cast<std::uint32_t>(observation.available_k);
   record.available_v = static_cast<std::uint32_t>(observation.available_v);
-  if (observation.published) {
-    record.disposition = "published";
-  } else if (!observation.synchronized) {
-    record.disposition = "suppressed:skipped_synchronization";
-  } else if (observation.available_v < observation.expected_v) {
-    record.disposition = "suppressed:missing_value_root";
+  record.terminal_count = 0;
+  if (stage == FenceStage::fenced) {
+    record.phase = "fenced";
+    record.disposition =
+        observation.fence_proven ? "fence_proven" : "fence_withheld";
   } else {
-    record.disposition = "suppressed";
+    record.phase = "aborted";
+    if (observation.fence_proven) {
+      record.disposition = "retired";
+    } else if (!observation.synchronized) {
+      record.disposition = "suppressed:skipped_synchronization";
+    } else if (observation.available_v < observation.expected_v) {
+      record.disposition = "suppressed:missing_value_root";
+    } else {
+      record.disposition = "suppressed";
+    }
   }
   return record;
 }
@@ -170,6 +187,10 @@ fence_trace_record(const FenceObservation &observation) {
 struct CapturingObserver final : FenceObserver {
   std::mutex mutex;
   std::vector<FenceObservation> observations;
+  std::map<std::tuple<std::uint64_t, std::uint64_t, std::uint64_t>,
+           FenceObservation>
+      steps;
+  std::vector<std::string> decisions;
 
   void on_fence(const FenceObservation &observation) noexcept override {
     std::lock_guard<std::mutex> lock(mutex);
@@ -177,12 +198,46 @@ struct CapturingObserver final : FenceObserver {
       observations.push_back(observation);
     } catch (...) {
     }
-    if (g_trace != nullptr) {
+  }
+
+  void on_fence_stage(const FenceObservation &observation,
+                      FenceStage stage) noexcept override {
+    if (stage == FenceStage::fenced) {
+      std::lock_guard<std::mutex> lock(mutex);
       try {
-        g_trace->observe(fence_trace_record(observation));
+        steps[std::make_tuple(
+            static_cast<std::uint64_t>(observation.request_slot),
+            static_cast<std::uint64_t>(observation.request_generation),
+            observation.plan_epoch)] = observation;
       } catch (...) {
       }
     }
+    if (g_trace != nullptr) {
+      trace_observe(fence_trace_record(observation, stage));
+    }
+  }
+
+  void record_decision(bool committed) {
+    std::lock_guard<std::mutex> lock(mutex);
+    try {
+      decisions.push_back(committed ? "committed" : "suppressed");
+    } catch (...) {
+    }
+  }
+
+  std::vector<std::string> take_decisions() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return std::move(decisions);
+  }
+
+  [[nodiscard]] std::optional<FenceObservation>
+  find_step(std::uint64_t slot, std::uint64_t generation, std::uint64_t epoch) {
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto found = steps.find(std::make_tuple(slot, generation, epoch));
+    if (found == steps.end()) {
+      return std::nullopt;
+    }
+    return found->second;
   }
 
   std::vector<FenceObservation> take() {
@@ -190,6 +245,74 @@ struct CapturingObserver final : FenceObserver {
     return std::move(observations);
   }
 };
+
+// Records the owner's actual commit or suppression decision separately from
+// the backend's fence proof and physical retirement. The decision is observed
+// from the published engine event, never inferred from root availability.
+void record_owner_decision(CapturingObserver &observer,
+                           const RequestHandle &handle,
+                           const edgellm::Event &event) {
+  const TraceIdentity identity = EngineAccess::request_trace_identity(handle);
+  std::uint64_t epoch = 0;
+  std::uint64_t cursor_before = 0;
+  std::uint64_t cursor_after = 0;
+  bool produced = false;
+  bool committed = true;
+  std::uint32_t terminal_count = 0;
+  if (const auto *token = std::get_if<TokenEvent>(&event)) {
+    const edgellm::EventProvenance provenance = token->provenance;
+    produced = provenance.epoch != 0;
+    epoch = produced ? provenance.epoch : identity.dispatch_epoch;
+    cursor_before =
+        produced ? provenance.cursor_before : identity.dispatch_cursor_before;
+    cursor_after =
+        produced ? provenance.cursor_after : identity.dispatch_cursor_after;
+  } else if (const auto *terminal = std::get_if<TerminalEvent>(&event)) {
+    const edgellm::EventProvenance provenance = terminal->provenance();
+    produced = provenance.epoch != 0;
+    epoch = produced ? provenance.epoch : identity.dispatch_epoch;
+    cursor_before =
+        produced ? provenance.cursor_before : identity.dispatch_cursor_before;
+    cursor_after =
+        produced ? provenance.cursor_after : identity.dispatch_cursor_after;
+    const edgellm::EndReason reason = terminal->reason();
+    committed = reason == edgellm::EndReason::max_tokens ||
+                reason == edgellm::EndReason::eos ||
+                reason == edgellm::EndReason::stop;
+    terminal_count = 1;
+  } else {
+    return;
+  }
+  observer.record_decision(committed);
+  if (g_trace == nullptr) {
+    return;
+  }
+  const auto observation =
+      observer.find_step(identity.slot, identity.generation, epoch);
+  edgellm::test::trace::Record record;
+  record.instance = active_instance();
+  record.slot = identity.slot;
+  record.generation = identity.generation;
+  record.epoch = epoch;
+  record.produced = produced ? 1U : 0U;
+  record.phase = committed ? "committed" : "aborted";
+  record.disposition = committed ? "owner_committed" : "owner_suppressed";
+  record.cursor_before = cursor_before;
+  record.cursor_after = cursor_after;
+  record.leased = 0;
+  record.path = "mlx";
+  if (observation) {
+    record.submit_sequence = observation->submit_sequence;
+    record.fence_sequence = observation->fence_sequence;
+    record.expected_k = static_cast<std::uint32_t>(observation->expected_k);
+    record.expected_v = static_cast<std::uint32_t>(observation->expected_v);
+    record.available_k = static_cast<std::uint32_t>(observation->available_k);
+    record.available_v = static_cast<std::uint32_t>(observation->available_v);
+  }
+  record.decision_sequence = next_fence_sequence();
+  record.terminal_count = terminal_count;
+  trace_observe(std::move(record));
+}
 
 [[nodiscard]] bool finite(const std::vector<float> &values) {
   for (const float value : values) {
@@ -231,12 +354,12 @@ struct CapturingObserver final : FenceObserver {
   return maximum;
 }
 
-// The fence ordering is one shared invariant: submit precedes the observed
-// fence, and the observed fence precedes the owner's decision.
+// The physical ordering invariant: submit precedes the observed fence, and the
+// fence precedes retirement of the owned roots. The owner's commit or
+// suppression decision is recorded separately by the driver.
 void check_fence_order(std::uint64_t submit_sequence,
-                       std::uint64_t observed_fence,
-                       std::uint64_t owner_decision) {
-  CHECK(submit_sequence < observed_fence && observed_fence < owner_decision);
+                       std::uint64_t observed_fence, std::uint64_t retirement) {
+  CHECK(submit_sequence < observed_fence && observed_fence < retirement);
 }
 
 [[nodiscard]] int argmax(const std::vector<float> &logits) {
@@ -425,7 +548,8 @@ void test_direct_fence(const MlxFixture &fixture, const json &oracle) {
   const std::uint32_t early_releases = final.early_releases;
   CHECK(available_outputs == (emit ? 1u : 0u) && early_releases == 0);
   check_fence_order(final.submit_sequence, final.fence_sequence,
-                    final.decision_sequence);
+                    final.retirement_sequence);
+  CHECK(final.fence_proven && final.retired);
 
   // Locked slices at the prompt frontier.
   CHECK(final.k_roots.size() == final.layers &&
@@ -472,7 +596,8 @@ void test_direct_fence(const MlxFixture &fixture, const json &oracle) {
                             {"expected_v", final.expected_v},
                             {"available_k", final.available_k},
                             {"available_v", final.available_v},
-                            {"published", true},
+                            {"fence_proven", final.fence_proven},
+                            {"retired", final.retired},
                             {"max_kv_abs_error", kv_error},
                             {"per_layer_max_kv_abs_error", per_layer_max},
                             {"max_logits_abs_error", logits_error},
@@ -499,7 +624,7 @@ void test_missing_last_v_root(const MlxFixture &fixture) {
       CHECK(!status.has_value() &&
             status.error().code() == StatusCode::internal_invariant);
       const FenceObservation &current = event->observation();
-      withheld = !current.published && current.available_v < current.layers;
+      withheld = !current.fence_proven && current.available_v < current.layers;
       g_parity_paths.push_back(
           {{"id", "missing_last_v_root"},
            {"prior_kv", current.prior_kv},
@@ -508,7 +633,7 @@ void test_missing_last_v_root(const MlxFixture &fixture) {
            {"expected_v", current.expected_v},
            {"available_k", current.available_k},
            {"available_v", current.available_v},
-           {"published", false},
+           {"fence_proven", false},
            {"max_kv_abs_error", nullptr},
            {"max_logits_abs_error", nullptr},
            {"reason",
@@ -522,7 +647,7 @@ void test_missing_last_v_root(const MlxFixture &fixture) {
   const std::vector<FenceObservation> records = observer.take();
   CHECK(records.size() == 1);
   if (records.size() == 1) {
-    CHECK(!records.front().published);
+    CHECK(!records.front().fence_proven);
     CHECK(records.front().early_releases != 0);
   }
 }
@@ -546,7 +671,7 @@ void test_skipped_synchronization(const MlxFixture &fixture) {
       CHECK(!status.has_value() &&
             status.error().code() == StatusCode::internal_invariant);
       const FenceObservation &current = event->observation();
-      withheld = !current.published && !current.synchronized;
+      withheld = !current.fence_proven && !current.synchronized;
       g_parity_paths.push_back(
           {{"id", "skipped_synchronization"},
            {"prior_kv", current.prior_kv},
@@ -555,7 +680,7 @@ void test_skipped_synchronization(const MlxFixture &fixture) {
            {"expected_v", current.expected_v},
            {"available_k", current.available_k},
            {"available_v", current.available_v},
-           {"published", false},
+           {"fence_proven", false},
            {"max_kv_abs_error", nullptr},
            {"max_logits_abs_error", nullptr},
            {"reason",
@@ -569,7 +694,7 @@ void test_skipped_synchronization(const MlxFixture &fixture) {
   const std::vector<FenceObservation> records = observer.take();
   CHECK(records.size() == 1);
   if (records.size() == 1) {
-    CHECK(!records.front().published);
+    CHECK(!records.front().fence_proven);
     CHECK(!records.front().synchronized);
   }
 }
@@ -688,6 +813,7 @@ struct EngineRun {
     if (!event) {
       break;
     }
+    record_owner_decision(observer, handle.value(), event.value());
     if (const TokenEvent *token = std::get_if<TokenEvent>(&event.value())) {
       run.greedy_ids.push_back(token->token);
       run.positions.push_back(token->position);
@@ -793,7 +919,8 @@ void compare_with_cpu(const CpuReference &reference,
       {"expected_v", observation.expected_v},
       {"available_k", observation.available_k},
       {"available_v", observation.available_v},
-      {"published", observation.published},
+      {"fence_proven", observation.fence_proven},
+      {"retired", observation.retired},
       {"max_kv_abs_error", kv_max_error},
       {"per_layer_max_kv_abs_error", per_layer_max},
       {"max_logits_abs_error", logits_max_error},
@@ -888,7 +1015,7 @@ void test_native_fence_and_parity(const CpuReference &reference,
       const FenceObservation &observation = run.observations[index];
       // The verbatim fence observations.
       check_fence_order(observation.submit_sequence, observation.fence_sequence,
-                        observation.decision_sequence);
+                        observation.retirement_sequence);
       const std::size_t available_k = observation.available_k;
       const std::size_t available_v = observation.available_v;
       const std::size_t layers = observation.layers;
@@ -899,7 +1026,7 @@ void test_native_fence_and_parity(const CpuReference &reference,
       CHECK(available_outputs == (emit ? 1u : 0u) && early_releases == 0);
 
       CHECK(observation.submitted && observation.synchronized &&
-            observation.published);
+            observation.fence_proven && observation.retired);
       CHECK(observation.q_len == test_case.expected_chunks[index]);
       CHECK(observation.prior_kv + observation.q_len <= 10);
 
@@ -952,6 +1079,7 @@ void test_cancellation_after_enqueue() {
     auto event = engine->poll(handle.value(), 10s);
     CHECK(event.has_value());
     if (event) {
+      record_owner_decision(observer, handle.value(), event.value());
       if (std::get_if<TokenEvent>(&event.value()) != nullptr) {
         no_token = false;
       } else if (const TerminalEvent *terminal =
@@ -968,13 +1096,21 @@ void test_cancellation_after_enqueue() {
   edgellm::mlx_backend::fence_test_controls().disarm();
   edgellm::mlx_backend::set_fence_observer_for_test(nullptr);
   const std::vector<FenceObservation> records = observer.take();
-  // The command was fenced before the owner dropped it; no early release.
+  const std::vector<std::string> decisions = observer.take_decisions();
+  // The command was fenced before the owner suppressed it; the fence proof and
+  // physical retirement are recorded separately from the owner decision and
+  // never mislabeled as committed.
   for (const FenceObservation &record : records) {
     CHECK(record.early_releases == 0);
+    CHECK(record.fence_proven && record.retired);
+    CHECK(record.retirement_sequence > record.fence_sequence);
   }
+  CHECK(decisions.size() == 1 && decisions.front() == "suppressed");
   g_parity_paths.push_back(
       {{"id", "cancellation_after_enqueue"},
-       {"published", !records.empty() && records.front().published},
+       {"fence_proven", !records.empty() && records.front().fence_proven},
+       {"owner_decision", "suppressed"},
+       {"retired", !records.empty() && records.front().retired},
        {"early_releases", records.empty() ? 0 : records.front().early_releases},
        {"published_token", false},
        {"terminal", "cancelled"},

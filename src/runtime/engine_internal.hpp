@@ -26,6 +26,7 @@
 
 #include <edgellm/engine.hpp>
 
+#include "execution/control_gate.hpp"
 #include "execution/device_worker.hpp"
 #include "runtime/event_loop.hpp"
 #include "runtime/queue.hpp"
@@ -134,6 +135,10 @@ struct RequestControl {
   std::mutex dispatch_mutex;
   DispatchIdentity dispatch_identity{};
   std::atomic<bool> cancel_requested{false};
+  // Serializes client cancellation against the worker submit decision and the
+  // owner publication decision. Every request has one.
+  std::shared_ptr<execution::ControlGate> gate =
+      std::make_shared<execution::ControlGate>();
   std::shared_ptr<RequestTable> table;
   std::shared_ptr<MailboxControl> mailbox;
   // Wakes the owner after the last reader reference drains. Weak so a handle
@@ -276,6 +281,9 @@ public:
   // owner is idle. It detects backend-side double releases and leaks that the
   // owner-side residency cannot see.
   static Result<ellm_telemetry> backend_telemetry(Engine &engine);
+  // Last telemetry snapshot captured on the worker thread before its session
+  // was released. Valid after a completed shutdown.
+  static Result<ellm_telemetry> final_backend_telemetry(Engine &engine);
   static bool wait_owner_idle(Engine &engine,
                               std::chrono::milliseconds timeout);
 

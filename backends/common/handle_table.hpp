@@ -18,6 +18,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <mutex>
 #include <vector>
 
@@ -140,6 +141,38 @@ public:
                                       ellm_handle parent) const noexcept;
 
   [[nodiscard]] Result<void> release(ellm_handle handle) noexcept;
+
+  // Destroys live records of the named kinds during explicit context
+  // destruction, ignoring parent pins so unreachable children (for example an
+  // event whose output handle was lost, and its result) can be reclaimed.
+  std::size_t release_kinds(std::initializer_list<HandleKind> kinds) noexcept {
+    std::size_t cleared = 0;
+    for (Slot &slot : slots_) {
+      if (!slot.live) {
+        continue;
+      }
+      bool match = false;
+      for (const HandleKind kind : kinds) {
+        if (slot.kind == static_cast<std::uint32_t>(kind)) {
+          match = true;
+          break;
+        }
+      }
+      if (!match) {
+        continue;
+      }
+      slot.live = false;
+      slot.kind = ELLM_HANDLE_NONE;
+      slot.parent = ELLM_HANDLE_INVALID;
+      slot.parent2 = ELLM_HANDLE_INVALID;
+      ++slot.generation;
+      if (slot.generation >= kGenerationLimit) {
+        slot.retired = true;
+      }
+      ++cleared;
+    }
+    return cleared;
+  }
 
   [[nodiscard]] std::size_t live_count() const noexcept;
   [[nodiscard]] std::uint32_t generation_high_water() const noexcept;

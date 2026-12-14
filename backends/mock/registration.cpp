@@ -931,10 +931,24 @@ ellm_status drain_thunk(const ellm_drain_desc *desc) noexcept {
       return abi_status(valid.error());
     }
     if (tx_status == backend::TxRecordStatus::present) {
-      // This backend cannot by itself prove that a quarantined context is
-      // destroyed, so it reports no proof. Task 5's engine-level test wrapper
-      // supplies the real destruction script that withholds proof until all
-      // work stops; the production table never asserts a proof it cannot make.
+      // An explicit teardown stops pending work and reclaims unreachable
+      // children: events and results whose handles the caller lost. Parent
+      // records the owner still holds are then released by the owner
+      // child-first. Proof is reported only after those children are gone.
+      const std::size_t cleared =
+          state->table.release_kinds({HandleKind::event, HandleKind::result});
+      for (Slot &slot : state->slots) {
+        if (slot.event) {
+          slot.event.reset();
+        }
+        if (slot.result) {
+          slot.result.reset();
+        }
+      }
+      (void)cleared;
+      // The production mock still does not claim context destruction by
+      // itself; the test wrapper reports proof only after independently
+      // confirming no events or results remain live in telemetry.
       *backend::tx_teardown_of(desc)->destroyed_out = 0;
     }
     return ELLM_STATUS_OK;

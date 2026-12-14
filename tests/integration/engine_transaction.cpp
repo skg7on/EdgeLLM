@@ -51,6 +51,7 @@
 #include "execution/device_worker.hpp"
 #include "runtime/engine_internal.hpp"
 #include "runtime/event_loop.hpp"
+#include "state/sequence_state.hpp"
 #include "trace_format.hpp"
 
 namespace {
@@ -240,6 +241,7 @@ struct MockBarrier {
     fail_estimate,
     fail_reserve,
     fail_prepare,
+    completion_error_device_lost,
   };
 
   std::mutex mutex;
@@ -255,9 +257,31 @@ struct MockBarrier {
   std::atomic<std::uint32_t> close_refusals{0};
   // Remaining sequence-close refusals; every close is refused while nonzero.
   std::atomic<int> close_refuse_budget{0};
+  // Refuse result closes while this budget is nonzero.
+  std::atomic<int> result_refuse_budget{0};
+  std::atomic<int> result_refusals{0};
   // Most recent backend estimate, recorded to prove the budget charge.
   std::atomic<std::uint64_t> last_estimate_resident{0};
+  std::atomic<std::uint64_t> reserved_estimate_resident{0};
   std::atomic<ellm_handle> prior_event{ELLM_HANDLE_INVALID};
+  // Pending polls injected before the real script advances.
+  std::atomic<int> pending_polls{0};
+  // Change the second estimate call to a large resident growth.
+  std::atomic<bool> grow_second_estimate{false};
+  std::atomic<bool> legacy_profile{false};
+  std::atomic<std::uint32_t> estimate_calls{0};
+  std::atomic<std::uint32_t> reserve_calls{0};
+  std::atomic<std::uint32_t> poll_calls{0};
+  std::atomic<std::uint32_t> release_ok{0};
+  std::atomic<std::uint32_t> release_refused{0};
+  std::mutex thread_mutex;
+  std::optional<std::thread::id> open_thread;
+  std::optional<std::thread::id> exec_thread;
+  std::optional<std::thread::id> cleanup_thread;
+  bool release_off_owner_thread = false;
+  std::mutex telemetry_mutex;
+  ellm_telemetry last_telemetry{};
+  bool telemetry_seen = false;
 
   [[nodiscard]] bool consume(int kind) noexcept {
     int expected = kind;
@@ -294,6 +318,40 @@ struct MockBarrier {
 MockBarrier *g_barrier = nullptr;
 ellm_backend_api g_original{};
 
+void record_open_thread(MockBarrier *barrier) noexcept {
+  if (barrier == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(barrier->thread_mutex);
+  if (!barrier->open_thread) {
+    barrier->open_thread = std::this_thread::get_id();
+  }
+}
+
+void record_exec_thread(MockBarrier *barrier) noexcept {
+  if (barrier == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(barrier->thread_mutex);
+  if (!barrier->exec_thread) {
+    barrier->exec_thread = std::this_thread::get_id();
+  }
+}
+
+void record_cleanup_thread(MockBarrier *barrier) noexcept {
+  if (barrier == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(barrier->thread_mutex);
+  if (!barrier->cleanup_thread) {
+    barrier->cleanup_thread = std::this_thread::get_id();
+  }
+  if (barrier->open_thread &&
+      barrier->open_thread.value() != std::this_thread::get_id()) {
+    barrier->release_off_owner_thread = true;
+  }
+}
+
 void barrier_pause(MockBarrier::Point point) noexcept {
   if (g_barrier != nullptr) {
     g_barrier->pause(point);
@@ -309,6 +367,9 @@ void barrier_pause(MockBarrier::Point point) noexcept {
 }
 
 ellm_status wrap_estimate(const ellm_estimate_desc *desc) noexcept {
+  if (g_barrier != nullptr) {
+    record_exec_thread(g_barrier);
+  }
   barrier_pause(MockBarrier::estimate);
   if (fault_is(MockBarrier::fail_estimate) &&
       consume_fault(MockBarrier::fail_estimate)) {
@@ -317,12 +378,64 @@ ellm_status wrap_estimate(const ellm_estimate_desc *desc) noexcept {
   const ellm_status status = g_original.estimate(desc);
   if (status == ELLM_STATUS_OK && desc->estimate_out != nullptr &&
       g_barrier != nullptr) {
+    const std::uint32_t call = g_barrier->estimate_calls.fetch_add(1) + 1;
+    if (call == 2 && g_barrier->grow_second_estimate.load()) {
+      desc->estimate_out->resident_delta = 100000000ull;
+    }
     g_barrier->last_estimate_resident.store(desc->estimate_out->resident_delta);
   }
   return status;
 }
 
+ellm_status wrap_open_device(const ellm_open_device_desc *desc) noexcept {
+  record_open_thread(g_barrier);
+  return g_original.open_device(desc);
+}
+
+ellm_status wrap_load_model(const ellm_load_model_desc *desc) noexcept {
+  record_open_thread(g_barrier);
+  return g_original.load_model(desc);
+}
+
+ellm_status wrap_probe(const ellm_probe_desc *desc) noexcept {
+  ellm_status status = g_original.probe(desc);
+  if (status == ELLM_STATUS_OK && g_barrier != nullptr &&
+      g_barrier->legacy_profile.load() && desc->profiles != nullptr) {
+    for (std::uint64_t i = 0; i < desc->capacity && i < *desc->count_out; ++i) {
+      desc->profiles[i].feature_flags &= ~ELLM_FEATURE_TRANSACTION;
+    }
+  }
+  return status;
+}
+
+ellm_status wrap_model_caps(const ellm_model_caps_desc *desc) noexcept {
+  ellm_status status = g_original.model_caps(desc);
+  if (status == ELLM_STATUS_OK && g_barrier != nullptr &&
+      g_barrier->legacy_profile.load() && desc->profiles != nullptr) {
+    for (std::uint64_t i = 0; i < desc->capacity && i < *desc->count_out; ++i) {
+      desc->profiles[i].caps.feature_flags &= ~ELLM_FEATURE_TRANSACTION;
+    }
+  }
+  return status;
+}
+
+ellm_status
+wrap_create_sequence(const ellm_create_sequence_desc *desc) noexcept {
+  if (g_barrier != nullptr) {
+    record_exec_thread(g_barrier);
+  }
+  return g_original.create_sequence(desc);
+}
+
 ellm_status wrap_reserve(const ellm_reserve_desc *desc) noexcept {
+  if (g_barrier != nullptr) {
+    record_exec_thread(g_barrier);
+    g_barrier->reserve_calls.fetch_add(1);
+    if (desc->estimate != nullptr) {
+      g_barrier->reserved_estimate_resident.store(
+          desc->estimate->resident_delta);
+    }
+  }
   barrier_pause(MockBarrier::reserve);
   if (fault_is(MockBarrier::fail_reserve) &&
       consume_fault(MockBarrier::fail_reserve)) {
@@ -332,6 +445,9 @@ ellm_status wrap_reserve(const ellm_reserve_desc *desc) noexcept {
 }
 
 ellm_status wrap_prepare(const ellm_prepare_desc *desc) noexcept {
+  if (g_barrier != nullptr) {
+    record_exec_thread(g_barrier);
+  }
   barrier_pause(MockBarrier::prepare);
   if (fault_is(MockBarrier::fail_prepare) &&
       consume_fault(MockBarrier::fail_prepare)) {
@@ -365,6 +481,7 @@ void drop_event(const ellm_submit_desc *desc) noexcept {
 ellm_status wrap_submit(const ellm_submit_desc *desc) noexcept {
   MockBarrier *barrier = g_barrier;
   if (barrier != nullptr) {
+    record_exec_thread(barrier);
     barrier->submit_calls.fetch_add(1);
     if (fault_is(MockBarrier::submit_no_work) &&
         consume_fault(MockBarrier::submit_no_work) &&
@@ -410,10 +527,26 @@ ellm_status wrap_submit(const ellm_submit_desc *desc) noexcept {
 }
 
 ellm_status wrap_poll(const ellm_poll_desc *desc) noexcept {
+  if (g_barrier != nullptr) {
+    record_exec_thread(g_barrier);
+    g_barrier->poll_calls.fetch_add(1);
+  }
   barrier_pause(MockBarrier::poll);
   if (fault_is(MockBarrier::poll_device_lost) &&
       consume_fault(MockBarrier::poll_device_lost)) {
     return ELLM_STATUS_DEVICE_LOST;
+  }
+  if (g_barrier != nullptr && desc->completion_out != nullptr) {
+    int remaining = g_barrier->pending_polls.load();
+    while (remaining > 0 && !g_barrier->pending_polls.compare_exchange_weak(
+                                remaining, remaining - 1)) {
+    }
+    if (remaining > 0) {
+      desc->completion_out->completion_state = ELLM_COMPLETION_PENDING;
+      desc->completion_out->operation_status = ELLM_STATUS_OK;
+      desc->completion_out->result = ELLM_HANDLE_INVALID;
+      return ELLM_STATUS_OK;
+    }
   }
   const ellm_status status = g_original.poll(desc);
   if (status != ELLM_STATUS_OK || desc->completion_out == nullptr) {
@@ -421,6 +554,22 @@ ellm_status wrap_poll(const ellm_poll_desc *desc) noexcept {
   }
   ellm_completion &completion = *desc->completion_out;
   if (completion.completion_state == ELLM_COMPLETION_PENDING) {
+    return status;
+  }
+  if (fault_is(MockBarrier::completion_error_device_lost) &&
+      consume_fault(MockBarrier::completion_error_device_lost)) {
+    if (completion.result != ELLM_HANDLE_INVALID) {
+      ellm_release_desc release{};
+      release.header.abi_version = ELLM_ABI_VERSION;
+      release.header.struct_size =
+          static_cast<std::uint32_t>(sizeof(ellm_release_desc));
+      release.handle = completion.result;
+      release.kind = ELLM_HANDLE_RESULT;
+      (void)g_original.release(&release);
+    }
+    completion.completion_state = ELLM_COMPLETION_ERROR;
+    completion.operation_status = ELLM_STATUS_DEVICE_LOST;
+    completion.result = ELLM_HANDLE_INVALID;
     return status;
   }
   if (completion.completion_state == ELLM_COMPLETION_OK &&
@@ -502,11 +651,28 @@ ellm_status wrap_read_selection(const ellm_read_selection_desc *desc) noexcept {
 }
 
 ellm_status wrap_release(const ellm_release_desc *desc) noexcept {
+  if (g_barrier != nullptr) {
+    record_cleanup_thread(g_barrier);
+  }
+  if (ellm_handle_kind(desc->handle) == ELLM_HANDLE_RESULT &&
+      g_barrier != nullptr) {
+    int remaining = g_barrier->result_refuse_budget.load();
+    while (remaining > 0 &&
+           !g_barrier->result_refuse_budget.compare_exchange_weak(
+               remaining, remaining - 1)) {
+    }
+    if (remaining > 0) {
+      g_barrier->result_refusals.fetch_add(1);
+      g_barrier->release_refused.fetch_add(1);
+      return ELLM_STATUS_RESOURCE_EXHAUSTED;
+    }
+  }
   if (ellm_handle_kind(desc->handle) == ELLM_HANDLE_SEQUENCE) {
     if (fault_is(MockBarrier::close_refuse_once) &&
         consume_fault(MockBarrier::close_refuse_once)) {
       if (g_barrier != nullptr) {
         g_barrier->close_refusals.fetch_add(1);
+        g_barrier->release_refused.fetch_add(1);
       }
       return ELLM_STATUS_RESOURCE_EXHAUSTED;
     }
@@ -518,6 +684,7 @@ ellm_status wrap_release(const ellm_release_desc *desc) noexcept {
       }
       if (remaining > 0) {
         g_barrier->close_refusals.fetch_add(1);
+        g_barrier->release_refused.fetch_add(1);
         return ELLM_STATUS_RESOURCE_EXHAUSTED;
       }
     }
@@ -525,10 +692,32 @@ ellm_status wrap_release(const ellm_release_desc *desc) noexcept {
   if (ellm_handle_kind(desc->handle) == ELLM_HANDLE_PLAN) {
     barrier_pause(MockBarrier::before_retire);
   }
-  return g_original.release(desc);
+  const ellm_status released = g_original.release(desc);
+  if (g_barrier != nullptr) {
+    if (released == ELLM_STATUS_OK) {
+      g_barrier->release_ok.fetch_add(1);
+    } else {
+      g_barrier->release_refused.fetch_add(1);
+    }
+  }
+  return released;
+}
+
+ellm_status wrap_telemetry(const ellm_telemetry_desc *desc) noexcept {
+  const ellm_status status = g_original.telemetry(desc);
+  if (status == ELLM_STATUS_OK && desc != nullptr &&
+      desc->telemetry_out != nullptr && g_barrier != nullptr) {
+    std::lock_guard<std::mutex> lock(g_barrier->telemetry_mutex);
+    g_barrier->last_telemetry = *desc->telemetry_out;
+    g_barrier->telemetry_seen = true;
+  }
+  return status;
 }
 
 ellm_status wrap_drain(const ellm_drain_desc *desc) noexcept {
+  if (g_barrier != nullptr) {
+    record_cleanup_thread(g_barrier);
+  }
   if (desc != nullptr &&
       desc->header.struct_size >=
           static_cast<std::uint32_t>(sizeof(ellm_tx_teardown_desc))) {
@@ -539,8 +728,35 @@ ellm_status wrap_drain(const ellm_drain_desc *desc) noexcept {
       if (mode == 2) {
         return ELLM_STATUS_INVALID_ARGUMENT;
       }
+      if (mode == 0) {
+        // Withhold proof without touching backend work.
+        *tx->destroyed_out = 0;
+        return ELLM_STATUS_OK;
+      }
       const ellm_status status = g_original.drain(desc);
-      *tx->destroyed_out = mode == 1 ? 1u : 0u;
+      if (status != ELLM_STATUS_OK) {
+        *tx->destroyed_out = 0;
+        return status;
+      }
+      // Destruction proof is contingent on stopped work and reclamation of
+      // unreachable children, verified independently against backend
+      // telemetry rather than trusting the backend's claimed output.
+      ellm_telemetry telemetry{};
+      telemetry.header.abi_version = ELLM_ABI_VERSION;
+      telemetry.header.struct_size =
+          static_cast<std::uint32_t>(sizeof(ellm_telemetry));
+      ellm_telemetry_desc telemetry_desc{};
+      telemetry_desc.header.abi_version = ELLM_ABI_VERSION;
+      telemetry_desc.header.struct_size =
+          static_cast<std::uint32_t>(sizeof(ellm_telemetry_desc));
+      telemetry_desc.device = desc->device;
+      telemetry_desc.telemetry_out = &telemetry;
+      const ellm_status telemetry_status =
+          g_original.telemetry(&telemetry_desc);
+      const bool reclaimed = telemetry_status == ELLM_STATUS_OK &&
+                             telemetry.live_events == 0 &&
+                             telemetry.live_results == 0;
+      *tx->destroyed_out = reclaimed ? 1u : 0u;
       return status;
     }
   }
@@ -551,14 +767,24 @@ ellm_status wrap_drain(const ellm_drain_desc *desc) noexcept {
 // registered mock table whose transfer, poll, readback, release and drain
 // entries pass through the barrier. No production table is modified.
 Result<void> register_wrapped_mock(BackendRegistry &registry,
-                                   MockBarrier &barrier, std::string id) {
+                                   MockBarrier &barrier, std::string id,
+                                   bool legacy = false) {
   g_barrier = &barrier;
+  barrier.legacy_profile.store(legacy);
   auto found = registry.find("mock");
   if (!found) {
     return fail<void>(found.error());
   }
   g_original = found.value().api;
   ellm_backend_api api = g_original;
+  if (legacy) {
+    api.provided_features &= ~ELLM_FEATURE_TRANSACTION;
+  }
+  api.open_device = &wrap_open_device;
+  api.load_model = &wrap_load_model;
+  api.probe = &wrap_probe;
+  api.model_caps = &wrap_model_caps;
+  api.create_sequence = &wrap_create_sequence;
   api.estimate = &wrap_estimate;
   api.reserve = &wrap_reserve;
   api.prepare = &wrap_prepare;
@@ -567,6 +793,7 @@ Result<void> register_wrapped_mock(BackendRegistry &registry,
   api.read_result = &wrap_read_result;
   api.read_selection = &wrap_read_selection;
   api.release = &wrap_release;
+  api.telemetry = &wrap_telemetry;
   api.drain = &wrap_drain;
   edgellm::BackendDescriptor descriptor;
   descriptor.id = std::move(id);
@@ -698,6 +925,32 @@ bool wait_for(const std::function<bool()> &predicate,
     trace_observe(std::move(record));
   }
   return clean;
+}
+
+constexpr std::uint64_t kDefaultHostAllowance = 16 * sizeof(TokenId) + 256;
+
+[[nodiscard]] std::uint64_t estimate_bytes(std::uint64_t kv_tokens) {
+  return 2ull * 2ull * 8ull * kv_tokens * 2ull * sizeof(float);
+}
+
+[[nodiscard]] bool final_telemetry_clean(Engine &engine) {
+  auto telemetry = EngineAccess::final_backend_telemetry(engine);
+  if (!telemetry) {
+    return false;
+  }
+  const ellm_telemetry value = telemetry.value();
+  return value.live_plans == 0 && value.live_events == 0 &&
+         value.live_results == 0 && value.live_reservations == 0 &&
+         value.live_sequences == 0;
+}
+
+[[nodiscard]] bool barrier_telemetry_clean(const MockBarrier &barrier) {
+  std::lock_guard<std::mutex> lock(
+      const_cast<MockBarrier &>(barrier).telemetry_mutex);
+  const ellm_telemetry &telemetry = barrier.last_telemetry;
+  return barrier.telemetry_seen && telemetry.live_plans == 0 &&
+         telemetry.live_events == 0 && telemetry.live_results == 0 &&
+         telemetry.live_reservations == 0 && telemetry.live_sequences == 0;
 }
 
 [[nodiscard]] bool poll_terminal(Engine &engine, RequestHandle &handle,
@@ -1329,7 +1582,22 @@ void finish_quarantine(Engine &eng, MockBarrier &barrier) {
   CHECK(eng.shutdown(10s).has_value());
   CHECK(EngineAccess::residency(eng).outstanding_leases == 0);
   CHECK(EngineAccess::residency(eng).retained_bytes == 0);
-  TRACE_OBSERVE(eng, TraceIdentity{}, 0, "aborted", 0, 0, "verified_teardown");
+  // Verify physical cleanup independently against backend telemetry captured
+  // on the worker thread before session release.
+  CHECK(final_telemetry_clean(eng));
+  CHECK(barrier_telemetry_clean(barrier));
+  if (g_trace != nullptr) {
+    auto record = make_trace_record(eng, TraceIdentity{}, 0, "aborted", 0, 0,
+                                    "verified_teardown");
+    if (auto telemetry = EngineAccess::final_backend_telemetry(eng)) {
+      record.live_plans = telemetry.value().live_plans;
+      record.live_events = telemetry.value().live_events;
+      record.live_results = telemetry.value().live_results;
+      record.live_reservations = telemetry.value().live_reservations;
+      record.live_sequences = telemetry.value().live_sequences;
+    }
+    trace_observe(std::move(record));
+  }
 }
 
 void check_ambiguous_quarantine(Engine &eng, MockBarrier &barrier,
@@ -1343,9 +1611,16 @@ void check_ambiguous_quarantine(Engine &eng, MockBarrier &barrier,
   const ellm_telemetry telemetry = backend_telemetry(eng);
   if (g_trace != nullptr) {
     const TraceIdentity identity = identity_for(handle);
-    TRACE_OBSERVE(eng, identity, identity.dispatch_epoch, "quarantined",
-                  identity.dispatch_cursor_before,
-                  identity.dispatch_cursor_after, "ambiguous");
+    auto record =
+        make_trace_record(eng, identity, identity.dispatch_epoch, "quarantined",
+                          identity.dispatch_cursor_before,
+                          identity.dispatch_cursor_after, "ambiguous");
+    record.live_plans = telemetry.live_plans;
+    record.live_events = telemetry.live_events;
+    record.live_results = telemetry.live_results;
+    record.live_reservations = telemetry.live_reservations;
+    record.live_sequences = telemetry.live_sequences;
+    trace_observe(std::move(record));
   }
   CHECK(telemetry.live_sequences == 2);
   auto rejected = eng.submit(make_spec({4}, 1));
@@ -1382,9 +1657,17 @@ void test_event_lost_after_write() {
   (void)EngineAccess::wait_owner_idle(eng, 5s);
   if (g_trace != nullptr) {
     const TraceIdentity identity = identity_for(live.value());
-    TRACE_OBSERVE(eng, identity, identity.dispatch_epoch, "quarantined",
-                  identity.dispatch_cursor_before,
-                  identity.dispatch_cursor_after, "event_lost");
+    const ellm_telemetry telemetry = backend_telemetry(eng);
+    auto record =
+        make_trace_record(eng, identity, identity.dispatch_epoch, "quarantined",
+                          identity.dispatch_cursor_before,
+                          identity.dispatch_cursor_after, "event_lost");
+    record.live_plans = telemetry.live_plans;
+    record.live_events = telemetry.live_events;
+    record.live_results = telemetry.live_results;
+    record.live_reservations = telemetry.live_reservations;
+    record.live_sequences = telemetry.live_sequences;
+    trace_observe(std::move(record));
   }
 
   auto rejected = eng.submit(make_spec({4}, 1));
@@ -1526,6 +1809,41 @@ void test_device_loss_quarantines() {
 
 // A completed operation error with no result proves a failed step; there is no
 // publication and no dangling transfer record.
+// A completed operation error whose status channel reports device loss must
+// quarantine exactly like a failed poll call: admission closes with
+// device_lost, queued dispatches stop, and no token is published.
+void test_completion_error_device_lost_quarantines() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->fault.store(MockBarrier::completion_error_device_lost);
+  auto live = eng.submit(make_spec({1, 2}, 2));
+  CHECK(live.has_value());
+  if (!live) {
+    return;
+  }
+  auto waiting = eng.submit(make_spec({3}, 2));
+  CHECK(waiting.has_value());
+  CHECK(
+      wait_for([&] { return EngineAccess::diagnostics(eng).quarantined; }, 5s));
+  (void)EngineAccess::wait_owner_idle(eng, 5s);
+  CHECK(EngineAccess::diagnostics(eng).quarantine_status ==
+        StatusCode::device_lost);
+  auto rejected = eng.submit(make_spec({4}, 1));
+  CHECK(!rejected.has_value());
+  if (!rejected) {
+    CHECK(rejected.error().code() == StatusCode::device_lost);
+  }
+  CHECK(EngineAccess::diagnostics(eng).dispatches_while_busy == 0);
+  CHECK(EngineAccess::diagnostics(eng).successful_restarts == 0);
+  CHECK(poll_terminal(eng, live.value(), edgellm::EndReason::failed));
+  if (waiting) {
+    CHECK(poll_terminal(eng, waiting.value(), edgellm::EndReason::failed));
+  }
+  CHECK(EngineAccess::residency(eng).retained_bytes > 0);
+  finish_quarantine(eng, *rig.barrier);
+}
+
 void test_completed_error_without_result() {
   auto clock = std::make_shared<ManualClock>();
   Rig rig = make_wrapped_engine(clock);
@@ -1609,6 +1927,572 @@ void test_sample_failure_no_publication() {
   CHECK(eng.shutdown(10s).has_value());
 }
 
+// ---------------------------------------------------------------------------
+// Review regression: live controls, grants, cleanup and long-pending fences
+// ---------------------------------------------------------------------------
+
+struct EngineSamplerHook {
+  Engine *engine = nullptr;
+  RequestId id = 0;
+  ManualClock *clock = nullptr;
+  int mode = 0; // 1 = cancel via engine, 2 = advance clock past deadline
+};
+
+EngineSamplerHook *g_engine_sampler_hook = nullptr;
+
+void run_engine_sampler_hook() noexcept {
+  if (g_engine_sampler_hook == nullptr) {
+    return;
+  }
+  if (g_engine_sampler_hook->mode == 1 &&
+      g_engine_sampler_hook->engine != nullptr) {
+    g_engine_sampler_hook->engine->cancel(g_engine_sampler_hook->id);
+  } else if (g_engine_sampler_hook->mode == 2 &&
+             g_engine_sampler_hook->clock != nullptr) {
+    g_engine_sampler_hook->clock->advance(std::chrono::seconds(5));
+  }
+}
+
+void test_cancel_before_transfer_blocks_submit() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->set_pause(MockBarrier::prepare);
+  auto handle = eng.submit(make_spec({1, 2}, 1));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  CHECK(rig.barrier->wait_entered(MockBarrier::prepare, 5s));
+  eng.cancel(handle.value().id());
+  // Release immediately after recording the control: the worker's serialized
+  // prepared-to-submit decision must still see the cancellation.
+  rig.barrier->release(MockBarrier::prepare);
+  CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::cancelled));
+  CHECK(rig.barrier->submit_calls.load() == 0);
+  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(final_telemetry_clean(eng));
+  CHECK(barrier_telemetry_clean(*rig.barrier));
+}
+
+void test_deadline_before_transfer_blocks_submit() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->set_pause(MockBarrier::prepare);
+  const Deadline deadline = clock->now() + 50ms;
+  auto handle = eng.submit(make_spec({1, 2}, 1, deadline));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  CHECK(rig.barrier->wait_entered(MockBarrier::prepare, 5s));
+  clock->advance(100ms);
+  rig.barrier->release(MockBarrier::prepare);
+  CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::deadline));
+  CHECK(rig.barrier->submit_calls.load() == 0);
+  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(final_telemetry_clean(eng));
+}
+
+void test_shutdown_before_transfer_blocks_submit() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->set_pause(MockBarrier::prepare);
+  auto handle = eng.submit(make_spec({1, 2}, 1));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  CHECK(rig.barrier->wait_entered(MockBarrier::prepare, 5s));
+  auto first = eng.shutdown(100ms);
+  CHECK(!first.has_value());
+  if (!first) {
+    CHECK(first.error().code() == StatusCode::timeout);
+  }
+  CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::shutdown));
+  rig.barrier->release(MockBarrier::prepare);
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(rig.barrier->submit_calls.load() == 0);
+  CHECK(final_telemetry_clean(eng));
+}
+
+void test_live_control_after_sampling_engine(bool deadline_mode) {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->set_pause(MockBarrier::estimate);
+  auto handle =
+      eng.submit(make_spec({1, 2}, 1, clock->now() + std::chrono::seconds(1)));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  CHECK(rig.barrier->wait_entered(MockBarrier::estimate, 5s));
+  EngineSamplerHook hook;
+  hook.engine = &eng;
+  hook.id = handle.value().id();
+  hook.clock = clock.get();
+  hook.mode = deadline_mode ? 2 : 1;
+  g_engine_sampler_hook = &hook;
+  edgellm::execution::set_post_sampler_hook_for_test(&run_engine_sampler_hook);
+  rig.barrier->release(MockBarrier::estimate);
+
+  CHECK(poll_terminal(eng, handle.value(),
+                      deadline_mode ? edgellm::EndReason::deadline
+                                    : edgellm::EndReason::cancelled));
+  edgellm::execution::set_post_sampler_hook_for_test(nullptr);
+  g_engine_sampler_hook = nullptr;
+  CHECK(EngineAccess::diagnostics(eng).duplicate_terminals == 0);
+  CHECK(EngineAccess::wait_owner_idle(eng, 5s));
+  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(EngineAccess::residency(eng).outstanding_leases == 0);
+  CHECK(backend_is_clean(eng));
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(final_telemetry_clean(eng));
+}
+
+void test_estimate_growth_rejected_before_reserve() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->grow_second_estimate.store(true);
+  auto bad = eng.submit(make_spec({1, 2}, 1));
+  CHECK(bad.has_value());
+  if (!bad) {
+    return;
+  }
+  CHECK(poll_terminal(eng, bad.value(), edgellm::EndReason::failed));
+  CHECK(rig.barrier->estimate_calls.load() >= 2);
+  CHECK(rig.barrier->reserve_calls.load() == 0);
+  CHECK(rig.barrier->submit_calls.load() == 0);
+  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(backend_is_clean(eng));
+  rig.barrier->grow_second_estimate.store(false);
+  auto fresh = eng.submit(make_spec({1, 2}, 1));
+  CHECK(fresh.has_value());
+  if (fresh) {
+    CHECK(poll_token(eng, fresh.value()).has_value());
+    CHECK(poll_terminal(eng, fresh.value(), edgellm::EndReason::max_tokens));
+  }
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(final_telemetry_clean(eng));
+}
+
+void test_mailbox_overflow_retains_candidate_charge() {
+  auto clock = std::make_shared<ManualClock>();
+  RawLimits raw = test_limits();
+  raw.mailbox_tokens = 1;
+  Rig rig = make_wrapped_engine(clock, raw);
+  Engine &eng = *rig.engine;
+  EngineAccess::set_record_transitions(eng, true);
+  rig.barrier->close_refuse_budget.store(1000);
+  auto handle = eng.submit(make_spec({1, 2}, 2));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  CHECK(wait_for(
+      [&] {
+        for (const auto &record : EngineAccess::take_transitions(eng)) {
+          if (record.action == edgellm::ActionKind::Overflow) {
+            return true;
+          }
+        }
+        return false;
+      },
+      5s));
+  CHECK(poll_token(eng, handle.value()).has_value());
+  CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::slow_reader));
+  CHECK(wait_for([&] { return rig.barrier->close_refusals.load() >= 1; }, 5s));
+  // The discarded overflow candidate's 768 bytes stay charged through the
+  // refused close, together with the source prefix's 512 bytes.
+  const std::uint64_t expected =
+      kDefaultHostAllowance + estimate_bytes(2) + estimate_bytes(3);
+  CHECK(EngineAccess::budget_resident_bytes(eng) == expected);
+  CHECK(EngineAccess::diagnostics(eng).duplicate_terminals == 0);
+  rig.barrier->close_refuse_budget.store(0);
+  CHECK(wait_for(
+      [&] {
+        return EngineAccess::budget_resident_bytes(eng) ==
+               kDefaultHostAllowance;
+      },
+      5s));
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(final_telemetry_clean(eng));
+}
+
+void test_shutdown_sequence_close_refusal_retries() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->close_refuse_budget.store(1000);
+  auto handle = eng.submit(make_spec({1, 2}, 1));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  CHECK(poll_token(eng, handle.value()).has_value());
+  CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
+  CHECK(wait_for([&] { return rig.barrier->close_refusals.load() >= 1; }, 5s));
+  auto first = eng.shutdown(100ms);
+  CHECK(!first.has_value());
+  if (!first) {
+    CHECK(first.error().code() == StatusCode::timeout);
+  }
+  CHECK(EngineAccess::budget_resident_bytes(eng) ==
+        kDefaultHostAllowance + estimate_bytes(2));
+  CHECK(EngineAccess::residency(eng).retained_bytes == estimate_bytes(2));
+  CHECK(EngineAccess::residency(eng).outstanding_leases == 0);
+  rig.barrier->close_refuse_budget.store(0);
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(EngineAccess::residency(eng).retained_bytes == 0);
+  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(final_telemetry_clean(eng));
+}
+
+void test_result_close_refusal_blocks_reuse_and_shutdown() {
+  auto clock = std::make_shared<ManualClock>();
+  {
+    Rig rig = make_wrapped_engine(clock);
+    Engine &eng = *rig.engine;
+    rig.barrier->result_refuse_budget.store(1000);
+    auto handle = eng.submit(make_spec({1, 2}, 2));
+    CHECK(handle.has_value());
+    if (!handle) {
+      return;
+    }
+    CHECK(poll_token(eng, handle.value()).has_value());
+    CHECK(
+        wait_for([&] { return rig.barrier->result_refusals.load() >= 1; }, 5s));
+    // Cleanup is refused; no second step may dispatch or reuse the range.
+    auto blocked = eng.poll(handle.value(), 100ms);
+    CHECK(!blocked.has_value());
+    if (!blocked) {
+      CHECK(blocked.error().code() == StatusCode::timeout);
+    }
+    CHECK(!EngineAccess::diagnostics(eng).quarantined);
+    CHECK(EngineAccess::budget_resident_bytes(eng) ==
+          kDefaultHostAllowance + estimate_bytes(2));
+    rig.barrier->result_refuse_budget.store(0);
+    CHECK(poll_token(eng, handle.value()).has_value());
+    CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
+    CHECK(wait_for(
+        [&] {
+          return EngineAccess::budget_resident_bytes(eng) ==
+                 kDefaultHostAllowance;
+        },
+        5s));
+    CHECK(eng.shutdown(10s).has_value());
+    CHECK(final_telemetry_clean(eng));
+  }
+  {
+    // Refusing the result close through shutdown must return timeout, retain
+    // the source sequence and charge, and complete on retry.
+    Rig rig = make_wrapped_engine(clock);
+    Engine &eng = *rig.engine;
+    rig.barrier->result_refuse_budget.store(1000);
+    auto handle = eng.submit(make_spec({1, 2}, 1));
+    CHECK(handle.has_value());
+    if (!handle) {
+      return;
+    }
+    CHECK(poll_token(eng, handle.value()).has_value());
+    CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
+    CHECK(
+        wait_for([&] { return rig.barrier->result_refusals.load() >= 1; }, 5s));
+    auto first = eng.shutdown(100ms);
+    CHECK(!first.has_value());
+    if (!first) {
+      CHECK(first.error().code() == StatusCode::timeout);
+    }
+    CHECK(EngineAccess::residency(eng).retained_bytes > 0);
+    CHECK(EngineAccess::budget_resident_bytes(eng) > kDefaultHostAllowance);
+    rig.barrier->result_refuse_budget.store(0);
+    CHECK(eng.shutdown(10s).has_value());
+    CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+    CHECK(final_telemetry_clean(eng));
+  }
+}
+
+void test_prepare_failure_unwinds() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->fault.store(MockBarrier::fail_prepare);
+  auto bad = eng.submit(make_spec({1, 2}, 1));
+  CHECK(bad.has_value());
+  if (!bad) {
+    return;
+  }
+  CHECK(poll_terminal(eng, bad.value(), edgellm::EndReason::failed));
+  CHECK(rig.barrier->reserve_calls.load() == 1);
+  CHECK(rig.barrier->submit_calls.load() == 0);
+  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(backend_is_clean(eng));
+  auto fresh = eng.submit(make_spec({1, 2}, 1));
+  CHECK(fresh.has_value());
+  if (fresh) {
+    CHECK(poll_token(eng, fresh.value()).has_value());
+    CHECK(poll_terminal(eng, fresh.value(), edgellm::EndReason::max_tokens));
+  }
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(final_telemetry_clean(eng));
+}
+
+void test_long_pending_without_cancel() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->pending_polls.store(2001);
+  auto handle = eng.submit(make_spec({1, 2}, 1));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  CHECK(poll_token(eng, handle.value(), 10s).has_value());
+  CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
+  CHECK(!EngineAccess::diagnostics(eng).quarantined);
+  CHECK(EngineAccess::diagnostics(eng).successful_restarts == 0);
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(final_telemetry_clean(eng));
+}
+
+void test_long_pending_with_cancel() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->pending_polls.store(2001);
+  auto handle = eng.submit(make_spec({1, 2}, 2));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  CHECK(wait_for([&] { return rig.barrier->poll_calls.load() >= 1; }, 5s));
+  eng.cancel(handle.value().id());
+  CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::cancelled));
+  CHECK(EngineAccess::residency(eng).outstanding_leases == 1);
+  CHECK(EngineAccess::budget_resident_bytes(eng) > kDefaultHostAllowance);
+  auto first_shutdown = eng.shutdown(100ms);
+  CHECK(!first_shutdown.has_value());
+  if (!first_shutdown) {
+    CHECK(first_shutdown.error().code() == StatusCode::timeout);
+  }
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(EngineAccess::residency(eng).outstanding_leases == 0);
+  CHECK(EngineAccess::residency(eng).retained_bytes == 0);
+  CHECK(EngineAccess::diagnostics(eng).duplicate_terminals == 0);
+  CHECK(final_telemetry_clean(eng));
+}
+
+enum class InflightControl {
+  cancel,
+  repeated_cancel,
+  deadline,
+  detach,
+  shutdown
+};
+
+void run_inflight_control_through_poll_timeout(InflightControl kind) {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->set_pause(MockBarrier::poll);
+  rig.barrier->pending_polls.store(2);
+  EngineAccess::set_record_transitions(eng, true);
+  const Deadline deadline =
+      kind == InflightControl::deadline ? clock->now() + 50ms : Deadline::max();
+  auto handle = eng.submit(make_spec({1, 2}, 2, deadline));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  CHECK(rig.barrier->wait_entered(MockBarrier::poll, 5s));
+  const std::uint64_t charged_at_inflight =
+      EngineAccess::budget_resident_bytes(eng);
+  CHECK(charged_at_inflight > kDefaultHostAllowance);
+  CHECK(EngineAccess::residency(eng).outstanding_leases == 1);
+
+  const RequestId id = handle.value().id();
+  bool terminal_polled = false;
+  if (kind == InflightControl::cancel) {
+    eng.cancel(id);
+    terminal_polled =
+        poll_terminal(eng, handle.value(), edgellm::EndReason::cancelled);
+  } else if (kind == InflightControl::repeated_cancel) {
+    eng.cancel(id);
+    eng.cancel(id);
+    terminal_polled =
+        poll_terminal(eng, handle.value(), edgellm::EndReason::cancelled);
+  } else if (kind == InflightControl::deadline) {
+    clock->advance(100ms);
+    terminal_polled =
+        poll_terminal(eng, handle.value(), edgellm::EndReason::deadline);
+  } else if (kind == InflightControl::detach) {
+    handle.value().reset();
+    CHECK(wait_for([&] { return !EngineAccess::take_transitions(eng).empty(); },
+                   5s));
+  } else {
+    auto first = eng.shutdown(100ms);
+    CHECK(!first.has_value());
+    if (!first) {
+      CHECK(first.error().code() == StatusCode::timeout);
+    }
+    terminal_polled =
+        poll_terminal(eng, handle.value(), edgellm::EndReason::shutdown);
+  }
+
+  if (kind != InflightControl::detach) {
+    CHECK(terminal_polled);
+  }
+  // Through every pending poll and timeout the lease and charge stay held.
+  CHECK(EngineAccess::residency(eng).outstanding_leases == 1);
+  CHECK(EngineAccess::budget_resident_bytes(eng) == charged_at_inflight);
+
+  rig.barrier->release(MockBarrier::poll);
+  if (kind != InflightControl::shutdown) {
+    CHECK(EngineAccess::wait_owner_idle(eng, 5s));
+  }
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(EngineAccess::residency(eng).outstanding_leases == 0);
+  CHECK(EngineAccess::residency(eng).retained_bytes == 0);
+  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(EngineAccess::diagnostics(eng).duplicate_terminals == 0);
+  {
+    // Exactly one control terminal publication (the InFlight -> Draining
+    // transition) and one lease release (the fenced Draining -> Cancelled
+    // transition); no token publication (Progress) was recorded.
+    std::vector<edgellm::TransitionRecord> records =
+        EngineAccess::take_transitions(eng);
+    const edgellm::ActionKind expected_control =
+        kind == InflightControl::deadline   ? edgellm::ActionKind::Deadline
+        : kind == InflightControl::shutdown ? edgellm::ActionKind::Shutdown
+                                            : edgellm::ActionKind::Cancel;
+    std::uint32_t controls = 0;
+    std::uint32_t fences = 0;
+    std::uint32_t progress = 0;
+    for (const auto &record : records) {
+      if (record.action == expected_control &&
+          record.from == edgellm::Phase::InFlight &&
+          record.to == edgellm::Phase::Draining) {
+        ++controls;
+      }
+      if (record.action == edgellm::ActionKind::Fence &&
+          record.from == edgellm::Phase::Draining &&
+          record.to == edgellm::Phase::Cancelled) {
+        ++fences;
+      }
+      if (record.action == edgellm::ActionKind::Progress ||
+          record.action == edgellm::ActionKind::LastStep) {
+        ++progress;
+      }
+    }
+    CHECK(controls == 1 && fences == 1 && progress == 0);
+  }
+  CHECK(final_telemetry_clean(eng));
+}
+
+void test_session_owned_by_worker_thread() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  auto handle = eng.submit(make_spec({1, 2}, 1));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  CHECK(poll_token(eng, handle.value()).has_value());
+  CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
+  CHECK(eng.shutdown(10s).has_value());
+  std::lock_guard<std::mutex> lock(rig.barrier->thread_mutex);
+  CHECK(rig.barrier->open_thread.has_value());
+  CHECK(rig.barrier->exec_thread.has_value());
+  CHECK(rig.barrier->cleanup_thread.has_value());
+  if (rig.barrier->open_thread && rig.barrier->exec_thread &&
+      rig.barrier->cleanup_thread) {
+    CHECK(rig.barrier->open_thread.value() == rig.barrier->exec_thread.value());
+    CHECK(rig.barrier->open_thread.value() ==
+          rig.barrier->cleanup_thread.value());
+    CHECK(rig.barrier->open_thread.value() != std::this_thread::get_id());
+  }
+  CHECK(!rig.barrier->release_off_owner_thread);
+  CHECK(barrier_telemetry_clean(*rig.barrier));
+  CHECK(final_telemetry_clean(eng));
+}
+
+void test_legacy_profile_rejected_at_negotiation() {
+  auto clock = std::make_shared<ManualClock>();
+  BackendRegistry registry = builtins();
+  auto barrier = std::make_unique<MockBarrier>();
+  CHECK(register_wrapped_mock(registry, *barrier, "mock_legacy", true)
+            .has_value());
+  auto limits = edgellm::EngineLimits::from(test_limits());
+  CHECK(limits.has_value());
+  if (!limits) {
+    return;
+  }
+  auto config = BackendConfig::make(
+      std::move(registry), "mock_legacy", make_source(), dense_request(),
+      /*application_bytes=*/std::uint64_t{1} << 26, 16, std::nullopt);
+  CHECK(config.has_value());
+  if (!config) {
+    return;
+  }
+  auto engine = EngineAccess::start_backend(std::move(limits).value(), clock,
+                                            std::move(config).value());
+  CHECK(!engine.has_value());
+  if (!engine) {
+    CHECK(engine.error().code() == StatusCode::unsupported_capability);
+  }
+  CHECK(barrier->reserve_calls.load() == 0);
+  CHECK(barrier->submit_calls.load() == 0);
+  CHECK(barrier->estimate_calls.load() == 0);
+  CHECK(!barrier->release_off_owner_thread);
+}
+
+void test_destruction_after_quarantine_timeout() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->fault.store(MockBarrier::drop_event_after_accept);
+  auto live = eng.submit(make_spec({1, 2}, 1));
+  CHECK(live.has_value());
+  if (!live) {
+    return;
+  }
+  CHECK(
+      wait_for([&] { return EngineAccess::diagnostics(eng).quarantined; }, 5s));
+  (void)EngineAccess::wait_owner_idle(eng, 5s);
+  rig.barrier->teardown_mode.store(0); // no destruction proof
+  auto first = eng.shutdown(100ms);
+  CHECK(!first.has_value());
+  if (!first) {
+    CHECK(first.error().code() == StatusCode::timeout);
+  }
+  CHECK(EngineAccess::residency(eng).outstanding_leases == 1);
+  CHECK(EngineAccess::residency(eng).retained_bytes > 0);
+  const std::uint32_t successes_before = rig.barrier->release_ok.load();
+  rig.engine.reset();
+  // Without proof no release may succeed; destruction is controlled and must
+  // not hang or release retained backend owners. The independently captured
+  // telemetry still reports retained backend objects.
+  CHECK(rig.barrier->release_ok.load() == successes_before);
+  CHECK(rig.barrier->release_refused.load() > 0);
+  {
+    std::lock_guard<std::mutex> lock(rig.barrier->telemetry_mutex);
+    CHECK(rig.barrier->telemetry_seen);
+    const ellm_telemetry &telemetry = rig.barrier->last_telemetry;
+    const bool retained =
+        telemetry.live_sequences != 0 || telemetry.live_plans != 0 ||
+        telemetry.live_events != 0 || telemetry.live_results != 0 ||
+        telemetry.live_reservations != 0;
+    CHECK(retained);
+  }
+}
+
 void run_engine_matrix() {
   const auto run = [](const char *, void (*fn)()) { fn(); };
   test_real_backend_steps("mock", 258, 259, /*wrap=*/true);
@@ -1643,6 +2527,48 @@ void run_engine_matrix() {
   run("test_small_application_limit_fails_typed",
       &test_small_application_limit_fails_typed);
   run("test_shutdown_during_pending", &test_shutdown_during_pending);
+  run("test_cancel_before_transfer_blocks_submit",
+      &test_cancel_before_transfer_blocks_submit);
+  run("test_deadline_before_transfer_blocks_submit",
+      &test_deadline_before_transfer_blocks_submit);
+  run("test_shutdown_before_transfer_blocks_submit",
+      &test_shutdown_before_transfer_blocks_submit);
+  run("test_live_control_after_sampling_engine_cancel",
+      [] { test_live_control_after_sampling_engine(false); });
+  run("test_live_control_after_sampling_engine_deadline",
+      [] { test_live_control_after_sampling_engine(true); });
+  run("test_estimate_growth_rejected_before_reserve",
+      &test_estimate_growth_rejected_before_reserve);
+  run("test_mailbox_overflow_retains_candidate_charge",
+      &test_mailbox_overflow_retains_candidate_charge);
+  run("test_shutdown_sequence_close_refusal_retries",
+      &test_shutdown_sequence_close_refusal_retries);
+  run("test_result_close_refusal_blocks_reuse_and_shutdown",
+      &test_result_close_refusal_blocks_reuse_and_shutdown);
+  run("test_prepare_failure_unwinds", &test_prepare_failure_unwinds);
+  run("test_long_pending_without_cancel", &test_long_pending_without_cancel);
+  run("test_long_pending_with_cancel", &test_long_pending_with_cancel);
+  run("test_inflight_cancel_through_timeout", [] {
+    run_inflight_control_through_poll_timeout(InflightControl::cancel);
+  });
+  run("test_inflight_repeated_cancel_through_timeout", [] {
+    run_inflight_control_through_poll_timeout(InflightControl::repeated_cancel);
+  });
+  run("test_inflight_deadline_through_timeout", [] {
+    run_inflight_control_through_poll_timeout(InflightControl::deadline);
+  });
+  run("test_inflight_detach_through_timeout", [] {
+    run_inflight_control_through_poll_timeout(InflightControl::detach);
+  });
+  run("test_inflight_shutdown_through_timeout", [] {
+    run_inflight_control_through_poll_timeout(InflightControl::shutdown);
+  });
+  run("test_session_owned_by_worker_thread",
+      &test_session_owned_by_worker_thread);
+  run("test_legacy_profile_rejected_at_negotiation",
+      &test_legacy_profile_rejected_at_negotiation);
+  run("test_destruction_after_quarantine_timeout",
+      &test_destruction_after_quarantine_timeout);
 }
 
 void run_quarantine_matrix() {
@@ -1656,6 +2582,8 @@ void run_quarantine_matrix() {
   run("test_stale_event_from_prior_generation",
       &test_stale_event_from_prior_generation);
   run("test_device_loss_quarantines", &test_device_loss_quarantines);
+  run("test_completion_error_device_lost_quarantines",
+      &test_completion_error_device_lost_quarantines);
   run("test_completed_error_without_result",
       &test_completed_error_without_result);
   run("test_partial_write_fails_closed", &test_partial_write_fails_closed);

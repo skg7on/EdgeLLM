@@ -15,6 +15,7 @@
 #pragma once
 
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -26,12 +27,24 @@
 #include <edgellm/types.hpp>
 
 #include "execution/completion.hpp"
+#include "execution/control_gate.hpp"
 #include "execution/descriptors.hpp"
 #include "execution/plan.hpp"
 #include "runtime/queue.hpp"
 #include "runtime/request_table.hpp"
 #include "sampling/reference.hpp"
 #include "state/sequence_cursor.hpp"
+
+namespace edgellm {
+class Clock;
+}
+
+namespace edgellm::execution {
+// Test-only hook invoked immediately after the sampler computed its answer and
+// before the final live-control decision. Production never installs one.
+using PostSamplerHook = void (*)() noexcept;
+void set_post_sampler_hook_for_test(PostSamplerHook hook) noexcept;
+} // namespace edgellm::execution
 
 namespace edgellm::execution {
 
@@ -103,6 +116,13 @@ struct CommitContext {
   bool shutdown = false;
   bool cancel_requested = false;
   bool deadline_expired = false;
+  // Live controls rechecked at the final decision under the shared gate lock.
+  // The gate lock is held through the noexcept publication so a cancellation
+  // that loses the race to publication is linearized after it.
+  ControlGate *control_gate = nullptr;
+  const std::atomic<bool> *shutdown_flag = nullptr;
+  const Deadline *deadline = nullptr;
+  const edgellm::Clock *clock = nullptr;
   // A minted capability, never a boolean: only the scripted mock authority can
   // produce one, and replay is rejected without it.
   std::optional<RecoverableMockFault> recoverable_mock_fault;
@@ -165,6 +185,7 @@ private:
   std::optional<TokenId> history_token_;
   std::optional<SequenceHandle> candidate_;
   std::optional<SequenceHandle> displaced_;
+  std::unique_lock<std::mutex> control_lock_;
   RequestRng rng_{0};
   bool install_rng_ = false;
   bool retire_owner_ = false;

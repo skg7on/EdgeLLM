@@ -30,6 +30,7 @@
 #include <edgellm/types.hpp>
 
 #include "execution/completion.hpp"
+#include "execution/control_gate.hpp"
 #include "execution/descriptors.hpp"
 #include "execution/plan.hpp"
 #include "runtime/event_loop.hpp"
@@ -126,6 +127,12 @@ struct AdvanceRequest {
   std::uint64_t step_id = 0;
   std::uint64_t serial = 0;
   std::uint32_t negotiated_features = 0;
+  // The owner-approved estimate the physical reserve must match exactly.
+  MemoryEstimate approved_estimate{};
+  std::shared_ptr<execution::ControlGate> control_gate;
+  Deadline deadline{};
+  const Clock *clock = nullptr;
+  const std::atomic<bool> *shutdown_flag = nullptr;
 };
 
 // The fenced outcome of one advance. `plan`, `candidate` and `result` are
@@ -147,22 +154,27 @@ struct FencedReply {
 struct TeardownReply {
   bool drained = false;
   bool destroyed = false;
+  // True only when the backend telemetry snapshot reports zero live transient
+  // handles (plans, events, results, reservations, sequences).
+  bool clean = false;
+  ellm_telemetry telemetry{};
 };
 
 // One typed worker reply. Everything a fenced step transfers by move lives
 // here; the worker never keeps a second owning copy.
 struct WorkerReply {
   enum class Kind : std::uint8_t {
-    source,        // a fresh empty sequence was created
-    staged,        // the checked batch and its estimate are ready
-    fenced,        // a submit/abort/poll outcome
-    aborted,       // the pre-submit control won; cleanup completed
-    retired,       // the owner acknowledged a fenced decision
-    closed,        // a sequence was released (or is already gone)
-    close_refused, // live children pin the sequence; retry later
-    teardown,      // drain/teardown result
-    telemetry,     // backend telemetry snapshot
-    error,         // a typed local failure
+    source,         // a fresh empty sequence was created
+    staged,         // the checked batch and its estimate are ready
+    fenced,         // a submit/abort/poll outcome
+    aborted,        // the pre-submit control won; cleanup completed
+    retired,        // the owner acknowledged a fenced decision
+    retire_refused, // a child close was refused; retained for retry
+    closed,         // a sequence was released (or is already gone)
+    close_refused,  // live children pin the sequence; retry later
+    teardown,       // drain/teardown result
+    telemetry,      // backend telemetry snapshot
+    error,          // a typed local failure
     stopped,
   };
 
@@ -207,13 +219,13 @@ public:
   [[nodiscard]] Result<void> post_create_source(std::uint64_t step_id);
   [[nodiscard]] Result<void> post_stage(StageRequest request);
   [[nodiscard]] Result<void> post_advance(AdvanceRequest request);
-  void post_abort(std::uint64_t step_id);
-  void post_decide(std::uint64_t step_id, bool commit);
+  [[nodiscard]] bool post_abort(std::uint64_t step_id);
+  [[nodiscard]] bool post_decide(std::uint64_t step_id, bool commit);
   // Posts one sequence close. On backpressure the handle is left unmodified so
   // the caller (not the owner thread's destructor) retains ownership and can
   // retry. Returns true when the command was accepted by the worker.
   bool post_close(SequenceHandle &sequence);
-  void post_teardown();
+  [[nodiscard]] bool post_teardown();
   [[nodiscard]] Result<void> post_plain_drain();
   [[nodiscard]] Result<void> post_telemetry();
 
@@ -234,14 +246,21 @@ public:
   void clear_control() noexcept;
 
   // Stops the worker, releasing every retained handle on the worker thread
-  // before the session is destroyed.
+  // before the session is destroyed. Any owner-held handles that could not be
+  // routed through a close command are handed here so their final release also
+  // runs on the worker thread.
   void shutdown() noexcept;
+  void shutdown(std::vector<SequenceHandle> extra_handles) noexcept;
+
+  // Last telemetry snapshot captured on the worker thread immediately before
+  // its session was destroyed. Valid after `shutdown()` completes.
+  [[nodiscard]] std::optional<ellm_telemetry> final_telemetry() const noexcept;
 
   [[nodiscard]] std::uint32_t negotiated_features() const noexcept {
     return negotiated_features_;
   }
   [[nodiscard]] const NegotiatedProfile &profile() const noexcept {
-    return session_.profile();
+    return negotiated_profile_;
   }
 
 private:
@@ -265,6 +284,7 @@ private:
     AdvanceRequest advance{};
     bool commit = false;
     std::optional<SequenceHandle> sequence;
+    std::vector<SequenceHandle> handles;
   };
 
   struct Staged {
@@ -273,14 +293,18 @@ private:
     Cursor cursor{};
   };
 
-  DeviceWorker(BackendConfig config, BackendSession session);
+  explicit DeviceWorker(BackendConfig config);
 
   void loop(std::stop_token token);
 
   [[nodiscard]] WorkerReply execute(Command command);
   [[nodiscard]] WorkerReply execute_stage(StageRequest &request);
   [[nodiscard]] WorkerReply execute_advance(AdvanceRequest &request);
-  void cleanup_unsubmitted() noexcept;
+  [[nodiscard]] bool cleanup_unsubmitted() noexcept;
+  [[nodiscard]] bool cleanup_pinned() noexcept;
+  [[nodiscard]] bool has_pinned() const noexcept;
+  [[nodiscard]] bool read_telemetry(ellm_telemetry &out) const noexcept;
+  void cleanup_before_exit() noexcept;
   [[nodiscard]] WorkerControl
   control_snapshot(std::uint64_t serial) const noexcept;
   [[nodiscard]] Result<SequenceHandle> create_sequence();
@@ -292,11 +316,16 @@ private:
   std::optional<WorkerReply> reply_;
   bool stop_ = false;
   bool stopping_ = false;
+  bool init_done_ = false;
+  Error init_error_;
+  std::condition_variable init_cv_;
 
   std::shared_ptr<WakeSignal> wake_;
 
+  std::optional<BackendConfig> config_;
+  std::optional<BackendSession> session_;
   std::shared_ptr<BackendDomain> domain_;
-  BackendSession session_;
+  NegotiatedProfile negotiated_profile_{};
   std::uint32_t negotiated_features_ = 0;
 
   // Worker-thread-only state.
@@ -305,8 +334,12 @@ private:
   std::optional<Plan> live_plan_;
   std::optional<Reservation> live_reservation_;
   std::optional<edgellm::EventHandle> live_event_;
+  std::optional<ResultHandle> live_result_;
   std::uint64_t live_step_ = 0;
   std::vector<SequenceHandle> deferred_closes_;
+
+  // Captured on the worker thread before session destruction.
+  std::optional<ellm_telemetry> final_telemetry_;
 
   std::atomic<WorkerControl> control_{WorkerControl::none};
   std::atomic<std::uint64_t> control_serial_{0};

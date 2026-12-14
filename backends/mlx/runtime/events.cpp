@@ -131,16 +131,17 @@ DenseEvent::DenseEvent(MlxStep step, std::uint32_t layers,
 }
 
 DenseEvent::~DenseEvent() {
-  if (!published_) {
+  if (!fence_proven_) {
     // Roots were released without a proven fence. This is the observation the
     // caller must treat as a containment failure, never as success.
     observation_.early_releases += 1;
     if (observation_.observe_status == StatusCode::ok) {
       observation_.observe_status = StatusCode::internal_invariant;
     }
-  } else {
-    observation_.decision_sequence = next_fence_sequence();
   }
+  observation_.retirement_sequence = next_fence_sequence();
+  observation_.retired = true;
+  notify_stage(FenceStage::retired);
   notify_observer();
 }
 
@@ -148,6 +149,13 @@ void DenseEvent::notify_observer() noexcept {
   if (FenceObserver *observer = fence_observer_for_test();
       observer != nullptr) {
     observer->on_fence(observation_);
+  }
+}
+
+void DenseEvent::notify_stage(FenceStage stage) noexcept {
+  if (FenceObserver *observer = fence_observer_for_test();
+      observer != nullptr) {
+    observer->on_fence_stage(observation_, stage);
   }
 }
 
@@ -267,10 +275,12 @@ Status DenseEvent::observe(MlxContext &context) {
   }
 
   // Every expected root is proven available. Only now may the values be read
-  // back for parity observation.
+  // back for parity observation. This proves the fence; it does not claim the
+  // owner committed or suppressed the step.
   observation_.fence_sequence = next_fence_sequence();
-  observation_.published = true;
-  published_ = true;
+  observation_.fence_proven = true;
+  fence_proven_ = true;
+  notify_stage(FenceStage::fenced);
   try {
     if (fence_observer_for_test() != nullptr) {
       observation_.k_roots.clear();

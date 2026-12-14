@@ -84,10 +84,12 @@ struct Record {
   std::uint32_t live_results = 0;
   std::uint32_t live_reservations = 0;
   std::uint32_t live_sequences = 0;
-  // Native submission/fence/decision ordering.
+  // Native submission/fence/decision/retirement ordering. Fence proof,
+  // owner commit or suppression, and physical retirement are distinct.
   std::uint64_t submit_sequence = 0;
   std::uint64_t fence_sequence = 0;
   std::uint64_t decision_sequence = 0;
+  std::uint64_t retirement_sequence = 0;
   // Independently counted expected and observed root availability.
   std::uint32_t expected_k = 0;
   std::uint32_t expected_v = 0;
@@ -252,6 +254,34 @@ inline Verdict validate(std::span<const Record> records) {
         record.fence_sequence <= record.submit_sequence) {
       return fail("fence order: fence did not follow submission");
     }
+    if (record.fence_sequence != 0 && record.retirement_sequence != 0 &&
+        record.retirement_sequence <= record.fence_sequence) {
+      return fail("retirement order: roots retired before the fence");
+    }
+    // A native decision row claims the owner acted on a fenced destination.
+    // Without both a submission and a real fence, publication or suppression
+    // has no physical proof.
+    const bool mlx_decision =
+        record.path == "mlx" && (record.disposition == "published" ||
+                                 record.disposition.rfind("owner_", 0) == 0);
+    if (mlx_decision &&
+        (record.submit_sequence == 0 || record.fence_sequence == 0)) {
+      return fail("published record has no fence");
+    }
+    // Verified teardown and clean rows attest to physical reclamation, so no
+    // transient backend handle may remain live.
+    if (record.disposition == "verified_teardown" ||
+        record.disposition == "clean") {
+      if (record.live_plans != 0 || record.live_events != 0 ||
+          record.live_results != 0 || record.live_reservations != 0 ||
+          record.live_sequences != 0) {
+        return fail("verified teardown with live handles");
+      }
+      if (record.disposition == "verified_teardown" &&
+          (record.leased != 0 || record.resident != 0)) {
+        return fail("verified teardown retains lease or charge");
+      }
+    }
     if (record.fence_sequence != 0 && record.decision_sequence != 0 &&
         record.decision_sequence < record.fence_sequence) {
       return fail("fence order: owner decided before the observed fence");
@@ -367,6 +397,7 @@ inline std::optional<Record> parse_line(std::string_view line) {
       {"submit_sequence", &record.submit_sequence},
       {"fence_sequence", &record.fence_sequence},
       {"decision_sequence", &record.decision_sequence},
+      {"retirement_sequence", &record.retirement_sequence},
       {"expected_k", nullptr},
       {"expected_v", nullptr},
       {"available_k", nullptr},
@@ -520,6 +551,8 @@ private:
     out += ",\"submit_sequence\":" + std::to_string(record.submit_sequence);
     out += ",\"fence_sequence\":" + std::to_string(record.fence_sequence);
     out += ",\"decision_sequence\":" + std::to_string(record.decision_sequence);
+    out += ",\"retirement_sequence\":" +
+           std::to_string(record.retirement_sequence);
     out += ",\"expected_k\":" + std::to_string(record.expected_k);
     out += ",\"expected_v\":" + std::to_string(record.expected_v);
     out += ",\"available_k\":" + std::to_string(record.available_k);

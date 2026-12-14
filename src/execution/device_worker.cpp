@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <new>
 #include <span>
@@ -30,15 +31,6 @@ namespace {
 
 HostFaultHook g_host_fault_hook = nullptr;
 
-} // namespace
-
-void set_host_fault_hook_for_test(HostFaultHook hook) noexcept {
-  g_host_fault_hook = hook;
-}
-
-namespace {
-
-constexpr std::uint32_t kPollAttempts = 2000;
 constexpr std::chrono::milliseconds kPollSlice{1};
 
 [[nodiscard]] MemoryEstimate memory_estimate(const ellm_memory_estimate &abi) {
@@ -50,16 +42,62 @@ constexpr std::chrono::milliseconds kPollSlice{1};
   return out;
 }
 
-// A child must be released before its parent. The caller orders these; a
-// refused release is retried once by the owning handle's destructor, which
-// stays on the worker thread.
+[[nodiscard]] ellm_memory_estimate abi_estimate(const MemoryEstimate &value) {
+  ellm_memory_estimate abi{};
+  abi.header.abi_version = ELLM_ABI_VERSION;
+  abi.header.struct_size =
+      static_cast<std::uint32_t>(sizeof(ellm_memory_estimate));
+  abi.resident_delta = value.extra_resident_bytes;
+  abi.temporary_peak = value.extra_peak_temp_bytes;
+  abi.slots = value.required_free_slots;
+  abi.margin = value.confidence_margin;
+  return abi;
+}
+
+[[nodiscard]] bool same_estimate(const MemoryEstimate &left,
+                                 const MemoryEstimate &right) noexcept {
+  return left.extra_resident_bytes == right.extra_resident_bytes &&
+         left.extra_peak_temp_bytes == right.extra_peak_temp_bytes &&
+         left.required_free_slots == right.required_free_slots &&
+         left.confidence_margin == right.confidence_margin;
+}
+
+[[nodiscard]] bool estimate_grew(const MemoryEstimate &fresh,
+                                 const MemoryEstimate &approved) noexcept {
+  return fresh.extra_resident_bytes > approved.extra_resident_bytes ||
+         fresh.extra_peak_temp_bytes > approved.extra_peak_temp_bytes ||
+         fresh.required_free_slots > approved.required_free_slots ||
+         fresh.confidence_margin > approved.confidence_margin;
+}
+
+[[nodiscard]] bool transient_clean(const ellm_telemetry &telemetry) noexcept {
+  return telemetry.live_plans == 0 && telemetry.live_events == 0 &&
+         telemetry.live_results == 0 && telemetry.live_reservations == 0 &&
+         telemetry.live_sequences == 0;
+}
+
+} // namespace
+
+void set_host_fault_hook_for_test(HostFaultHook hook) noexcept {
+  g_host_fault_hook = hook;
+}
+
+namespace {
+
+// Child-first release. A transient refusal (resource_exhausted) retains the
+// handle so a later retry can close it; an invalid handle was already cleared
+// by OwnedHandle::close and is treated as reclaimed.
 template <typename Owner>
-void close_handle(std::optional<Owner> &handle) noexcept {
+[[nodiscard]] bool close_owned(std::optional<Owner> &handle) noexcept {
   if (!handle) {
-    return;
+    return true;
   }
   (void)handle->close();
+  if (*handle) {
+    return false;
+  }
   handle.reset();
+  return true;
 }
 
 } // namespace
@@ -97,32 +135,26 @@ BackendConfig::BackendConfig(BackendRegistry registry, std::string backend_id,
       eos_(eos) {}
 
 Result<std::unique_ptr<DeviceWorker>> DeviceWorker::open(BackendConfig config) {
-  const std::array<ProfileRequest, 1> choices{config.profile()};
-  auto session = config.registry().open(
-      config.backend_id(), config.model(),
-      std::span<const ProfileRequest>(choices.data(), choices.size()));
-  if (!session) {
-    return fail<std::unique_ptr<DeviceWorker>>(session.error());
+  std::unique_ptr<DeviceWorker> worker(new DeviceWorker(std::move(config)));
+  DeviceWorker *raw = worker.get();
+  raw->thread_ =
+      std::jthread([raw](std::stop_token token) { raw->loop(token); });
+  Error init_error;
+  {
+    std::unique_lock<std::mutex> lock(raw->mutex_);
+    raw->init_cv_.wait(lock, [raw] { return raw->init_done_; });
+    init_error = raw->init_error_;
   }
-  auto domain = BackendDomain::create(session.value().domain().api(),
-                                      session.value().domain().owner());
-  if (!domain) {
-    return fail<std::unique_ptr<DeviceWorker>>(domain.error());
+  if (!init_error.ok()) {
+    if (raw->thread_.joinable()) {
+      raw->thread_.join();
+    }
+    return fail<std::unique_ptr<DeviceWorker>>(std::move(init_error));
   }
-  std::unique_ptr<DeviceWorker> worker(
-      new DeviceWorker(std::move(config), std::move(session).value()));
-  worker->domain_ = std::move(domain).value();
-  worker->negotiated_features_ =
-      worker->session_.profile().actual.caps.feature_flags;
-  worker->thread_ = std::jthread(
-      [raw = worker.get()](std::stop_token token) { raw->loop(token); });
   return ok(std::move(worker));
 }
 
-DeviceWorker::DeviceWorker(BackendConfig config, BackendSession session)
-    : session_(std::move(session)) {
-  (void)config;
-}
+DeviceWorker::DeviceWorker(BackendConfig config) : config_(std::move(config)) {}
 
 DeviceWorker::~DeviceWorker() { shutdown(); }
 
@@ -133,17 +165,21 @@ void DeviceWorker::set_wake_signal(
 }
 
 Result<SequenceHandle> DeviceWorker::create_sequence() {
+  if (!session_) {
+    return fail<SequenceHandle>(
+        Error(StatusCode::internal_invariant, "worker: no backend session"));
+  }
   ellm_create_sequence_desc desc{};
   desc.header.abi_version = ELLM_ABI_VERSION;
   desc.header.struct_size =
       static_cast<std::uint32_t>(sizeof(ellm_create_sequence_desc));
-  desc.model = session_.model();
-  ellm_profile_row profile = session_.profile().actual;
+  desc.model = session_->model();
+  ellm_profile_row profile = session_->profile().actual;
   desc.profile = &profile;
   ellm_handle raw = ELLM_HANDLE_INVALID;
   desc.sequence_out = &raw;
   const ellm_status status = guard_thunk([&]() -> ellm_status {
-    return session_.domain().api().create_sequence(&desc);
+    return session_->domain().api().create_sequence(&desc);
   });
   if (status != ELLM_STATUS_OK) {
     return fail<SequenceHandle>(
@@ -189,7 +225,7 @@ Result<void> DeviceWorker::post_advance(AdvanceRequest request) {
   Command command;
   command.kind = CommandKind::advance;
   command.step_id = request.step_id;
-  command.advance = request;
+  command.advance = std::move(request);
   std::lock_guard<std::mutex> lock(mutex_);
   if (command_ || reply_ || stop_) {
     return fail<void>(
@@ -200,40 +236,43 @@ Result<void> DeviceWorker::post_advance(AdvanceRequest request) {
   return ok();
 }
 
-void DeviceWorker::post_abort(std::uint64_t step_id) {
+bool DeviceWorker::post_abort(std::uint64_t step_id) {
   Command command;
   command.kind = CommandKind::abort_step;
   command.step_id = step_id;
   std::lock_guard<std::mutex> lock(mutex_);
   if (command_ || reply_ || stop_) {
-    return;
+    return false;
   }
   command_ = std::move(command);
   command_cv_.notify_one();
+  return true;
 }
 
-void DeviceWorker::post_decide(std::uint64_t step_id, bool commit) {
+bool DeviceWorker::post_decide(std::uint64_t step_id, bool commit) {
   Command command;
   command.kind = CommandKind::decide;
   command.step_id = step_id;
   command.commit = commit;
   std::lock_guard<std::mutex> lock(mutex_);
   if (command_ || reply_ || stop_) {
-    return;
+    return false;
   }
   command_ = std::move(command);
   command_cv_.notify_one();
+  return true;
 }
 
-void DeviceWorker::post_teardown() {
+bool DeviceWorker::post_teardown() {
   Command command;
   command.kind = CommandKind::teardown;
   std::lock_guard<std::mutex> lock(mutex_);
-  if (command_ || stop_) {
-    return;
+  if (command_ || reply_ || stop_) {
+    return false;
   }
   command_ = std::move(command);
   command_cv_.notify_one();
+  return true;
 }
 
 Result<void> DeviceWorker::post_plain_drain() {
@@ -267,7 +306,7 @@ bool DeviceWorker::post_close(SequenceHandle &sequence) {
     return true;
   }
   std::lock_guard<std::mutex> lock(mutex_);
-  if (command_ || stop_) {
+  if (command_ || reply_ || stop_) {
     // The caller keeps ownership; never move a live handle before the command
     // cell accepts it, or a backpressure failure destroys it on the owner
     // thread and hands back a moved-from handle.
@@ -327,7 +366,14 @@ DeviceWorker::control_snapshot(std::uint64_t serial) const noexcept {
   return control;
 }
 
-void DeviceWorker::shutdown() noexcept {
+std::optional<ellm_telemetry> DeviceWorker::final_telemetry() const noexcept {
+  return final_telemetry_;
+}
+
+void DeviceWorker::shutdown() noexcept { shutdown({}); }
+
+void DeviceWorker::shutdown(
+    std::vector<SequenceHandle> extra_handles) noexcept {
   {
     std::unique_lock<std::mutex> lock(mutex_);
     if (stopping_) {
@@ -337,6 +383,9 @@ void DeviceWorker::shutdown() noexcept {
       }
       return;
     }
+    if (!thread_.joinable()) {
+      return;
+    }
     stopping_ = true;
     // Wait for any in-flight command and its unpublished reply to clear, then
     // hand the worker one explicit stop command so every retained handle is
@@ -344,6 +393,7 @@ void DeviceWorker::shutdown() noexcept {
     command_cv_.wait(lock, [&] { return !command_ && !reply_; });
     Command stop;
     stop.kind = CommandKind::stop;
+    stop.handles = std::move(extra_handles);
     command_ = std::move(stop);
     command_cv_.notify_all();
     reply_cv_.wait(lock, [&] {
@@ -359,6 +409,46 @@ void DeviceWorker::shutdown() noexcept {
 }
 
 void DeviceWorker::loop(std::stop_token token) {
+  // The backend session is opened on the worker thread and released on it when
+  // the thread exits. Nothing here touches device resources from the owner.
+  Error init_error;
+  {
+    const std::array<ProfileRequest, 1> choices{config_->profile()};
+    auto opened = config_->registry().open(
+        config_->backend_id(), config_->model(),
+        std::span<const ProfileRequest>(choices.data(), choices.size()));
+    if (!opened) {
+      init_error = opened.error();
+    } else if ((opened.value().profile().actual.caps.feature_flags &
+                ELLM_FEATURE_TRANSACTION) == 0) {
+      // Reject a legacy profile at negotiation before any physical work.
+      init_error =
+          Error(StatusCode::unsupported_capability,
+                "worker: negotiated profile lacks transaction feature");
+    } else {
+      auto domain = BackendDomain::create(opened.value().domain().api(),
+                                          opened.value().domain().owner());
+      if (!domain) {
+        init_error = domain.error();
+      } else {
+        negotiated_profile_ = opened.value().profile();
+        negotiated_features_ = negotiated_profile_.actual.caps.feature_flags;
+        domain_ = std::move(domain).value();
+        session_.emplace(std::move(opened).value());
+      }
+    }
+  }
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    init_error_ = init_error;
+    init_done_ = true;
+  }
+  init_cv_.notify_all();
+  if (!init_error.ok()) {
+    config_.reset();
+    return;
+  }
+
   std::unique_lock<std::mutex> lock(mutex_);
   while (true) {
     command_cv_.wait(lock, [&] {
@@ -400,7 +490,86 @@ void DeviceWorker::loop(std::stop_token token) {
       }
     }
   }
-  // Every retained handle is closed here, on the worker thread.
+  lock.unlock();
+  cleanup_before_exit();
+  // Final session release runs on the worker thread.
+  session_.reset();
+  domain_.reset();
+  config_.reset();
+}
+
+void DeviceWorker::cleanup_before_exit() noexcept {
+  if (session_) {
+    ellm_telemetry telemetry{};
+    if (read_telemetry(telemetry)) {
+      final_telemetry_ = telemetry;
+    }
+  }
+  live_result_.reset();
+  live_event_.reset();
+  live_plan_.reset();
+  live_reservation_.reset();
+  live_candidate_.reset();
+  deferred_closes_.clear();
+  staged_.reset();
+}
+
+bool DeviceWorker::read_telemetry(ellm_telemetry &out) const noexcept {
+  if (!session_ || session_->domain().api().telemetry == nullptr) {
+    return false;
+  }
+  ellm_telemetry telemetry{};
+  telemetry.header.abi_version = ELLM_ABI_VERSION;
+  telemetry.header.struct_size =
+      static_cast<std::uint32_t>(sizeof(ellm_telemetry));
+  ellm_telemetry_desc desc{};
+  desc.header.abi_version = ELLM_ABI_VERSION;
+  desc.header.struct_size =
+      static_cast<std::uint32_t>(sizeof(ellm_telemetry_desc));
+  desc.device = session_->device();
+  desc.telemetry_out = &telemetry;
+  const ellm_status status = guard_thunk([&]() -> ellm_status {
+    return session_->domain().api().telemetry(&desc);
+  });
+  if (status != ELLM_STATUS_OK) {
+    return false;
+  }
+  out = telemetry;
+  return true;
+}
+
+bool DeviceWorker::has_pinned() const noexcept {
+  return live_candidate_.has_value() || live_plan_.has_value() ||
+         live_reservation_.has_value() || live_event_.has_value() ||
+         live_result_.has_value();
+}
+
+bool DeviceWorker::cleanup_pinned() noexcept {
+  // Child-first: result -> event -> plan -> reservation -> destination.
+  if (!close_owned(live_result_)) {
+    return false;
+  }
+  if (!close_owned(live_event_)) {
+    return false;
+  }
+  if (!close_owned(live_plan_)) {
+    return false;
+  }
+  if (!close_owned(live_reservation_)) {
+    return false;
+  }
+  if (!close_owned(live_candidate_)) {
+    return false;
+  }
+  return true;
+}
+
+bool DeviceWorker::cleanup_unsubmitted() noexcept {
+  if (!cleanup_pinned()) {
+    return false;
+  }
+  staged_.reset();
+  return true;
 }
 
 WorkerReply DeviceWorker::execute(Command command) {
@@ -424,13 +593,12 @@ WorkerReply DeviceWorker::execute(Command command) {
     return execute_advance(command.advance);
   case CommandKind::abort_step:
   case CommandKind::decide: {
-    // Release the pinned physical command in child-first order.
-    close_handle(live_event_);
-    close_handle(live_plan_);
-    close_handle(live_reservation_);
-    // A candidate that was not returned to the owner (a completed error with
-    // no usable result) is closed here, after the plan and event that pin it.
-    close_handle(live_candidate_);
+    if (!cleanup_pinned()) {
+      // Retain every refused owner for a later child-first retry.
+      reply.kind = WorkerReply::Kind::retire_refused;
+      reply.status = StatusCode::resource_exhausted;
+      return reply;
+    }
     staged_.reset();
     reply.kind = WorkerReply::Kind::retired;
     return reply;
@@ -439,20 +607,9 @@ WorkerReply DeviceWorker::execute(Command command) {
     bool refused = false;
     if (command.sequence) {
       auto closed = command.sequence->close();
-      if (!closed) {
-        refused = closed.error().code() == StatusCode::resource_exhausted;
-        if (refused) {
-          reply.refused = std::move(*command.sequence);
-        }
-      }
-    }
-    // Retry deferred closes now that a child may have gone.
-    for (auto it = deferred_closes_.begin(); it != deferred_closes_.end();) {
-      auto closed = it->close();
       if (!closed && closed.error().code() == StatusCode::resource_exhausted) {
-        ++it;
-      } else {
-        it = deferred_closes_.erase(it);
+        refused = true;
+        reply.refused = std::move(*command.sequence);
       }
     }
     reply.kind =
@@ -464,14 +621,14 @@ WorkerReply DeviceWorker::execute(Command command) {
     desc.base.header.abi_version = ELLM_ABI_VERSION;
     desc.base.header.struct_size =
         static_cast<std::uint32_t>(sizeof(ellm_tx_teardown_desc));
-    desc.base.device = session_.device();
+    desc.base.device = session_->device();
     desc.base.timeout_ns = 0;
     desc.tag = ELLM_TX_TEARDOWN;
     desc.reserved = 0;
     std::uint32_t destroyed = 0;
     desc.destroyed_out = &destroyed;
     const ellm_status status = guard_thunk([&]() -> ellm_status {
-      return session_.domain().api().drain(
+      return session_->domain().api().drain(
           reinterpret_cast<const ellm_drain_desc *>(&desc));
     });
     reply.kind = WorkerReply::Kind::teardown;
@@ -480,6 +637,11 @@ WorkerReply DeviceWorker::execute(Command command) {
     // the worker must not manufacture it from its own pinned handles, because
     // those are released only after the proof arrives.
     reply.teardown.destroyed = status == ELLM_STATUS_OK && destroyed != 0;
+    ellm_telemetry telemetry{};
+    if (read_telemetry(telemetry)) {
+      reply.teardown.telemetry = telemetry;
+      reply.teardown.clean = transient_clean(telemetry);
+    }
     return reply;
   }
   case CommandKind::plain_drain: {
@@ -487,10 +649,10 @@ WorkerReply DeviceWorker::execute(Command command) {
     desc.header.abi_version = ELLM_ABI_VERSION;
     desc.header.struct_size =
         static_cast<std::uint32_t>(sizeof(ellm_drain_desc));
-    desc.device = session_.device();
+    desc.device = session_->device();
     desc.timeout_ns = 0;
     const ellm_status status = guard_thunk(
-        [&]() -> ellm_status { return session_.domain().api().drain(&desc); });
+        [&]() -> ellm_status { return session_->domain().api().drain(&desc); });
     reply.kind = WorkerReply::Kind::teardown;
     reply.teardown.drained = status == ELLM_STATUS_OK;
     // A plain drain never proves destruction.
@@ -505,10 +667,10 @@ WorkerReply DeviceWorker::execute(Command command) {
     desc.header.abi_version = ELLM_ABI_VERSION;
     desc.header.struct_size =
         static_cast<std::uint32_t>(sizeof(ellm_telemetry_desc));
-    desc.device = session_.device();
+    desc.device = session_->device();
     desc.telemetry_out = &out;
     const ellm_status status = guard_thunk([&]() -> ellm_status {
-      return session_.domain().api().telemetry(&desc);
+      return session_->domain().api().telemetry(&desc);
     });
     reply.kind = WorkerReply::Kind::telemetry;
     reply.status = to_status_code(status);
@@ -518,16 +680,26 @@ WorkerReply DeviceWorker::execute(Command command) {
     return reply;
   }
   case CommandKind::stop: {
-    // Close every retained handle before the thread exits.
-    close_handle(live_event_);
-    close_handle(live_plan_);
-    close_handle(live_reservation_);
-    close_handle(live_candidate_);
-    for (auto &sequence : deferred_closes_) {
+    // Close every retained handle child-first on the worker thread. A refused
+    // close is retained until the forced reset below, which also runs on this
+    // thread, so no backend handle is ever destroyed on the owner thread.
+    (void)cleanup_pinned();
+    for (SequenceHandle &sequence : command.handles) {
       (void)sequence.close();
     }
-    deferred_closes_.clear();
+    command.handles.clear();
     staged_.reset();
+    deferred_closes_.clear();
+    // Capture the last telemetry snapshot before session destruction.
+    live_result_.reset();
+    live_event_.reset();
+    live_plan_.reset();
+    live_reservation_.reset();
+    live_candidate_.reset();
+    ellm_telemetry telemetry{};
+    if (read_telemetry(telemetry)) {
+      final_telemetry_ = telemetry;
+    }
     reply.kind = WorkerReply::Kind::stopped;
     return reply;
   }
@@ -540,7 +712,12 @@ WorkerReply DeviceWorker::execute(Command command) {
 WorkerReply DeviceWorker::execute_stage(StageRequest &request) {
   WorkerReply reply;
   reply.step_id = request.step_id;
-  auto plan = ExecutionPlan::from(session_, request.intent, request.cursor,
+  if (has_pinned()) {
+    reply.kind = WorkerReply::Kind::error;
+    reply.status = StatusCode::resource_exhausted;
+    return reply;
+  }
+  auto plan = ExecutionPlan::from(*session_, request.intent, request.cursor,
                                   request.source, request.tokens);
   if (!plan) {
     reply.kind = WorkerReply::Kind::error;
@@ -556,11 +733,12 @@ WorkerReply DeviceWorker::execute_stage(StageRequest &request) {
   desc.header.abi_version = ELLM_ABI_VERSION;
   desc.header.struct_size =
       static_cast<std::uint32_t>(sizeof(ellm_estimate_desc));
-  desc.model = session_.model();
+  desc.model = session_->model();
   desc.batch = &batch;
   desc.estimate_out = &estimate;
-  const ellm_status status = guard_thunk(
-      [&]() -> ellm_status { return session_.domain().api().estimate(&desc); });
+  const ellm_status status = guard_thunk([&]() -> ellm_status {
+    return session_->domain().api().estimate(&desc);
+  });
   if (status != ELLM_STATUS_OK) {
     reply.kind = WorkerReply::Kind::error;
     reply.status = to_status_code(status);
@@ -582,6 +760,49 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
     reply.fenced.status = StatusCode::internal_invariant;
     return reply;
   }
+  if (has_pinned()) {
+    reply.kind = WorkerReply::Kind::error;
+    reply.status = StatusCode::resource_exhausted;
+    reply.fenced.status = StatusCode::resource_exhausted;
+    return reply;
+  }
+
+  const ellm_batch_desc batch = staged_->plan.view();
+  // Re-estimate before any allocation and bind the physical reserve to the
+  // estimate the owner actually approved. Any growth or drift is rejected
+  // before reserve/prepare/submit.
+  ellm_memory_estimate fresh{};
+  fresh.header.abi_version = ELLM_ABI_VERSION;
+  fresh.header.struct_size =
+      static_cast<std::uint32_t>(sizeof(ellm_memory_estimate));
+  ellm_estimate_desc estimate_desc{};
+  estimate_desc.header.abi_version = ELLM_ABI_VERSION;
+  estimate_desc.header.struct_size =
+      static_cast<std::uint32_t>(sizeof(ellm_estimate_desc));
+  estimate_desc.model = session_->model();
+  estimate_desc.batch = &batch;
+  estimate_desc.estimate_out = &fresh;
+  {
+    const ellm_status status = guard_thunk([&]() -> ellm_status {
+      return session_->domain().api().estimate(&estimate_desc);
+    });
+    if (status != ELLM_STATUS_OK) {
+      staged_.reset();
+      reply.kind = WorkerReply::Kind::fenced;
+      reply.fenced.status = to_status_code(status);
+      return reply;
+    }
+  }
+  const MemoryEstimate fresh_estimate = memory_estimate(fresh);
+  if (!same_estimate(fresh_estimate, request.approved_estimate)) {
+    staged_.reset();
+    reply.kind = WorkerReply::Kind::fenced;
+    reply.fenced.status =
+        estimate_grew(fresh_estimate, request.approved_estimate)
+            ? StatusCode::resource_exhausted
+            : StatusCode::internal_invariant;
+    return reply;
+  }
 
   auto candidate = create_sequence();
   if (!candidate) {
@@ -592,44 +813,31 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
   }
   live_candidate_ = std::move(candidate).value();
 
-  const ellm_batch_desc batch = staged_->plan.view();
-  // The estimate is re-requested so the physical reservation sees the exact
-  // record the owner charged; the mock and MLX estimate calls are pure.
-  ellm_memory_estimate estimate{};
-  estimate.header.abi_version = ELLM_ABI_VERSION;
-  estimate.header.struct_size =
-      static_cast<std::uint32_t>(sizeof(ellm_memory_estimate));
-  ellm_estimate_desc estimate_desc{};
-  estimate_desc.header.abi_version = ELLM_ABI_VERSION;
-  estimate_desc.header.struct_size =
-      static_cast<std::uint32_t>(sizeof(ellm_estimate_desc));
-  estimate_desc.model = session_.model();
-  estimate_desc.batch = &batch;
-  estimate_desc.estimate_out = &estimate;
-  if (session_.domain().api().estimate(&estimate_desc) != ELLM_STATUS_OK) {
-    cleanup_unsubmitted();
-    reply.kind = WorkerReply::Kind::fenced;
-    reply.fenced.status = StatusCode::internal_invariant;
-    return reply;
-  }
+  const ellm_memory_estimate approved = abi_estimate(request.approved_estimate);
   ellm_reserve_desc reserve{};
   reserve.header.abi_version = ELLM_ABI_VERSION;
   reserve.header.struct_size =
       static_cast<std::uint32_t>(sizeof(ellm_reserve_desc));
-  reserve.model = session_.model();
+  reserve.model = session_->model();
   reserve.batch = &batch;
-  reserve.estimate = &estimate;
+  reserve.estimate = &approved;
   ellm_handle raw_reservation = ELLM_HANDLE_INVALID;
   reserve.reservation_out = &raw_reservation;
-  if (session_.domain().api().reserve(&reserve) != ELLM_STATUS_OK) {
-    cleanup_unsubmitted();
-    reply.kind = WorkerReply::Kind::fenced;
-    reply.fenced.status = StatusCode::resource_exhausted;
-    return reply;
+  {
+    const ellm_status status = guard_thunk([&]() -> ellm_status {
+      return session_->domain().api().reserve(&reserve);
+    });
+    if (status != ELLM_STATUS_OK) {
+      const bool cleaned = cleanup_unsubmitted();
+      reply.kind = WorkerReply::Kind::fenced;
+      reply.fenced.status =
+          cleaned ? to_status_code(status) : StatusCode::resource_exhausted;
+      return reply;
+    }
   }
   auto reservation = Reservation::adopt(domain_, raw_reservation);
   if (!reservation) {
-    cleanup_unsubmitted();
+    (void)cleanup_unsubmitted();
     reply.kind = WorkerReply::Kind::fenced;
     reply.fenced.status = reservation.error().code();
     return reply;
@@ -640,44 +848,68 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
   prepare.header.abi_version = ELLM_ABI_VERSION;
   prepare.header.struct_size =
       static_cast<std::uint32_t>(sizeof(ellm_prepare_desc));
-  prepare.model = session_.model();
+  prepare.model = session_->model();
   prepare.reservation = live_reservation_->get();
   prepare.batch = &batch;
   prepare.epoch = staged_->plan.intent().epoch;
   ellm_handle raw_plan = ELLM_HANDLE_INVALID;
   prepare.plan_out = &raw_plan;
-  if (session_.domain().api().prepare(&prepare) != ELLM_STATUS_OK) {
-    cleanup_unsubmitted();
-    reply.kind = WorkerReply::Kind::fenced;
-    reply.fenced.status = StatusCode::internal_invariant;
-    return reply;
+  {
+    const ellm_status status = guard_thunk([&]() -> ellm_status {
+      return session_->domain().api().prepare(&prepare);
+    });
+    if (status != ELLM_STATUS_OK) {
+      const bool cleaned = cleanup_unsubmitted();
+      reply.kind = WorkerReply::Kind::fenced;
+      reply.fenced.status = cleaned ? StatusCode::internal_invariant
+                                    : StatusCode::resource_exhausted;
+      return reply;
+    }
   }
   auto plan = Plan::adopt(domain_, raw_plan);
   if (!plan) {
-    cleanup_unsubmitted();
+    (void)cleanup_unsubmitted();
     reply.kind = WorkerReply::Kind::fenced;
     reply.fenced.status = plan.error().code();
     return reply;
   }
   live_plan_ = std::move(plan).value();
 
-  // Serialized prepared-to-submit decision. No backend call runs while this
-  // snapshot is taken; a control that won before the decision rolls back
-  // without ever transferring the command.
-  const WorkerControl control = control_snapshot(request.serial);
+  // Serialized prepared-to-submit decision. The live control gate is checked
+  // under the same lock that records cancellation, so a control that wins
+  // before transfer prevents submission regardless of scheduling.
+  WorkerControl control = WorkerControl::none;
+  if (request.control_gate) {
+    std::lock_guard<std::mutex> gate_lock(request.control_gate->mutex);
+    const bool shutdown =
+        request.control_gate->shutdown ||
+        (request.shutdown_flag != nullptr &&
+         request.shutdown_flag->load(std::memory_order_acquire));
+    if (request.control_gate->cancelled) {
+      control = WorkerControl::cancel;
+    } else if (shutdown) {
+      control = WorkerControl::shutdown;
+    } else if (request.clock != nullptr &&
+               request.deadline <= request.clock->now()) {
+      control = WorkerControl::deadline;
+    }
+  } else {
+    control = control_snapshot(request.serial);
+  }
   if (control != WorkerControl::none) {
-    cleanup_unsubmitted();
+    (void)cleanup_unsubmitted();
     reply.kind = WorkerReply::Kind::aborted;
     reply.fenced.control = control;
-    reply.fenced.status = StatusCode::cancelled;
+    reply.fenced.status = control == WorkerControl::deadline
+                              ? StatusCode::deadline_exceeded
+                              : StatusCode::cancelled;
     return reply;
   }
 
   auto outcome = submit_transaction(domain_, request.negotiated_features,
                                     live_plan_->get(), live_candidate_->get());
-  if (auto *rejected = std::get_if<RejectedNoWork>(&outcome)) {
-    (void)rejected;
-    cleanup_unsubmitted();
+  if (std::holds_alternative<RejectedNoWork>(outcome)) {
+    (void)cleanup_unsubmitted();
     reply.kind = WorkerReply::Kind::fenced;
     reply.fenced.submission = SubmissionKind::rejected;
     reply.fenced.status = StatusCode::unsupported_capability;
@@ -708,10 +940,12 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
     g_host_fault_hook();
   }
 
-  // Drive pending polls to the next observation here, without relying on new
-  // ingress. Every outcome leaves the event pinned for the owner decision.
-  for (std::uint32_t attempt = 0; attempt < kPollAttempts; ++attempt) {
-    auto polled = session_.poll(*live_event_, 0);
+  // Drive pending polls to the next observation here without relying on new
+  // ingress. Polling continues for as long as the event is pending; a bounded
+  // interval keeps cancellation and loss observable without a fixed attempt
+  // limit turning a slow fence into a false quarantine.
+  while (true) {
+    auto polled = session_->poll(*live_event_, 0);
     if (!polled) {
       const StatusCode code = polled.error().code();
       if (code == StatusCode::device_lost) {
@@ -730,13 +964,19 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
       continue;
     }
     if (completion.completion_state == ELLM_COMPLETION_ERROR) {
-      reply.fenced.status = to_status_code(completion.operation_status);
+      const StatusCode code = to_status_code(completion.operation_status);
+      if (code == StatusCode::device_lost) {
+        reply.fenced.submission = SubmissionKind::device_lost;
+        reply.fenced.status = StatusCode::device_lost;
+      } else {
+        reply.fenced.status = code;
+      }
       reply.fenced.has_result = false;
       reply.fenced.read_status = StatusCode::ok;
       staged_.reset();
       return reply;
     }
-    auto adopted = session_.adopt_result(*live_event_, completion);
+    auto adopted = session_->adopt_result(*live_event_, completion);
     if (!adopted) {
       reply.fenced.status = adopted.error().code();
       reply.fenced.has_result = false;
@@ -745,7 +985,7 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
       return reply;
     }
     ResultHandle result = std::move(adopted).value();
-    auto read = session_.read_result(result, staged_->plan.batch());
+    auto read = session_->read_result(result, staged_->plan.batch());
     if (!read) {
       reply.fenced.read_status = read.error().code();
       reply.fenced.has_result = false;
@@ -753,33 +993,27 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
       reply.fenced.result = std::move(read).value();
       reply.fenced.has_result = true;
     }
-    // Release the borrowed result record on the worker thread; the transfer
-    // record keeps the operation status.
+    // Release the borrowed result record on the worker thread; retain it if
+    // the backend refuses so a later retire retries child-first.
     (void)result.close();
+    if (result) {
+      live_result_ = std::move(result);
+    }
+    const bool device_lost =
+        completion.operation_status == ELLM_STATUS_DEVICE_LOST;
+    if (device_lost) {
+      reply.fenced.submission = SubmissionKind::device_lost;
+      reply.fenced.status = StatusCode::device_lost;
+      reply.fenced.has_result = false;
+      staged_.reset();
+      return reply;
+    }
     reply.fenced.plan = std::move(staged_->plan);
     staged_.reset();
     reply.fenced.candidate = std::move(live_candidate_);
     reply.kind = WorkerReply::Kind::fenced;
     return reply;
   }
-
-  // A bounded poll never proved completion. Keep the roots pinned; this is the
-  // ambiguous case the owner must quarantine.
-  staged_.reset();
-  reply.kind = WorkerReply::Kind::fenced;
-  reply.fenced.submission = SubmissionKind::unproven;
-  reply.fenced.status = StatusCode::timeout;
-  return reply;
-}
-
-void DeviceWorker::cleanup_unsubmitted() noexcept {
-  // Child-first: the plan names the reservation and source; the reservation is
-  // released before the destination.
-  close_handle(live_event_);
-  close_handle(live_plan_);
-  close_handle(live_reservation_);
-  close_handle(live_candidate_);
-  staged_.reset();
 }
 
 } // namespace edgellm::execution

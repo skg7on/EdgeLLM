@@ -129,6 +129,10 @@ RequestHandle::~RequestHandle() { reset(); }
 
 void RequestHandle::reset() noexcept {
   if (control_) {
+    if (control_->gate) {
+      std::lock_guard<std::mutex> lock(control_->gate->mutex);
+      control_->gate->cancelled = true;
+    }
     control_->cancel_requested.store(true, std::memory_order_release);
     // A live release can turn the slot recyclable or expose a pending
     // cancellation, so wake the owner after the table has recorded it. The
@@ -558,6 +562,8 @@ struct EngineImpl {
   std::optional<TokenId> eos;
   std::uint64_t host_allowance = 0;
   bool cleanup_verified = false;
+  bool worker_cleanup_pending = false;
+  std::uint64_t cleanup_step_id = 0;
   std::uint64_t next_step_id = 1;
   std::uint64_t next_scripted_event = 1;
 
@@ -842,6 +848,10 @@ void apply_result(EngineImpl &impl, const StepResult &result) {
   context.cancel_requested =
       control->cancel_requested.load(std::memory_order_acquire);
   context.deadline_expired = state.deadline <= impl.clock->now();
+  context.control_gate = control->gate.get();
+  context.shutdown_flag = &impl.shutdown_requested;
+  context.deadline = &state.deadline;
+  context.clock = impl.clock.get();
   context.forced_terminal =
       reply.finished ? std::optional<EndReason>(reply.reason) : std::nullopt;
 
@@ -983,6 +993,9 @@ void process_controls(EngineImpl &impl, Deadline now) {
 // Recycle terminal slots whose client and device references have drained, and
 // clear their owner-side state so the slot can be reused by a later admission.
 void recycle_terminals(EngineImpl &impl) {
+  if (impl.worker_cleanup_pending) {
+    return;
+  }
   for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
     auto control = control_at(impl, slot);
     if (!control) {
@@ -1054,6 +1067,56 @@ execution::WorkerReply wait_worker(EngineImpl &impl) {
     drain_ingress(impl);
     process_controls(impl, impl.clock->now());
   }
+}
+
+// Sends one retire/cleanup command and records a refused child close for
+// retry. A refused cleanup keeps every pinned owner and its charge live and
+// blocks the next dispatch until the worker acknowledges the child-first close.
+bool retire_worker(EngineImpl &impl, std::uint64_t step_id, bool commit) {
+  if (!impl.worker->post_decide(step_id, commit)) {
+    impl.worker_cleanup_pending = true;
+    impl.cleanup_step_id = step_id;
+    return false;
+  }
+  auto reply = wait_worker(impl);
+  if (reply.kind == execution::WorkerReply::Kind::retired) {
+    impl.worker_cleanup_pending = false;
+    return true;
+  }
+  impl.worker_cleanup_pending = true;
+  impl.cleanup_step_id = step_id;
+  return false;
+}
+
+bool retry_worker_cleanup(EngineImpl &impl) {
+  if (!impl.worker_cleanup_pending) {
+    return true;
+  }
+  if (!impl.worker->post_decide(impl.cleanup_step_id, false)) {
+    return false;
+  }
+  auto reply = wait_worker(impl);
+  if (reply.kind == execution::WorkerReply::Kind::retired) {
+    impl.worker_cleanup_pending = false;
+    return true;
+  }
+  return false;
+}
+
+bool finish_worker_cleanup(EngineImpl &impl) {
+  if (impl.worker_cleanup_pending) {
+    return retry_worker_cleanup(impl);
+  }
+  if (!impl.worker->post_abort(0)) {
+    return false;
+  }
+  auto reply = wait_worker(impl);
+  if (reply.kind == execution::WorkerReply::Kind::retired) {
+    return true;
+  }
+  impl.worker_cleanup_pending = true;
+  impl.cleanup_step_id = 0;
+  return false;
 }
 
 // A failed pre-submit step releases the device lease without submitting.
@@ -1221,7 +1284,7 @@ void close_if_terminal(EngineImpl &impl, std::size_t slot) {
   // The physical prefix is gone once every close was acknowledged; only then
   // is its resident charge returned. A refused close keeps the charge, and a
   // slot with anything deferred is never recycled.
-  if (state.deferred_closes.empty()) {
+  if (state.deferred_closes.empty() && !impl.worker_cleanup_pending) {
     std::optional<MemoryEstimate> retained;
     std::optional<MemoryEstimate> candidate;
     {
@@ -1427,7 +1490,9 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   impl.worker->set_control(control_kind, lease.serial());
 
   auto advance_posted = impl.worker->post_advance(execution::AdvanceRequest{
-      step_id, lease.serial(), impl.worker->negotiated_features()});
+      step_id, lease.serial(), impl.worker->negotiated_features(), estimate,
+      control->gate, state.deadline, impl.clock.get(),
+      &impl.shutdown_requested});
   if (!advance_posted) {
     // The advance never reached the worker: proven no work. Resolve the claim
     // before failing so a successor can use the stream.
@@ -1443,8 +1508,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   execution::WorkerReply reply = wait_worker(impl);
 
   const auto retire = [&](bool commit) {
-    impl.worker->post_decide(step_id, commit);
-    (void)wait_worker(impl);
+    return retire_worker(impl, step_id, commit);
   };
   const auto finish_control = [&](execution::WorkerControl kind) {
     const execution::ObservationKind observation =
@@ -1658,6 +1722,10 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   context.cancel_requested =
       control->cancel_requested.load(std::memory_order_acquire);
   context.deadline_expired = state.deadline <= impl.clock->now();
+  context.control_gate = control->gate.get();
+  context.shutdown_flag = &impl.shutdown_requested;
+  context.deadline = &state.deadline;
+  context.clock = impl.clock.get();
   context.recoverable_mock_fault = std::move(recoverable);
 
   // Hold the mailbox lock across the capacity check, the final reducer call
@@ -1710,19 +1778,13 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
       previous = std::move(state.retained_charge);
       state.retained_charge = installed;
     }
-  } else if (kind == execution::PublicationKind::Overflow) {
-    // The terminal is published but the candidate KV is discarded, so its
-    // reservation is rolled back rather than installed.
-    (void)lease.observe(
-        execution::Observation{execution::ObservationKind::AbortCompletion,
-                               lease.serial(), ticket.epoch, fenced.event});
-    reservation.rollback();
   } else {
     (void)lease.observe(
         execution::Observation{execution::ObservationKind::AbortCompletion,
                                lease.serial(), ticket.epoch, fenced.event});
-    // The candidate was written but not installed; keep its resident charge
-    // until the worker confirms the physical close.
+    // The candidate was written (including a discarded overflow candidate) but
+    // not installed; keep its resident charge until the worker confirms the
+    // physical close.
     candidate_charge = reservation.commit();
   }
 
@@ -1763,6 +1825,15 @@ bool run_turn_device(EngineImpl &impl) {
       // ingress lock and been admitted after the first sweep.
       quarantine_sweep(impl);
       return progressed;
+    }
+    if (impl.worker_cleanup_pending) {
+      if (!retry_worker_cleanup(impl)) {
+        // Block dispatch and slot reuse while a child close is refused; retry
+        // at a bounded interval so the owner still processes ingress/controls.
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      progressed = true;
+      continue;
     }
     // A control can terminate a launched request while another step was in
     // flight; route its sequence back to the worker now that the command cell
@@ -1958,49 +2029,145 @@ void drain_all(EngineImpl &impl) {
 }
 
 // Publish shutdown terminals and then wait for every device lease to be
-// released by a real fence. The owner stays alive here until drained; the
-// caller's `shutdown(timeout)` enforces the deadline.
+// released by a real fence and every physical owner to be closed. The owner
+// stays alive here until drained; the caller's `shutdown(timeout)` enforces the
+// deadline by returning timeout while this loop keeps retrying.
 void drain_shutdown_device(EngineImpl &impl) {
-  // A quarantined engine releases nothing until teardown proves destruction
-  // for this device generation. A normal drain still runs one teardown so the
-  // worker's child-first cleanup (and its sequence closes) completes even when
-  // the table leases already reached zero.
+  bool quarantine_proof = false;
   while (!impl.abort_drain) {
-    const bool quarantined = impl.quarantined.load(std::memory_order_acquire);
-    if (!quarantined && impl.table->outstanding_leases() == 0 &&
-        !impl.cleanup_verified) {
-      impl.worker->post_teardown();
-      execution::WorkerReply reply = wait_worker(impl);
-      if (reply.kind == execution::WorkerReply::Kind::teardown &&
-          reply.teardown.drained) {
+    if (impl.worker_cleanup_pending) {
+      if (!retry_worker_cleanup(impl)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        continue;
+      }
+    }
+    if (impl.quarantined.load(std::memory_order_acquire)) {
+      if (!quarantine_proof) {
+        // The explicit teardown may reclaim unreachable children and report a
+        // destruction proof. Nothing is released before that proof.
+        if (impl.worker->post_teardown()) {
+          auto reply = wait_worker(impl);
+          if (reply.kind == execution::WorkerReply::Kind::teardown &&
+              reply.teardown.destroyed) {
+            quarantine_proof = true;
+          }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        continue;
+      }
+      // Proof obtained. Release the worker's pinned handles child-first; a
+      // refused close stays retained and blocks sequence retirement.
+      if (!finish_worker_cleanup(impl)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        continue;
+      }
+      // Close every owner-held sequence and wait for physical acknowledgment.
+      close_all_sequences(impl);
+      bool owners_closed = true;
+      for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
+        auto control = control_at(impl, slot);
+        if (!control) {
+          continue;
+        }
+        EngineImpl::RequestState &state = impl.states[slot];
+        if (!state.deferred_closes.empty() ||
+            (state.device &&
+             state.device->owner_handle() != ELLM_HANDLE_INVALID)) {
+          owners_closed = false;
+          break;
+        }
+      }
+      if (!owners_closed) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        continue;
+      }
+      // Verified destruction plus completed physical cleanup: retire draining
+      // requests, release leases and retained charges, then prove telemetry.
+      retire_draining(impl);
+      for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
+        close_if_terminal(impl, slot);
+      }
+      if (!impl.worker->post_telemetry()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        continue;
+      }
+      auto telemetry_reply = wait_worker(impl);
+      if (telemetry_reply.kind == execution::WorkerReply::Kind::telemetry &&
+          telemetry_reply.status == StatusCode::ok &&
+          telemetry_reply.telemetry.live_plans == 0 &&
+          telemetry_reply.telemetry.live_events == 0 &&
+          telemetry_reply.telemetry.live_results == 0 &&
+          telemetry_reply.telemetry.live_reservations == 0 &&
+          telemetry_reply.telemetry.live_sequences == 0) {
         impl.cleanup_verified = true;
         break;
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
       continue;
     }
-    if (impl.cleanup_verified) {
-      break;
+
+    // Normal shutdown: all leases must be fenced, all sequences and deferred
+    // closes acknowledged, and all resident charges returned.
+    for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
+      close_if_terminal(impl, slot);
+      retry_deferred_closes(impl, slot);
     }
-    impl.worker->post_teardown();
-    execution::WorkerReply reply = wait_worker(impl);
-    if (reply.kind == execution::WorkerReply::Kind::teardown &&
-        reply.teardown.destroyed) {
-      // Verified destruction: the pinned command may now be released on the
-      // worker thread, and every draining request retires without a second
-      // terminal.
-      impl.worker->post_abort(0);
-      (void)wait_worker(impl);
-      retire_draining(impl);
-      impl.cleanup_verified = true;
-      break;
+    bool clean =
+        impl.table->outstanding_leases() == 0 && !impl.worker_cleanup_pending;
+    if (clean) {
+      for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
+        EngineImpl::RequestState &state = impl.states[slot];
+        if (!state.deferred_closes.empty() ||
+            (state.device &&
+             state.device->owner_handle() != ELLM_HANDLE_INVALID)) {
+          clean = false;
+          break;
+        }
+        std::lock_guard<std::mutex> charge_lock(impl.charge_mutex);
+        if (state.retained_charge || state.quarantine_charge) {
+          clean = false;
+          break;
+        }
+      }
+    }
+    if (!clean) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      continue;
+    }
+    if (impl.worker->post_teardown()) {
+      auto reply = wait_worker(impl);
+      if (reply.kind == execution::WorkerReply::Kind::teardown &&
+          reply.teardown.drained && reply.teardown.clean) {
+        impl.cleanup_verified = true;
+        break;
+      }
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
-  close_all_sequences(impl);
-  if (impl.worker) {
-    impl.worker->shutdown();
+
+  if (!impl.cleanup_verified) {
+    // Forced destruction after timeout: hand every owner-held handle to the
+    // worker stop command so their final release still runs on the worker
+    // thread and no backend handle is destroyed on the caller's thread.
+    std::vector<SequenceHandle> extra;
+    for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
+      EngineImpl::RequestState &state = impl.states[slot];
+      if (state.device) {
+        if (auto owner = state.device->take_owner()) {
+          extra.push_back(std::move(*owner));
+        }
+      }
+      for (auto &entry : state.deferred_closes) {
+        if (entry.sequence) {
+          extra.push_back(std::move(entry.sequence));
+        }
+      }
+      state.deferred_closes.clear();
+    }
+    impl.worker->shutdown(std::move(extra));
+    return;
   }
+  impl.worker->shutdown();
 }
 
 void drain_shutdown(EngineImpl &impl) {
@@ -2325,6 +2492,20 @@ Result<ellm_telemetry> EngineAccess::backend_telemetry(Engine &engine) {
   return ok(reply->telemetry);
 }
 
+Result<ellm_telemetry> EngineAccess::final_backend_telemetry(Engine &engine) {
+  if (!engine.impl_ || !engine.impl_->worker) {
+    return fail<ellm_telemetry>(
+        Error(StatusCode::unsupported_capability,
+              "engine: no device worker for final telemetry"));
+  }
+  auto telemetry = engine.impl_->worker->final_telemetry();
+  if (!telemetry) {
+    return fail<ellm_telemetry>(
+        Error(StatusCode::timeout, "engine: worker has not stopped"));
+  }
+  return ok(*telemetry);
+}
+
 void EngineAccess::set_record_transitions(Engine &engine, bool enabled) {
   if (engine.impl_) {
     engine.impl_->table->set_record_transitions_for_test(enabled);
@@ -2410,20 +2591,22 @@ Result<Event> Engine::poll(RequestHandle &handle,
 }
 
 void Engine::cancel(RequestId id) noexcept {
-  bool found = false;
+  std::shared_ptr<RequestControl> matched;
   {
     std::lock_guard<std::mutex> lock(impl_->controls_mutex);
     for (auto &control : impl_->controls) {
       if (control && control->id == id) {
-        control->cancel_requested.store(true, std::memory_order_release);
-        found = true;
+        matched = control;
         break;
       }
     }
   }
-  // Wake after releasing the control lock: the owner takes the wake mutex and
-  // then the control lock, so the reverse order here would deadlock.
-  if (found) {
+  if (matched) {
+    if (matched->gate) {
+      std::lock_guard<std::mutex> lock(matched->gate->mutex);
+      matched->gate->cancelled = true;
+    }
+    matched->cancel_requested.store(true, std::memory_order_release);
     wake_owner(*impl_);
   }
 }

@@ -18,7 +18,16 @@
 #include <string>
 #include <utility>
 
+#include <atomic>
+
+#include "runtime/event_loop.hpp"
+
 namespace edgellm::execution {
+namespace {
+
+std::atomic<PostSamplerHook> g_post_sampler_hook{nullptr};
+
+} // namespace
 namespace {
 
 [[nodiscard]] Error invalid(std::string context) {
@@ -210,6 +219,13 @@ void PreparedPublication::publish() && noexcept {
       (void)mailbox_->finish(*terminal_event_);
     }
   }
+  if (control_lock_.owns_lock()) {
+    control_lock_.unlock();
+  }
+}
+
+void set_post_sampler_hook_for_test(PostSamplerHook hook) noexcept {
+  g_post_sampler_hook.store(hook, std::memory_order_release);
 }
 
 Result<PreparedPublication>
@@ -510,6 +526,62 @@ SequenceState::apply_completion(ExecutionPlan &plan, ExecutionResult result,
         invariant("commit: generated storage was not reserved"));
   }
 
+  if (const PostSamplerHook hook =
+          g_post_sampler_hook.load(std::memory_order_acquire);
+      hook != nullptr) {
+    hook();
+  }
+
+  // 8b. Final live control decision. Sampling ran on a copy and nothing live
+  //     has changed yet; recheck the live controls under the shared control
+  //     gate lock and keep that lock through publication. A control recorded
+  //     before this point suppresses the candidate, RNG and all output.
+  std::unique_lock<std::mutex> live_control_lock;
+  if (context.control_gate != nullptr) {
+    live_control_lock =
+        std::unique_lock<std::mutex>(context.control_gate->mutex);
+  }
+  const bool live_shutdown =
+      context.shutdown ||
+      (context.control_gate != nullptr && context.control_gate->shutdown) ||
+      (context.shutdown_flag != nullptr &&
+       context.shutdown_flag->load(std::memory_order_acquire));
+  const bool live_cancel =
+      context.cancel_requested ||
+      (context.control_gate != nullptr && context.control_gate->cancelled);
+  const bool live_deadline =
+      context.deadline_expired ||
+      (context.deadline != nullptr && context.clock != nullptr &&
+       *context.deadline <= context.clock->now());
+  ActionKind live_action = ActionKind::Cancel;
+  EndReason live_reason = EndReason::max_tokens;
+  bool live_control_won = false;
+  if (live_shutdown) {
+    live_action = ActionKind::Shutdown;
+    live_reason = EndReason::shutdown;
+    live_control_won = true;
+  } else if (live_cancel) {
+    live_action = ActionKind::Cancel;
+    live_reason = EndReason::cancelled;
+    live_control_won = true;
+  } else if (live_deadline) {
+    live_action = ActionKind::Deadline;
+    live_reason = EndReason::deadline;
+    live_control_won = true;
+  }
+  if (live_control_won) {
+    auto controlled =
+        context.table->apply(intent.key, Action{ActionKind::ControlCommit,
+                                                intent.epoch, live_reason});
+    if (!controlled) {
+      return fail<PreparedPublication>(controlled.error());
+    }
+    PreparedPublication publication =
+        prepare_suppressed(controlled.value(), control_for(id_, live_action));
+    publication.control_lock_ = std::move(live_control_lock);
+    return ok(std::move(publication));
+  }
+
   // 9. Capacity is the last check before the one fallible reducer call. The
   //    reserved terminal cell always accepts the overflow outcome and the
   //    tokens already visible to the reader are preserved.
@@ -529,6 +601,7 @@ SequenceState::apply_completion(ExecutionPlan &plan, ExecutionResult result,
     terminal.set_provenance(provenance);
     publication.terminal_event_ = terminal;
     publication.mark_finished_ = true;
+    publication.control_lock_ = std::move(live_control_lock);
     return ok(std::move(publication));
   }
 
@@ -566,6 +639,7 @@ SequenceState::apply_completion(ExecutionPlan &plan, ExecutionResult result,
     publication.terminal_event_ = event;
   }
   publication.mark_finished_ = terminal;
+  publication.control_lock_ = std::move(live_control_lock);
   return ok(std::move(publication));
 }
 

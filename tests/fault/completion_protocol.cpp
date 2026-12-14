@@ -616,6 +616,47 @@ std::vector<TraceRecord> fenced_abort_trace() {
   return records;
 }
 
+// A native MLX publication row with no observed fence is not admissible.
+std::vector<TraceRecord> published_without_fence_trace() {
+  std::vector<TraceRecord> records = sequenced({
+      phase_record(1, "submitted", 1, 1),
+      phase_record(1, "completed", 1, 1),
+      phase_record(1, "committed", 0, 0),
+  });
+  TraceRecord &published = records[2];
+  published.path = "mlx";
+  published.disposition = "published";
+  published.expected_k = 2;
+  published.available_k = 2;
+  published.expected_v = 2;
+  published.available_v = 2;
+  published.submit_sequence = 10;
+  published.fence_sequence = 0; // missing fence
+  published.decision_sequence = 12;
+  published.terminal_count = 1;
+  return records;
+}
+
+// Five verified-teardown rows that still report live backend handles must be
+// rejected; teardown proof cannot coexist with unreclaimed children.
+std::vector<TraceRecord> verified_teardown_live_handles_trace() {
+  std::vector<TraceRecord> records;
+  records.push_back(phase_record(1, "submitted", 1, 1));
+  records.push_back(phase_record(1, "quarantined", 1, 1));
+  for (std::uint64_t slot = 1; slot <= 5; ++slot) {
+    TraceRecord row = phase_record(slot, "aborted", 0, 0);
+    row.disposition = "verified_teardown";
+    row.terminal_count = 1;
+    row.live_sequences = 2;
+    row.live_plans = 1;
+    row.live_events = 1;
+    row.live_results = 1;
+    row.live_reservations = 1;
+    records.push_back(row);
+  }
+  return sequenced(records);
+}
+
 std::vector<TraceRecord> verified_teardown_trace() {
   std::vector<TraceRecord> records = sequenced({
       phase_record(1, "submitted", 1, 1),
@@ -648,9 +689,14 @@ void test_trace_negative_controls() {
       missing_value_root_trace();
   const std::vector<TraceRecord> fenced_abort = fenced_abort_trace();
   const std::vector<TraceRecord> verified_teardown = verified_teardown_trace();
+  const std::vector<TraceRecord> published_without_fence =
+      published_without_fence_trace();
+  const std::vector<TraceRecord> verified_with_live =
+      verified_teardown_live_handles_trace();
 
   CHECK(!accepts(early_release) && !accepts(double_terminal));
   CHECK(!accepts(lost_charge) && !accepts(missing_value_root));
+  CHECK(!accepts(published_without_fence) && !accepts(verified_with_live));
   CHECK(accepts(fenced_abort) && accepts(verified_teardown));
 
   test_trace_dropped_observation();
@@ -666,6 +712,11 @@ void test_trace_negative_controls() {
       std::string::npos);
   CHECK(edgellm::test::trace::validate(missing_value_root)
             .reason.find("missing value root") != std::string::npos);
+  CHECK(edgellm::test::trace::validate(published_without_fence)
+            .reason.find("published record has no fence") != std::string::npos);
+  CHECK(edgellm::test::trace::validate(verified_with_live)
+            .reason.find("verified teardown with live handles") !=
+        std::string::npos);
 }
 
 // A suppression is expected to lack roots and must still be accepted: the
