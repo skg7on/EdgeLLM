@@ -1,0 +1,28 @@
+# Review reproduction — original failing lease assertion and fixed-revision probes
+# tested revision: 6e47361ea785fe4dd57cafa5ae8d9c15c9dcd891
+
+Original Task 1 failing lease assertion (retire-at-submit seam):
+  CHECK(leases_before_fence == 1 && emitted_delta == 0);
+  CHECK(charged_before_fence == charged_at_submit && reuse_attempt_denied);
+  CHECK(leases_after_fence == 0 && releases == 1 && terminals == 1);
+
+Exercised by the fixed production reducer in T-M2-03.protocol:
+160:  CHECK(leases_before_fence == 1 && emitted_delta == 0);
+161:  CHECK(charged_before_fence == charged_at_submit && reuse_attempt_denied);
+180:  CHECK(leases_after_fence == 0 && releases == 1 && terminals == 1);
+  early-release negative control retained in T-M2-03.trace: early_release_trace()
+
+$ build/macos-arm64-debug/edgellm_m2_completion_protocol
+exit=0
+$ build/macos-arm64-debug/edgellm_m2_completion_protocol trace
+completion_protocol trace: pass
+exit=0
+
+Fixed-revision focused engine matrix (verbose excerpts):
+1/8 Test #11: T-M2-03.mlx_fence ................   Passed    0.12 sec
+3/8 Test #45: T-M2-03.commit ...................   Passed    0.00 sec
+4/8 Test #46: T-M2-03.protocol .................   Passed    0.00 sec
+5/8 Test #47: T-M2-03.trace ....................   Passed    0.00 sec
+7/8 Test #49: T-M2-03.engine ...................   Passed    6.95 sec
+8/8 Test #50: T-M2-03.quarantine ...............   Passed    0.16 sec
+100% tests passed, 0 tests failed out of 8

@@ -115,43 +115,46 @@ rejected before allocation and remains M2.03.
 - [ ] Green — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-03'` and `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-03'`. Expect zero premature reuse/double terminals and materialized cache/output parity on real MLX.
 - [ ] Commit transaction and completion changes with backend-owner review. Save transition fault matrix and a Mac fence trace.
 
-**Result (2026-12-14)** — `PASS` at the tested revision `40fadc6`, evidence
-revision `c6968c28b086936d68fb57698dd776c74ce7537e`; see the
+**Result (2026-12-14)** — `PASS` at the tested revision `6e47361`, evidence
+revision `__EVIDENCE_REVISION__`; see the
 [package evidence](../../../artifacts/M2/M2.03/README.md) and
 [gate](../../../artifacts/M2/M2.03/gate.json). Production code is `19e739a`
-(Tasks 1–6) plus the review fixes `bf592e0` (dedicated leaf charge mutex for
-every `retained_charge` access), `2653455` (claimed dispatch epoch/KV range),
-`c73df80` (per-event provenance on `TokenEvent`/`TerminalEvent` and one
-mutex-guarded dispatch snapshot), `e597157` (resolve every post-claim lease,
-fail the lease destructor closed, retire a replaced/discarded charge only after
-the close acknowledgement, never recycle a slot with a deferred close, charge
-the backend estimate as reported, and recognize the scripted mock's recoverable
-fault through the negotiated capability), `cb42bf9` (atomically observable
-budget counters for the test seam) and `40fadc6` (guarded quarantine-charge
-publication and a recycle regression that actually exercises the terminal
-gate); `1d124f3`'s request-level event identity is superseded. On macOS ARM64 all eight `T-M2-03` cases pass in debug and release
-(seven portable plus the Apple-only `mlx_fence`), and the full debug suite is
-72/72. On native Linux ARM64 `debug`, `release`, `asan` (ASan+UBSan) and `tsan`
-the seven portable cases pass 7/7 each and the predecessor filter passes 17/17
-each, with three consecutive `T-M2-01.queues` reruns and zero ThreadSanitizer
-warnings; this is local Multipass aarch64 Ubuntu 26.04 evidence (GCC 15.2.0),
-not GitHub CI. Both emitted traces are accepted by the independent validator:
-the mock trace pins serial 38 (token, epoch 2, KV 0→2) and serial 39
-(decode-step `slow_reader` terminal, epoch 3, KV 2→3), and a relabelled pre-fix
-trace is rejected. The core audit passes 128 compile units on macOS and 68 on
+(Tasks 1–6) plus the earlier review fixes `bf592e0`, `2653455`, `c73df80`,
+`e597157`, `cb42bf9`, `40fadc6` and the complete PR #96 backend-owner review
+wave in `6e47361`: gate-serialized live cancellation/deadline/shutdown controls
+rechecked at submit and publication, approved-estimate binding with drift
+rejection before reserve, device loss through either status channel,
+child-first physical cleanup with retained refused owners/charges and timeout
+until acknowledgement, discarded overflow KV charges retained through close
+acknowledgement, unbounded polling of a known pending event with bounded
+interval, worker-thread session open/release, legacy transaction negotiation
+rejection, telemetry-verified teardown with unreachable-child reclamation, and
+MLX fence/owner-decision/retirement traced separately. Every P1 and additional
+review item has a regression test and no item is deferred. On macOS ARM64 all
+eight `T-M2-03` cases pass in debug and release (seven portable plus the
+Apple-only `mlx_fence`), and the full debug suite is 72/72. On native Linux
+ARM64 `debug`, `release`, `asan` (ASan+UBSan) and `tsan` the seven portable
+cases pass 7/7 each and the predecessor filter passes 17/17 each with zero
+ThreadSanitizer warnings, reproduced in the Multipass aarch64 Ubuntu 26.04 VM
+(GCC 15.2.0) and in fixed-head GitHub Actions [Linux ARM64 CI run
+49282785591](https://github.com/skg7on/EdgeLLM/actions/runs/49282785591). The
+macOS mock trace has 112 observations, the native MLX trace 25, and the
+Linux-prefixed mock trace 112; all pass the independent validator, including
+new negative controls for a published MLX row without a fence and
+verified-teardown rows with live handles. The core audit passes on macOS and
 Linux.
 
-Deviations and handoff: there is no GitHub Actions run URL for this package;
-the four Linux presets are a local Multipass VM. Metal capture is `N/A`
+Deviations and handoff: Metal capture is `N/A`
 (`edgellm_m2_mlx_fence` emits the bounded JSONL fence trace, not
 `MTLCaptureManager`); existing capture tests still cover that path. Numeric
 parity maxima are recorded (K/V `0.02656`, selected logits `0.03721`) with
-per-layer arrays. The MLX adapter cannot prove context destruction from a no-op
-drain, so a quarantined MLX engine stays contained and unreleasable under the
-Task 5 policy until the process terminates. Allocator observations and process
-footprint are left to M2.04 and M5. M2.04 supplies the shared multi-request
-ledger behind the single-request reservation seam, M2.05 the 100,000-operation
-deterministic replay, and M2.06 the installed engine and CLI path.
+per-layer arrays and separate fence/decision/retirement observations. The MLX
+adapter cannot prove context destruction from a no-op drain, so a quarantined
+MLX engine stays contained and unreleasable under the Task 5 policy until the
+process terminates. Allocator observations and process footprint are left to
+M2.04 and M5. M2.04 supplies the shared multi-request ledger behind the
+single-request reservation seam, M2.05 the 100,000-operation deterministic
+replay, and M2.06 the installed engine and CLI path.
 
 ### M2.04 — Budget governor and reservation ledger
 

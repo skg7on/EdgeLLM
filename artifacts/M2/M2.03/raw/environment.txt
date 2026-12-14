@@ -1,4 +1,4 @@
-utc=2026-12-14T10:33:12Z
+utc=2026-12-14T12:11:31Z
 uname=Darwin Gangs-M5-MBP.local 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:48:06 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T8142 arm64
 os=27.2.1 (26B131)
 arch=arm64
@@ -8,4 +8,5 @@ cmake=cmake version 4.2.3
 ninja=1.13.2
 mlx=0.30.5
 python=Python 3.14.8
+local_repo_venv=/Users/skg7on/Workspace/Projects/EdgeLLM/.venv/bin/python (Python 3.14.8)
 seed=2

@@ -7,12 +7,12 @@
     "apple-m5",
     "linux-arm64"
   ],
-  "revision": "40fadc6fa98d5d7614c1744e6de5e4d1d2a45c07",
-  "code_revision": "40fadc6fa98d5d7614c1744e6de5e4d1d2a45c07",
-  "evidence_revision": "c6968c28b086936d68fb57698dd776c74ce7537e",
-  "revision_state": "`revision` is the tree built and tested on both hosts; `code_revision` adds the retained-charge mutex (bf592e0), the claimed dispatch epoch/KV range (2653455), per-event provenance (c73df80), lease resolution and charge retirement after close (e597157), atomically observable budget counters (cb42bf9), and the guarded quarantine-charge write with a strengthened recycle regression (40fadc6). `1d124f3`'s request-level event identity is superseded by c73df80. `evidence_revision` is the commit whose tree contains the refreshed raw logs and traces; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
-  "generated": "2026-12-14T10:36:07Z",
-  "reviewer": "Task 7 review and final whole-branch review completed; this evidence records the resulting fix wave",
+  "revision": "6e47361ea785fe4dd57cafa5ae8d9c15c9dcd891",
+  "code_revision": "6e47361ea785fe4dd57cafa5ae8d9c15c9dcd891",
+  "evidence_revision": "__EVIDENCE_REVISION__",
+  "revision_state": "`revision` and `code_revision` are the same tested tree 6e47361, containing the complete PR #96 review fix wave: gate-serialized live controls and publication recheck, approved-estimate binding and drift rejection, device loss through either status channel, child-first cleanup with retained refused owners/charges and telemetry-verified teardown, overflow charge retention through close ack, unbounded pending polling with bounded interval, worker-thread session ownership, legacy transaction negotiation rejection, separated MLX fence/decision/retirement tracing, strengthened trace validator negative controls, and the expanded fault matrix. `evidence_revision` is the commit whose tree contains the refreshed raw logs, traces and metadata; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
+  "generated": "2026-12-14T12:15:15Z",
+  "reviewer": "Backend-owner review: PR #96 review by @skg7on (review comment 7697364776, https://github.com/skg7on/EdgeLLM/pull/96#issuecomment-7697364776); all P1 and additional items closed in 6e47361.",
   "resolved_issues": [
     {
       "id": "tsan-residency-seam-race",
@@ -71,6 +71,20 @@
         "artifacts/M2/M2.03/transition-faults.csv"
       ],
       "reason": "the quarantined candidate charge is now published under charge_mutex like every other retained-charge write; the replaced-charge test releases the client handle and admits a zero-output successor so the terminal recycle gate actually runs while the close is refused; and resource exhaustion is accepted only for the injected post-acceptance bad_alloc quarantine, keeping the strict rejection expectation for the other quarantine scenarios. The scoped review also caught and restored the README truncated by the pin step; the restored 312-line summary is hashed from its real content."
+    },
+    {
+      "id": "pr96-review-wave",
+      "severity": "resolved-blocking-review-findings",
+      "target": "apple-m5,linux-arm64",
+      "fix": "6e47361ea785fe4dd57cafa5ae8d9c15c9dcd891",
+      "evidence": [
+        "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log",
+        "artifacts/M2/M2.03/raw/mock.jsonl",
+        "artifacts/M2/M2.03/raw/mlx-fence.jsonl",
+        "artifacts/M2/M2.03/raw/linux-arm64-mock.jsonl",
+        "artifacts/M2/M2.03/raw/trace-validate.log"
+      ],
+      "reason": "All six P1 defects and all seven additional review items are fixed with regressions; gate, trace validator, MLX tracing, fault matrix and qualification refreshed at 6e47361 with fixed-head CI run 49282785591."
     }
   ],
   "pins": {
@@ -79,8 +93,8 @@
     "plan": "docs/superpowers/plans/2026-12-13-m2-03-fence-backed-execution.md",
     "gate_inputs": "artifacts/M2/M2.03/gate-inputs.json",
     "workflow": ".github/workflows/linux-arm64-ci.yml",
-    "linux_ci_run": null,
-    "linux_host": "Multipass VM leading-tarantula (Ubuntu 26.04 LTS, aarch64); no GitHub Actions run URL"
+    "linux_ci_run": "https://github.com/skg7on/EdgeLLM/actions/runs/49282785591",
+    "linux_host": "Multipass VM leading-tarantula (Ubuntu 26.04 LTS, aarch64) and GitHub Actions run 49282785591"
   },
   "rows": [
     {
@@ -129,7 +143,7 @@
       "evidence": [
         "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log"
       ],
-      "reason": "fenced plan plus validated result becomes one atomic publication with no fallible step after the reducer accepts"
+      "reason": "fenced plan plus validated result becomes one atomic publication with no fallible step after the reducer accepts; live cancel/deadline after sampling suppresses publication with unchanged KV/history/RNG"
     },
     {
       "id": "t-m2-03-engine",
@@ -142,7 +156,7 @@
         "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log",
         "artifacts/M2/M2.03/raw/macos-arm64-debug-full-suite.log"
       ],
-      "reason": "real mock/cpu_ref steps, five pause points, estimate/reserve/rejection, identity faults, mailbox overflow, close retry, replaced-charge retention, host-allowance accounting, capability-based recoverable replay, typed small-limit failure and shutdown behind a pending poll"
+      "reason": "real mock/cpu_ref steps, five pause points, estimate/reserve/prepare/rejection, approved-estimate drift rejection, post-sampler live control suppression, overflow charge retention, close refusal retries, worker-thread session ownership, long pending polling with/without cancel, poll-timeout control matrix, destruction after timeout, typed small-limit failure and shutdown behind a pending poll"
     },
     {
       "id": "t-m2-03-quarantine",
@@ -155,7 +169,7 @@
         "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log",
         "artifacts/M2/M2.03/raw/macos-arm64-debug-full-suite.log"
       ],
-      "reason": "ambiguous/foreign/stale/device-loss submit and a post-acceptance worker exception quarantine, keep both roots and charges, reject new work and release only on verified teardown; completed/partial/read/sample failures and repeated invalid sources fail closed with a clean backend"
+      "reason": "ambiguous/foreign/stale/device-loss and completion-error device loss quarantine, keep both roots and charges, reject new work and release only on verified teardown after child-first cleanup; telemetry zero after retry; completed/partial/read/sample failures and repeated invalid sources fail closed with a clean backend"
     },
     {
       "id": "t-m2-03-trace",
@@ -169,9 +183,10 @@
         "artifacts/M2/M2.03/raw/trace-validator-green.log",
         "artifacts/M2/M2.03/raw/macos-arm64-debug-trace.log",
         "artifacts/M2/M2.03/raw/macos-arm64-release-verbose.log",
-        "artifacts/M2/M2.03/raw/trace-validator-epoch-red.log"
+        "artifacts/M2/M2.03/raw/trace-validator-epoch-red.log",
+        "artifacts/M2/M2.03/raw/linux-arm64-trace-validate.log"
       ],
-      "reason": "incomplete checker accepted the corrupted replay prefixes (7 RED failures); the real validator rejects early release, duplicate terminal, lost quarantine charge, missing V root and a dropped observation, accepts a fenced abort, a verified teardown and a suppression, and both emitted traces pass it; the produced-epoch regression rejects the pre-fix overflow mislabel and pins serial 38 to epoch 2/KV 0->2 and serial 39 to epoch 3/KV 2->3; the writer proves serial contiguity by reading the emitted file back; debug and release"
+      "reason": "incomplete-checker history retained; validator rejects early release, duplicate terminal, lost quarantine charge, missing V root, dropped observation, published MLX row without a fence, verified teardown with live handles and expired epoch KV discontinuity while accepting fenced abort, verified teardown and suppression; both emitted traces and Linux-prefixed trace pass; debug and release"
     },
     {
       "id": "t-m2-03-mlx-fence",
@@ -185,7 +200,7 @@
         "artifacts/M2/M2.03/raw/macos-arm64-debug-mlx-fence.log",
         "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log"
       ],
-      "reason": "real MLX fenced destination; full and split prefill plus decode publish every K/V root; missing-last-V and skipped-sync withhold success; cancellation drains without publication or early release"
+      "reason": "real MLX fenced destination; full and split prefill plus decode publish every K/V root; fence proof, owner commit/suppression and retirement recorded separately; missing-last-V and skipped-sync withhold success; cancellation records suppressed decision with no publication or early release"
     },
     {
       "id": "trace-observations-bounded",
@@ -201,7 +216,7 @@
         "artifacts/M2/M2.03/raw/mock-trace-driver.log",
         "artifacts/M2/M2.03/raw/mlx-trace-driver.log"
       ],
-      "reason": "the engine matrix emits 75 contiguous observations and the native matrix emits 10, each carrying the engine instance, real RequestKey slot/generation, a produced flag and the producing plan epoch/KV range (or the claimed dispatch identity for control rows); both emitted files pass the project validator (trace-validate.log); the writer owns the serial, bounds records at 65536 and fails on a short write; no prompt, token ID or isolation key is written"
+      "reason": "the engine matrix emits 112 contiguous observations (macOS and Linux), the native matrix emits 25, each carrying engine instance, real RequestKey slot/generation, a produced flag and producing plan epoch/KV range (or claimed dispatch identity for control rows); all traces pass the project validator; writer owns serial, bounds records at 65536 and fails on short write; no prompt, token ID or isolation key written"
     },
     {
       "id": "transition-fault-matrix",
@@ -214,7 +229,7 @@
         "artifacts/M2/M2.03/transition-faults.csv",
         "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log"
       ],
-      "reason": "one row per Task 5 injection plus the whole-branch fixes, with expected/observed phase, cursor delta, lease/charge timeline, terminal count and release proof; zero premature reuse and duplicate terminals, with backend-drain checks on the rows that assert them"
+      "reason": "one row per Task 5 injection plus every PR #96 regression (live controls, estimate growth, prepare failure, close refusal, overflow charge retention, long pending, poll-timeout control matrix, device loss either channel, legacy negotiation, worker-thread ownership, destruction after timeout) with lease/charge/terminal/release evidence; zero premature reuse and duplicate terminals"
     },
     {
       "id": "native-parity",
@@ -229,7 +244,7 @@
         "artifacts/M2/M2.03/raw/mlx-fence.jsonl",
         "artifacts/M2/M2.03/raw/macos-arm64-debug-mlx-fence.log"
       ],
-      "reason": "per-layer K/V 2/2 available on every published step; greedy [173, 93] at positions 8 and 9; full/split prefill and decode match the double-precision reference and locked oracle within abs<=0.05+0.05*abs(ref); parity.json records the numeric max K/V and logits absolute error and the selected logits per path; submit<fence<decision"
+      "reason": "per-layer K/V 2/2 available on every published step with fence_proven/retired; greedy [173, 93] at positions 8 and 9; full/split prefill and decode match double-precision reference and locked oracle; parity.json records numeric errors and cancellation owner_decision=suppressed; submit<fence<retirement"
     },
     {
       "id": "core-audit-inventory",
@@ -239,6 +254,7 @@
       "required": true,
       "status": "PASS",
       "evidence": [
+        "artifacts/M2/M2.03/raw/core-audit-m0.log",
         "artifacts/M2/M2.03/raw/core-audit-m2.log",
         "artifacts/M2/M2.03/raw/linux-arm64-debug-audit.log"
       ],
@@ -278,7 +294,7 @@
         "artifacts/M2/M2.03/raw/linux-arm64-debug-m2.03-inventory.log",
         "artifacts/M2/M2.03/raw/linux-arm64-debug-predecessor.log"
       ],
-      "reason": "7/7 portable T-M2-03 cases and 17/17 predecessor cases pass on the Multipass aarch64 debug preset; the inventory is exactly the seven portable names and no MLX case"
+      "reason": "7/7 portable T-M2-03 cases and 17/17 predecessor cases pass on the Multipass aarch64 debug preset at tested revision 6e47361; the inventory is exactly the seven portable names and no MLX case; GitHub Actions run 49282785591 also passed"
     },
     {
       "id": "linux-arm64-release",
@@ -291,7 +307,7 @@
         "artifacts/M2/M2.03/raw/linux-arm64-release-m2.03-inventory.log",
         "artifacts/M2/M2.03/raw/linux-arm64-release-predecessor.log"
       ],
-      "reason": "7/7 portable T-M2-03 cases and 17/17 predecessor cases pass on the release preset; no MLX case is registered"
+      "reason": "7/7 portable T-M2-03 cases and 17/17 predecessor cases pass on the release preset; no MLX case is registered at tested revision 6e47361"
     },
     {
       "id": "linux-arm64-asan",
@@ -304,7 +320,7 @@
         "artifacts/M2/M2.03/raw/linux-arm64-asan-m2.03-inventory.log",
         "artifacts/M2/M2.03/raw/linux-arm64-asan-predecessor.log"
       ],
-      "reason": "7/7 portable T-M2-03 cases and 17/17 predecessor cases pass under AddressSanitizer+UndefinedBehaviorSanitizer; no MLX case is registered"
+      "reason": "7/7 portable T-M2-03 cases and 17/17 predecessor cases pass under AddressSanitizer+UndefinedBehaviorSanitizer; no MLX case is registered at tested revision 6e47361"
     },
     {
       "id": "linux-arm64-tsan",
@@ -317,7 +333,7 @@
         "artifacts/M2/M2.03/raw/linux-arm64-tsan-m2.03-inventory.log",
         "artifacts/M2/M2.03/raw/linux-arm64-tsan-initial-failure-excerpt.log"
       ],
-      "reason": "7/7 portable T-M2-03 cases pass under ThreadSanitizer with zero ThreadSanitizer warnings on the final revision; earlier trace-read and residency-seam races are recorded and fixed (charge sampling moved off the poll path; residency scan synchronized with the dedicated retained-charge mutex)"
+      "reason": "7/7 portable T-M2-03 cases pass under ThreadSanitizer with zero ThreadSanitizer warnings on the final revision; earlier trace-read and residency-seam races are recorded and fixed (charge sampling moved off the poll path; residency scan synchronized with the dedicated retained-charge mutex) at tested revision 6e47361"
     },
     {
       "id": "linux-arm64-tsan-predecessor-filter",
@@ -329,7 +345,7 @@
         "artifacts/M2/M2.03/raw/linux-arm64-tsan-predecessor.log",
         "artifacts/M2/M2.03/raw/linux-arm64-tsan-predecessor-repeat.log"
       ],
-      "reason": "the predecessor filter passes 17/17 under TSan with zero ThreadSanitizer warnings after the residency-seam fix (bf592e0); the T-M2-01.queues rerun passes 1/1 three consecutive times with zero warnings"
+      "reason": "the predecessor filter passes 17/17 under TSan with zero ThreadSanitizer warnings after the residency-seam fix (bf592e0); the T-M2-01.queues rerun passes 1/1 three consecutive times with zero warnings at tested revision 6e47361"
     },
     {
       "id": "ci-m203-inventory-filter",
@@ -339,9 +355,10 @@
       "status": "PASS",
       "evidence": [
         "artifacts/M2/M2.03/raw/linux-arm64-debug-m2.03-inventory.log",
-        "artifacts/M2/M2.03/raw/linux-arm64-tsan-m2.03-inventory.log"
+        "artifacts/M2/M2.03/raw/linux-arm64-tsan-m2.03-inventory.log",
+        "artifacts/M2/M2.03/raw/review-reproduction.log"
       ],
-      "reason": "on all four presets the workflow asserts exactly {commit,engine,plan,protocol,quarantine,submission,trace}, fails on a missing/skipped count, rejects any MLX case and keeps the M2.02 count at 8; the same filter ran green locally"
+      "reason": "fixed-head GitHub Actions run 49282785591 passed on all four presets; the workflow asserts exactly {commit,engine,plan,protocol,quarantine,submission,trace}, fails on a missing/skipped count, rejects any MLX case on Linux and keeps the M2.02 count at 8"
     },
     {
       "id": "metal-capture",
@@ -367,5 +384,151 @@
       ],
       "reason": "allocator active/cache/peak and process footprint series belong to M2.04/M5 and are kept separate from the fenced-destination observations"
     }
-  ]
+  ],
+  "review_closure": {
+    "revision": "6e47361ea785fe4dd57cafa5ae8d9c15c9dcd891",
+    "review_comment": "https://github.com/skg7on/EdgeLLM/pull/96#issuecomment-7697364776",
+    "deferred_items": 0,
+    "p1_items": [
+      {
+        "id": "control-publication-serialization",
+        "status": "PASS",
+        "tests": [
+          "T-M2-03.commit",
+          "T-M2-03.engine"
+        ],
+        "evidence": [
+          "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log",
+          "artifacts/M2/M2.03/raw/transition-faults.csv"
+        ]
+      },
+      {
+        "id": "device-loss-either-channel",
+        "status": "PASS",
+        "tests": [
+          "T-M2-03.quarantine"
+        ],
+        "evidence": [
+          "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log"
+        ]
+      },
+      {
+        "id": "physical-cleanup-shutdown",
+        "status": "PASS",
+        "tests": [
+          "T-M2-03.engine"
+        ],
+        "evidence": [
+          "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log"
+        ]
+      },
+      {
+        "id": "approved-memory-grant",
+        "status": "PASS",
+        "tests": [
+          "T-M2-03.engine"
+        ],
+        "evidence": [
+          "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log"
+        ]
+      },
+      {
+        "id": "overflow-charge-retained",
+        "status": "PASS",
+        "tests": [
+          "T-M2-03.engine"
+        ],
+        "evidence": [
+          "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log"
+        ]
+      },
+      {
+        "id": "continue-pending-poll",
+        "status": "PASS",
+        "tests": [
+          "T-M2-03.engine"
+        ],
+        "evidence": [
+          "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log"
+        ]
+      }
+    ],
+    "additional_items": [
+      {
+        "id": "teardown-backend-telemetry",
+        "status": "PASS",
+        "tests": [
+          "T-M2-03.engine",
+          "T-M2-03.quarantine"
+        ],
+        "evidence": [
+          "artifacts/M2/M2.03/raw/mock.jsonl"
+        ]
+      },
+      {
+        "id": "legacy-profile-rejected",
+        "status": "PASS",
+        "tests": [
+          "T-M2-03.engine"
+        ],
+        "evidence": [
+          "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log"
+        ]
+      },
+      {
+        "id": "session-on-worker",
+        "status": "PASS",
+        "tests": [
+          "T-M2-03.engine"
+        ],
+        "evidence": [
+          "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log"
+        ]
+      },
+      {
+        "id": "mlx-decision-release-recorded",
+        "status": "PASS",
+        "tests": [
+          "T-M2-03.mlx_fence"
+        ],
+        "evidence": [
+          "artifacts/M2/M2.03/raw/mlx-fence.jsonl",
+          "artifacts/M2/M2.03/parity.json"
+        ]
+      },
+      {
+        "id": "trace-validator-controls",
+        "status": "PASS",
+        "tests": [
+          "T-M2-03.trace"
+        ],
+        "evidence": [
+          "artifacts/M2/M2.03/raw/trace-validator-green.log"
+        ]
+      },
+      {
+        "id": "fault-matrix-complete",
+        "status": "PASS",
+        "tests": [
+          "T-M2-03.engine",
+          "T-M2-03.quarantine"
+        ],
+        "evidence": [
+          "artifacts/M2/M2.03/transition-faults.csv"
+        ]
+      },
+      {
+        "id": "qualification-refreshed",
+        "status": "PASS",
+        "tests": [
+          "T-M2-03"
+        ],
+        "evidence": [
+          "artifacts/M2/M2.03/raw/linux-arm64-mock.jsonl",
+          "artifacts/M2/M2.03/raw/trace-validate.log",
+          "artifacts/M2/M2.03/raw/review-reproduction.log"
+        ]
+      }
+    ]
+  }
 }

@@ -1,81 +1,10 @@
-=== repeat 1: ctest --preset linux-arm64-tsan -V -R ^T-M2-01[.]queues$ ===
-UpdateCTestConfiguration  from :/home/ubuntu/EdgeLLM/DartConfiguration.tcl
 Test project /home/ubuntu/EdgeLLM/build/linux-arm64-tsan
-Constructing a list of tests
-Done constructing a list of tests
-Updating test list for fixtures
-Added 0 tests to meet fixture requirements
-Checking test dependency graph...
-Checking test dependency graph end
-test 22
     Start 22: T-M2-01.queues
-
-22: Test command: /home/ubuntu/EdgeLLM/build/linux-arm64-tsan/edgellm_m2_queues
-22: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-tsan
-22: Test timeout computed to be: 60
-22: engine_queues: pass
-1/1 Test #22: T-M2-01.queues ...................   Passed    0.73 sec
-
-The following tests passed:
-	T-M2-01.queues
+1/1 Test #22: T-M2-01.queues ...................   Passed    0.56 sec
 
 100% tests passed, 0 tests failed out of 1
 
 Label Time Summary:
-integration    =   0.73 sec*proc (1 test)
+integration    =   0.56 sec*proc (1 test)
 
-Total Test time (real) =   0.74 sec
-=== repeat 2: ctest --preset linux-arm64-tsan -V -R ^T-M2-01[.]queues$ ===
-UpdateCTestConfiguration  from :/home/ubuntu/EdgeLLM/DartConfiguration.tcl
-Test project /home/ubuntu/EdgeLLM/build/linux-arm64-tsan
-Constructing a list of tests
-Done constructing a list of tests
-Updating test list for fixtures
-Added 0 tests to meet fixture requirements
-Checking test dependency graph...
-Checking test dependency graph end
-test 22
-    Start 22: T-M2-01.queues
-
-22: Test command: /home/ubuntu/EdgeLLM/build/linux-arm64-tsan/edgellm_m2_queues
-22: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-tsan
-22: Test timeout computed to be: 60
-22: engine_queues: pass
-1/1 Test #22: T-M2-01.queues ...................   Passed    0.61 sec
-
-The following tests passed:
-	T-M2-01.queues
-
-100% tests passed, 0 tests failed out of 1
-
-Label Time Summary:
-integration    =   0.61 sec*proc (1 test)
-
-Total Test time (real) =   0.62 sec
-=== repeat 3: ctest --preset linux-arm64-tsan -V -R ^T-M2-01[.]queues$ ===
-UpdateCTestConfiguration  from :/home/ubuntu/EdgeLLM/DartConfiguration.tcl
-Test project /home/ubuntu/EdgeLLM/build/linux-arm64-tsan
-Constructing a list of tests
-Done constructing a list of tests
-Updating test list for fixtures
-Added 0 tests to meet fixture requirements
-Checking test dependency graph...
-Checking test dependency graph end
-test 22
-    Start 22: T-M2-01.queues
-
-22: Test command: /home/ubuntu/EdgeLLM/build/linux-arm64-tsan/edgellm_m2_queues
-22: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-tsan
-22: Test timeout computed to be: 60
-22: engine_queues: pass
-1/1 Test #22: T-M2-01.queues ...................   Passed    0.86 sec
-
-The following tests passed:
-	T-M2-01.queues
-
-100% tests passed, 0 tests failed out of 1
-
-Label Time Summary:
-integration    =   0.86 sec*proc (1 test)
-
-Total Test time (real) =   0.86 sec
+Total Test time (real) =   0.56 sec

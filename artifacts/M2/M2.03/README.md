@@ -2,72 +2,97 @@
 
 Issue [#20](https://github.com/skg7on/EdgeLLM/issues/20). Evidence for Task 7 of
 the [M2.03 implementation plan](../../../docs/superpowers/plans/2026-12-13-m2-03-fence-backed-execution.md).
-This package complements the dense commit, private-write reservation and fenced
-native execution delivered by Tasks 1–6.
+This package covers the PR #96 review fixes and refreshed qualification.
 
 ## Status
 
-**`PASS`** — seven portable cases plus `T-M2-03.mlx_fence` on macOS ARM64 debug
-and release, and the same seven portable cases on all four Linux ARM64 presets
-(debug, release, ASan+UBSan, TSan). The required predecessor filter passes 17/17
-on every preset, including three consecutive TSan reruns with zero
-ThreadSanitizer warnings. The task added tracing, validation, audit inventory
-and evidence, plus the review-driven production fixes for the TSan residency
-race, the per-step dispatch identity, per-event provenance, lease resolution,
-charge retirement after close, host-allowance accounting and capability-based
-replay.
+**`PASS`** — all eight macOS `T-M2-03` cases pass on debug and release, the full
+macOS debug suite passes 72/72, and the same seven portable cases pass on all
+four Linux ARM64 presets (debug, release, ASan+UBSan, TSan). A fixed-head
+GitHub Actions [Linux ARM64 CI run
+49282785591](https://github.com/skg7on/EdgeLLM/actions/runs/49282785591)
+passed on all four presets on the tested tree.
 
-- **Tested code revision (`revision`)** `40fadc6fa98d5d7614c1744e6de5e4d1d2a45c07`.
-  This is the tree built and tested on both hosts. It adds the guarded
-  quarantine charge and the strengthened recycle test on top of the
-  lease/charge, atomic-budget and provenance fixes.
-- **Evidence revision (`evidence_revision`)** `c6968c28b086936d68fb57698dd776c74ce7537e` — the
+- **Tested code revision (`revision`)** `6e47361ea785fe4dd57cafa5ae8d9c15c9dcd891`.
+  This is the tree built and tested on both hosts. It contains the complete
+  PR #96 review fix wave.
+- **Evidence revision (`evidence_revision`)** `__EVIDENCE_REVISION__` — the
   commit whose tree adds the refreshed raw logs, traces and metadata. A later
   metadata commit pins this value; the raw files did not change between the
   evidence and pin commits, so every `raw[]` digest matches `evidence_revision`.
-- **Production code** `19e739a` (Tasks 1–6) plus `bf592e0`, `2653455`,
-  `c73df80`, `e597157`, `cb42bf9` and `40fadc6`, with `1d124f3` superseded:
-  - `bf592e0` adds a dedicated leaf `charge_mutex` held by every
-    `retained_charge` read/write (publish commit, close/teardown release,
-    quarantine retain and the `RequestState` reset) and by the
-    `EngineAccess::residency` scan, covering the scripted and device owner
-    paths.
-  - `2653455` records the claimed dispatch epoch/KV range of the step currently
-    claimed for a request and stamps the native terminal count.
-  - `1d124f3` first recorded the producing step's epoch/KV range on the mutable
-    request control; `c73df80` replaces that with provenance on each
-    `TokenEvent`/`TerminalEvent`, stamped at publication from the ticket or
-    plan, and reduces the request control to one mutex-guarded dispatch
-    snapshot used only by control rows. Both are exposed only through the test
-    trace seam.
-  - `e597157` resolves every post-claim lease on a non-fenced worker error
-    (quarantine for unclassified failures, no-work for proven pre-submit
-    paths), makes the lease destructor fail closed, retires a replaced or
-    discarded sequence's charge only after the close acknowledgement, skips
-    terminal recycling while any close is unresolved, charges the backend
-    estimate as reported (no host-allowance subtraction), and recognizes the
-    scripted mock's recoverable fault through the negotiated capability
-    instead of a literal backend id.
-  - `cb42bf9` exposes the budget resident/held-peak counters atomically so the
-    test-only total-charge observation is race-free; the owner remains the only
-    writer and the checked-reserve predicate is unchanged.
-  - `40fadc6` publishes the quarantined candidate charge under `charge_mutex`,
-    matching every other retained-charge write, and strengthens the
-    replaced-charge test so the terminal recycle gate actually runs (the client
-    handle is released and a zero-output successor is admitted).
+- **Review fixes carried in `6e47361`** (each linked to its regression test in
+  the review-closure table below):
+  - Live cancellation, deadline and shutdown controls are rechecked under a
+    shared `execution::ControlGate` at the worker's prepared-to-submit decision
+    and again at the owner's final publication decision; the gate lock is held
+    through the noexcept publication. Pre-submit controls prevent submission
+    regardless of scheduling. Post-sampler controls suppress publication with
+    unchanged KV/history/RNG and zero new tokens.
+  - Device loss is quarantined through either poll status channel, including an
+    OK poll carrying `ELLM_COMPLETION_ERROR` and `ELLM_STATUS_DEVICE_LOST`.
+  - Physical cleanup is required before successful shutdown. Refused sequence
+    and result closes retain their owners and charges, retry child-first, block
+    reuse, and keep `shutdown(timeout)` returning timeout until acknowledged.
+  - Physical reserve is bound to the owner-approved estimate; any re-estimate
+    drift or growth is rejected before reserve/submit with zero backend
+    reservations and submissions.
+  - Discarded mailbox-overflow candidate KV charges are retained until the
+    physical close acknowledgement, preserving already visible tokens and one
+    `slow_reader` terminal.
+  - The worker polls a known pending event until a terminal fence or genuine
+    loss, with a bounded polling interval rather than a fixed attempt limit.
+  - The backend session is opened and finally released on the worker thread;
+    open, execution and cleanup share one worker thread.
+  - Legacy profiles lacking `ELLM_FEATURE_TRANSACTION` are rejected at
+    negotiation with `unsupported_capability` before any reserve/estimate/submit.
+  - Teardown proof is contingent on stopped work and reclamation of unreachable
+    event/result children, verified independently against backend telemetry.
+    A lost-event quarantine probe now reaches zero live transient handles after
+    retry; destruction after timeout without proof is contained without a
+    successful release.
+  - MLX observations record fence proof, the owner's commit or suppression
+    decision, and physical retirement separately. The cancellation row is
+    `owner_suppressed`, never `owner_committed`/published.
+  - The trace validator rejects a published MLX decision row without a fence and
+    verified-teardown rows with live handles.
+- **Original failing lease assertion / reproduction:**
+  [raw/review-reproduction.log](raw/review-reproduction.log) records the
+  original Task 1 assertions
+  (`CHECK(leases_before_fence == 1 && emitted_delta == 0)`,
+  `CHECK(leases_after_fence == 0 && releases == 1 && terminals == 1)`), their
+  current line locations in `tests/fault/completion_protocol.cpp`
+  (`T-M2-03.protocol`), the early-release negative control in
+  `T-M2-03.trace`, and the fixed-revision probe outputs.
 - **Mac host:** Apple M5, macOS 27.2.1 (26B131), arm64, Apple clang 21.0.0,
   CMake 4.2.3, Ninja 1.13.2, MLX 0.30.5, Metal available. See
   [raw/environment.txt](raw/environment.txt).
-- **Linux host:** Multipass VM `leading-tarantula`, Ubuntu 26.04 LTS, aarch64
-  kernel 7.0.0-27-generic, GCC 15.2.0, CMake 4.2.3, Ninja 1.13.2, 4 cores. This
-  is a native aarch64 guest, not a GitHub-hosted runner; no CI run URL exists
-  for this package. See [raw/linux-arm64-environment.txt](raw/linux-arm64-environment.txt).
+- **Linux host:** Multipass VM `leading-tarantula`, Ubuntu 26.04 LTS, aarch64,
+  GCC 15.2.0, CMake 4.2.3, Ninja 1.13.2, 4 cores, plus the fixed-head GitHub
+  Actions run above. See [raw/linux-arm64-environment.txt](raw/linux-arm64-environment.txt).
 - **CMake flags:** macOS presets use `EDGELLM_MLX=ON`, `EDGELLM_TESTS=ON`,
   `EDGELLM_BUNDLE_MLX=ON`; Linux presets use `EDGELLM_MLX=OFF`,
   `EDGELLM_TESTS=ON`.
 - **Seed:** 2 (the mock's locked recipe seed).
 - **Inputs and digests:** [gate-inputs.json](gate-inputs.json)
 - **Gate:** [`gate.json`](gate.json) — decision `PASS`.
+
+## Review closure
+
+| Review item | Fix and regression test |
+|---|---|
+| 1. Serialize controls with submit/publication | `ControlGate` held at prepared-to-submit and through publication; `test_live_control_after_sampling_suppresses` (cancel + deadline, RNG/KV/history unchanged), `test_live_control_after_sampling_engine`, `test_cancel_before_transfer_blocks_submit`, `test_deadline_before_transfer_blocks_submit`, `test_shutdown_before_transfer_blocks_submit` |
+| 2. Device loss through either status channel | `execute_advance` maps ERROR+`DEVICE_LOST` and poll-call loss to quarantine; `test_completion_error_device_lost_quarantines`, `test_device_loss_quarantines` |
+| 3. Physical cleanup before shutdown | Child-first `cleanup_pinned` retains refused handles; owner blocks dispatch/reuse and retries; shutdown requires closes/charges/telemetry clean; `test_shutdown_sequence_close_refusal_retries`, `test_result_close_refusal_blocks_reuse_and_shutdown` |
+| 4. Enforce approved memory grant | `AdvanceRequest::approved_estimate`; worker rejects drift/growth before reserve and reserves the approved record; `test_estimate_growth_rejected_before_reserve` |
+| 5. Overflow KV charge through close ack | Overflow uses the same candidate-charge retention as other discarded candidates; `test_mailbox_overflow_retains_candidate_charge` |
+| 6. Long pending polling | Bounded-interval loop until terminal fence/loss; `test_long_pending_without_cancel`, `test_long_pending_with_cancel` |
+| Teardown telemetry / cleanup proof | Mock explicit teardown reclaims unreachable events/results; wrapper proof checks telemetry; final telemetry seam verifies transient counts zero; `finish_quarantine`, `test_destruction_after_quarantine_timeout` |
+| Legacy profile negotiation | Worker rejects negotiated profiles without `ELLM_FEATURE_TRANSACTION`; `test_legacy_profile_rejected_at_negotiation` |
+| Session on worker thread | Session open/final release on the `std::jthread`; `test_session_owned_by_worker_thread` |
+| MLX decision/release separated | `FenceStage::fenced` vs `retired`, driver-recorded `owner_committed`/`owner_suppressed`, `retirement_sequence`; `test_cancellation_after_enqueue` asserts `owner_decision: suppressed` and separate fence/retire observations |
+| Trace validator controls | `published_without_fence_trace` and `verified_teardown_live_handles_trace` rejected by `T-M2-03.trace` |
+| Fault matrix completion | cancel, repeated cancel, deadline, detach and shutdown through poll timeout and matching fence; prepare failure; see `transition-faults.csv` |
+| Qualification refresh | All macOS/Linux logs, traces, parity and gate rows regenerated at `6e47361`; CI URL recorded below |
 
 ## Test inventory
 
@@ -98,220 +123,107 @@ case ([raw/macos-arm64-debug-inventory.log](raw/macos-arm64-debug-inventory.log)
 | Release inventory | `ctest --preset macos-arm64-release -N -R '^T-M2-03[.]'` | 8 cases | [raw/macos-arm64-release-inventory.log](raw/macos-arm64-release-inventory.log) |
 | Native fence verbose | `ctest --preset macos-arm64-debug -V -R '^T-M2-03[.]mlx_fence$'` | `PASS` | [raw/macos-arm64-debug-mlx-fence.log](raw/macos-arm64-debug-mlx-fence.log) |
 | Trace validator verbose | `ctest --preset macos-arm64-debug -V -R '^T-M2-03[.]trace$'` | `PASS` | [raw/macos-arm64-debug-trace.log](raw/macos-arm64-debug-trace.log) |
-| Core audit | `ctest --preset macos-arm64-debug -V -R '^T-M2-0[12][.]core_audit$'` | `PASS`, 128 compile units | [raw/core-audit-m2.log](raw/core-audit-m2.log), [raw/core-audit-m0.log](raw/core-audit-m0.log) |
-| Engine trace | `build/macos-arm64-debug/edgellm_m2_engine_transaction --trace artifacts/M2/M2.03/raw/mock.jsonl` | 76 observations | [raw/mock.jsonl](raw/mock.jsonl), [driver](raw/mock-trace-driver.log) |
-| Native trace + parity | `build/macos-arm64-debug/edgellm-m2-mlx-fence --trace artifacts/M2/M2.03/raw/mlx-fence.jsonl --parity artifacts/M2/M2.03/parity.json` (target `edgellm_m2_mlx_fence`) | 10 observations | [raw/mlx-fence.jsonl](raw/mlx-fence.jsonl), [parity.json](parity.json) |
-| Emitted trace validation | `build/macos-arm64-debug/edgellm_m2_completion_protocol validate artifacts/M2/M2.03/raw/mock.jsonl artifacts/M2/M2.03/raw/mlx-fence.jsonl` | both accepted | [raw/trace-validate.log](raw/trace-validate.log) |
+| Core audit | `ctest --preset macos-arm64-debug -V -R '^T-M0-01[.]core_audit$\|^T-M2-02[.]core_audit$'` | `PASS` | [raw/core-audit-m0.log](raw/core-audit-m0.log), [raw/core-audit-m2.log](raw/core-audit-m2.log) |
+| Review reproduction | `edgellm_m2_completion_protocol` / `trace` plus assertion map | `PASS` exit 0 | [raw/review-reproduction.log](raw/review-reproduction.log) |
+| Engine trace | `build/macos-arm64-debug/edgellm_m2_engine_transaction --trace artifacts/M2/M2.03/raw/mock.jsonl` | 112 observations | [raw/mock.jsonl](raw/mock.jsonl), [driver](raw/mock-trace-driver.log) |
+| Native trace + parity | `build/macos-arm64-debug/edgellm-m2-mlx-fence --trace artifacts/M2/M2.03/raw/mlx-fence.jsonl --parity artifacts/M2/M2.03/parity.json` | 25 observations | [raw/mlx-fence.jsonl](raw/mlx-fence.jsonl), [parity.json](parity.json), [driver](raw/mlx-trace-driver.log) |
+| Emitted macOS trace validation | `build/macos-arm64-debug/edgellm_m2_completion_protocol validate artifacts/M2/M2.03/raw/mock.jsonl artifacts/M2/M2.03/raw/mlx-fence.jsonl` | both accepted | [raw/trace-validate.log](raw/trace-validate.log) |
+| Linux-prefixed mock trace | `build/linux-arm64-debug/edgellm_m2_engine_transaction --trace artifacts/M2/M2.03/raw/linux-arm64-mock.jsonl` + validate | 112 records accepted | [raw/linux-arm64-mock.jsonl](raw/linux-arm64-mock.jsonl), [driver](raw/linux-arm64-mock-trace-driver.log), [validation](raw/linux-arm64-trace-validate.log) |
 
-## Linux ARM64
+## Linux ARM64 and CI
 
-The four presets were configured with `-DEDGELLM_MLX=OFF`, built from scratch
-and run in the Multipass VM on the tested revision. Each row requires exactly
-seven portable `T-M2-03` cases and no MLX case.
+The four presets were reconfigured, built and run on the tested revision in the
+native aarch64 Multipass VM. Each requires exactly seven portable `T-M2-03`
+cases (no MLX case) and 17/17 predecessor cases.
 
-| Preset | Status | Evidence |
-|---|---|---|
-| `linux-arm64-debug` | `PASS` 7/7 | [log](raw/linux-arm64-debug-m2.03.log), [inventory](raw/linux-arm64-debug-m2.03-inventory.log) |
-| `linux-arm64-release` | `PASS` 7/7 | [log](raw/linux-arm64-release-m2.03.log), [inventory](raw/linux-arm64-release-m2.03-inventory.log) |
-| `linux-arm64-asan` | `PASS` 7/7 (ASan+UBSan) | [log](raw/linux-arm64-asan-m2.03.log), [inventory](raw/linux-arm64-asan-m2.03-inventory.log) |
-| `linux-arm64-tsan` | `PASS` 7/7, zero warnings | [log](raw/linux-arm64-tsan-m2.03.log), [inventory](raw/linux-arm64-tsan-m2.03-inventory.log) |
+| Preset | M2.03 | Predecessor | Evidence |
+|---|---|---|---|
+| `linux-arm64-debug` | `PASS` 7/7 | `PASS` 17/17 | [log](raw/linux-arm64-debug-m2.03.log), [inventory](raw/linux-arm64-debug-m2.03-inventory.log), [predecessor](raw/linux-arm64-debug-predecessor.log) |
+| `linux-arm64-release` | `PASS` 7/7 | `PASS` 17/17 | [log](raw/linux-arm64-release-m2.03.log), [inventory](raw/linux-arm64-release-m2.03-inventory.log), [predecessor](raw/linux-arm64-release-predecessor.log) |
+| `linux-arm64-asan` | `PASS` 7/7 (ASan+UBSan) | `PASS` 17/17 | [log](raw/linux-arm64-asan-m2.03.log), [inventory](raw/linux-arm64-asan-m2.03-inventory.log), [predecessor](raw/linux-arm64-asan-predecessor.log) |
+| `linux-arm64-tsan` | `PASS` 7/7, zero warnings | `PASS` 17/17, zero warnings | [log](raw/linux-arm64-tsan-m2.03.log), [inventory](raw/linux-arm64-tsan-m2.03-inventory.log), [predecessor](raw/linux-arm64-tsan-predecessor.log), [repeat](raw/linux-arm64-tsan-predecessor-repeat.log) |
 
-The predecessor filter `^T-(M0-06[.]|M1-05[.]cursor|M1-06[.]sampler|M2-0[12][.])`
-passes 17/17 on every preset
-([debug](raw/linux-arm64-debug-predecessor.log),
-[release](raw/linux-arm64-release-predecessor.log),
-[asan](raw/linux-arm64-asan-predecessor.log),
-[tsan](raw/linux-arm64-tsan-predecessor.log)). Under TSan the
-`T-M2-01.queues` case also passes 1/1 three consecutive times with zero
-ThreadSanitizer warnings ([repeat](raw/linux-arm64-tsan-predecessor-repeat.log)).
-The M2.03 audit runs against the Linux `compile_commands.json` and passes with
-the expanded inventory ([raw/linux-arm64-debug-audit.log](raw/linux-arm64-debug-audit.log)).
-
-[`.github/workflows/linux-arm64-ci.yml`](../../../.github/workflows/linux-arm64-ci.yml)
-gains a dedicated M2.03 step that, on all four presets, asserts the inventory is
-exactly `{commit, engine, plan, protocol, quarantine, submission, trace}`, fails
-on a non-zero exit or a missing/skipped count (`100% tests passed, 0 tests
-failed out of 7`), rejects any `mlx` case on Linux, and then runs the verbose
-filter. The existing M2.02 step still asserts exactly eight portable cases.
+The fixed-head GitHub Actions [Linux ARM64 CI run
+49282785591](https://github.com/skg7on/EdgeLLM/actions/runs/49282785591)
+completed successfully on all four presets, including the dedicated seven-case
+M2.03 inventory/filter step. The audit runs against the Linux debug
+`compile_commands.json` ([raw/linux-arm64-debug-audit.log](raw/linux-arm64-debug-audit.log)).
 
 ## Trace and validator
 
-`--trace <path>` on `edgellm_m2_engine_transaction` runs the complete engine and
-quarantine matrix; `--trace <path>` on `edgellm_m2_mlx_fence` runs the complete
-native matrix. Each writes bounded, monotonically sequenced JSONL with
-`serial, instance, slot, generation, epoch, produced, phase, cursor_before,
-cursor_after, leased, resident, pending, disposition, path, time_ns`, per-kind
-handle counts, submission/fence order and root counts. `instance` names the
-independent engine (or direct-destination test); `slot`/`generation` are the
-real `RequestKey`. `produced` is 1 only when the observation came from a
-claimed execution step: `epoch` and the cursor range are then that step's
-provenance, stamped on the `TokenEvent`/`TerminalEvent` itself at publication.
-A produced row therefore names the step that created it even when a later step
-publishes on the same request. Control, pre-dispatch and direct-API rows carry
-`produced: 0`; `epoch` and the range are then the claimed dispatch identity
-(the mock driver) or the plan identity (the native driver), and are 0 where no
-step was ever claimed. `cursor_before`/`cursor_after` are the KV commit range
-of the named step: the mock driver records `prior_kv` ->
-`prior_kv + query_count` and the native driver records `prior_kv` ->
-`prior_kv + q_len` (its per-chunk prefill observations are contiguous across
-chunks). Both are the request's committed-KV range, not the emitted token
-position. Prompt contents, token IDs and isolation keys are never written. The
-writer owns the serial, stamps the monotonic clock, refuses to exceed 65536
-records and reports any short write. The validator detects a non-contiguous
-sequence (a lost earlier/middle observation) from the record stream, rejects a
-produced row below epoch 2, a token row with no producing step, two observations
-of one step with different KV ranges, an older epoch, and a later step that does
-not continue the committed KV (except a replay restart from 0). A post-hoc
-truncated tail is not detectable from the records alone, which is why the
-writer's short-write/bound checks and the driver's `ok()` / count also gate
-qualification.
+`--trace` on both drivers emits bounded, contiguous JSONL with provenance,
+per-kind handle counts, submission/fence/decision/retirement order and root
+counts. The engine trace has 112 observations; the native trace has 25 records
+covering direct destination tests and the real engine path. Prompt contents,
+token IDs and isolation keys are never written.
 
-- `raw/mock.jsonl` — 76 observations from the engine/quarantine matrix. Serials
-  are contiguous; no terminal is duplicated, no live record is released and no
-  quarantine loses its charge.
-- `raw/mlx-fence.jsonl` — 10 observations: full and split prefill, decode,
-  cancellation, and the missing-V and skipped-synchronization controls, with
-  `submit_sequence < fence_sequence < decision_sequence` on every published
-  path.
-
-`T-M2-03.trace` (`edgellm_m2_completion_protocol trace`) is the independent
-validator. It is a pure function of records and counts observations itself. The
-required controls are verbatim:
-
-```cpp
-CHECK(!accepts(early_release) && !accepts(double_terminal));
-CHECK(!accepts(lost_charge) && !accepts(missing_value_root));
-CHECK(accepts(fenced_abort) && accepts(verified_teardown));
-```
-
-**RED** — with the incomplete checker (validator stubbed to accept), the four
-corrupted replay prefixes and the lost-observation case were all accepted:
-seven failures ([raw/trace-validator-red.log](raw/trace-validator-red.log)).
-
-**GREEN** — with the real validator, early release, duplicate terminal, lost
-quarantine charge, missing V root and a lost earlier observation are rejected,
-while a fenced abort, a verified teardown and a suppression are accepted
-([raw/trace-validator-green.log](raw/trace-validator-green.log)). The controls
-run in release builds too (`macos-arm64-release` focused run), and both emitted
-traces pass the same validator
-([raw/trace-validate.log](raw/trace-validate.log)).
-
-`T-M2-03.trace` also owns the produced-epoch regression. It constructs the
-canonical overflow prefix (token at epoch 2, KV 0 -> 2; terminal at epoch 3,
-KV 2 -> 3), then proves the checker rejects the pre-fix mislabel where the
-prefill token carries the overflow step's epoch and range, a token at the
-admission epoch or with no producing step, a produced terminal at epoch 0 and a
-later epoch that does not continue the KV. When the emitted evidence is
-validated, the overflow shape is pinned independently of the filename: the only
-`slow_reader` case must have serial 38 as its token (epoch 2, KV 0 -> 2) and
-serial 39 as its terminal (epoch 3, KV 2 -> 3). Relabelling serial 38 to the
-pre-fix shape makes `validate` exit non-zero with
-`first produced step starts at KV 2` and `produced-epoch regression failed`
-([raw/trace-validator-epoch-red.log](raw/trace-validator-epoch-red.log)); the
-unmodified evidence is accepted as above.
-
-The synthetic prefixes prove the validator. In the driver traces, terminal
-phases release the engine lease (the mock pre-terminal snapshots show the held
-lease and charge), and an MLX destination observation holds no engine command
-lease, so `leased` is 0 there; the validator's live-lease rule applies only to
-the mock's live-phase snapshots.
-
-## Transition fault matrix
-
-[`transition-faults.csv`](transition-faults.csv) has one row per Task 5
-injection (rejection, exception/missing/foreign/stale event, device loss,
-completed-error, partial/wrong-epoch/stale/duplicate result, read/sample
-failure, close refusal, pre-submit estimate/reserve failure) plus the mailbox,
-shutdown and pause-point scenarios. It also records the whole-branch fixes: a
-post-acceptance worker exception, the recoverable one-shot invalid source and
-its repeated fatal form, a replaced source whose close is refused, the
-host-allowance accounting, and the fail-closed lease destructor. Each row
-records the expected and observed phase, terminal status, cursor delta, lease
-and charge timeline, terminal count and release proof. The passing
-`T-M2-03.engine` and `T-M2-03.quarantine` runs are the evidence: zero premature
-reuse and zero duplicate terminals across the matrix. The cases that assert a
-backend drain (verified teardown, refused-close retry and the real step rows)
-observe zero live plans, events, results, reservations and sequences after the
-worker acknowledges
-([raw/macos-arm64-debug-verbose.log](raw/macos-arm64-debug-verbose.log));
-that observation is not claimed for every row.
+- **Mock trace:** includes telemetry handle counts on quarantined and verified
+  teardown rows, confirms zero transient handles after retry, and records the
+  expanded fault matrix (post-sampler controls, estimate growth, overflow
+  charge retention, close refusal retries, long pending, poll-timeout control
+  matrix, legacy negotiation and destruction after timeout).
+- **MLX trace:** records `fence_proven` (submit/fence order and independent
+  root counts), `owner_committed`/`owner_suppressed` (driver-observed actual
+  owner decision) and `retired` (physical release with `retirement_sequence`)
+  as distinct rows. The cancellation path emits `owner_suppressed` only.
+- **Validator controls:** `T-M2-03.trace` rejects early release, duplicate
+  terminal, lost quarantine charge, missing value root, dropped observation,
+  **published MLX decision without a fence**, and **verified-teardown rows with
+  live handles**; it accepts fenced abort, verified teardown and suppression.
+  [raw/trace-validator-red.log](raw/trace-validator-red.log) preserves the
+  original Task 7 RED run of the incomplete checker; the fixed-revision GREEN
+  control is [raw/trace-validator-green.log](raw/trace-validator-green.log).
+  The produced-epoch regression still rejects an overflow token relabelled to
+  the later step's epoch/KV range
+  ([raw/trace-validator-epoch-red.log](raw/trace-validator-epoch-red.log)).
 
 ## Native MLX parity
 
-[`parity.json`](parity.json) records per path the expected and available K/V
-counts, publish/suppress decision, ordered enqueue/sync/availability/decision,
-per-layer tolerance outcome and greedy agreement:
+[`parity.json`](parity.json) records the refreshed decisions and errors:
 
-- Full prefill + decode and split 3/3/2 prefill + decode both publish every
-  expected K and V root (2/2 per step) and match the double-precision CPU
-  reference and locked oracle within `abs(actual-ref) <= 0.05 + 0.05*abs(ref)`;
-  greedy IDs are `[173, 93]` at positions 8 and 9.
-- The missing-last-V control withholds publication with `available_v = 1` of 2;
-  the skipped-synchronization control withholds publication with 0 roots
-  available. Both report `internal_invariant` from `observe`.
-- Cancellation after enqueue drains with a cancelled terminal, no token and zero
-  early releases.
+- Full prefill + decode and split 3/3/2 prefill + decode publish every expected
+  K and V root (`fence_proven: true`, `retired: true`) and match the
+  double-precision CPU reference and locked oracle within
+  `abs(actual-ref) <= 0.05 + 0.05*abs(ref)`; greedy IDs remain `[173, 93]` at
+  positions 8 and 9.
+- Missing-last-V and skipped-synchronization controls withhold the fence with
+  `available_v = 1` of 2 and zero synchronized roots respectively.
+- Cancellation after enqueue records `fence_proven: true`,
+  `owner_decision: "suppressed"`, `retired: true`, no token and zero early
+  releases.
 
-MLX allocator observations and process footprint are recorded separately and
-are `N/A` for M2.03 (they belong to M2.04/M5). No `.gputrace` is produced:
-`edgellm_m2_mlx_fence` exposes the JSONL fence trace, not `MTLCaptureManager`;
-the existing `T-M0-02.trace` and `T-M1-08.trace` tests still cover the capture
-path.
+MLX allocator observations and process footprint remain `N/A` for M2.03
+(M2.04/M5). No `.gputrace` is captured; the JSONL fence trace is recorded.
+
+## Transition fault matrix
+
+[`transition-faults.csv`](transition-faults.csv) now has one row per original
+Task 5 injection plus the review regressions: pre-submit controls, live
+post-sampler controls, estimate growth, overflow charge retention, sequence and
+result close refusal (shutdown timeout + retry), long pending with and without
+cancel, the five poll-timeout control cases, prepare failure, device loss
+through both channels, legacy negotiation, worker thread ownership and
+destruction after timeout. Every row records expected/observed phase, cursor
+delta, lease/charge timeline, terminal count and release proof. The passing
+`T-M2-03.engine` and `T-M2-03.quarantine` runs assert zero duplicate terminals,
+one fenced release, and zero transient handles in final telemetry after retry.
 
 ## Header and link audits
 
-The extended audit adds `src/execution/{completion,device_worker,plan,reservation}.cpp`
-and `src/state/sequence_state.cpp` to its real and synthetic inventories while
-keeping the missing-translation-unit and accelerator-leakage controls. It passes
-over 128 compile units on macOS and over the Linux tree, after rejecting
-synthetic MLX include, MLX link, missing-execution-TU, libmlx dependency, Python
-dependency and accelerator-symbol inputs
-([raw/core-audit-m2.log](raw/core-audit-m2.log),
-[raw/linux-arm64-debug-audit.log](raw/linux-arm64-debug-audit.log)).
+`T-M0-01.core_audit` and `T-M2-02.core_audit` pass on macOS and Linux with the
+expanded execution inventory; no MLX include/link or accelerator symbol leaks
+into the portable core.
 
 ## Deviations and notes
 
-- **Production changes.** Besides the tests, audit, CMake test registration and
-  CI workflow, narrow fixes land on the task branch:
-  `bf592e0` adds the dedicated retained-charge mutex that synchronizes
-  `EngineAccess::residency` with every owner write of `retained_charge`
-  (including the `RequestState` reset); `2653455` records the claimed dispatch
-  epoch/KV range; `c73df80` moves the producing epoch/KV range onto each
-  published event and makes the dispatch identity a single guarded snapshot;
-  `e597157` fixes lease resolution and charge retirement after a close (see
-  above); `cb42bf9` makes the budget counters atomically observable for the
-  test seam only; and `40fadc6` guards the last quarantine-charge write and
-  strengthens the recycle regression. None changes lifecycle semantics beyond
-  the documented transaction rules. `1d124f3`'s request-level event identity is
-  superseded by `c73df80`.
-- **TSan race fixed in the new seam.** The whole-branch test that reads the
-  total budget charge exposed an unsynchronized read of the budget's plain
-  counters. `cb42bf9` converts the resident and held-peak counters to atomics;
-  the owner remains the only writer and the checked-reserve predicate is
-  unchanged. The TSan M2.03 filter, predecessor filter and three queue reruns
-  all report zero warnings.
-- **TSan races fixed.** Two races were exposed and closed. (1) The first trace
-  driver sampled `EngineAccess::residency` immediately after a terminal poll
-  while the owner released the charge; the residency seam is now synchronized
-  (see below), so completion rows carry a pre-publication charge snapshot. An
-  excerpt is retained as
-  [`raw/linux-arm64-tsan-initial-failure-excerpt.log`](raw/linux-arm64-tsan-initial-failure-excerpt.log).
-  (2) The required predecessor filter exposed a production race:
-  `recycle_terminals` moves a `RequestState` while `EngineAccess::residency`
-  reads `retained_charge`. Commit `bf592e0` adds a dedicated retained-charge
-  mutex held by every `retained_charge` read/write (publish commit,
-  close/teardown release, quarantined retain and the `RequestState` reset) and
-  by the `residency()` scan. It is a leaf lock: no ingress, table, budget or
-  control accessor is nested under it. This covers the device owner path too,
-  because every write takes the mutex regardless of which owner loop runs. TSan
-  now passes the predecessor filter 17/17, the M2.03 filter 7/7, and the queues
-  case 3/3 with zero warnings.
-- **Numeric parity errors.** `parity.json` and the verbose log carry the numeric
-  maximum absolute error for K/V and selected logits on every compared path,
-  plus the full selected logits for the direct and native emitting steps; the
-  fault controls record their expected/available root counts.
-- **Linux is a Multipass VM**, not a GitHub runner; the CI workflow change is
-  structurally verified but the four-preset rows are local VM evidence.
-- **Reviewer:** the Task 7 review and the final whole-branch review are
-  complete; this refresh records the resulting fixes and re-run evidence. The
-  milestone result and M2.04 handoff are recorded in the milestone plan.
+- **Reviewer:** PR #96 backend-owner review by `@skg7on` (comment
+  [#issuecomment-7697364776](https://github.com/skg7on/EdgeLLM/pull/96#issuecomment-7697364776)).
+  Every P1 and additional item is closed in `6e47361` with the regression test
+  named in the review-closure table; no review item is deferred.
+- Linux evidence was collected both in the native aarch64 Multipass VM and in
+  the fixed-head GitHub Actions Linux ARM64 workflow (run 49282785591).
+- The historical [raw/linux-arm64-tsan-initial-failure-excerpt.log](raw/linux-arm64-tsan-initial-failure-excerpt.log)
+  and [raw/trace-validator-red.log](raw/trace-validator-red.log) record earlier
+  RED steps; all current failed-run logs above are from `6e47361`.
+- Allocator/process footprint evidence belongs to M2.04/M5; installed CLI and
+  shared-ledger work remain in their planned later milestones.

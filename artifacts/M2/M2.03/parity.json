@@ -21,6 +21,7 @@
       "available_v": 2,
       "expected_k": 2,
       "expected_v": 2,
+      "fence_proven": true,
       "greedy_match": true,
       "id": "direct_fence_prefill",
       "logits": [
@@ -292,19 +293,19 @@
         0.007571697235107422
       ],
       "prior_kv": 0,
-      "published": true,
-      "q_len": 8
+      "q_len": 8,
+      "retired": true
     },
     {
       "available_k": 2,
       "available_v": 1,
       "expected_k": 2,
       "expected_v": 2,
+      "fence_proven": false,
       "id": "missing_last_v_root",
       "max_kv_abs_error": null,
       "max_logits_abs_error": null,
       "prior_kv": 0,
-      "published": false,
       "q_len": 8,
       "reason": "final V root withheld; observe returned internal_invariant"
     },
@@ -313,11 +314,11 @@
       "available_v": 0,
       "expected_k": 2,
       "expected_v": 2,
+      "fence_proven": false,
       "id": "skipped_synchronization",
       "max_kv_abs_error": null,
       "max_logits_abs_error": null,
       "prior_kv": 0,
-      "published": false,
       "q_len": 8,
       "reason": "no synchronize call; observe returned internal_invariant"
     },
@@ -326,6 +327,7 @@
       "available_v": 2,
       "expected_k": 2,
       "expected_v": 2,
+      "fence_proven": true,
       "greedy_match": true,
       "id": "native_step_emit@0",
       "layers": 2,
@@ -599,16 +601,17 @@
       ],
       "plan_epoch": 2,
       "prior_kv": 0,
-      "published": true,
       "q_len": 8,
       "request_generation": 1,
-      "request_slot": 0
+      "request_slot": 0,
+      "retired": true
     },
     {
       "available_k": 2,
       "available_v": 2,
       "expected_k": 2,
       "expected_v": 2,
+      "fence_proven": true,
       "greedy_match": true,
       "id": "native_step_emit@8",
       "layers": 2,
@@ -882,16 +885,17 @@
       ],
       "plan_epoch": 3,
       "prior_kv": 8,
-      "published": true,
       "q_len": 1,
       "request_generation": 1,
-      "request_slot": 0
+      "request_slot": 0,
+      "retired": true
     },
     {
       "available_k": 2,
       "available_v": 2,
       "expected_k": 2,
       "expected_v": 2,
+      "fence_proven": true,
       "greedy_match": true,
       "id": "native_step_non_emit@0",
       "layers": 2,
@@ -903,16 +907,17 @@
       ],
       "plan_epoch": 2,
       "prior_kv": 0,
-      "published": true,
       "q_len": 3,
       "request_generation": 1,
-      "request_slot": 0
+      "request_slot": 0,
+      "retired": true
     },
     {
       "available_k": 2,
       "available_v": 2,
       "expected_k": 2,
       "expected_v": 2,
+      "fence_proven": true,
       "greedy_match": true,
       "id": "native_step_non_emit@3",
       "layers": 2,
@@ -924,16 +929,17 @@
       ],
       "plan_epoch": 3,
       "prior_kv": 3,
-      "published": true,
       "q_len": 3,
       "request_generation": 1,
-      "request_slot": 0
+      "request_slot": 0,
+      "retired": true
     },
     {
       "available_k": 2,
       "available_v": 2,
       "expected_k": 2,
       "expected_v": 2,
+      "fence_proven": true,
       "greedy_match": true,
       "id": "native_step_emit@6",
       "layers": 2,
@@ -1207,16 +1213,17 @@
       ],
       "plan_epoch": 4,
       "prior_kv": 6,
-      "published": true,
       "q_len": 2,
       "request_generation": 1,
-      "request_slot": 0
+      "request_slot": 0,
+      "retired": true
     },
     {
       "available_k": 2,
       "available_v": 2,
       "expected_k": 2,
       "expected_v": 2,
+      "fence_proven": true,
       "greedy_match": true,
       "id": "native_step_emit@8",
       "layers": 2,
@@ -1490,18 +1497,20 @@
       ],
       "plan_epoch": 5,
       "prior_kv": 8,
-      "published": true,
       "q_len": 1,
       "request_generation": 1,
-      "request_slot": 0
+      "request_slot": 0,
+      "retired": true
     },
     {
       "early_releases": 0,
+      "fence_proven": true,
       "id": "cancellation_after_enqueue",
       "max_kv_abs_error": null,
       "max_logits_abs_error": null,
-      "published": true,
+      "owner_decision": "suppressed",
       "published_token": false,
+      "retired": true,
       "terminal": "cancelled"
     }
   ],
