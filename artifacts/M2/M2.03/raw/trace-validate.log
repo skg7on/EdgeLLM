@@ -1,3 +1,3 @@
 $ ./build/macos-arm64-debug/edgellm_m2_completion_protocol validate artifacts/M2/M2.03/raw/mock.jsonl artifacts/M2/M2.03/raw/mlx-fence.jsonl
-trace artifacts/M2/M2.03/raw/mock.jsonl: accepted (64 records)
+trace artifacts/M2/M2.03/raw/mock.jsonl: accepted (75 records)
 trace artifacts/M2/M2.03/raw/mlx-fence.jsonl: accepted (10 records)

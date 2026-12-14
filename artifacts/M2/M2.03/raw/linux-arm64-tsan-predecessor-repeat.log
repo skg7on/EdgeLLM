@@ -14,7 +14,7 @@ test 22
 22: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-tsan
 22: Test timeout computed to be: 60
 22: engine_queues: pass
-1/1 Test #22: T-M2-01.queues ...................   Passed    0.58 sec
+1/1 Test #22: T-M2-01.queues ...................   Passed    0.53 sec
 
 The following tests passed:
 	T-M2-01.queues
@@ -22,9 +22,9 @@ The following tests passed:
 100% tests passed, 0 tests failed out of 1
 
 Label Time Summary:
-integration    =   0.58 sec*proc (1 test)
+integration    =   0.53 sec*proc (1 test)
 
-Total Test time (real) =   0.58 sec
+Total Test time (real) =   0.54 sec
 === repeat 2: ctest --preset linux-arm64-tsan -V -R ^T-M2-01[.]queues$ ===
 UpdateCTestConfiguration  from :/home/ubuntu/EdgeLLM/DartConfiguration.tcl
 Test project /home/ubuntu/EdgeLLM/build/linux-arm64-tsan
@@ -41,7 +41,7 @@ test 22
 22: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-tsan
 22: Test timeout computed to be: 60
 22: engine_queues: pass
-1/1 Test #22: T-M2-01.queues ...................   Passed    0.43 sec
+1/1 Test #22: T-M2-01.queues ...................   Passed    0.52 sec
 
 The following tests passed:
 	T-M2-01.queues
@@ -49,9 +49,9 @@ The following tests passed:
 100% tests passed, 0 tests failed out of 1
 
 Label Time Summary:
-integration    =   0.43 sec*proc (1 test)
+integration    =   0.52 sec*proc (1 test)
 
-Total Test time (real) =   0.43 sec
+Total Test time (real) =   0.52 sec
 === repeat 3: ctest --preset linux-arm64-tsan -V -R ^T-M2-01[.]queues$ ===
 UpdateCTestConfiguration  from :/home/ubuntu/EdgeLLM/DartConfiguration.tcl
 Test project /home/ubuntu/EdgeLLM/build/linux-arm64-tsan
@@ -68,7 +68,7 @@ test 22
 22: Working Directory: /home/ubuntu/EdgeLLM/build/linux-arm64-tsan
 22: Test timeout computed to be: 60
 22: engine_queues: pass
-1/1 Test #22: T-M2-01.queues ...................   Passed    0.54 sec
+1/1 Test #22: T-M2-01.queues ...................   Passed    0.63 sec
 
 The following tests passed:
 	T-M2-01.queues
@@ -76,6 +76,6 @@ The following tests passed:
 100% tests passed, 0 tests failed out of 1
 
 Label Time Summary:
-integration    =   0.54 sec*proc (1 test)
+integration    =   0.63 sec*proc (1 test)
 
-Total Test time (real) =   0.54 sec
+Total Test time (real) =   0.63 sec

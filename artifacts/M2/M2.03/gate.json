@@ -7,12 +7,12 @@
     "apple-m5",
     "linux-arm64"
   ],
-  "revision": "c73df80d8ea77df1631214c22e2d772a0f574a1f",
-  "code_revision": "c73df80d8ea77df1631214c22e2d772a0f574a1f",
-  "evidence_revision": "722e132bbcb34b2b600392edffb4b532ff7ab3d5",
-  "revision_state": "`revision` is the tree built and tested on both hosts; `code_revision` adds the retained-charge mutex (bf592e0), the claimed dispatch epoch/KV range (2653455) and per-event provenance on each published TokenEvent/TerminalEvent with a mutex-guarded dispatch snapshot (c73df80). `1d124f3`'s request-level event identity is superseded by c73df80. `evidence_revision` is the commit whose tree contains the refreshed raw logs and traces; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
-  "generated": "2026-12-13T14:32:48Z",
-  "reviewer": "independent task review pending",
+  "revision": "cb42bf9ac5fea0f3774c46438227011588d0b3c5",
+  "code_revision": "cb42bf9ac5fea0f3774c46438227011588d0b3c5",
+  "evidence_revision": "__EVIDENCE_REVISION__",
+  "revision_state": "`revision` is the tree built and tested on both hosts; `code_revision` adds the retained-charge mutex (bf592e0), the claimed dispatch epoch/KV range (2653455), per-event provenance (c73df80), lease resolution and charge retirement after close (e597157), and atomically observable budget counters (cb42bf9). `1d124f3`'s request-level event identity is superseded by c73df80. `evidence_revision` is the commit whose tree contains the refreshed raw logs and traces; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
+  "generated": "2026-12-14T10:26:35Z",
+  "reviewer": "Task 7 review and final whole-branch review completed; this evidence records the resulting fix wave",
   "resolved_issues": [
     {
       "id": "tsan-residency-seam-race",
@@ -37,6 +37,29 @@
         "artifacts/M2/M2.03/raw/macos-arm64-debug-trace.log"
       ],
       "reason": "each published TokenEvent and TerminalEvent carries the producing step epoch and KV commit range from its ticket/plan, so a later publication can no longer relabel a queued token; the request slot retains only a mutex-guarded dispatch snapshot for control rows. The validator rejects produced rows below epoch 2, token rows with no producing step, mixed step/KV associations and non-contiguous steps, and pins the overflow evidence: serial 38 token epoch 2 KV 0->2 and serial 39 terminal epoch 3 KV 2->3. Relabelling serial 38 to the pre-fix shape fails validation."
+    },
+    {
+      "id": "whole-branch-lease-and-charge",
+      "severity": "resolved-important-whole-branch-finding",
+      "target": "apple-m5",
+      "fix": "e597157c1f41ad0ef9476785e4c743357ee5de25",
+      "evidence": [
+        "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log",
+        "artifacts/M2/M2.03/raw/mock.jsonl",
+        "artifacts/M2/M2.03/transition-faults.csv"
+      ],
+      "reason": "every post-claim return path resolves the lease (RejectedNoWork for proven no-work, Unproven plus quarantine for unclassified worker errors and malformed events), the lease destructor fails closed, a replaced or discarded sequence's charge survives until the worker acknowledges its close, terminal recycling waits for every deferred close, the backend estimate is charged as reported, and the scripted mock's recoverable fault is recognized through the negotiated capability. New tests cover the post-accept exception, replaced-charge retention, host-allowance accounting, recoverable replay and close refusal."
+    },
+    {
+      "id": "budget-counter-observation-race",
+      "severity": "resolved-tsan-test-seam",
+      "target": "linux-arm64",
+      "fix": "cb42bf9ac5fea0f3774c46438227011588d0b3c5",
+      "evidence": [
+        "artifacts/M2/M2.03/raw/linux-arm64-tsan-m2.03.log",
+        "artifacts/M2/M2.03/raw/linux-arm64-tsan-predecessor.log"
+      ],
+      "reason": "the test-only total-charge read raced the owner's budget writes under TSan. The resident and held-peak counters are atomics; the owner remains the only writer and the checked-reserve predicate is unchanged. TSan reports zero warnings in the M2.03 filter, the predecessor filter and three queue reruns."
     }
   ],
   "pins": {
@@ -108,7 +131,7 @@
         "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log",
         "artifacts/M2/M2.03/raw/macos-arm64-debug-full-suite.log"
       ],
-      "reason": "real mock/cpu_ref steps, five pause points, estimate/reserve/rejection, identity faults, mailbox overflow, close retry, typed small-limit failure and shutdown behind a pending poll"
+      "reason": "real mock/cpu_ref steps, five pause points, estimate/reserve/rejection, identity faults, mailbox overflow, close retry, replaced-charge retention, host-allowance accounting, capability-based recoverable replay, typed small-limit failure and shutdown behind a pending poll"
     },
     {
       "id": "t-m2-03-quarantine",
@@ -121,7 +144,7 @@
         "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log",
         "artifacts/M2/M2.03/raw/macos-arm64-debug-full-suite.log"
       ],
-      "reason": "ambiguous/foreign/stale/device-loss submit quarantines, keeps the lease and charge, rejects new work and releases only on verified teardown; completed/partial/read/sample failures fail closed with a clean backend"
+      "reason": "ambiguous/foreign/stale/device-loss submit and a post-acceptance worker exception quarantine, keep both roots and charges, reject new work and release only on verified teardown; completed/partial/read/sample failures and repeated invalid sources fail closed with a clean backend"
     },
     {
       "id": "t-m2-03-trace",
@@ -167,7 +190,7 @@
         "artifacts/M2/M2.03/raw/mock-trace-driver.log",
         "artifacts/M2/M2.03/raw/mlx-trace-driver.log"
       ],
-      "reason": "the engine matrix emits 64 contiguous observations and the native matrix emits 10, each carrying the engine instance, real RequestKey slot/generation, a produced flag and the producing plan epoch/KV range (or the claimed dispatch identity for control rows); both emitted files pass the project validator (trace-validate.log); the writer owns the serial, bounds records at 65536 and fails on a short write; no prompt, token ID or isolation key is written"
+      "reason": "the engine matrix emits 75 contiguous observations and the native matrix emits 10, each carrying the engine instance, real RequestKey slot/generation, a produced flag and the producing plan epoch/KV range (or the claimed dispatch identity for control rows); both emitted files pass the project validator (trace-validate.log); the writer owns the serial, bounds records at 65536 and fails on a short write; no prompt, token ID or isolation key is written"
     },
     {
       "id": "transition-fault-matrix",
@@ -180,7 +203,7 @@
         "artifacts/M2/M2.03/transition-faults.csv",
         "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log"
       ],
-      "reason": "one row per Task 5 injection with expected/observed phase, cursor delta, lease/charge timeline, terminal count and release proof; zero premature reuse, duplicate terminals or live runtime handles after verified drain"
+      "reason": "one row per Task 5 injection plus the whole-branch fixes, with expected/observed phase, cursor delta, lease/charge timeline, terminal count and release proof; zero premature reuse and duplicate terminals, with backend-drain checks on the rows that assert them"
     },
     {
       "id": "native-parity",

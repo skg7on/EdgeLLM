@@ -13,17 +13,20 @@ and release, and the same seven portable cases on all four Linux ARM64 presets
 on every preset, including three consecutive TSan reruns with zero
 ThreadSanitizer warnings. The task added tracing, validation, audit inventory
 and evidence, plus the review-driven production fixes for the TSan residency
-race, the per-step dispatch identity and per-event provenance.
+race, the per-step dispatch identity, per-event provenance, lease resolution,
+charge retirement after close, host-allowance accounting and capability-based
+replay.
 
-- **Tested code revision (`revision`)** `c73df80d8ea77df1631214c22e2d772a0f574a1f`.
-  This is the tree built and tested on both hosts. It adds per-event provenance
-  on top of the residency-seam and dispatch-epoch fixes.
-- **Evidence revision (`evidence_revision`)** `722e132bbcb34b2b600392edffb4b532ff7ab3d5` — the
+- **Tested code revision (`revision`)** `cb42bf9ac5fea0f3774c46438227011588d0b3c5`.
+  This is the tree built and tested on both hosts. It adds lease/charge
+  correctness and the atomic budget observation on top of the provenance and
+  residency fixes.
+- **Evidence revision (`evidence_revision`)** `__EVIDENCE_REVISION__` — the
   commit whose tree adds the refreshed raw logs, traces and metadata. A later
   metadata commit pins this value; the raw files did not change between the
   evidence and pin commits, so every `raw[]` digest matches `evidence_revision`.
-- **Production code** `19e739a` (Tasks 1–6) plus `bf592e0`, `2653455` and
-  `c73df80`, with `1d124f3` superseded:
+- **Production code** `19e739a` (Tasks 1–6) plus `bf592e0`, `2653455`,
+  `c73df80`, `e597157` and `cb42bf9`, with `1d124f3` superseded:
   - `bf592e0` adds a dedicated leaf `charge_mutex` held by every
     `retained_charge` read/write (publish commit, close/teardown release,
     quarantine retain and the `RequestState` reset) and by the
@@ -37,6 +40,17 @@ race, the per-step dispatch identity and per-event provenance.
     plan, and reduces the request control to one mutex-guarded dispatch
     snapshot used only by control rows. Both are exposed only through the test
     trace seam.
+  - `e597157` resolves every post-claim lease on a non-fenced worker error
+    (quarantine for unclassified failures, no-work for proven pre-submit
+    paths), makes the lease destructor fail closed, retires a replaced or
+    discarded sequence's charge only after the close acknowledgement, skips
+    terminal recycling while any close is unresolved, charges the backend
+    estimate as reported (no host-allowance subtraction), and recognizes the
+    scripted mock's recoverable fault through the negotiated capability
+    instead of a literal backend id.
+  - `cb42bf9` exposes the budget resident/held-peak counters atomically so the
+    test-only total-charge observation is race-free; the owner remains the only
+    writer and the checked-reserve predicate is unchanged.
 - **Mac host:** Apple M5, macOS 27.2.1 (26B131), arm64, Apple clang 21.0.0,
   CMake 4.2.3, Ninja 1.13.2, MLX 0.30.5, Metal available. See
   [raw/environment.txt](raw/environment.txt).
@@ -81,7 +95,7 @@ case ([raw/macos-arm64-debug-inventory.log](raw/macos-arm64-debug-inventory.log)
 | Native fence verbose | `ctest --preset macos-arm64-debug -V -R '^T-M2-03[.]mlx_fence$'` | `PASS` | [raw/macos-arm64-debug-mlx-fence.log](raw/macos-arm64-debug-mlx-fence.log) |
 | Trace validator verbose | `ctest --preset macos-arm64-debug -V -R '^T-M2-03[.]trace$'` | `PASS` | [raw/macos-arm64-debug-trace.log](raw/macos-arm64-debug-trace.log) |
 | Core audit | `ctest --preset macos-arm64-debug -V -R '^T-M2-0[12][.]core_audit$'` | `PASS`, 128 compile units | [raw/core-audit-m2.log](raw/core-audit-m2.log), [raw/core-audit-m0.log](raw/core-audit-m0.log) |
-| Engine trace | `build/macos-arm64-debug/edgellm_m2_engine_transaction --trace artifacts/M2/M2.03/raw/mock.jsonl` | 64 observations | [raw/mock.jsonl](raw/mock.jsonl), [driver](raw/mock-trace-driver.log) |
+| Engine trace | `build/macos-arm64-debug/edgellm_m2_engine_transaction --trace artifacts/M2/M2.03/raw/mock.jsonl` | 75 observations | [raw/mock.jsonl](raw/mock.jsonl), [driver](raw/mock-trace-driver.log) |
 | Native trace + parity | `build/macos-arm64-debug/edgellm-m2-mlx-fence --trace artifacts/M2/M2.03/raw/mlx-fence.jsonl --parity artifacts/M2/M2.03/parity.json` (target `edgellm_m2_mlx_fence`) | 10 observations | [raw/mlx-fence.jsonl](raw/mlx-fence.jsonl), [parity.json](parity.json) |
 | Emitted trace validation | `build/macos-arm64-debug/edgellm_m2_completion_protocol validate artifacts/M2/M2.03/raw/mock.jsonl artifacts/M2/M2.03/raw/mlx-fence.jsonl` | both accepted | [raw/trace-validate.log](raw/trace-validate.log) |
 
@@ -148,7 +162,7 @@ truncated tail is not detectable from the records alone, which is why the
 writer's short-write/bound checks and the driver's `ok()` / count also gate
 qualification.
 
-- `raw/mock.jsonl` — 64 observations from the engine/quarantine matrix. Serials
+- `raw/mock.jsonl` — 75 observations from the engine/quarantine matrix. Serials
   are contiguous; no terminal is duplicated, no live record is released and no
   quarantine loses its charge.
 - `raw/mlx-fence.jsonl` — 10 observations: full and split prefill, decode,
@@ -204,12 +218,19 @@ the mock's live-phase snapshots.
 injection (rejection, exception/missing/foreign/stale event, device loss,
 completed-error, partial/wrong-epoch/stale/duplicate result, read/sample
 failure, close refusal, pre-submit estimate/reserve failure) plus the mailbox,
-shutdown and pause-point scenarios. Each row records the expected and observed
-phase, terminal status, cursor delta, lease and charge timeline, terminal count
-and release proof. The passing `T-M2-03.engine` and `T-M2-03.quarantine` runs are
-the evidence: zero premature reuse, zero duplicate terminals, and zero live
-runtime handles after a verified drain
-([raw/macos-arm64-debug-verbose.log](raw/macos-arm64-debug-verbose.log)).
+shutdown and pause-point scenarios. It also records the whole-branch fixes: a
+post-acceptance worker exception, the recoverable one-shot invalid source and
+its repeated fatal form, a replaced source whose close is refused, the
+host-allowance accounting, and the fail-closed lease destructor. Each row
+records the expected and observed phase, terminal status, cursor delta, lease
+and charge timeline, terminal count and release proof. The passing
+`T-M2-03.engine` and `T-M2-03.quarantine` runs are the evidence: zero premature
+reuse and zero duplicate terminals across the matrix. The cases that assert a
+backend drain (verified teardown, refused-close retry and the real step rows)
+observe zero live plans, events, results, reservations and sequences after the
+worker acknowledges
+([raw/macos-arm64-debug-verbose.log](raw/macos-arm64-debug-verbose.log));
+that observation is not claimed for every row.
 
 ## Native MLX parity
 
@@ -247,15 +268,23 @@ dependency and accelerator-symbol inputs
 ## Deviations and notes
 
 - **Production changes.** Besides the tests, audit, CMake test registration and
-  CI workflow, three narrow fixes land on the task branch:
+  CI workflow, narrow fixes land on the task branch:
   `bf592e0` adds the dedicated retained-charge mutex that synchronizes
   `EngineAccess::residency` with every owner write of `retained_charge`
   (including the `RequestState` reset); `2653455` records the claimed dispatch
-  epoch/KV range; and `c73df80` moves the producing epoch/KV range onto each
-  published event and makes the dispatch identity a single guarded snapshot.
-  None changes lifecycle semantics. `1d124f3`'s request-level event identity is
-  superseded by `c73df80`. The milestone result and M2.04 handoff are
-  intentionally left to the post-review addendum.
+  epoch/KV range; `c73df80` moves the producing epoch/KV range onto each
+  published event and makes the dispatch identity a single guarded snapshot;
+  and `e597157` fixes lease resolution and charge retirement after a close
+  (see above). `cb42bf9` makes the budget counters atomically observable for
+  the test seam only. None changes lifecycle semantics beyond the documented
+  transaction rules. `1d124f3`'s request-level event identity is superseded by
+  `c73df80`.
+- **TSan race fixed in the new seam.** The whole-branch test that reads the
+  total budget charge exposed an unsynchronized read of the budget's plain
+  counters. `cb42bf9` converts the resident and held-peak counters to atomics;
+  the owner remains the only writer and the checked-reserve predicate is
+  unchanged. The TSan M2.03 filter, predecessor filter and three queue reruns
+  all report zero warnings.
 - **TSan races fixed.** Two races were exposed and closed. (1) The first trace
   driver sampled `EngineAccess::residency` immediately after a terminal poll
   while the owner released the charge; the residency seam is now synchronized
@@ -278,5 +307,6 @@ dependency and accelerator-symbol inputs
   fault controls record their expected/available root counts.
 - **Linux is a Multipass VM**, not a GitHub runner; the CI workflow change is
   structurally verified but the four-preset rows are local VM evidence.
-- **Reviewer:** independent task review is pending; this package records the
-  implementer's self-review only.
+- **Reviewer:** the Task 7 review and the final whole-branch review are
+  complete; this refresh records the resulting fixes and re-run evidence. The
+  milestone result and M2.04 handoff are recorded in the milestone plan.

@@ -1,8 +1,8 @@
 $ python3 -I -c '<relabel serial 38 token to epoch 3, KV 2->3>'
 $ ./build/macos-arm64-debug/edgellm_m2_completion_protocol validate /tmp/m203-epoch-red.jsonl
-FAIL line 843: verdict.ok
-FAIL line 844: overflow_ok
+FAIL line 884: verdict.ok
+FAIL line 885: overflow_ok
 trace /tmp/m203-epoch-red.jsonl rejected at record 37: first produced step starts at KV 2, not the admitted prefix 0
 trace /tmp/m203-epoch-red.jsonl: produced-epoch regression failed
 completion_protocol validate: 2 failures
-trace /tmp/m203-epoch-red.jsonl: REJECTED (64 records)
+trace /tmp/m203-epoch-red.jsonl: REJECTED (75 records)
