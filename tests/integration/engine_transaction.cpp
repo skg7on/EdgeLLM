@@ -215,6 +215,7 @@ struct MockBarrier {
     submit_before,
     submit_after,
     poll,
+    poll_after_timeout,
     after_fence,
     before_retire,
     point_count,
@@ -236,6 +237,8 @@ struct MockBarrier {
     result_stale_generation,
     result_duplicate,
     read_error,
+    read_result_device_lost,
+    read_selection_device_lost,
     read_nan_logits,
     close_refuse_once,
     fail_estimate,
@@ -257,9 +260,14 @@ struct MockBarrier {
   std::atomic<std::uint32_t> close_refusals{0};
   // Remaining sequence-close refusals; every close is refused while nonzero.
   std::atomic<int> close_refuse_budget{0};
+  // Status returned for refused sequence/result release faults.
+  std::atomic<int> close_refuse_status{ELLM_STATUS_RESOURCE_EXHAUSTED};
   // Refuse result closes while this budget is nonzero.
   std::atomic<int> result_refuse_budget{0};
   std::atomic<int> result_refusals{0};
+  // Inject this many actual call-status poll timeouts before a real poll.
+  std::atomic<int> timeout_polls{0};
+  std::atomic<int> timeouts_returned{0};
   // Most recent backend estimate, recorded to prove the budget charge.
   std::atomic<std::uint64_t> last_estimate_resident{0};
   std::atomic<std::uint64_t> reserved_estimate_resident{0};
@@ -291,6 +299,14 @@ struct MockBarrier {
   void set_pause(Point point) {
     std::lock_guard<std::mutex> lock(mutex);
     paused[point] = true;
+  }
+
+  // Arms a fresh one-shot pause for a barrier point already used once.
+  void rearm(Point point) {
+    std::lock_guard<std::mutex> lock(mutex);
+    paused[point] = true;
+    entered[point] = false;
+    released[point] = false;
   }
 
   bool wait_entered(Point point, std::chrono::milliseconds timeout) {
@@ -536,6 +552,17 @@ ellm_status wrap_poll(const ellm_poll_desc *desc) noexcept {
       consume_fault(MockBarrier::poll_device_lost)) {
     return ELLM_STATUS_DEVICE_LOST;
   }
+  if (g_barrier != nullptr) {
+    int remaining = g_barrier->timeout_polls.load();
+    while (remaining > 0 && !g_barrier->timeout_polls.compare_exchange_weak(
+                                remaining, remaining - 1)) {
+    }
+    if (remaining > 0) {
+      g_barrier->timeouts_returned.fetch_add(1);
+      return ELLM_STATUS_TIMEOUT;
+    }
+    barrier_pause(MockBarrier::poll_after_timeout);
+  }
   if (g_barrier != nullptr && desc->completion_out != nullptr) {
     int remaining = g_barrier->pending_polls.load();
     while (remaining > 0 && !g_barrier->pending_polls.compare_exchange_weak(
@@ -605,6 +632,10 @@ ellm_status wrap_read_result(const ellm_read_result_desc *desc) noexcept {
       consume_fault(MockBarrier::read_error)) {
     return ELLM_STATUS_INVALID_ARGUMENT;
   }
+  if (fault_is(MockBarrier::read_result_device_lost) &&
+      consume_fault(MockBarrier::read_result_device_lost)) {
+    return ELLM_STATUS_DEVICE_LOST;
+  }
   const ellm_status status = g_original.read_result(desc);
   if (status != ELLM_STATUS_OK || desc->items_out == nullptr) {
     return status;
@@ -639,6 +670,10 @@ ellm_status wrap_read_result(const ellm_read_result_desc *desc) noexcept {
 }
 
 ellm_status wrap_read_selection(const ellm_read_selection_desc *desc) noexcept {
+  if (fault_is(MockBarrier::read_selection_device_lost) &&
+      consume_fault(MockBarrier::read_selection_device_lost)) {
+    return ELLM_STATUS_DEVICE_LOST;
+  }
   const ellm_status status = g_original.read_selection(desc);
   if (status == ELLM_STATUS_OK && desc->logits != nullptr &&
       desc->written_out != nullptr && fault_is(MockBarrier::read_nan_logits) &&
@@ -673,6 +708,7 @@ ellm_status wrap_release(const ellm_release_desc *desc) noexcept {
       if (g_barrier != nullptr) {
         g_barrier->close_refusals.fetch_add(1);
         g_barrier->release_refused.fetch_add(1);
+        return static_cast<ellm_status>(g_barrier->close_refuse_status.load());
       }
       return ELLM_STATUS_RESOURCE_EXHAUSTED;
     }
@@ -685,7 +721,7 @@ ellm_status wrap_release(const ellm_release_desc *desc) noexcept {
       if (remaining > 0) {
         g_barrier->close_refusals.fetch_add(1);
         g_barrier->release_refused.fetch_add(1);
-        return ELLM_STATUS_RESOURCE_EXHAUSTED;
+        return static_cast<ellm_status>(g_barrier->close_refuse_status.load());
       }
     }
   }
@@ -732,6 +768,12 @@ ellm_status wrap_drain(const ellm_drain_desc *desc) noexcept {
         // Withhold proof without touching backend work.
         *tx->destroyed_out = 0;
         return ELLM_STATUS_OK;
+      }
+      if (mode == 3) {
+        // Exercise the built-in mock drain while withholding destruction proof.
+        const ellm_status status = g_original.drain(desc);
+        *tx->destroyed_out = 0;
+        return status;
       }
       const ellm_status status = g_original.drain(desc);
       if (status != ELLM_STATUS_OK) {
@@ -1393,7 +1435,6 @@ void test_replaced_charge_retained_until_close_ack() {
   auto clock = std::make_shared<ManualClock>();
   Rig rig = make_wrapped_engine(clock);
   Engine &eng = *rig.engine;
-  rig.barrier->close_refuse_budget.store(1000);
   rig.barrier->set_pause(MockBarrier::before_retire);
   std::uint64_t first_estimate = 0;
   {
@@ -1405,10 +1446,26 @@ void test_replaced_charge_retained_until_close_ack() {
     }
     CHECK(rig.barrier->wait_entered(MockBarrier::before_retire, 5s));
     first_estimate = rig.barrier->last_estimate_resident.load();
+    // Arm the second step's estimate barrier so the persistent close refusal
+    // is installed before the replaced prefix close is attempted.
+    rig.barrier->rearm(MockBarrier::estimate);
     rig.barrier->release(MockBarrier::before_retire);
     CHECK(poll_token(eng, handle.value()).has_value());
+    CHECK(rig.barrier->wait_entered(MockBarrier::estimate, 5s));
+    rig.barrier->close_refuse_budget.store(1000);
+    rig.barrier->release(MockBarrier::estimate);
     CHECK(poll_token(eng, handle.value()).has_value());
     CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
+    CHECK(
+        wait_for([&] { return rig.barrier->close_refusals.load() >= 1; }, 5s));
+    const std::uint64_t second_estimate =
+        rig.barrier->last_estimate_resident.load();
+    CHECK(first_estimate > 0 && second_estimate > 0);
+    // Both the replaced prefix and the final prefix stay charged while their
+    // closes are refused.
+    CHECK(EngineAccess::budget_resident_bytes(eng) ==
+          kHostAllowance + first_estimate + second_estimate);
+    CHECK(EngineAccess::residency(eng).retained_bytes > 0);
   }
   // The client handle is gone, so the slot is recyclable. Admit a zero-output
   // successor to force an owner turn and exercise recycle_terminals; it takes
@@ -1419,16 +1476,6 @@ void test_replaced_charge_retained_until_close_ack() {
     CHECK(
         poll_terminal(eng, successor.value(), edgellm::EndReason::max_tokens));
   }
-  CHECK(wait_for([&] { return rig.barrier->close_refusals.load() >= 1; }, 5s));
-  const std::uint64_t second_estimate =
-      rig.barrier->last_estimate_resident.load();
-  CHECK(first_estimate > 0 && second_estimate > 0);
-  // Both the replaced prefix and the final prefix stay charged while their
-  // closes are refused; if the recycle gate were absent, resetting the drained
-  // slot would already have dropped these charges.
-  CHECK(EngineAccess::budget_resident_bytes(eng) ==
-        kHostAllowance + first_estimate + second_estimate);
-  CHECK(EngineAccess::residency(eng).retained_bytes > 0);
   rig.barrier->close_refuse_budget.store(0);
   CHECK(wait_for(
       [&] {
@@ -1844,6 +1891,42 @@ void test_completion_error_device_lost_quarantines() {
   finish_quarantine(eng, *rig.barrier);
 }
 
+// Fatal device loss reported by either readback callback (result row read or
+// selection/logits read) must preserve device_lost, quarantine, reject new
+// work, stop queued dispatch and never restart.
+void test_readback_device_lost_quarantines(int fault, const char *label) {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->fault.store(fault);
+  auto live = eng.submit(make_spec({1, 2}, 2));
+  CHECK(live.has_value());
+  if (!live) {
+    return;
+  }
+  auto waiting = eng.submit(make_spec({3}, 2));
+  CHECK(waiting.has_value());
+  CHECK(
+      wait_for([&] { return EngineAccess::diagnostics(eng).quarantined; }, 5s));
+  (void)EngineAccess::wait_owner_idle(eng, 5s);
+  CHECK(EngineAccess::diagnostics(eng).quarantine_status ==
+        StatusCode::device_lost);
+  auto rejected = eng.submit(make_spec({4}, 1));
+  CHECK(!rejected.has_value());
+  if (!rejected) {
+    CHECK(rejected.error().code() == StatusCode::device_lost);
+  }
+  CHECK(EngineAccess::diagnostics(eng).dispatches_while_busy == 0);
+  CHECK(EngineAccess::diagnostics(eng).successful_restarts == 0);
+  CHECK(poll_terminal(eng, live.value(), edgellm::EndReason::failed));
+  if (waiting) {
+    CHECK(poll_terminal(eng, waiting.value(), edgellm::EndReason::failed));
+  }
+  CHECK(EngineAccess::residency(eng).retained_bytes > 0);
+  (void)label;
+  finish_quarantine(eng, *rig.barrier);
+}
+
 void test_completed_error_without_result() {
   auto clock = std::make_shared<ManualClock>();
   Rig rig = make_wrapped_engine(clock);
@@ -2089,12 +2172,20 @@ void test_mailbox_overflow_retains_candidate_charge() {
   Rig rig = make_wrapped_engine(clock, raw);
   Engine &eng = *rig.engine;
   EngineAccess::set_record_transitions(eng, true);
-  rig.barrier->close_refuse_budget.store(1000);
+  rig.barrier->set_pause(MockBarrier::before_retire);
   auto handle = eng.submit(make_spec({1, 2}, 2));
   CHECK(handle.has_value());
   if (!handle) {
     return;
   }
+  CHECK(rig.barrier->wait_entered(MockBarrier::before_retire, 5s));
+  // Arm the second step's estimate barrier, let the first source close succeed,
+  // then install the persistent refusal before the overflow step commits.
+  rig.barrier->rearm(MockBarrier::estimate);
+  rig.barrier->release(MockBarrier::before_retire);
+  CHECK(rig.barrier->wait_entered(MockBarrier::estimate, 5s));
+  rig.barrier->close_refuse_budget.store(1000);
+  rig.barrier->release(MockBarrier::estimate);
   CHECK(wait_for(
       [&] {
         for (const auto &record : EngineAccess::take_transitions(eng)) {
@@ -2243,6 +2334,170 @@ void test_prepare_failure_unwinds() {
   CHECK(final_telemetry_clean(eng));
 }
 
+// Sequence close refusal reported as IO_ERROR or INVALID_ARGUMENT is still a
+// refusal: the physical sequence and its resident charge stay owned until the
+// close succeeds, dispatch is blocked, and shutdown times out in the meantime.
+void test_sequence_close_refusal_status_retained(ellm_status status) {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->close_refuse_status.store(status);
+  rig.barrier->close_refuse_budget.store(1000);
+  auto handle = eng.submit(make_spec({1, 2}, 1));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  CHECK(poll_token(eng, handle.value()).has_value());
+  CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
+  CHECK(wait_for([&] { return rig.barrier->close_refusals.load() >= 1; }, 5s));
+  CHECK(EngineAccess::budget_resident_bytes(eng) ==
+        kDefaultHostAllowance + estimate_bytes(2));
+  CHECK(EngineAccess::residency(eng).retained_bytes == estimate_bytes(2));
+  auto first_shutdown = eng.shutdown(100ms);
+  CHECK(!first_shutdown.has_value());
+  if (!first_shutdown) {
+    CHECK(first_shutdown.error().code() == StatusCode::timeout);
+  }
+  CHECK(EngineAccess::budget_resident_bytes(eng) ==
+        kDefaultHostAllowance + estimate_bytes(2));
+  CHECK(EngineAccess::residency(eng).retained_bytes == estimate_bytes(2));
+  CHECK(EngineAccess::residency(eng).outstanding_leases == 0);
+  rig.barrier->close_refuse_budget.store(0);
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(EngineAccess::residency(eng).retained_bytes == 0);
+  CHECK(final_telemetry_clean(eng));
+  CHECK(barrier_telemetry_clean(*rig.barrier));
+}
+
+// With a refused displaced-source close, no next step may be claimed until the
+// retirement resolves; the second requested token must not arrive early.
+void test_unresolved_retirement_blocks_next_claim() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->close_refuse_budget.store(1000);
+  auto handle = eng.submit(make_spec({1, 2}, 2));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  CHECK(poll_token(eng, handle.value()).has_value());
+  CHECK(wait_for([&] { return rig.barrier->close_refusals.load() >= 1; }, 5s));
+  auto blocked = eng.poll(handle.value(), 100ms);
+  CHECK(!blocked.has_value());
+  if (!blocked) {
+    CHECK(blocked.error().code() == StatusCode::timeout);
+  }
+  CHECK(EngineAccess::residency(eng).outstanding_leases == 0);
+  CHECK(EngineAccess::budget_resident_bytes(eng) ==
+        kDefaultHostAllowance + estimate_bytes(2));
+  rig.barrier->close_refuse_budget.store(0);
+  CHECK(poll_token(eng, handle.value()).has_value());
+  CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(final_telemetry_clean(eng));
+}
+
+// Failed prepare retains its candidate reservation charge while worker cleanup
+// is refused, and releases it only after the close succeeds.
+void test_failed_prepare_retains_charge_until_cleanup() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->fault.store(MockBarrier::fail_prepare);
+  rig.barrier->close_refuse_budget.store(1000);
+  auto bad = eng.submit(make_spec({1, 2}, 1));
+  CHECK(bad.has_value());
+  if (!bad) {
+    return;
+  }
+  CHECK(poll_terminal(eng, bad.value(), edgellm::EndReason::failed));
+  CHECK(wait_for([&] { return rig.barrier->close_refusals.load() >= 1; }, 5s));
+  CHECK(rig.barrier->reserve_calls.load() == 1);
+  CHECK(rig.barrier->submit_calls.load() == 0);
+  CHECK(EngineAccess::budget_resident_bytes(eng) ==
+        kDefaultHostAllowance + estimate_bytes(2));
+  CHECK(EngineAccess::residency(eng).retained_bytes == estimate_bytes(2));
+  auto first = eng.shutdown(100ms);
+  CHECK(!first.has_value());
+  if (!first) {
+    CHECK(first.error().code() == StatusCode::timeout);
+  }
+  CHECK(EngineAccess::budget_resident_bytes(eng) ==
+        kDefaultHostAllowance + estimate_bytes(2));
+  rig.barrier->close_refuse_budget.store(0);
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(EngineAccess::residency(eng).retained_bytes == 0);
+  CHECK(final_telemetry_clean(eng));
+}
+
+// A pre-submit abort whose unsubmitted cleanup is refused keeps its charge
+// until the retained candidate close succeeds.
+void test_abort_cleanup_refusal_retains_charge() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->set_pause(MockBarrier::prepare);
+  rig.barrier->close_refuse_budget.store(1000);
+  auto handle = eng.submit(make_spec({1, 2}, 1));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  CHECK(rig.barrier->wait_entered(MockBarrier::prepare, 5s));
+  eng.cancel(handle.value().id());
+  rig.barrier->release(MockBarrier::prepare);
+  CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::cancelled));
+  CHECK(wait_for([&] { return rig.barrier->close_refusals.load() >= 1; }, 5s));
+  CHECK(rig.barrier->submit_calls.load() == 0);
+  CHECK(EngineAccess::budget_resident_bytes(eng) ==
+        kDefaultHostAllowance + estimate_bytes(2));
+  auto first = eng.shutdown(100ms);
+  CHECK(!first.has_value());
+  if (!first) {
+    CHECK(first.error().code() == StatusCode::timeout);
+  }
+  rig.barrier->close_refuse_budget.store(0);
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(EngineAccess::residency(eng).retained_bytes == 0);
+  CHECK(final_telemetry_clean(eng));
+}
+
+// A completed error with no result keeps the worker-pinned 512-byte candidate
+// charge until cleanup succeeds instead of returning it at the abort.
+void test_no_result_abort_retains_candidate_charge() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->fault.store(MockBarrier::completion_error_no_result);
+  rig.barrier->close_refuse_budget.store(1000);
+  auto bad = eng.submit(make_spec({1, 2}, 1));
+  CHECK(bad.has_value());
+  if (!bad) {
+    return;
+  }
+  CHECK(poll_terminal(eng, bad.value(), edgellm::EndReason::failed));
+  CHECK(wait_for([&] { return rig.barrier->close_refusals.load() >= 1; }, 5s));
+  CHECK(EngineAccess::budget_resident_bytes(eng) ==
+        kDefaultHostAllowance + estimate_bytes(2));
+  CHECK(EngineAccess::residency(eng).retained_bytes == estimate_bytes(2));
+  auto first = eng.shutdown(100ms);
+  CHECK(!first.has_value());
+  if (!first) {
+    CHECK(first.error().code() == StatusCode::timeout);
+  }
+  rig.barrier->close_refuse_budget.store(0);
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(EngineAccess::residency(eng).retained_bytes == 0);
+  CHECK(final_telemetry_clean(eng));
+}
+
 void test_long_pending_without_cancel() {
   auto clock = std::make_shared<ManualClock>();
   Rig rig = make_wrapped_engine(clock);
@@ -2301,7 +2556,8 @@ void run_inflight_control_through_poll_timeout(InflightControl kind) {
   Rig rig = make_wrapped_engine(clock);
   Engine &eng = *rig.engine;
   rig.barrier->set_pause(MockBarrier::poll);
-  rig.barrier->pending_polls.store(2);
+  rig.barrier->set_pause(MockBarrier::poll_after_timeout);
+  rig.barrier->timeout_polls.store(2);
   EngineAccess::set_record_transitions(eng, true);
   const Deadline deadline =
       kind == InflightControl::deadline ? clock->now() + 50ms : Deadline::max();
@@ -2318,6 +2574,7 @@ void run_inflight_control_through_poll_timeout(InflightControl kind) {
 
   const RequestId id = handle.value().id();
   bool terminal_polled = false;
+  std::vector<edgellm::TransitionRecord> consumed_transitions;
   if (kind == InflightControl::cancel) {
     eng.cancel(id);
     terminal_polled =
@@ -2333,8 +2590,14 @@ void run_inflight_control_through_poll_timeout(InflightControl kind) {
         poll_terminal(eng, handle.value(), edgellm::EndReason::deadline);
   } else if (kind == InflightControl::detach) {
     handle.value().reset();
-    CHECK(wait_for([&] { return !EngineAccess::take_transitions(eng).empty(); },
-                   5s));
+    CHECK(wait_for(
+        [&] {
+          auto now = EngineAccess::take_transitions(eng);
+          consumed_transitions.insert(consumed_transitions.end(), now.begin(),
+                                      now.end());
+          return !consumed_transitions.empty();
+        },
+        5s));
   } else {
     auto first = eng.shutdown(100ms);
     CHECK(!first.has_value());
@@ -2348,11 +2611,15 @@ void run_inflight_control_through_poll_timeout(InflightControl kind) {
   if (kind != InflightControl::detach) {
     CHECK(terminal_polled);
   }
-  // Through every pending poll and timeout the lease and charge stay held.
+  rig.barrier->release(MockBarrier::poll);
+  CHECK(rig.barrier->wait_entered(MockBarrier::poll_after_timeout, 5s));
+  CHECK(rig.barrier->timeouts_returned.load() == 2);
+  CHECK(rig.barrier->poll_calls.load() >= 3);
+  // After real call-status TIMEOUTs and before the matching fence, the lease
+  // and charge stay held.
   CHECK(EngineAccess::residency(eng).outstanding_leases == 1);
   CHECK(EngineAccess::budget_resident_bytes(eng) == charged_at_inflight);
-
-  rig.barrier->release(MockBarrier::poll);
+  rig.barrier->release(MockBarrier::poll_after_timeout);
   if (kind != InflightControl::shutdown) {
     CHECK(EngineAccess::wait_owner_idle(eng, 5s));
   }
@@ -2366,7 +2633,9 @@ void run_inflight_control_through_poll_timeout(InflightControl kind) {
     // transition) and one lease release (the fenced Draining -> Cancelled
     // transition); no token publication (Progress) was recorded.
     std::vector<edgellm::TransitionRecord> records =
-        EngineAccess::take_transitions(eng);
+        std::move(consumed_transitions);
+    auto tail = EngineAccess::take_transitions(eng);
+    records.insert(records.end(), tail.begin(), tail.end());
     const edgellm::ActionKind expected_control =
         kind == InflightControl::deadline   ? edgellm::ActionKind::Deadline
         : kind == InflightControl::shutdown ? edgellm::ActionKind::Shutdown
@@ -2453,11 +2722,12 @@ void test_legacy_profile_rejected_at_negotiation() {
   CHECK(!barrier->release_off_owner_thread);
 }
 
-void test_destruction_after_quarantine_timeout() {
+void check_destruction_without_proof(int fault, int teardown_mode) {
   auto clock = std::make_shared<ManualClock>();
   Rig rig = make_wrapped_engine(clock);
   Engine &eng = *rig.engine;
-  rig.barrier->fault.store(MockBarrier::drop_event_after_accept);
+  rig.barrier->fault.store(fault);
+  rig.barrier->teardown_mode.store(teardown_mode);
   auto live = eng.submit(make_spec({1, 2}, 1));
   CHECK(live.has_value());
   if (!live) {
@@ -2466,7 +2736,6 @@ void test_destruction_after_quarantine_timeout() {
   CHECK(
       wait_for([&] { return EngineAccess::diagnostics(eng).quarantined; }, 5s));
   (void)EngineAccess::wait_owner_idle(eng, 5s);
-  rig.barrier->teardown_mode.store(0); // no destruction proof
   auto first = eng.shutdown(100ms);
   CHECK(!first.has_value());
   if (!first) {
@@ -2476,11 +2745,9 @@ void test_destruction_after_quarantine_timeout() {
   CHECK(EngineAccess::residency(eng).retained_bytes > 0);
   const std::uint32_t successes_before = rig.barrier->release_ok.load();
   rig.engine.reset();
-  // Without proof no release may succeed; destruction is controlled and must
-  // not hang or release retained backend owners. The independently captured
-  // telemetry still reports retained backend objects.
+  // Without proof no release may succeed; forced destruction keeps the
+  // quarantined owners and borrowed storage alive and must not hang.
   CHECK(rig.barrier->release_ok.load() == successes_before);
-  CHECK(rig.barrier->release_refused.load() > 0);
   {
     std::lock_guard<std::mutex> lock(rig.barrier->telemetry_mutex);
     CHECK(rig.barrier->telemetry_seen);
@@ -2491,6 +2758,15 @@ void test_destruction_after_quarantine_timeout() {
         telemetry.live_reservations != 0;
     CHECK(retained);
   }
+}
+
+void test_destruction_after_quarantine_timeout() {
+  // Lost event with proof withheld, the same event after the built-in mock
+  // drain ran without destruction proof, and completion-time device loss with
+  // proof withheld. None may release a single backend handle.
+  check_destruction_without_proof(MockBarrier::drop_event_after_accept, 0);
+  check_destruction_without_proof(MockBarrier::drop_event_after_accept, 3);
+  check_destruction_without_proof(MockBarrier::completion_error_device_lost, 0);
 }
 
 void run_engine_matrix() {
@@ -2546,6 +2822,20 @@ void run_engine_matrix() {
   run("test_result_close_refusal_blocks_reuse_and_shutdown",
       &test_result_close_refusal_blocks_reuse_and_shutdown);
   run("test_prepare_failure_unwinds", &test_prepare_failure_unwinds);
+  run("test_sequence_close_refusal_io_error_retained", [] {
+    test_sequence_close_refusal_status_retained(ELLM_STATUS_IO_ERROR);
+  });
+  run("test_sequence_close_refusal_invalid_argument_retained", [] {
+    test_sequence_close_refusal_status_retained(ELLM_STATUS_INVALID_ARGUMENT);
+  });
+  run("test_unresolved_retirement_blocks_next_claim",
+      &test_unresolved_retirement_blocks_next_claim);
+  run("test_failed_prepare_retains_charge_until_cleanup",
+      &test_failed_prepare_retains_charge_until_cleanup);
+  run("test_abort_cleanup_refusal_retains_charge",
+      &test_abort_cleanup_refusal_retains_charge);
+  run("test_no_result_abort_retains_candidate_charge",
+      &test_no_result_abort_retains_candidate_charge);
   run("test_long_pending_without_cancel", &test_long_pending_without_cancel);
   run("test_long_pending_with_cancel", &test_long_pending_with_cancel);
   run("test_inflight_cancel_through_timeout", [] {
@@ -2584,6 +2874,14 @@ void run_quarantine_matrix() {
   run("test_device_loss_quarantines", &test_device_loss_quarantines);
   run("test_completion_error_device_lost_quarantines",
       &test_completion_error_device_lost_quarantines);
+  run("test_read_result_device_lost_quarantines", [] {
+    test_readback_device_lost_quarantines(MockBarrier::read_result_device_lost,
+                                          "read_result");
+  });
+  run("test_read_selection_device_lost_quarantines", [] {
+    test_readback_device_lost_quarantines(
+        MockBarrier::read_selection_device_lost, "read_selection");
+  });
   run("test_completed_error_without_result",
       &test_completed_error_without_result);
   run("test_partial_write_fails_closed", &test_partial_write_fails_closed);

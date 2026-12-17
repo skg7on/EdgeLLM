@@ -149,6 +149,10 @@ struct FencedReply {
   std::optional<ExecutionResult> result;
   bool has_result = false;
   StatusCode read_status = StatusCode::ok;
+  // True when the worker still owns pinned physical handles after a failed or
+  // aborted step; the owner must retain the physical charge until retire
+  // cleanup succeeds.
+  bool pinned = false;
 };
 
 struct TeardownReply {
@@ -252,6 +256,12 @@ public:
   void shutdown() noexcept;
   void shutdown(std::vector<SequenceHandle> extra_handles) noexcept;
 
+  // Stops the worker thread without releasing any retained handle or the
+  // session. Used for forced engine destruction when no teardown proof or
+  // cleanup success exists: quarantined owners and borrowed storage stay
+  // physically alive for the process lifetime.
+  void abandon(std::vector<SequenceHandle> extra_handles) noexcept;
+
   // Last telemetry snapshot captured on the worker thread immediately before
   // its session was destroyed. Valid after `shutdown()` completes.
   [[nodiscard]] std::optional<ellm_telemetry> final_telemetry() const noexcept;
@@ -283,6 +293,7 @@ private:
     StageRequest stage{};
     AdvanceRequest advance{};
     bool commit = false;
+    bool preserve = false;
     std::optional<SequenceHandle> sequence;
     std::vector<SequenceHandle> handles;
   };
@@ -296,6 +307,9 @@ private:
   explicit DeviceWorker(BackendConfig config);
 
   void loop(std::stop_token token);
+  void stop_worker(std::vector<SequenceHandle> extra_handles,
+                   bool preserve) noexcept;
+  void park_quarantined(std::vector<SequenceHandle> extra_handles) noexcept;
 
   [[nodiscard]] WorkerReply execute(Command command);
   [[nodiscard]] WorkerReply execute_stage(StageRequest &request);
@@ -337,6 +351,7 @@ private:
   std::optional<ResultHandle> live_result_;
   std::uint64_t live_step_ = 0;
   std::vector<SequenceHandle> deferred_closes_;
+  bool preserve_on_exit_ = false;
 
   // Captured on the worker thread before session destruction.
   std::optional<ellm_telemetry> final_telemetry_;

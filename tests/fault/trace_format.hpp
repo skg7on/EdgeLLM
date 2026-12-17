@@ -130,7 +130,10 @@ inline bool is_terminal_phase(const std::string &phase) noexcept {
 //  - a command reaches at most one terminal, and no record reports more than
 //    one terminal for its slot;
 //  - every fence that reports expected roots has every root available;
-//  - a submission precedes its fence, which precedes the owner decision.
+//  - a submission precedes its fence, which precedes the owner decision;
+//  - every native produced fenced command has exactly one owner decision and
+//    one retirement, ordered fence -> decision -> retirement by command
+//    identity.
 inline Verdict validate(std::span<const Record> records) {
   Verdict verdict;
   std::vector<std::array<std::uint64_t, 4>> terminal_commands;
@@ -145,6 +148,26 @@ inline Verdict validate(std::span<const Record> records) {
     std::uint64_t cursor_after = 0;
   };
   std::vector<ProducedStep> produced_steps;
+  struct MlxFencedStep {
+    std::array<std::uint64_t, 4> key{};
+    std::uint64_t submit_sequence = 0;
+    std::uint64_t fence_sequence = 0;
+    std::size_t index = 0;
+  };
+  struct MlxDecisionRow {
+    std::array<std::uint64_t, 4> key{};
+    std::uint64_t fence_sequence = 0;
+    std::uint64_t decision_sequence = 0;
+    std::size_t index = 0;
+  };
+  struct MlxRetirementRow {
+    std::array<std::uint64_t, 4> key{};
+    std::uint64_t retirement_sequence = 0;
+    std::size_t index = 0;
+  };
+  std::vector<MlxFencedStep> mlx_fenced_steps;
+  std::vector<MlxDecisionRow> mlx_decisions;
+  std::vector<MlxRetirementRow> mlx_retirements;
   for (std::size_t index = 0; index < records.size(); ++index) {
     const Record &record = records[index];
     const auto fail = [&](std::string reason) {
@@ -283,8 +306,52 @@ inline Verdict validate(std::span<const Record> records) {
       }
     }
     if (record.fence_sequence != 0 && record.decision_sequence != 0 &&
-        record.decision_sequence < record.fence_sequence) {
+        record.decision_sequence <= record.fence_sequence) {
       return fail("fence order: owner decided before the observed fence");
+    }
+    const std::array<std::uint64_t, 4> command_key{
+        record.instance, record.slot, record.generation, record.epoch};
+    if (record.path == "mlx" && record.produced != 0 &&
+        record.phase == "fenced" && record.disposition == "fence_proven") {
+      if (record.submit_sequence == 0 || record.fence_sequence == 0) {
+        return fail("fenced record has no submission/fence proof");
+      }
+      for (const auto &seen : mlx_fenced_steps) {
+        if (seen.key == command_key) {
+          return fail("duplicate fence for one native command");
+        }
+      }
+      mlx_fenced_steps.push_back(MlxFencedStep{
+          command_key, record.submit_sequence, record.fence_sequence, index});
+    }
+    const bool mlx_owner_decision =
+        record.path == "mlx" && (record.disposition == "owner_committed" ||
+                                 record.disposition == "owner_suppressed");
+    if (mlx_owner_decision) {
+      if (record.produced == 0) {
+        return fail("owner decision claims no producing step");
+      }
+      if (record.decision_sequence == 0) {
+        return fail("owner decision has no decision sequence");
+      }
+      if (record.submit_sequence == 0 || record.fence_sequence == 0) {
+        return fail("owner decision has no fence");
+      }
+      for (const auto &seen : mlx_decisions) {
+        if (seen.key == command_key) {
+          return fail("duplicate owner decision for one native command");
+        }
+      }
+      mlx_decisions.push_back(MlxDecisionRow{command_key, record.fence_sequence,
+                                             record.decision_sequence, index});
+    }
+    if (record.path == "mlx" && record.phase == "aborted" &&
+        record.disposition == "retired") {
+      if (record.retirement_sequence == 0) {
+        return fail("retired record has no retirement sequence");
+      }
+      mlx_retirements.push_back(
+          MlxRetirementRow{command_key, record.retirement_sequence, index});
     }
     if (record.terminal_count > 1) {
       return fail("duplicate terminal: one record reports " +
@@ -304,6 +371,68 @@ inline Verdict validate(std::span<const Record> records) {
         }
       }
       terminal_commands.push_back(command);
+    }
+  }
+  const auto fail_post = [&](std::size_t index, std::string reason) {
+    verdict.ok = false;
+    verdict.record_index = index;
+    verdict.reason = std::move(reason);
+    return verdict;
+  };
+  // Every owner decision names a fenced produced command, and follows that
+  // command's fence by identity.
+  for (const MlxDecisionRow &decision : mlx_decisions) {
+    const MlxFencedStep *fenced = nullptr;
+    for (const MlxFencedStep &candidate : mlx_fenced_steps) {
+      if (candidate.key == decision.key) {
+        fenced = &candidate;
+        break;
+      }
+    }
+    if (fenced == nullptr) {
+      return fail_post(decision.index, "owner decision has no fenced command");
+    }
+    if (decision.fence_sequence != fenced->fence_sequence) {
+      return fail_post(decision.index,
+                       "owner decision fence identity does not match command");
+    }
+    if (decision.decision_sequence <= fenced->fence_sequence) {
+      return fail_post(decision.index,
+                       "owner decision did not follow its command fence");
+    }
+  }
+  // Every produced fenced command has exactly one owner decision and one
+  // physical retirement, in fence -> decision -> retirement order.
+  for (const MlxFencedStep &fenced : mlx_fenced_steps) {
+    const MlxDecisionRow *decision = nullptr;
+    for (const MlxDecisionRow &candidate : mlx_decisions) {
+      if (candidate.key == fenced.key) {
+        decision = &candidate;
+        break;
+      }
+    }
+    if (decision == nullptr) {
+      return fail_post(fenced.index,
+                       "missing owner decision for fenced command");
+    }
+    const MlxRetirementRow *retirement = nullptr;
+    std::size_t retirement_count = 0;
+    for (const MlxRetirementRow &candidate : mlx_retirements) {
+      if (candidate.key != fenced.key) {
+        continue;
+      }
+      ++retirement_count;
+      retirement = &candidate;
+    }
+    if (retirement == nullptr) {
+      return fail_post(fenced.index, "missing retirement for fenced command");
+    }
+    if (retirement_count > 1) {
+      return fail_post(retirement->index,
+                       "duplicate retirement for one native command");
+    }
+    if (retirement->retirement_sequence <= decision->decision_sequence) {
+      return fail_post(retirement->index, "retirement before owner decision");
     }
   }
   verdict.ok = true;

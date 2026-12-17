@@ -667,6 +667,81 @@ std::vector<TraceRecord> verified_teardown_trace() {
   return records;
 }
 
+// A complete native command: fenced proof, one owner decision, one physical
+// retirement, all sharing the same command identity.
+std::vector<TraceRecord> native_command_trace() {
+  TraceRecord fenced = phase_record(0, "fenced", 0, 0);
+  fenced.instance = 4;
+  fenced.generation = 1;
+  fenced.epoch = 2;
+  fenced.produced = 1;
+  fenced.path = "mlx";
+  fenced.disposition = "fence_proven";
+  fenced.cursor_before = 0;
+  fenced.cursor_after = 8;
+  fenced.submit_sequence = 10;
+  fenced.fence_sequence = 11;
+  fenced.expected_k = 2;
+  fenced.expected_v = 2;
+  fenced.available_k = 2;
+  fenced.available_v = 2;
+
+  TraceRecord decision = phase_record(0, "committed", 0, 0);
+  decision.instance = 4;
+  decision.generation = 1;
+  decision.epoch = 2;
+  decision.produced = 1;
+  decision.path = "mlx";
+  decision.disposition = "owner_committed";
+  decision.cursor_before = 0;
+  decision.cursor_after = 8;
+  decision.submit_sequence = 10;
+  decision.fence_sequence = 11;
+  decision.decision_sequence = 12;
+  decision.expected_k = 2;
+  decision.expected_v = 2;
+  decision.available_k = 2;
+  decision.available_v = 2;
+
+  TraceRecord retired = phase_record(0, "aborted", 0, 0);
+  retired.instance = 4;
+  retired.generation = 1;
+  retired.epoch = 2;
+  retired.produced = 0;
+  retired.path = "mlx";
+  retired.disposition = "retired";
+  retired.cursor_before = 0;
+  retired.cursor_after = 8;
+  retired.submit_sequence = 10;
+  retired.fence_sequence = 11;
+  retired.retirement_sequence = 13;
+  retired.expected_k = 2;
+  retired.expected_v = 2;
+  retired.available_k = 2;
+  retired.available_v = 2;
+
+  return sequenced({fenced, decision, retired});
+}
+
+// An early control terminal observed by the client before the fence is a
+// distinct row, never the owner's step decision.
+std::vector<TraceRecord> native_early_client_terminal_trace() {
+  TraceRecord early = phase_record(0, "aborted", 0, 0);
+  early.instance = 4;
+  early.generation = 1;
+  early.epoch = 2;
+  early.produced = 0;
+  early.path = "mlx";
+  early.disposition = "client_terminal";
+  early.cursor_before = 0;
+  early.cursor_after = 8;
+  early.terminal_count = 1;
+
+  std::vector<TraceRecord> records = native_command_trace();
+  records.insert(records.begin(), early);
+  return sequenced(records);
+}
+
 // A trace that emits one observation per record and a trace that drops one
 // record in the middle are distinguished only by the validator's serial check.
 void test_trace_dropped_observation() {
@@ -693,11 +768,41 @@ void test_trace_negative_controls() {
       published_without_fence_trace();
   const std::vector<TraceRecord> verified_with_live =
       verified_teardown_live_handles_trace();
+  const std::vector<TraceRecord> native_command = native_command_trace();
+  const std::vector<TraceRecord> native_early =
+      native_early_client_terminal_trace();
 
   CHECK(!accepts(early_release) && !accepts(double_terminal));
   CHECK(!accepts(lost_charge) && !accepts(missing_value_root));
   CHECK(!accepts(published_without_fence) && !accepts(verified_with_live));
   CHECK(accepts(fenced_abort) && accepts(verified_teardown));
+  CHECK(accepts(native_command) && accepts(native_early));
+
+  // Removing every owner decision row must be rejected: each produced fenced
+  // native command requires one decision.
+  std::vector<TraceRecord> missing_owner_decision = native_command;
+  missing_owner_decision.erase(missing_owner_decision.begin() + 1);
+  missing_owner_decision = sequenced(missing_owner_decision);
+  CHECK(!accepts(missing_owner_decision));
+  CHECK(edgellm::test::trace::validate(missing_owner_decision)
+            .reason.find("missing owner decision") != std::string::npos);
+  // A duplicate decision for the same command identity is rejected.
+  std::vector<TraceRecord> duplicate_owner_decision = native_command;
+  TraceRecord extra = duplicate_owner_decision[1];
+  duplicate_owner_decision.insert(duplicate_owner_decision.begin() + 2, extra);
+  duplicate_owner_decision = sequenced(duplicate_owner_decision);
+  CHECK(!accepts(duplicate_owner_decision));
+  // A decision sequence before its fence is rejected.
+  std::vector<TraceRecord> early_decision = native_command;
+  early_decision[1].decision_sequence = 10;
+  CHECK(!accepts(sequenced(early_decision)));
+  // Retirement must follow the owner decision, not only the fence.
+  std::vector<TraceRecord> early_retirement = native_command;
+  early_retirement[2].retirement_sequence = 12;
+  CHECK(!accepts(sequenced(early_retirement)));
+  CHECK(edgellm::test::trace::validate(sequenced(early_retirement))
+            .reason.find("retirement before owner decision") !=
+        std::string::npos);
 
   test_trace_dropped_observation();
 

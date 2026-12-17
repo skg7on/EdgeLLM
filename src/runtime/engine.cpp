@@ -149,6 +149,24 @@ void RequestHandle::reset() noexcept {
 
 namespace {
 
+std::atomic<OwnerDecisionObserver> g_owner_decision_observer{nullptr};
+std::atomic<void *> g_owner_decision_context{nullptr};
+
+void notify_owner_decision(std::uint64_t slot, std::uint64_t generation,
+                           std::uint64_t epoch, std::uint64_t cursor_before,
+                           std::uint64_t cursor_after,
+                           bool committed) noexcept {
+  const OwnerDecisionObserver observer =
+      g_owner_decision_observer.load(std::memory_order_acquire);
+  if (observer == nullptr) {
+    return;
+  }
+  const OwnerDecisionObservation observation{
+      slot, generation, epoch, cursor_before, cursor_after, committed};
+  observer(g_owner_decision_context.load(std::memory_order_acquire),
+           observation);
+}
+
 // External request IDs are process-wide. A retired ID must never address a
 // request in a later engine, so default construction shares one checked
 // counter; tests that exercise wrap or exhaustion inject their own.
@@ -158,6 +176,17 @@ std::shared_ptr<std::atomic<std::uint64_t>> process_id_counter() {
 }
 
 } // namespace
+
+void set_owner_decision_observer_for_test(OwnerDecisionObserver observer,
+                                          void *context) noexcept {
+  if (observer == nullptr) {
+    g_owner_decision_observer.store(nullptr, std::memory_order_release);
+    g_owner_decision_context.store(nullptr, std::memory_order_release);
+    return;
+  }
+  g_owner_decision_context.store(context, std::memory_order_release);
+  g_owner_decision_observer.store(observer, std::memory_order_release);
+}
 
 IdSource::IdSource() : counter_(process_id_counter()) {}
 
@@ -1216,6 +1245,27 @@ void retire_draining(EngineImpl &impl) {
   }
 }
 
+// Keeps a checked resident charge charged until worker cleanup or physical
+// close succeeds. The slot's quarantine_charge field is the generic retained
+// worker-pinned charge: it is released only when the worker has no pending
+// cleanup and no deferred close (or after verified teardown).
+void retain_worker_charge(EngineImpl &impl, std::size_t slot,
+                          std::optional<MemoryEstimate> charge) {
+  if (!charge) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(impl.charge_mutex);
+  auto &target = impl.states[slot].quarantine_charge;
+  if (!target) {
+    target = *charge;
+    return;
+  }
+  target->extra_resident_bytes += charge->extra_resident_bytes;
+  target->extra_peak_temp_bytes += charge->extra_peak_temp_bytes;
+  target->required_free_slots += charge->required_free_slots;
+  target->confidence_margin += charge->confidence_margin;
+}
+
 // Routes one sequence close to the worker. `release_on_ack` (the resident
 // charge of the sequence being closed) is returned only after the worker
 // confirms the physical release; on backpressure or refusal it travels with
@@ -1227,7 +1277,11 @@ bool route_close(EngineImpl &impl, std::size_t slot,
   // an empty close would otherwise wait for a reply that never comes.
   if (!sequence || !*sequence) {
     if (release_on_ack) {
-      impl.budget->release(*release_on_ack);
+      if (impl.worker_cleanup_pending) {
+        retain_worker_charge(impl, slot, std::move(release_on_ack));
+      } else {
+        impl.budget->release(*release_on_ack);
+      }
     }
     return true;
   }
@@ -1238,14 +1292,21 @@ bool route_close(EngineImpl &impl, std::size_t slot,
     return false;
   }
   auto reply = wait_worker(impl);
-  if (reply.kind == execution::WorkerReply::Kind::close_refused &&
-      reply.refused) {
-    state.deferred_closes.push_back(EngineImpl::DeferredClose{
-        std::move(*reply.refused), std::move(release_on_ack)});
+  if (reply.kind != execution::WorkerReply::Kind::closed) {
+    if (reply.refused) {
+      state.deferred_closes.push_back(EngineImpl::DeferredClose{
+          std::move(*reply.refused), std::move(release_on_ack)});
+    } else {
+      retain_worker_charge(impl, slot, std::move(release_on_ack));
+    }
     return false;
   }
   if (release_on_ack) {
-    impl.budget->release(*release_on_ack);
+    if (impl.worker_cleanup_pending) {
+      retain_worker_charge(impl, slot, std::move(release_on_ack));
+    } else {
+      impl.budget->release(*release_on_ack);
+    }
   }
   return true;
 }
@@ -1510,7 +1571,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   const auto retire = [&](bool commit) {
     return retire_worker(impl, step_id, commit);
   };
-  const auto finish_control = [&](execution::WorkerControl kind) {
+  const auto finish_control = [&](execution::WorkerControl kind, bool pinned) {
     const execution::ObservationKind observation =
         kind == execution::WorkerControl::shutdown
             ? execution::ObservationKind::Shutdown
@@ -1529,12 +1590,16 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
                                         : StatusCode::cancelled;
     apply_owner_control(impl, slot, control->id, ticket.key, ticket.epoch,
                         reason, status);
-    reservation.rollback();
+    if (pinned) {
+      retain_worker_charge(impl, slot, reservation.commit());
+    } else {
+      reservation.rollback();
+    }
     retire(false);
   };
 
   if (reply.kind == execution::WorkerReply::Kind::aborted) {
-    finish_control(reply.fenced.control);
+    finish_control(reply.fenced.control, reply.fenced.pinned);
     close_if_terminal(impl, slot);
     return;
   }
@@ -1564,13 +1629,18 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   if (fenced.submission == execution::SubmissionKind::none) {
     // A local reserve/prepare/adopt failure never transferred the command.
     // Observe the proven no-work outcome so the one-command serial stream is
-    // resolved, then roll back and fail the request.
+    // resolved, then keep the charge if the worker retained a pinned handle
+    // that retire cleanup must close.
     (void)lease.observe(
         execution::Observation{execution::ObservationKind::RejectedNoWork,
                                lease.serial(),
                                ticket.epoch,
                                {}});
-    reservation.rollback();
+    if (fenced.pinned) {
+      retain_worker_charge(impl, slot, reservation.commit());
+    } else {
+      reservation.rollback();
+    }
     fail_device_step(impl, slot, ticket,
                      fenced.status == StatusCode::ok
                          ? StatusCode::internal_invariant
@@ -1585,7 +1655,11 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
                                lease.serial(),
                                ticket.epoch,
                                {}});
-    reservation.rollback();
+    if (fenced.pinned) {
+      retain_worker_charge(impl, slot, reservation.commit());
+    } else {
+      reservation.rollback();
+    }
     fail_device_step(impl, slot, ticket, fenced.status);
     retire(false);
     close_if_terminal(impl, slot);
@@ -1673,9 +1747,16 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
         execution::ObservationKind::AbortCompletion, lease.serial(),
         ticket.epoch, fenced.event};
     (void)lease.observe(abort);
+    notify_owner_decision(ticket.key.slot, ticket.key.generation, ticket.epoch,
+                          ticket.prior_kv, ticket.prior_kv + ticket.query_count,
+                          false);
     // The candidate was written and must be closed before its charge can be
-    // returned; carry the reservation's resident charge to the close ack.
+    // returned; carry the reservation's resident charge to the close ack, or
+    // retain it in the slot when the worker keeps the pinned candidate.
     std::optional<MemoryEstimate> candidate_charge = reservation.commit();
+    if (!fenced.candidate || !*fenced.candidate) {
+      retain_worker_charge(impl, slot, std::move(candidate_charge));
+    }
     fail_device_step(impl, slot, ticket,
                      fenced.read_status != StatusCode::ok
                          ? StatusCode::internal_invariant
@@ -1686,8 +1767,6 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     if (fenced.candidate && *fenced.candidate) {
       route_close(impl, slot, std::move(fenced.candidate),
                   std::move(candidate_charge));
-    } else if (candidate_charge) {
-      impl.budget->release(*candidate_charge);
     }
     close_if_terminal(impl, slot);
     return;
@@ -1741,15 +1820,19 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
         execution::ObservationKind::AbortCompletion, lease.serial(),
         ticket.epoch, fenced.event};
     (void)lease.observe(abort);
+    notify_owner_decision(ticket.key.slot, ticket.key.generation, ticket.epoch,
+                          ticket.prior_kv, ticket.prior_kv + ticket.query_count,
+                          false);
     // Keep the candidate's charge until its physical close is acknowledged.
     std::optional<MemoryEstimate> candidate_charge = reservation.commit();
+    if (!candidate || !*candidate) {
+      retain_worker_charge(impl, slot, std::move(candidate_charge));
+    }
     fail_device_step(impl, slot, ticket, prepared.error().code());
     retire(false);
     if (candidate && *candidate) {
       route_close(impl, slot, std::move(candidate),
                   std::move(candidate_charge));
-    } else if (candidate_charge) {
-      impl.budget->release(*candidate_charge);
     }
     close_if_terminal(impl, slot);
     return;
@@ -1766,6 +1849,9 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   mailbox.cv.notify_all();
 
   const bool committed = kind == execution::PublicationKind::Tokens;
+  notify_owner_decision(ticket.key.slot, ticket.key.generation, ticket.epoch,
+                        ticket.prior_kv, ticket.prior_kv + ticket.query_count,
+                        committed);
   std::optional<MemoryEstimate> previous;
   std::optional<MemoryEstimate> candidate_charge;
   if (committed) {
@@ -1841,15 +1927,30 @@ bool run_turn_device(EngineImpl &impl) {
     for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
       close_if_terminal(impl, slot);
     }
+    // Any unresolved retirement blocks the next claim until the worker
+    // acknowledges every refused close, so no new step begins while a prior
+    // owner is still physically alive.
+    bool unresolved_retirement = false;
+    for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
+      EngineImpl::RequestState &state = impl.states[slot];
+      if (state.deferred_closes.empty()) {
+        continue;
+      }
+      retry_deferred_closes(impl, slot);
+      if (!state.deferred_closes.empty()) {
+        unresolved_retirement = true;
+      } else {
+        close_if_terminal(impl, slot);
+      }
+    }
+    if (unresolved_retirement) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      progressed = true;
+      continue;
+    }
     bool did = false;
     for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
       EngineImpl::RequestState &state = impl.states[slot];
-      if (!state.deferred_closes.empty()) {
-        // Retry refused closes once, then continue with dispatch so a held
-        // record can never starve live work.
-        retry_deferred_closes(impl, slot);
-        did = true;
-      }
       auto control = control_at(impl, slot);
       if (!control) {
         continue;
@@ -2164,7 +2265,9 @@ void drain_shutdown_device(EngineImpl &impl) {
       }
       state.deferred_closes.clear();
     }
-    impl.worker->shutdown(std::move(extra));
+    // Without teardown proof, never release quarantined owners or borrowed
+    // storage: abandon the worker with its pinned handles and session intact.
+    impl.worker->abandon(std::move(extra));
     return;
   }
   impl.worker->shutdown();

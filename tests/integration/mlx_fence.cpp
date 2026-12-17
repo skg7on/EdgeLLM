@@ -87,6 +87,7 @@ using edgellm::TokenEvent;
 using edgellm::TokenId;
 using edgellm::execution::BackendConfig;
 using TraceIdentity = edgellm::EngineAccess::RequestTraceIdentity;
+using edgellm::OwnerDecisionObservation;
 using edgellm::mlx_backend::DenseEvent;
 using edgellm::mlx_backend::FenceObservation;
 using edgellm::mlx_backend::FenceObserver;
@@ -217,12 +218,48 @@ struct CapturingObserver final : FenceObserver {
     }
   }
 
-  void record_decision(bool committed) {
-    std::lock_guard<std::mutex> lock(mutex);
-    try {
-      decisions.push_back(committed ? "committed" : "suppressed");
-    } catch (...) {
+  // Fired once per step by the owner at its actual commit or discard decision.
+  void on_owner_decision(const OwnerDecisionObservation &observation) noexcept {
+    std::optional<FenceObservation> step;
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      try {
+        decisions.push_back(observation.committed ? "committed" : "suppressed");
+        const auto found = steps.find(std::make_tuple(
+            observation.slot, observation.generation, observation.epoch));
+        if (found != steps.end()) {
+          step = found->second;
+        }
+      } catch (...) {
+      }
     }
+    if (g_trace == nullptr) {
+      return;
+    }
+    edgellm::test::trace::Record record;
+    record.instance = active_instance();
+    record.slot = observation.slot;
+    record.generation = observation.generation;
+    record.epoch = observation.epoch;
+    record.produced = 1U;
+    record.phase = observation.committed ? "committed" : "aborted";
+    record.disposition =
+        observation.committed ? "owner_committed" : "owner_suppressed";
+    record.cursor_before = observation.cursor_before;
+    record.cursor_after = observation.cursor_after;
+    record.leased = 0;
+    record.path = "mlx";
+    if (step) {
+      record.submit_sequence = step->submit_sequence;
+      record.fence_sequence = step->fence_sequence;
+      record.expected_k = static_cast<std::uint32_t>(step->expected_k);
+      record.expected_v = static_cast<std::uint32_t>(step->expected_v);
+      record.available_k = static_cast<std::uint32_t>(step->available_k);
+      record.available_v = static_cast<std::uint32_t>(step->available_v);
+    }
+    record.decision_sequence = next_fence_sequence();
+    record.terminal_count = 0;
+    trace_observe(std::move(record));
   }
 
   std::vector<std::string> take_decisions() {
@@ -246,49 +283,42 @@ struct CapturingObserver final : FenceObserver {
   }
 };
 
-// Records the owner's actual commit or suppression decision separately from
-// the backend's fence proof and physical retirement. The decision is observed
-// from the published engine event, never inferred from root availability.
-void record_owner_decision(CapturingObserver &observer,
-                           const RequestHandle &handle,
-                           const edgellm::Event &event) {
-  const TraceIdentity identity = EngineAccess::request_trace_identity(handle);
-  std::uint64_t epoch = 0;
-  std::uint64_t cursor_before = 0;
-  std::uint64_t cursor_after = 0;
-  bool produced = false;
-  bool committed = true;
-  std::uint32_t terminal_count = 0;
-  if (const auto *token = std::get_if<TokenEvent>(&event)) {
-    const edgellm::EventProvenance provenance = token->provenance;
-    produced = provenance.epoch != 0;
-    epoch = produced ? provenance.epoch : identity.dispatch_epoch;
-    cursor_before =
-        produced ? provenance.cursor_before : identity.dispatch_cursor_before;
-    cursor_after =
-        produced ? provenance.cursor_after : identity.dispatch_cursor_after;
-  } else if (const auto *terminal = std::get_if<TerminalEvent>(&event)) {
-    const edgellm::EventProvenance provenance = terminal->provenance();
-    produced = provenance.epoch != 0;
-    epoch = produced ? provenance.epoch : identity.dispatch_epoch;
-    cursor_before =
-        produced ? provenance.cursor_before : identity.dispatch_cursor_before;
-    cursor_after =
-        produced ? provenance.cursor_after : identity.dispatch_cursor_after;
-    const edgellm::EndReason reason = terminal->reason();
-    committed = reason == edgellm::EndReason::max_tokens ||
-                reason == edgellm::EndReason::eos ||
-                reason == edgellm::EndReason::stop;
-    terminal_count = 1;
-  } else {
+void owner_decision_hook(void *context,
+                         const OwnerDecisionObservation &observation) noexcept {
+  if (context == nullptr) {
     return;
   }
-  observer.record_decision(committed);
+  static_cast<CapturingObserver *>(context)->on_owner_decision(observation);
+}
+
+// Records a client-visible terminal separately from the owner's step decision.
+// A control terminal can be published before the worker fence; it is labeled
+// `client_terminal` and never mistaken for the owner's commit/suppression.
+void record_client_terminal(CapturingObserver &observer,
+                            const RequestHandle &handle,
+                            const edgellm::Event &event) {
+  const auto *terminal = std::get_if<TerminalEvent>(&event);
+  if (terminal == nullptr) {
+    return;
+  }
+  const TraceIdentity identity = EngineAccess::request_trace_identity(handle);
+  const edgellm::EventProvenance provenance = terminal->provenance();
+  const bool produced = provenance.epoch != 0;
+  const std::uint64_t epoch =
+      produced ? provenance.epoch : identity.dispatch_epoch;
+  const std::uint64_t cursor_before =
+      produced ? provenance.cursor_before : identity.dispatch_cursor_before;
+  const std::uint64_t cursor_after =
+      produced ? provenance.cursor_after : identity.dispatch_cursor_after;
   if (g_trace == nullptr) {
     return;
   }
   const auto observation =
       observer.find_step(identity.slot, identity.generation, epoch);
+  const edgellm::EndReason reason = terminal->reason();
+  const bool committed = reason == edgellm::EndReason::max_tokens ||
+                         reason == edgellm::EndReason::eos ||
+                         reason == edgellm::EndReason::stop;
   edgellm::test::trace::Record record;
   record.instance = active_instance();
   record.slot = identity.slot;
@@ -296,7 +326,7 @@ void record_owner_decision(CapturingObserver &observer,
   record.epoch = epoch;
   record.produced = produced ? 1U : 0U;
   record.phase = committed ? "committed" : "aborted";
-  record.disposition = committed ? "owner_committed" : "owner_suppressed";
+  record.disposition = "client_terminal";
   record.cursor_before = cursor_before;
   record.cursor_after = cursor_after;
   record.leased = 0;
@@ -309,8 +339,7 @@ void record_owner_decision(CapturingObserver &observer,
     record.available_k = static_cast<std::uint32_t>(observation->available_k);
     record.available_v = static_cast<std::uint32_t>(observation->available_v);
   }
-  record.decision_sequence = next_fence_sequence();
-  record.terminal_count = terminal_count;
+  record.terminal_count = 1;
   trace_observe(std::move(record));
 }
 
@@ -786,8 +815,11 @@ struct EngineRun {
   EngineRun run;
   CapturingObserver observer;
   edgellm::mlx_backend::set_fence_observer_for_test(&observer);
+  edgellm::set_owner_decision_observer_for_test(&owner_decision_hook,
+                                                &observer);
   run.engine = start_mlx_engine(query_limit);
   if (run.engine == nullptr) {
+    edgellm::set_owner_decision_observer_for_test(nullptr, nullptr);
     edgellm::mlx_backend::set_fence_observer_for_test(nullptr);
     return run;
   }
@@ -797,12 +829,14 @@ struct EngineRun {
                                 edgellm::Deadline::max());
   CHECK(spec.has_value());
   if (!spec) {
+    edgellm::set_owner_decision_observer_for_test(nullptr, nullptr);
     edgellm::mlx_backend::set_fence_observer_for_test(nullptr);
     return run;
   }
   auto handle = engine.submit(std::move(spec).value());
   CHECK(handle.has_value());
   if (!handle) {
+    edgellm::set_owner_decision_observer_for_test(nullptr, nullptr);
     edgellm::mlx_backend::set_fence_observer_for_test(nullptr);
     return run;
   }
@@ -813,7 +847,7 @@ struct EngineRun {
     if (!event) {
       break;
     }
-    record_owner_decision(observer, handle.value(), event.value());
+    record_client_terminal(observer, handle.value(), event.value());
     if (const TokenEvent *token = std::get_if<TokenEvent>(&event.value())) {
       run.greedy_ids.push_back(token->token);
       run.positions.push_back(token->position);
@@ -822,6 +856,7 @@ struct EngineRun {
     done = true;
   }
   CHECK(engine.shutdown(10s).has_value());
+  edgellm::set_owner_decision_observer_for_test(nullptr, nullptr);
   run.engine.reset();
   edgellm::mlx_backend::set_fence_observer_for_test(nullptr);
   run.observations = observer.take();
@@ -1054,9 +1089,12 @@ void test_cancellation_after_enqueue() {
   begin_instance();
   CapturingObserver observer;
   edgellm::mlx_backend::set_fence_observer_for_test(&observer);
+  edgellm::set_owner_decision_observer_for_test(&owner_decision_hook,
+                                                &observer);
   auto engine = start_mlx_engine(8);
   CHECK(engine != nullptr);
   if (engine == nullptr) {
+    edgellm::set_owner_decision_observer_for_test(nullptr, nullptr);
     edgellm::mlx_backend::set_fence_observer_for_test(nullptr);
     return;
   }
@@ -1075,11 +1113,14 @@ void test_cancellation_after_enqueue() {
     barrier_hit =
         edgellm::mlx_backend::fence_test_controls().wait_barrier_entered(5s);
     engine->cancel(handle.value().id());
-    edgellm::mlx_backend::fence_test_controls().release_barrier();
+    // Client observes the control terminal before the worker fence returns;
+    // the trace must distinguish this early terminal from the owner decision,
+    // which is recorded later, after the fence.
+    std::this_thread::sleep_for(15ms);
     auto event = engine->poll(handle.value(), 10s);
     CHECK(event.has_value());
     if (event) {
-      record_owner_decision(observer, handle.value(), event.value());
+      record_client_terminal(observer, handle.value(), event.value());
       if (std::get_if<TokenEvent>(&event.value()) != nullptr) {
         no_token = false;
       } else if (const TerminalEvent *terminal =
@@ -1087,11 +1128,13 @@ void test_cancellation_after_enqueue() {
         cancelled = terminal->reason() == edgellm::EndReason::cancelled;
       }
     }
+    edgellm::mlx_backend::fence_test_controls().release_barrier();
   }
   CHECK(barrier_hit);
   CHECK(cancelled);
   CHECK(no_token);
   CHECK(engine->shutdown(10s).has_value());
+  edgellm::set_owner_decision_observer_for_test(nullptr, nullptr);
   engine.reset();
   edgellm::mlx_backend::fence_test_controls().disarm();
   edgellm::mlx_backend::set_fence_observer_for_test(nullptr);

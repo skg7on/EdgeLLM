@@ -209,6 +209,22 @@ private:
   std::weak_ptr<WakeSignal> wake_signal_;
 };
 
+// Test-only observation of the owner's actual commit or discard decision for
+// one physical step. Fired on the owner thread after the decision is published
+// and before the worker is retired. `context` is passed through unchanged.
+struct OwnerDecisionObservation {
+  std::uint64_t slot = 0;
+  std::uint64_t generation = 0;
+  std::uint64_t epoch = 0;
+  std::uint64_t cursor_before = 0;
+  std::uint64_t cursor_after = 0;
+  bool committed = false;
+};
+using OwnerDecisionObserver = void (*)(
+    void *context, const OwnerDecisionObservation &observation) noexcept;
+void set_owner_decision_observer_for_test(OwnerDecisionObserver observer,
+                                          void *context) noexcept;
+
 // Private construction seam for the engine until M2.06 publishes the portable
 // embedding constructor. Binds a validated profile, a clock and a step source.
 class EngineAccess {
