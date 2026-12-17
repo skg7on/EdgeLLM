@@ -17,7 +17,7 @@ are still pending; the previous CI run 49282785591 qualified `6e47361`.
 - **Tested code revision (`revision`)** `f5fa104fd8a3bf5ef9c6920551478a2582e7f174`.
   This is the tree built and tested on both hosts. It contains the PR #96
   re-review fix wave.
-- **Evidence revision (`evidence_revision`)** `__EVIDENCE_REVISION__` — the
+- **Evidence revision (`evidence_revision`)** `b07a2fc2b8b823c524a0af9d6204710a73498986` — the
   commit whose tree adds the refreshed raw logs, traces and metadata. A later
   metadata commit pins this value; the raw files did not change between the
   evidence and pin commits, so every `raw[]` digest matches `evidence_revision`.

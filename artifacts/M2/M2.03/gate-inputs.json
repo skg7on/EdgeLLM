@@ -3,7 +3,7 @@
   "work_package": "M2.03",
   "revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
   "code_revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
-  "evidence_revision": "__EVIDENCE_REVISION__",
+  "evidence_revision": "b07a2fc2b8b823c524a0af9d6204710a73498986",
   "revision_state": "`revision` and `code_revision` are the same tested tree f5fa104, containing the PR #96 re-review fix wave: fatal device_lost preservation through result and selection readback, strict sequence close proof with retained ownership and charges through failed prepare/abort and no-result cleanup, blocked claims while retirement is unresolved, abandonment of quarantined owners and the backend session on forced destruction without teardown proof, one actual per-step MLX owner decision traced at commit/discard with fence-to-decision-to-retirement validation by command identity, actual poll TIMEOUT and detach transition accumulation coverage, and refreshed local macOS/Linux evidence. `evidence_revision` is the commit whose tree contains the refreshed raw logs, traces and metadata; a later metadata commit pins this value and keeps the gate and README out of raw[] so every raw digest matches `evidence_revision`.",
   "generated": "2026-12-17T10:47:07Z",
   "algorithm": "sha256",
@@ -416,11 +416,11 @@
   "metadata_files": [
     {
       "path": "artifacts/M2/M2.03/README.md",
-      "sha256": "22f11f0a16706bb6397b59aa655a8c5d18cd3c207210e49c38bf386471b30eb7"
+      "sha256": "140a35cca9b699c1b8f87044da0f86b691f22161e9c8abf0b84c104336d1fd2c"
     },
     {
       "path": "artifacts/M2/M2.03/gate.json",
-      "sha256": "e24071cfb69208f02db0d58d4899ecac2274cdeab6a7d3bc1827f5fa24f04e7b"
+      "sha256": "e87b5b4db55b54671dfecc13612a60eb499a0aba8d20868f3c780ee3bded6e98"
     },
     {
       "path": "artifacts/M2/M2.03/parity.json",

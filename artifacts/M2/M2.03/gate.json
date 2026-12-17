@@ -9,7 +9,7 @@
   ],
   "revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
   "code_revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
-  "evidence_revision": "__EVIDENCE_REVISION__",
+  "evidence_revision": "b07a2fc2b8b823c524a0af9d6204710a73498986",
   "revision_state": "`revision` and `code_revision` are the same tested tree f5fa104, containing the PR #96 re-review fix wave: fatal device_lost preservation through result and selection readback, strict sequence close proof with retained ownership and charges through failed prepare/abort and no-result cleanup, blocked claims while retirement is unresolved, abandonment of quarantined owners and the backend session on forced destruction without teardown proof, one actual per-step MLX owner decision traced at commit/discard with fence-to-decision-to-retirement validation by command identity, actual poll TIMEOUT and detach transition accumulation coverage, and refreshed local macOS/Linux evidence. `evidence_revision` is the commit whose tree contains the refreshed raw logs, traces and metadata; a later metadata commit pins this value and keeps the gate and README out of raw[] so every raw digest matches `evidence_revision`.",
   "generated": "2026-12-17T10:47:07Z",
   "reviewer": "Pending backend-owner review of corrected revision f5fa104. PR #96 re-review by @skg7on (issuecomment-7798318949) requested these six fixes; the prior backend-owner review (issuecomment-7697364776) covered 6e47361.",
