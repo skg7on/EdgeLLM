@@ -52,6 +52,23 @@ public:
   }
   bool terminal() const noexcept { return terminal_; }
 
+  // Bounded generated-token retention. `reserve_generated` sizes the storage
+  // exactly once; after that a published generated token is stored without any
+  // allocation, which lets the owner install a prepared decision under its
+  // lock. `copy_history` returns a slice of the known history, spanning the
+  // prompt/generated boundary when needed.
+  Result<void> reserve_generated(std::uint32_t capacity);
+  [[nodiscard]] std::uint32_t generated_capacity() const noexcept {
+    return static_cast<std::uint32_t>(generated_.size());
+  }
+  Result<void> copy_history(std::uint32_t start, std::uint32_t count,
+                            std::vector<TokenId> &out) const;
+
+  // Precondition: the reserved area has room and exactly `cursor_.emitted`
+  // tokens are stored. The append happens before the matching cursor commit
+  // is published.
+  void append_generated(TokenId token) noexcept;
+
   // A move-only transition bound to its sequence. Preparation validates and
   // captures the next cursor without changing any state; publish() applies it
   // exactly once, without further validation or allocation, under the
@@ -77,6 +94,51 @@ public:
   // Validates and captures the cursor transition without applying it.
   Result<PreparedCommit> prepare_commit(const CompletedStep &step);
 
+  // A terminal-only transition that never touches the cursor. The output cap
+  // publishes the last ordinary token through `PreparedCommit` first and then
+  // this terminal, so a `CompletedStep` never combines `terminal` with
+  // `emitted_token` and the late terminal cannot reinstall a stale cursor.
+  class PreparedTerminal {
+  public:
+    PreparedTerminal(PreparedTerminal &&) noexcept;
+    PreparedTerminal &operator=(PreparedTerminal &&) noexcept;
+    PreparedTerminal(const PreparedTerminal &) = delete;
+    PreparedTerminal &operator=(const PreparedTerminal &) = delete;
+
+    void publish() && noexcept;
+
+  private:
+    friend class Sequence;
+    explicit PreparedTerminal(Sequence *sequence);
+
+    Sequence *sequence_ = nullptr;
+  };
+
+  Result<PreparedTerminal> prepare_terminal();
+
+  // A validated, deferred rewind of the committed prefix. Preparation checks
+  // the replay point without changing state; publish applies it with no
+  // fallible step. The owner captures this before its final reducer call so a
+  // failed transition can never leave the live cursor rewound.
+  class PreparedInvalidation {
+  public:
+    PreparedInvalidation(PreparedInvalidation &&) noexcept;
+    PreparedInvalidation &operator=(PreparedInvalidation &&) noexcept;
+    PreparedInvalidation(const PreparedInvalidation &) = delete;
+    PreparedInvalidation &operator=(const PreparedInvalidation &) = delete;
+
+    void publish() && noexcept;
+
+  private:
+    friend class Sequence;
+    PreparedInvalidation(Sequence *sequence, std::uint32_t replay_from);
+
+    Sequence *sequence_ = nullptr;
+    std::uint32_t replay_from_ = 0;
+  };
+
+  Result<PreparedInvalidation> prepare_invalidate_kv(std::uint32_t replay_from);
+
   // Advances the cursor from a completed step, validating the invariants. This
   // is prepare_commit followed by an immediate publish.
   Result<void> commit(const CompletedStep &step);
@@ -89,6 +151,11 @@ public:
 private:
   Cursor cursor_;
   std::vector<TokenId> prompt_tokens_;
+  // Fixed-size, exactly `generated_capacity()` elements. Only the first
+  // `generated_count_` are live and must equal `cursor_.emitted`.
+  std::vector<TokenId> generated_;
+  std::uint32_t generated_count_ = 0;
+  bool generated_reserved_ = false;
   bool terminal_ = false;
 };
 

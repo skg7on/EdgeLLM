@@ -216,6 +216,29 @@ public:
     return ok();
   }
 
+  // Strict physical release for cleanup paths that must retain ownership until
+  // the backend confirms release. Unlike close(), any failure (including
+  // invalid_argument from a backend that still holds the record) keeps the
+  // handle so a later retry can prove reclamation.
+  [[nodiscard]] Result<void> close_requiring_proof() noexcept {
+    if (handle_ == ELLM_HANDLE_INVALID) {
+      return ok();
+    }
+    if (!domain_) {
+      handle_ = ELLM_HANDLE_INVALID;
+      notify_release();
+      return ok();
+    }
+    auto released = domain_->release(handle_, K);
+    if (!released) {
+      return released;
+    }
+    handle_ = ELLM_HANDLE_INVALID;
+    domain_.reset();
+    notify_release();
+    return ok();
+  }
+
 private:
   OwnedHandle(std::shared_ptr<BackendDomain> domain,
               ellm_handle handle) noexcept
@@ -236,10 +259,10 @@ private:
 
 using Device = OwnedHandle<HandleKind::device>;
 using Model = OwnedHandle<HandleKind::model>;
-using Sequence = OwnedHandle<HandleKind::sequence>;
+using SequenceHandle = OwnedHandle<HandleKind::sequence>;
 using Reservation = OwnedHandle<HandleKind::reservation>;
 using Plan = OwnedHandle<HandleKind::plan>;
-using Event = OwnedHandle<HandleKind::event>;
+using EventHandle = OwnedHandle<HandleKind::event>;
 using ResultHandle = OwnedHandle<HandleKind::result>;
 
 // Validates kind and owner, then invokes `call`. A validation failure never

@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "work_package": "M2.03",
+  "revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
+  "seed": 2,
+  "generated_utc": "2026-12-17T10:46:59Z",
+  "presets": [
+    "macos-arm64-debug",
+    "macos-arm64-release",
+    "linux-arm64-debug",
+    "linux-arm64-release",
+    "linux-arm64-asan",
+    "linux-arm64-tsan"
+  ],
+  "cmake_flags": {
+    "macos": [
+      "EDGELLM_MLX=ON",
+      "EDGELLM_TESTS=ON",
+      "EDGELLM_BUNDLE_MLX=ON"
+    ],
+    "linux": [
+      "EDGELLM_MLX=OFF",
+      "EDGELLM_TESTS=ON"
+    ]
+  },
+  "macos": {
+    "host": "Apple M5 (Gangs-M5-MBP.local)",
+    "device": "Apple M5",
+    "os": "macOS 27.2.1 (26B131)",
+    "kernel": "Darwin 27.2.0",
+    "arch": "arm64",
+    "compiler": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+    "sdk": "MacOSX.sdk 27.2",
+    "cmake": "4.2.3",
+    "ninja": "1.13.2",
+    "mlx": "0.30.5",
+    "metal": "available (native metal backend used by MLX)",
+    "python": "3.14.8 (.venv, offline tooling only)"
+  },
+  "linux": {
+    "host": "leading-tarantula",
+    "provider": "Multipass VM",
+    "note": "native aarch64 Multipass VM reconfigured, rebuilt and rerun at f5fa104; fixed-head GitHub Actions CI run for f5fa104 pending (prior run 49282785591 qualified 6e47361)",
+    "uname": "Linux leading-tarantula 7.0.0-27-generic #27-Ubuntu SMP PREEMPT_DYNAMIC Thu Jun 18 18:59:57 UTC 2026 aarch64 GNU/Linux",
+    "os": "Ubuntu 26.04 LTS",
+    "arch": "aarch64",
+    "compiler": "g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+    "cmake": "4.2.3",
+    "ninja": "1.13.2",
+    "cores": 4,
+    "clang_format": "not installed; T-M0-01.format is not registered in the VM"
+  },
+  "sanitizers": {
+    "linux-arm64-asan": "AddressSanitizer and UndefinedBehaviorSanitizer",
+    "linux-arm64-tsan": "ThreadSanitizer"
+  },
+  "source_files": {
+    "environment_txt": "artifacts/M2/M2.03/raw/environment.txt",
+    "linux_environment_txt": "artifacts/M2/M2.03/raw/linux-arm64-environment.txt"
+  },
+  "ci": {
+    "provider": "github-actions",
+    "workflow": ".github/workflows/linux-arm64-ci.yml",
+    "run_url": "pending fixed-head run for f5fa104; prior run https://github.com/skg7on/EdgeLLM/actions/runs/49282785591",
+    "conclusion": "pending",
+    "tested_revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
+    "presets": [
+      "linux-arm64-debug",
+      "linux-arm64-release",
+      "linux-arm64-asan",
+      "linux-arm64-tsan"
+    ]
+  }
+}

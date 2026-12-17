@@ -92,12 +92,21 @@ M0.06 feature bits are:
 | `ELLM_FEATURE_SNAPSHOT` | snapshot/restore | off |
 | `ELLM_FEATURE_DEVICE_SAMPLING` | on-device sampling | off |
 | `ELLM_FEATURE_PREFIX_SHARING` | snapshot-based prefix reuse | off |
+| `ELLM_FEATURE_TRANSACTION` | private destination and submit proof | off |
 
 Dense, paged and opaque state are distinct tagged alternatives. They cannot be
 swapped mid-session without a validated migration or replay. A required feature
 that is absent fails closed with `ELLM_STATUS_UNSUPPORTED_CAPABILITY`; no silent
 fallback from fused-quantized to dequantized, full attention to sliding window,
 or paged to dense.
+
+`ELLM_FEATURE_TRANSACTION` extends `submit` and `drain` with sized records
+instead of adding a dispatch slot. A profile row may advertise it only when the
+validated table's `provided_features` includes it; otherwise registration's
+table-backed feature check rejects the session as an internal-invariant contract
+violation before any model is loaded. A caller that requires it on a legacy
+profile is denied at negotiation, before reservation. The transaction feature is
+default off and never implied by dense state.
 
 ### 5. M0 inputs
 

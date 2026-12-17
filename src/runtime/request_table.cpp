@@ -21,6 +21,8 @@ namespace {
 
 bool is_fenced(ActionKind kind) noexcept {
   switch (kind) {
+  case ActionKind::Retry:
+  case ActionKind::ControlCommit:
   case ActionKind::Progress:
   case ActionKind::LastStep:
   case ActionKind::Error:
@@ -87,6 +89,10 @@ std::optional<Phase> next_phase(Phase from, ActionKind action) {
     return from == P::Runnable ? std::optional{P::InFlight} : std::nullopt;
   case A::Preempt:
     return from == P::Runnable ? std::optional{P::Preempted} : std::nullopt;
+  case A::Retry:
+    return from == P::InFlight ? std::optional{P::Preempted} : std::nullopt;
+  case A::ControlCommit:
+    return from == P::InFlight ? std::optional{P::Cancelled} : std::nullopt;
   case A::Replay:
     return from == P::Preempted ? std::optional{P::Queued} : std::nullopt;
   case A::Progress:
@@ -99,6 +105,33 @@ std::optional<Phase> next_phase(Phase from, ActionKind action) {
     return from == P::InFlight ? std::optional{P::Cancelled} : std::nullopt;
   case A::Fence:
     return from == P::Draining ? std::optional{P::Cancelled} : std::nullopt;
+  case A::Quarantine:
+    switch (from) {
+    case P::Queued:
+    case P::Runnable:
+    case P::Preempted:
+      return std::optional{P::Failed};
+    case P::InFlight:
+      return std::optional{P::Draining};
+    case P::Draining:
+    case P::Finished:
+    case P::Failed:
+    case P::Cancelled:
+      return std::optional{from};
+    default:
+      return std::nullopt;
+    }
+  case A::TeardownVerified:
+    // apply() picks the exact terminal phase from the recorded control
+    // outcome; the pure transition table can only name the default. A repeated
+    // verified teardown is an idempotent no-op.
+    if (from == P::Draining) {
+      return std::optional{P::Failed};
+    }
+    if (from == P::Finished || from == P::Failed || from == P::Cancelled) {
+      return std::optional{from};
+    }
+    return std::nullopt;
   case A::Cancel:
   case A::Detach:
   case A::Shutdown:
@@ -145,6 +178,7 @@ Result<RequestKey> RequestTable::allocate(RequestId id) {
     slot.device_leases = 0;
     slot.epoch = 1;
     slot.terminal_count = 0;
+    slot.control_drain = false;
     return ok(RequestKey{static_cast<std::uint32_t>(index), slot.generation});
   }
   return fail<RequestKey>(
@@ -170,7 +204,12 @@ Result<Effects> RequestTable::apply(RequestKey key, Action action) {
         Error(StatusCode::internal_invariant, "request: invalid transition"));
   }
 
-  const Phase target = *next;
+  Phase target = *next;
+  if (action.kind == ActionKind::TeardownVerified && target == Phase::Failed &&
+      slot.control_drain) {
+    // Preserve the first terminal reason chosen by the winning control.
+    target = Phase::Cancelled;
+  }
   if (target == slot.phase) {
     return ok(Effects{});
   }
@@ -190,6 +229,23 @@ Result<Effects> RequestTable::apply(RequestKey key, Action action) {
     ++slot.epoch;
     ++slot.device_leases;
     effects = Effects{EffectKind::Dispatch, slot.epoch, EndReason::max_tokens};
+    break;
+  case ActionKind::Retry:
+    // The invalidated command's one device lease ends here; the fresh rebuild
+    // is admitted later through Replay/Admit. No publication is produced.
+    if (slot.device_leases > 0) {
+      --slot.device_leases;
+    }
+    effects = Effects{};
+    break;
+  case ActionKind::ControlCommit:
+    // One terminal outcome and one lease release from the single fenced
+    // transition; the owner publishes the matching terminal event.
+    if (slot.device_leases > 0) {
+      --slot.device_leases;
+    }
+    ++slot.terminal_count;
+    effects = Effects{EffectKind::PublishTerminal, 0, action.terminal_reason};
     break;
   case ActionKind::Progress:
     if (slot.device_leases > 0) {
@@ -233,8 +289,24 @@ Result<Effects> RequestTable::apply(RequestKey key, Action action) {
   case ActionKind::Shutdown:
   case ActionKind::Deadline:
     ++slot.terminal_count;
+    if (target == Phase::Draining) {
+      slot.control_drain = true;
+    }
     effects =
         Effects{EffectKind::PublishTerminal, 0, control_reason(action.kind)};
+    break;
+  case ActionKind::Quarantine:
+    // A waiting request fails now. An in-flight one enters Draining and keeps
+    // its device lease; it publishes exactly one failure terminal here and a
+    // later verified teardown retires it without a second outcome.
+    ++slot.terminal_count;
+    effects = Effects{EffectKind::PublishTerminal, 0, EndReason::failed};
+    break;
+  case ActionKind::TeardownVerified:
+    if (slot.device_leases > 0) {
+      --slot.device_leases;
+    }
+    effects = Effects{EffectKind::Release, 0, EndReason::max_tokens};
     break;
   default:
     effects = Effects{};
@@ -280,6 +352,7 @@ Result<bool> RequestTable::try_recycle(RequestKey key) {
   slot.phase = Phase::Free;
   slot.id = 0;
   slot.terminal_count = 0;
+  slot.control_drain = false;
   return ok(true);
 }
 

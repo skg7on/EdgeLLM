@@ -14,6 +14,11 @@
 
 #include "state/sequence_cursor.hpp"
 
+#include <new>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
 namespace edgellm {
 
 Result<Sequence> Sequence::from_prompt(std::vector<TokenId> prompt_tokens) {
@@ -103,17 +108,151 @@ Result<void> Sequence::commit(const CompletedStep &step) {
   return ok();
 }
 
-Result<void> Sequence::invalidate_kv(std::uint32_t replay_from) {
+Sequence::PreparedInvalidation::PreparedInvalidation(Sequence *sequence,
+                                                     std::uint32_t replay_from)
+    : sequence_(sequence), replay_from_(replay_from) {}
+
+Sequence::PreparedInvalidation::PreparedInvalidation(
+    PreparedInvalidation &&other) noexcept
+    : sequence_(other.sequence_), replay_from_(other.replay_from_) {
+  other.sequence_ = nullptr;
+}
+
+Sequence::PreparedInvalidation &Sequence::PreparedInvalidation::operator=(
+    PreparedInvalidation &&other) noexcept {
+  if (this != &other) {
+    sequence_ = other.sequence_;
+    replay_from_ = other.replay_from_;
+    other.sequence_ = nullptr;
+  }
+  return *this;
+}
+
+void Sequence::PreparedInvalidation::publish() && noexcept {
+  if (sequence_ == nullptr) {
+    return;
+  }
+  sequence_->cursor_.committed_kv = replay_from_;
+  sequence_ = nullptr;
+}
+
+Result<Sequence::PreparedInvalidation>
+Sequence::prepare_invalidate_kv(std::uint32_t replay_from) {
   if (terminal_) {
-    return fail<void>(Error(StatusCode::invalid_argument,
-                            "sequence: cannot replay after terminal"));
+    return fail<PreparedInvalidation>(
+        Error(StatusCode::invalid_argument,
+              "sequence: cannot replay after terminal"));
   }
   if (replay_from > cursor_.committed_kv) {
-    return fail<void>(Error(StatusCode::invalid_argument,
-                            "sequence: replay point exceeds committed prefix"));
+    return fail<PreparedInvalidation>(
+        Error(StatusCode::invalid_argument,
+              "sequence: replay point exceeds committed prefix"));
   }
-  cursor_.committed_kv = replay_from;
+  return ok(PreparedInvalidation(this, replay_from));
+}
+
+Result<void> Sequence::invalidate_kv(std::uint32_t replay_from) {
+  auto prepared = prepare_invalidate_kv(replay_from);
+  if (!prepared) {
+    return prepared.error();
+  }
+  std::move(prepared.value()).publish();
   return ok();
+}
+
+Result<void> Sequence::reserve_generated(std::uint32_t capacity) {
+  if (generated_reserved_) {
+    return fail<void>(Error(StatusCode::invalid_argument,
+                            "sequence: generated area reserved twice"));
+  }
+  if (generated_count_ != 0) {
+    return fail<void>(Error(StatusCode::invalid_argument,
+                            "sequence: generated tokens already stored"));
+  }
+  try {
+    generated_.assign(static_cast<std::size_t>(capacity), TokenId{0});
+  } catch (const std::bad_alloc &) {
+    return fail<void>(
+        Error(StatusCode::resource_exhausted, "sequence: generated storage"));
+  } catch (const std::length_error &) {
+    return fail<void>(
+        Error(StatusCode::resource_exhausted, "sequence: generated storage"));
+  }
+  generated_reserved_ = true;
+  return ok();
+}
+
+Result<void> Sequence::copy_history(std::uint32_t start, std::uint32_t count,
+                                    std::vector<TokenId> &out) const {
+  if (start > cursor_.history_len || count > cursor_.history_len - start) {
+    return fail<void>(Error(StatusCode::invalid_argument,
+                            "sequence: history slice out of bounds"));
+  }
+  if (cursor_.prompt_len != prompt_tokens_.size() ||
+      generated_count_ != cursor_.emitted ||
+      cursor_.prompt_len + cursor_.emitted != cursor_.history_len) {
+    return fail<void>(Error(StatusCode::internal_invariant,
+                            "sequence: history retention mismatch"));
+  }
+  try {
+    out.clear();
+    out.reserve(count);
+    for (std::uint32_t offset = 0; offset < count; ++offset) {
+      const std::uint32_t position = start + offset;
+      if (position < cursor_.prompt_len) {
+        out.push_back(prompt_tokens_[position]);
+      } else {
+        out.push_back(generated_[position - cursor_.prompt_len]);
+      }
+    }
+  } catch (const std::bad_alloc &) {
+    return fail<void>(
+        Error(StatusCode::resource_exhausted, "sequence: history slice"));
+  } catch (const std::length_error &) {
+    return fail<void>(
+        Error(StatusCode::resource_exhausted, "sequence: history slice"));
+  }
+  return ok();
+}
+
+void Sequence::append_generated(TokenId token) noexcept {
+  if (generated_count_ < generated_.size()) {
+    generated_[generated_count_] = token;
+    ++generated_count_;
+  }
+}
+
+Sequence::PreparedTerminal::PreparedTerminal(Sequence *sequence)
+    : sequence_(sequence) {}
+
+Sequence::PreparedTerminal::PreparedTerminal(PreparedTerminal &&other) noexcept
+    : sequence_(other.sequence_) {
+  other.sequence_ = nullptr;
+}
+
+Sequence::PreparedTerminal &
+Sequence::PreparedTerminal::operator=(PreparedTerminal &&other) noexcept {
+  if (this != &other) {
+    sequence_ = other.sequence_;
+    other.sequence_ = nullptr;
+  }
+  return *this;
+}
+
+void Sequence::PreparedTerminal::publish() && noexcept {
+  if (sequence_ == nullptr) {
+    return;
+  }
+  sequence_->terminal_ = true;
+  sequence_ = nullptr;
+}
+
+Result<Sequence::PreparedTerminal> Sequence::prepare_terminal() {
+  if (terminal_) {
+    return fail<PreparedTerminal>(
+        Error(StatusCode::invalid_argument, "sequence: already terminal"));
+  }
+  return ok(PreparedTerminal(this));
 }
 
 } // namespace edgellm

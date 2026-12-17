@@ -46,6 +46,32 @@ _Static_assert(ELLM_LAYOUT_OPAQUE == 3, "layout constants shifted");
 _Static_assert((uint32_t)ELLM_FEATURE_COPY == (1u << 7), "copy feature bit");
 _Static_assert((uint32_t)ELLM_FEATURE_ROLLBACK == (1u << 8),
                "rollback feature bit");
+_Static_assert((uint32_t)ELLM_FEATURE_TRANSACTION == (1u << 9),
+               "transaction feature bit");
+_Static_assert((uint32_t)ELLM_TX_SUBMIT == 1, "tx submit tag");
+_Static_assert((uint32_t)ELLM_TX_TEARDOWN == 2, "tx teardown tag");
+_Static_assert((uint32_t)ELLM_TX_UNPROVEN == 0, "tx unproven outcome");
+_Static_assert((uint32_t)ELLM_TX_NO_WORK == 1, "tx no-work outcome");
+_Static_assert((uint32_t)ELLM_TX_ACCEPTED == 2, "tx accepted outcome");
+_Static_assert(sizeof(ellm_tx_submit_desc) == 48, "ellm_tx_submit_desc layout");
+_Static_assert(sizeof(ellm_tx_teardown_desc) == 40,
+               "ellm_tx_teardown_desc layout");
+_Static_assert(offsetof(ellm_tx_submit_desc, base) == 0,
+               "tx submit base must be first");
+_Static_assert(offsetof(ellm_tx_submit_desc, tag) == 24,
+               "tx submit tag offset");
+_Static_assert(offsetof(ellm_tx_submit_desc, reserved) == 28,
+               "tx submit reserved offset");
+_Static_assert(offsetof(ellm_tx_submit_desc, candidate) == 32,
+               "tx submit candidate offset");
+_Static_assert(offsetof(ellm_tx_submit_desc, outcome_out) == 40,
+               "tx submit outcome offset");
+_Static_assert(offsetof(ellm_tx_teardown_desc, base) == 0,
+               "tx teardown base must be first");
+_Static_assert(offsetof(ellm_tx_teardown_desc, tag) == 24,
+               "tx teardown tag offset");
+_Static_assert(offsetof(ellm_tx_teardown_desc, destroyed_out) == 32,
+               "tx teardown destroyed offset");
 
 _Static_assert(sizeof(ellm_profile_row) == 72, "ellm_profile_row layout");
 _Static_assert(sizeof(ellm_open_device_desc) == 24,
@@ -254,6 +280,86 @@ int main(void) {
   }
   if (table.open_device(NULL) != ELLM_STATUS_INVALID_ARGUMENT) {
     return 38;
+  }
+
+  /* The transaction extension passes the base member's address, declares the
+     full record size, defaults its outputs to zero and is rejected when the
+     declared size is truncated to the base record. */
+  {
+    ellm_tx_submit_desc submit_tx = {0};
+    submit_tx.base.header.abi_version = ELLM_ABI_VERSION;
+    submit_tx.base.header.struct_size = (uint32_t)sizeof(ellm_tx_submit_desc);
+    submit_tx.tag = ELLM_TX_SUBMIT;
+    if ((void *)&submit_tx != (void *)&submit_tx.base) {
+      return 40;
+    }
+    if (submit_tx.outcome_out != NULL ||
+        submit_tx.candidate != ELLM_HANDLE_INVALID) {
+      return 41;
+    }
+    if (ellm_check_header(&submit_tx.base.header,
+                          (uint32_t)sizeof(ellm_tx_submit_desc)) !=
+        ELLM_STATUS_OK) {
+      return 42;
+    }
+    submit_tx.base.header.struct_size = (uint32_t)sizeof(ellm_submit_desc);
+    if (ellm_check_header(&submit_tx.base.header,
+                          (uint32_t)sizeof(ellm_tx_submit_desc)) !=
+        ELLM_STATUS_ABI_MISMATCH) {
+      return 43;
+    }
+    submit_tx.base.header.struct_size = (uint32_t)sizeof(ellm_tx_submit_desc);
+    if (table.submit(&submit_tx.base) != ELLM_STATUS_OK) {
+      return 44;
+    }
+  }
+
+  {
+    ellm_tx_teardown_desc teardown_tx = {0};
+    teardown_tx.base.header.abi_version = ELLM_ABI_VERSION;
+    teardown_tx.base.header.struct_size =
+        (uint32_t)sizeof(ellm_tx_teardown_desc);
+    teardown_tx.tag = ELLM_TX_TEARDOWN;
+    if ((void *)&teardown_tx != (void *)&teardown_tx.base) {
+      return 45;
+    }
+    if (teardown_tx.destroyed_out != NULL) {
+      return 46;
+    }
+    teardown_tx.base.header.struct_size = (uint32_t)sizeof(ellm_drain_desc);
+    if (ellm_check_header(&teardown_tx.base.header,
+                          (uint32_t)sizeof(ellm_tx_teardown_desc)) !=
+        ELLM_STATUS_ABI_MISMATCH) {
+      return 47;
+    }
+  }
+
+  /* No call may write outside the declared record: guard bytes around an
+     extended submit stay untouched. */
+  {
+    struct {
+      unsigned char before[8];
+      ellm_tx_submit_desc record;
+      unsigned char after[8];
+    } guarded;
+    uint32_t outcome = ELLM_TX_UNPROVEN;
+    for (int i = 0; i < 8; ++i) {
+      guarded.before[i] = 0xA5;
+      guarded.after[i] = 0xA5;
+    }
+    guarded.record.base.header.abi_version = ELLM_ABI_VERSION;
+    guarded.record.base.header.struct_size =
+        (uint32_t)sizeof(ellm_tx_submit_desc);
+    guarded.record.tag = ELLM_TX_SUBMIT;
+    guarded.record.outcome_out = &outcome;
+    if (table.submit(&guarded.record.base) != ELLM_STATUS_OK) {
+      return 48;
+    }
+    for (int i = 0; i < 8; ++i) {
+      if (guarded.before[i] != 0xA5 || guarded.after[i] != 0xA5) {
+        return 49;
+      }
+    }
   }
 #endif /* EDGELLM_M2_ABI_TABLE */
 

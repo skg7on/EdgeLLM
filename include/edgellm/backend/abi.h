@@ -85,7 +85,12 @@ enum {
   ELLM_FEATURE_DEVICE_SAMPLING = 1u << 5,
   ELLM_FEATURE_PREFIX_SHARING = 1u << 6,
   ELLM_FEATURE_COPY = 1u << 7,
-  ELLM_FEATURE_ROLLBACK = 1u << 8
+  ELLM_FEATURE_ROLLBACK = 1u << 8,
+  // Extends the existing submit and drain operations with the sized
+  // transaction records below. It adds no dispatch-table slot, so a table
+  // advertises it in `provided_features` only when it accepts the extended
+  // descriptors.
+  ELLM_FEATURE_TRANSACTION = 1u << 9
 };
 
 // Element dtypes advertised by a model profile. A value the core does not
@@ -478,6 +483,45 @@ typedef struct ellm_drain_desc {
   ellm_handle device;
   uint64_t timeout_ns;
 } ellm_drain_desc;
+
+// ---------------------------------------------------------------------------
+// ELLM_FEATURE_TRANSACTION extension records. These extend the existing
+// `submit` and `drain` operations without adding a dispatch-table slot. A
+// caller passes the address of the first member (`base`) and declares the
+// full record size in `base.header.struct_size`. A backend validates the size,
+// the tag, the reserved word and every output pointer before reading the
+// extension, so an unextended caller can never be mistaken for an extended
+// one.
+// ---------------------------------------------------------------------------
+
+enum { ELLM_TX_SUBMIT = 1, ELLM_TX_TEARDOWN = 2 };
+
+// Outcome reported by an extended submit. `ELLM_TX_UNPROVEN` is the safe
+// default: a backend that never writes the output leaves the caller unable to
+// roll back. `ELLM_TX_NO_WORK` proves that no physical work was transferred.
+enum { ELLM_TX_UNPROVEN = 0, ELLM_TX_NO_WORK = 1, ELLM_TX_ACCEPTED = 2 };
+
+// Extended submit. `candidate` must be an empty, distinct sequence of the same
+// model that receives the new dense state; the plan's source sequence is never
+// mutated. `outcome_out` must be non-null and is written with one of the
+// `ELLM_TX_*` outcome values.
+typedef struct ellm_tx_submit_desc {
+  ellm_submit_desc base;
+  uint32_t tag;          /* ELLM_TX_SUBMIT */
+  uint32_t reserved;     /* zero */
+  ellm_handle candidate; /* empty, distinct, same model */
+  uint32_t *outcome_out; /* ELLM_TX_UNPROVEN by default */
+} ellm_tx_submit_desc;
+
+// Extended drain. A plain `ellm_drain_desc` stays nondestructive. The explicit
+// teardown request reports in `destroyed_out` when the context destruction is
+// proven; a backend must not report it for an ordinary drain.
+typedef struct ellm_tx_teardown_desc {
+  ellm_drain_desc base;
+  uint32_t tag;            /* ELLM_TX_TEARDOWN */
+  uint32_t reserved;       /* zero */
+  uint32_t *destroyed_out; /* zero until destruction is proven */
+} ellm_tx_teardown_desc;
 
 // Optional extension descriptors. Their dispatch slots are present only when
 // the corresponding feature bit is advertised and lies inside struct_size.

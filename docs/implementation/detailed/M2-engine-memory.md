@@ -115,6 +115,66 @@ rejected before allocation and remains M2.03.
 - [ ] Green — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-03'` and `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-03'`. Expect zero premature reuse/double terminals and materialized cache/output parity on real MLX.
 - [ ] Commit transaction and completion changes with backend-owner review. Save transition fault matrix and a Mac fence trace.
 
+**Result (2026-12-14)** — `PASS` at the tested revision `6e47361`, evidence
+revision `f4483933276b2d459ed729d89c1e010656e67638`; see the
+[package evidence](../../../artifacts/M2/M2.03/README.md) and
+[gate](../../../artifacts/M2/M2.03/gate.json). Production code is `19e739a`
+(Tasks 1–6) plus the earlier review fixes `bf592e0`, `2653455`, `c73df80`,
+`e597157`, `cb42bf9`, `40fadc6` and the complete PR #96 backend-owner review
+wave in `6e47361`: gate-serialized live cancellation/deadline/shutdown controls
+rechecked at submit and publication, approved-estimate binding with drift
+rejection before reserve, device loss through either status channel,
+child-first physical cleanup with retained refused owners/charges and timeout
+until acknowledgement, discarded overflow KV charges retained through close
+acknowledgement, unbounded polling of a known pending event with bounded
+interval, worker-thread session open/release, legacy transaction negotiation
+rejection, telemetry-verified teardown with unreachable-child reclamation, and
+MLX fence/owner-decision/retirement traced separately. Every P1 and additional
+review item has a regression test and no item is deferred. On macOS ARM64 all
+eight `T-M2-03` cases pass in debug and release (seven portable plus the
+Apple-only `mlx_fence`), and the full debug suite is 72/72. On native Linux
+ARM64 `debug`, `release`, `asan` (ASan+UBSan) and `tsan` the seven portable
+cases pass 7/7 each and the predecessor filter passes 17/17 each with zero
+ThreadSanitizer warnings, reproduced in the Multipass aarch64 Ubuntu 26.04 VM
+(GCC 15.2.0) and in fixed-head GitHub Actions [Linux ARM64 CI run
+49282785591](https://github.com/skg7on/EdgeLLM/actions/runs/49282785591). The
+macOS mock trace has 112 observations, the native MLX trace 25, and the
+Linux-prefixed mock trace 112; all pass the independent validator, including
+new negative controls for a published MLX row without a fence and
+verified-teardown rows with live handles. The core audit passes on macOS and
+Linux.
+
+**Re-review result (2026-12-17)** — `PASS` (local) at corrected revision
+`f5fa104fd8a3bf5ef9c6920551478a2582e7f174`, evidence revision
+`b07a2fc2b8b823c524a0af9d6204710a73498986`; see the [package evidence](../../../artifacts/M2/M2.03/README.md)
+and [gate](../../../artifacts/M2/M2.03/gate.json). The PR #96 re-review fix wave
+preserves `device_lost` through result and selection readback, retains refused
+sequence ownership and resident charges through close/cleanup, blocks claims
+while retirement is unresolved, keeps quarantined owners and the backend
+session alive through forced shutdown without proof, traces one actual owner
+decision per MLX step with early `client_terminal` rows distinct and validates
+fence → decision → retirement by command identity, and exercises real poll
+`TIMEOUT`s with accumulated detach transitions. macOS debug/release pass 8/8
+and the full debug suite passes 72/72; the four Linux ARM64 presets were
+rebuilt and rerun in the Multipass VM (7/7 M2.03 and 17/17 predecessor each,
+zero TSan warnings). The macOS/Linux mock traces have 128 observations and the
+native MLX trace 28 with seven owner-decision rows; all validate, including
+missing-owner-decision and verified-teardown controls. Identifiable
+backend-owner review of `f5fa104` and a fixed-head GitHub Actions run remain
+pending.
+
+Deviations and handoff: Metal capture is `N/A`
+(`edgellm_m2_mlx_fence` emits the bounded JSONL fence trace, not
+`MTLCaptureManager`); existing capture tests still cover that path. Numeric
+parity maxima are recorded (K/V `0.02656`, selected logits `0.03721`) with
+per-layer arrays and separate fence/decision/retirement observations. The MLX
+adapter cannot prove context destruction from a no-op drain, so a quarantined
+MLX engine stays contained and unreleasable under the Task 5 policy until the
+process terminates. Allocator observations and process footprint are left to
+M2.04 and M5. M2.04 supplies the shared multi-request ledger behind the
+single-request reservation seam, M2.05 the 100,000-operation deterministic
+replay, and M2.06 the installed engine and CLI path.
+
 ### M2.04 — Budget governor and reservation ledger
 
 **Owner/dependencies** — A/B, after M2.02–03. Evidence in `artifacts/M2/M2.04/`.

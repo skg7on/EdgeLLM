@@ -15,8 +15,9 @@
 // T-M2-02.mlx_registration (Apple only): the Apple composition registers mock,
 // cpu_ref and mlx. Probing the real MLX device reports the dense activation
 // rows, loading the tiny safetensors checkpoint reports a model-specific row,
-// and every execution entry rejects before allocation until a fenced completion
-// path exists. Releasing the model and device leaves no live handles.
+// and the qualified dense transaction row estimates/reserves/prepares while
+// malformed or unqualified descriptors fail closed without allocating or
+// changing telemetry. Releasing the model and device leaves no live handles.
 
 #include <array>
 #include <cstddef>
@@ -255,63 +256,191 @@ void test_registration_and_rejection() {
     CHECK(row.exact_batch == 1);
     CHECK(row.vocab_size > 0);
     CHECK(row.reserved == 0);
+    // The locked tiny-GQA FP32 fixture is the only qualified transaction row.
+    CHECK((row.caps.feature_flags & ELLM_FEATURE_TRANSACTION) != 0);
   }
 
-  // Execution is unavailable: estimate, reserve and prepare reject before any
-  // allocation, and no reservation handle is written.
-  ellm_batch_item item{};
-  item.query_count = 1;
-  item.emit_policy = ELLM_EMIT_NEXT_TOKEN;
-  item.token_range = {0, 0};
-  item.position_range = {0, 0};
-  ellm_batch_desc batch = make_desc<ellm_batch_desc>();
-  batch.model = session.model();
-  batch.layout_id = ELLM_LAYOUT_DENSE;
-  batch.mode = ELLM_STATE_MODE_DENSE;
-  batch.items = &item;
-  batch.item_count = 1;
+  const auto telemetry_now = [&]() -> ellm_telemetry {
+    ellm_telemetry out{};
+    init_output_header(out);
+    ellm_telemetry_desc desc = make_desc<ellm_telemetry_desc>();
+    desc.device = session.device();
+    desc.telemetry_out = &out;
+    CHECK(api.telemetry(&desc) == ELLM_STATUS_OK);
+    return out;
+  };
 
+  // Execution now qualifies the locked tiny-GQA FP32 transaction row. A real
+  // sequence is the batch source; malformed or unqualified descriptors fail
+  // closed without allocating or changing telemetry.
+  ellm_profile_row profile = session.profile().actual;
+  ellm_handle sequence = ELLM_HANDLE_INVALID;
   {
-    ellm_memory_estimate estimate{};
-    ellm_estimate_desc desc = make_desc<ellm_estimate_desc>();
-    desc.model = session.model();
-    desc.batch = &batch;
-    desc.estimate_out = &estimate;
-    CHECK(api.estimate(&desc) == ELLM_STATUS_UNSUPPORTED_CAPABILITY);
-  }
-  {
-    ellm_handle reservation = ELLM_HANDLE_INVALID;
-    ellm_reserve_desc desc = make_desc<ellm_reserve_desc>();
-    desc.model = session.model();
-    desc.batch = &batch;
-    desc.estimate = nullptr;
-    desc.reservation_out = &reservation;
-    CHECK(api.reserve(&desc) == ELLM_STATUS_UNSUPPORTED_CAPABILITY);
-    CHECK(reservation == ELLM_HANDLE_INVALID);
-  }
-  {
-    ellm_handle plan = ELLM_HANDLE_INVALID;
-    ellm_prepare_desc desc = make_desc<ellm_prepare_desc>();
-    desc.model = session.model();
-    desc.reservation = ELLM_HANDLE_INVALID;
-    desc.batch = &batch;
-    desc.epoch = 1;
-    desc.plan_out = &plan;
-    CHECK(api.prepare(&desc) == ELLM_STATUS_UNSUPPORTED_CAPABILITY);
-    CHECK(plan == ELLM_HANDLE_INVALID);
-  }
-
-  // A real sequence can be created and released even though execution is not
-  // available.
-  {
-    ellm_profile_row profile = session.profile().actual;
-    ellm_handle sequence = ELLM_HANDLE_INVALID;
     ellm_create_sequence_desc desc = make_desc<ellm_create_sequence_desc>();
     desc.model = session.model();
     desc.profile = &profile;
     desc.sequence_out = &sequence;
     CHECK(api.create_sequence(&desc) == ELLM_STATUS_OK);
     CHECK(sequence != ELLM_HANDLE_INVALID);
+  }
+
+  const std::vector<std::int32_t> tokens{104};
+  const std::vector<std::uint32_t> positions{0};
+  ellm_batch_item item{};
+  item.prior_kv = 0;
+  item.query_count = 1;
+  item.emit_policy = ELLM_EMIT_NEXT_TOKEN;
+  item.token_range = {0, 1};
+  item.position_range = {0, 1};
+  item.sequence_state = sequence;
+  ellm_batch_desc batch = make_desc<ellm_batch_desc>();
+  batch.model = session.model();
+  batch.layout_id = ELLM_LAYOUT_DENSE;
+  batch.mode = ELLM_STATE_MODE_DENSE;
+  batch.items = &item;
+  batch.item_count = 1;
+  batch.tokens = tokens.data();
+  batch.token_count = tokens.size();
+  batch.positions = positions.data();
+  batch.position_count = positions.size();
+
+  const ellm_telemetry before = telemetry_now();
+
+  // Malformed descriptors: a missing batch, a short batch header and a token
+  // range that disagrees with the query all fail before any allocation.
+  {
+    ellm_memory_estimate estimate{};
+    ellm_estimate_desc desc = make_desc<ellm_estimate_desc>();
+    desc.model = session.model();
+    desc.batch = nullptr;
+    desc.estimate_out = &estimate;
+    CHECK(api.estimate(&desc) == ELLM_STATUS_INVALID_ARGUMENT);
+
+    ellm_batch_item bad_item = item;
+    bad_item.token_range = {0, 0};
+    ellm_batch_desc bad_batch = batch;
+    bad_batch.items = &bad_item;
+    ellm_estimate_desc bad_desc = make_desc<ellm_estimate_desc>();
+    bad_desc.model = session.model();
+    bad_desc.batch = &bad_batch;
+    bad_desc.estimate_out = &estimate;
+    CHECK(api.estimate(&bad_desc) == ELLM_STATUS_INVALID_ARGUMENT);
+
+    ellm_batch_desc short_batch = batch;
+    short_batch.header.struct_size =
+        static_cast<std::uint32_t>(sizeof(ellm_header));
+    ellm_estimate_desc short_desc = make_desc<ellm_estimate_desc>();
+    short_desc.model = session.model();
+    short_desc.batch = &short_batch;
+    short_desc.estimate_out = &estimate;
+    CHECK(api.estimate(&short_desc) == ELLM_STATUS_ABI_MISMATCH);
+
+    // No allocation: a malformed reserve or prepare leaves its output handle
+    // invalid.
+    ellm_handle reservation = ELLM_HANDLE_INVALID;
+    ellm_reserve_desc reserve = make_desc<ellm_reserve_desc>();
+    reserve.model = session.model();
+    reserve.batch = &batch;
+    reserve.estimate = nullptr;
+    reserve.reservation_out = &reservation;
+    CHECK(api.reserve(&reserve) == ELLM_STATUS_INVALID_ARGUMENT);
+    CHECK(reservation == ELLM_HANDLE_INVALID);
+
+    ellm_handle plan = ELLM_HANDLE_INVALID;
+    ellm_prepare_desc prepare = make_desc<ellm_prepare_desc>();
+    prepare.model = session.model();
+    prepare.reservation = ELLM_HANDLE_INVALID;
+    prepare.batch = &batch;
+    prepare.epoch = 1;
+    prepare.plan_out = &plan;
+    CHECK(api.prepare(&prepare) == ELLM_STATUS_INVALID_ARGUMENT);
+    CHECK(plan == ELLM_HANDLE_INVALID);
+  }
+
+  // Unsupported profiles: non-dense state and a zero-query item are not the
+  // qualified dense row.
+  {
+    ellm_batch_desc paged = batch;
+    paged.mode = ELLM_STATE_MODE_PAGED;
+    ellm_memory_estimate estimate{};
+    ellm_estimate_desc desc = make_desc<ellm_estimate_desc>();
+    desc.model = session.model();
+    desc.batch = &paged;
+    desc.estimate_out = &estimate;
+    CHECK(api.estimate(&desc) == ELLM_STATUS_UNSUPPORTED_CAPABILITY);
+
+    ellm_batch_item zero_item = item;
+    zero_item.query_count = 0;
+    zero_item.token_range = {0, 0};
+    zero_item.position_range = {0, 0};
+    ellm_batch_desc zero_batch = batch;
+    zero_batch.items = &zero_item;
+    ellm_estimate_desc zero_desc = make_desc<ellm_estimate_desc>();
+    zero_desc.model = session.model();
+    zero_desc.batch = &zero_batch;
+    zero_desc.estimate_out = &estimate;
+    CHECK(api.estimate(&zero_desc) == ELLM_STATUS_UNSUPPORTED_CAPABILITY);
+  }
+
+  // Unchanged telemetry and no allocation after every rejected call.
+  {
+    const ellm_telemetry after = telemetry_now();
+    CHECK(after.live_sequences == before.live_sequences);
+    CHECK(after.live_reservations == 0);
+    CHECK(after.live_plans == 0);
+    CHECK(after.live_events == 0);
+    CHECK(after.live_results == 0);
+    CHECK(after.resident_bytes == before.resident_bytes);
+  }
+
+  // The qualified row estimates, reserves and prepares; child-first release
+  // leaves no live runtime handles.
+  {
+    ellm_memory_estimate estimate{};
+    init_output_header(estimate);
+    ellm_estimate_desc estimate_desc = make_desc<ellm_estimate_desc>();
+    estimate_desc.model = session.model();
+    estimate_desc.batch = &batch;
+    estimate_desc.estimate_out = &estimate;
+    CHECK(api.estimate(&estimate_desc) == ELLM_STATUS_OK);
+    CHECK(estimate.resident_delta > 0);
+
+    ellm_handle reservation = ELLM_HANDLE_INVALID;
+    ellm_reserve_desc reserve = make_desc<ellm_reserve_desc>();
+    reserve.model = session.model();
+    reserve.batch = &batch;
+    reserve.estimate = &estimate;
+    reserve.reservation_out = &reservation;
+    CHECK(api.reserve(&reserve) == ELLM_STATUS_OK);
+    CHECK(reservation != ELLM_HANDLE_INVALID);
+
+    ellm_handle plan = ELLM_HANDLE_INVALID;
+    ellm_prepare_desc prepare = make_desc<ellm_prepare_desc>();
+    prepare.model = session.model();
+    prepare.reservation = reservation;
+    prepare.batch = &batch;
+    prepare.epoch = 1;
+    prepare.plan_out = &plan;
+    CHECK(api.prepare(&prepare) == ELLM_STATUS_OK);
+    CHECK(plan != ELLM_HANDLE_INVALID);
+
+    const ellm_telemetry live = telemetry_now();
+    CHECK(live.live_reservations == 1);
+    CHECK(live.live_plans == 1);
+    CHECK(live.live_events == 0);
+    CHECK(live.live_results == 0);
+
+    ellm_release_desc release_plan = make_desc<ellm_release_desc>();
+    release_plan.handle = plan;
+    release_plan.kind = ELLM_HANDLE_PLAN;
+    CHECK(api.release(&release_plan) == ELLM_STATUS_OK);
+    ellm_release_desc release_reservation = make_desc<ellm_release_desc>();
+    release_reservation.handle = reservation;
+    release_reservation.kind = ELLM_HANDLE_RESERVATION;
+    CHECK(api.release(&release_reservation) == ELLM_STATUS_OK);
+  }
+
+  {
     ellm_release_desc release = make_desc<ellm_release_desc>();
     release.handle = sequence;
     release.kind = ELLM_HANDLE_SEQUENCE;

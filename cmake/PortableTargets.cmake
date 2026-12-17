@@ -22,13 +22,18 @@ add_library(edgellm_core STATIC
   src/execution/registry.cpp
   src/execution/cpp_adapter.cpp
   src/execution/capabilities.cpp
+  src/execution/completion.cpp
+  src/execution/device_worker.cpp
   src/execution/descriptors.cpp
+  src/execution/plan.cpp
+  src/execution/reservation.cpp
   src/model/json.cpp
   src/model/sha256.cpp
   src/model/canonical_json.cpp
   src/model/spec.cpp
   src/model/registry.cpp
   src/state/sequence_cursor.cpp
+  src/state/sequence_state.cpp
   src/weights/manifest.cpp
   src/weights/safetensors.cpp
   src/weights/weight_manifest.cpp

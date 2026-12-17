@@ -95,6 +95,22 @@ edgellm_add_fixture_test(edgellm_m1_local_budget T-M1-02.budget
 edgellm_add_fixture_test(edgellm_m1_sequence_cursor T-M1-05.cursor
   tests/unit/sequence_cursor.cpp edgellm_core unit 60)
 
+# The immutable plan and private-write reservation run against the portable
+# built-ins; the translation unit also compiles the engine, model, cursor and
+# descriptor headers together so a name collision fails here.
+add_executable(edgellm_m2_execution_plan tests/unit/execution_plan.cpp)
+edgellm_configure_cxx(edgellm_m2_execution_plan PRIVATE)
+target_link_libraries(edgellm_m2_execution_plan PRIVATE
+  edgellm_builtins_portable)
+target_include_directories(edgellm_m2_execution_plan PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+target_compile_definitions(edgellm_m2_execution_plan PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME T-M2-03.plan COMMAND edgellm_m2_execution_plan)
+set_tests_properties(T-M2-03.plan PROPERTIES
+  LABELS "unit;conformance"
+  TIMEOUT 60)
+
 # edgellm_mock publicly links edgellm_core, which owns the registry itself.
 add_executable(edgellm_m2_registry tests/conformance/registry.cpp)
 edgellm_configure_cxx(edgellm_m2_registry PRIVATE)
@@ -169,6 +185,79 @@ edgellm_add_fixture_test(edgellm_m2_queues T-M2-01.queues
 
 edgellm_add_fixture_test(edgellm_m1_sampler T-M1-06.sampler
   tests/unit/sampler.cpp edgellm_core unit 60)
+
+# The owner-side commit decision: a fenced plan plus a validated result becomes
+# one atomic publication, with replay/invalidation policy and no fallible step
+# after the reducer accepts the transition.
+edgellm_add_fixture_test(edgellm_m2_transaction_commit T-M2-03.commit
+  tests/unit/transaction_commit.cpp edgellm_builtins_portable
+  "unit;conformance" 120)
+# The typed mock-fault capability is minted only from the mock-owned header.
+target_include_directories(edgellm_m2_transaction_commit PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+
+# The M2.03 completion protocol runs a synchronous one-command transaction
+# script: lease retention across pending, timeout and controls, serial
+# identity, quarantine and verified teardown.
+add_executable(edgellm_m2_completion_protocol
+  tests/fault/completion_protocol.cpp)
+edgellm_configure_cxx(edgellm_m2_completion_protocol PRIVATE)
+target_link_libraries(edgellm_m2_completion_protocol PRIVATE edgellm_core)
+add_test(NAME T-M2-03.protocol COMMAND edgellm_m2_completion_protocol)
+set_tests_properties(T-M2-03.protocol PROPERTIES
+  LABELS "fault;unit"
+  TIMEOUT 60)
+
+# The independent trace validator. It runs as a separate case on the same
+# binary and proves the checker rejects early release, duplicate terminals,
+# lost quarantine charge, missing value roots and dropped observations while
+# accepting a fenced abort and a verified teardown.
+add_test(NAME T-M2-03.trace COMMAND edgellm_m2_completion_protocol trace)
+set_tests_properties(T-M2-03.trace PROPERTIES
+  LABELS "fault;unit"
+  TIMEOUT 60)
+
+# The private-destination and submit-proof scripts run against both registered
+# portable tables. The source must never advance, invalid destinations must be
+# rejected before dispatch and only a proven no-work rejection may roll back.
+add_executable(edgellm_m2_submission tests/fault/submission.cpp)
+edgellm_configure_cxx(edgellm_m2_submission PRIVATE)
+target_link_libraries(edgellm_m2_submission PRIVATE edgellm_builtins_portable)
+target_include_directories(edgellm_m2_submission PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_compile_definitions(edgellm_m2_submission PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME T-M2-03.submission COMMAND edgellm_m2_submission)
+set_tests_properties(T-M2-03.submission PROPERTIES
+  LABELS "fault;conformance"
+  TIMEOUT 120)
+
+# The fence-backed device worker through the real owner loop. The mock table is
+# wrapped with a test-only barrier and fault script; a manual clock and bounded
+# condition waits order every pause. The engine and quarantine cases run the
+# same binary with separate arguments.
+add_executable(edgellm_m2_engine_transaction
+  tests/integration/engine_transaction.cpp)
+edgellm_configure_cxx(edgellm_m2_engine_transaction PRIVATE)
+target_link_libraries(edgellm_m2_engine_transaction PRIVATE
+  edgellm_builtins_portable)
+target_include_directories(edgellm_m2_engine_transaction PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/fault")
+target_compile_definitions(edgellm_m2_engine_transaction PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
+add_test(NAME T-M2-03.engine
+  COMMAND edgellm_m2_engine_transaction engine)
+set_tests_properties(T-M2-03.engine PROPERTIES
+  LABELS "integration;fault"
+  TIMEOUT 180)
+
+add_test(NAME T-M2-03.quarantine
+  COMMAND edgellm_m2_engine_transaction quarantine)
+set_tests_properties(T-M2-03.quarantine PROPERTIES
+  LABELS "integration;fault"
+  TIMEOUT 180)
 
 edgellm_add_fixture_test(edgellm_m1_tokenizer T-M1-06.tokenizer
   tests/golden/tokenizer.cpp edgellm_core "golden;unit" 60)

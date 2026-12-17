@@ -1032,17 +1032,21 @@ ellm_batch_desc make_batch(ellm_handle model, std::uint32_t mode,
   return batch;
 }
 
-// A device or model row may not advertise an optional operation the validated
-// dispatch table cannot provide. The session must never be exposed.
+// A device or model row may not advertise an operation the validated dispatch
+// table cannot provide, including the slot-less transaction extension. The
+// session must never be exposed.
 void test_unprovided_optional_rows_reject_open() {
   reset_all();
   auto &b = backend<0>();
   BackendRegistry registry = make_registry();
   const ModelSource source = make_source();
-  const std::array<std::uint32_t, 5> optional = {
-      ELLM_FEATURE_SNAPSHOT, ELLM_FEATURE_PREFIX_SHARING, ELLM_FEATURE_COPY,
-      ELLM_FEATURE_ROLLBACK, ELLM_FEATURE_DEVICE_SAMPLING};
-  for (const std::uint32_t feature : optional) {
+  const std::array<std::uint32_t, 6> provided = {ELLM_FEATURE_SNAPSHOT,
+                                                 ELLM_FEATURE_PREFIX_SHARING,
+                                                 ELLM_FEATURE_COPY,
+                                                 ELLM_FEATURE_ROLLBACK,
+                                                 ELLM_FEATURE_DEVICE_SAMPLING,
+                                                 ELLM_FEATURE_TRANSACTION};
+  for (const std::uint32_t feature : provided) {
     // Device row advertises an operation the table lacks.
     b.device_rows = {
         dense_caps(1, 8, 64, ELLM_DTYPE_F16, ELLM_FEATURE_DENSE | feature)};
@@ -1067,6 +1071,30 @@ void test_unprovided_optional_rows_reject_open() {
     CHECK(!b.execution_dispatched());
     CHECK(b.table.live_count() == 0);
   }
+}
+
+// A legacy profile that does not advertise the transaction extension cannot
+// satisfy a caller that requires it. Negotiation fails before any reservation
+// or execution dispatch, so the caller never reaches a transaction it cannot
+// use.
+void test_transaction_request_on_legacy_profile_fails_closed() {
+  reset_all();
+  auto &b = backend<0>();
+  BackendRegistry registry = make_registry();
+  const ModelSource source = make_source();
+  b.device_rows = {dense_caps(2, 8, 64)};
+  b.model_rows = {make_row(dense_caps(2, 8, 64))};
+
+  auto opened = open_single(
+      registry, source,
+      dense_request(2, 8, 64, ELLM_FEATURE_DENSE | ELLM_FEATURE_TRANSACTION));
+  CHECK(!opened.has_value());
+  if (!opened) {
+    CHECK(opened.error().code() == StatusCode::unsupported_capability);
+  }
+  CHECK(b.reserve_calls == 0);
+  CHECK(b.estimate_calls == 0);
+  CHECK(b.table.live_count() == 0);
 }
 
 // Replacing a session must transfer ownership without closing the destination's
@@ -1415,6 +1443,7 @@ int main() {
   test_empty_device_rows_unsupported();
   test_model_source_ownership();
   test_unprovided_optional_rows_reject_open();
+  test_transaction_request_on_legacy_profile_fails_closed();
   test_session_move_assignment_releases_source();
   test_validate_batch_profile_level();
   test_no_leaks();

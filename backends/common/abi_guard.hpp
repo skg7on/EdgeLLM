@@ -23,6 +23,13 @@
 
 namespace edgellm {
 
+// Test-only negotiated capability carried by the scripted mock and by any test
+// wrapper that preserves its device rows. It is deliberately outside the public
+// model contract: it lets the engine recognize the scripted fault authority
+// without matching a literal backend id, so a wrapped mock still exercises the
+// recoverable-fault path. It backs no dispatch slot and needs no table entry.
+inline constexpr std::uint32_t kScriptedFaultFeature = 1u << 10;
+
 // Every negotiated feature bit the core understands. Anything else is an
 // invented value and fails closed rather than being ignored. Shared by the
 // registry's dispatch-table validation and profile negotiation so the two
@@ -31,13 +38,23 @@ inline constexpr std::uint32_t kKnownFeatureMask =
     ELLM_FEATURE_DENSE | ELLM_FEATURE_PAGED | ELLM_FEATURE_OPAQUE |
     ELLM_FEATURE_RAGGED_BATCH | ELLM_FEATURE_SNAPSHOT |
     ELLM_FEATURE_DEVICE_SAMPLING | ELLM_FEATURE_PREFIX_SHARING |
-    ELLM_FEATURE_COPY | ELLM_FEATURE_ROLLBACK;
+    ELLM_FEATURE_COPY | ELLM_FEATURE_ROLLBACK | ELLM_FEATURE_TRANSACTION |
+    kScriptedFaultFeature;
 
 // Feature bits that require a matching optional dispatch entry. A caps row may
 // advertise one of these only when the validated table provides it.
 inline constexpr std::uint32_t kOptionalFeatureMask =
     ELLM_FEATURE_SNAPSHOT | ELLM_FEATURE_PREFIX_SHARING | ELLM_FEATURE_COPY |
     ELLM_FEATURE_ROLLBACK | ELLM_FEATURE_DEVICE_SAMPLING;
+
+// Features that extend an existing operation instead of adding a slot. They
+// still require the dispatch table to advertise the bit before a profile row
+// or a caller may rely on them.
+inline constexpr std::uint32_t kTransactionFeatureMask =
+    ELLM_FEATURE_TRANSACTION;
+
+inline constexpr std::uint32_t kTableBackedFeatureMask =
+    kOptionalFeatureMask | kTransactionFeatureMask;
 
 // Maps an arbitrary status value onto the documented ABI enum. A value a
 // backend invents (for example a vendor SDK code leaking through) becomes an

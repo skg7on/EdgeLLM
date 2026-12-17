@@ -56,6 +56,17 @@ enum class ActionKind : std::uint8_t {
   ZeroOutput,
   Dispatch,
   Preempt,
+  // Fenced recovery from an invalidated source: InFlight -> Preempted,
+  // releasing exactly one device lease so the worker can rebuild on fresh
+  // storage and replay through Replay/Admit. Terminal and control phases are
+  // rejected, so a fatal or repeated failure cannot silently restart output.
+  Retry,
+  // The owner's single fenced control decision after a completed command:
+  // InFlight -> Cancelled, publishing exactly one terminal with the reason in
+  // `Action::terminal_reason` and releasing exactly one device lease. One
+  // transition replaces the old Cancel-then-Fence pair, so the commit decision
+  // has no second fallible reducer call.
+  ControlCommit,
   Replay,
   Progress,
   LastStep,
@@ -66,6 +77,17 @@ enum class ActionKind : std::uint8_t {
   Detach,
   Shutdown,
   Deadline,
+  // A device ambiguity (lost event, missing proof, fatal loss) moves the whole
+  // outstanding command out of circulation. An in-flight request enters
+  // Draining WITHOUT decrementing its device lease: the physical roots stay
+  // charged until verified teardown. A waiting request gets one failure
+  // terminal immediately. A request already draining is left untouched so the
+  // first terminal reason is preserved.
+  Quarantine,
+  // Verified device teardown for this generation. Retires a draining request
+  // into Failed (or the already chosen control outcome) and releases exactly
+  // one retained device lease. It never publishes a second terminal.
+  TeardownVerified,
 };
 
 struct Action {
@@ -166,6 +188,10 @@ private:
     std::uint32_t device_leases = 0;
     std::uint64_t epoch = 1;
     std::uint32_t terminal_count = 0;
+    // Set when an owner control (cancel/deadline/shutdown) moved the request
+    // into Draining. Verified teardown then retires into that control outcome
+    // rather than an unrelated failure.
+    bool control_drain = false;
   };
 
   explicit RequestTable(std::vector<Slot> slots)

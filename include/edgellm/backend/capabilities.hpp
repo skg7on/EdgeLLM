@@ -124,7 +124,7 @@ public:
   // `ELLM_STATUS_TIMEOUT` are successful call statuses; only other statuses
   // are `Error`. Polling never creates an owner: a terminal completion borrows
   // its raw result from the event and repeated polls return the same handle.
-  [[nodiscard]] Result<ellm_completion> poll(Event &event,
+  [[nodiscard]] Result<ellm_completion> poll(EventHandle &event,
                                              std::uint64_t timeout_ns) noexcept;
 
   // The single checked transfer of a borrowed raw result. The completion must
@@ -133,7 +133,7 @@ public:
   // A completion from another event is `invalid_argument`. The recorded
   // operation status is what `read_result` later reports.
   [[nodiscard]] Result<ResultHandle>
-  adopt_result(Event &event, const ellm_completion &completion) noexcept;
+  adopt_result(EventHandle &event, const ellm_completion &completion) noexcept;
 
   // Reads and validates the adopted result against the batch it executed. The
   // caller keeps the `ResultHandle` owner alive through the read. Repeated

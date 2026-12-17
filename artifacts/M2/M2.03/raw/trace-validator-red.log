@@ -1,0 +1,9 @@
+FAIL line 610: !accepts(early_release) && !accepts(double_terminal)
+FAIL line 611: !accepts(lost_charge) && !accepts(missing_value_root)
+FAIL line 599: !edgellm::test::trace::accepts(dropped)
+FAIL line 619: edgellm::test::trace::validate(early_release).reason.find("early") != std::string::npos
+FAIL line 621: edgellm::test::trace::validate(double_terminal).reason.find( "duplicate terminal") != std::string::npos
+FAIL line 623: edgellm::test::trace::validate(lost_charge).reason.find("lost charge") != std::string::npos
+FAIL line 625: edgellm::test::trace::validate(missing_value_root).reason.find( "missing value root") != std::string::npos
+completion_protocol trace: 7 failures
+exit=1
