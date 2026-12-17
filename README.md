@@ -1,4 +1,12 @@
-# EdgeLLM
+<h1 align="center">
+  <img src="docs/assets/edgellm-wide.png" alt="EdgeLLM" width="480">
+</h1>
+
+<p align="center">
+  <a href="https://github.com/skg7on/EdgeLLM/actions/workflows/linux-arm64-ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/skg7on/EdgeLLM/linux-arm64-ci.yml?branch=main&amp;label=Linux%20ARM64%20CI" alt="Linux ARM64 CI on main"></a>
+  <a href="https://github.com/skg7on/EdgeLLM/tree/5accef12537c648deeb4d93a7e952cfe54312503"><img src="https://img.shields.io/badge/line%20coverage-75.4%25%20%40%205accef1-green" alt="C++ line coverage at 5accef1 was 75.4%" title="macOS ARM64 Debug · 7,591 of 10,072 lines in apps, backends, include and src"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="Apache License 2.0"></a>
+</p>
 
 EdgeLLM is an ARM64-first C++20 runtime in development for local text generation
 on edge devices. It targets interactive inference with a configurable memory
