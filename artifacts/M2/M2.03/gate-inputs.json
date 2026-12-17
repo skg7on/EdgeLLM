@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "work_package": "M2.03",
-  "revision": "6e47361ea785fe4dd57cafa5ae8d9c15c9dcd891",
-  "code_revision": "6e47361ea785fe4dd57cafa5ae8d9c15c9dcd891",
-  "evidence_revision": "f4483933276b2d459ed729d89c1e010656e67638",
-  "revision_state": "`revision` and `code_revision` are the same tested tree 6e47361, containing the complete PR #96 review fix wave: gate-serialized live controls and publication recheck, approved-estimate binding and drift rejection, device loss through either status channel, child-first cleanup with retained refused owners/charges and telemetry-verified teardown, overflow charge retention through close ack, unbounded pending polling with bounded interval, worker-thread session ownership, legacy transaction negotiation rejection, separated MLX fence/decision/retirement tracing, strengthened trace validator negative controls, and the expanded fault matrix. `evidence_revision` is the commit whose tree contains the refreshed raw logs, traces and metadata; a later metadata commit pins it and keeps the gate and README out of raw[] so every raw digest matches evidence_revision.",
-  "generated": "2026-12-14T12:15:15Z",
+  "revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
+  "code_revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
+  "evidence_revision": "__EVIDENCE_REVISION__",
+  "revision_state": "`revision` and `code_revision` are the same tested tree f5fa104, containing the PR #96 re-review fix wave: fatal device_lost preservation through result and selection readback, strict sequence close proof with retained ownership and charges through failed prepare/abort and no-result cleanup, blocked claims while retirement is unresolved, abandonment of quarantined owners and the backend session on forced destruction without teardown proof, one actual per-step MLX owner decision traced at commit/discard with fence-to-decision-to-retirement validation by command identity, actual poll TIMEOUT and detach transition accumulation coverage, and refreshed local macOS/Linux evidence. `evidence_revision` is the commit whose tree contains the refreshed raw logs, traces and metadata; a later metadata commit pins this value and keeps the gate and README out of raw[] so every raw digest matches `evidence_revision`.",
+  "generated": "2026-12-17T10:47:07Z",
   "algorithm": "sha256",
   "targets": [
     "apple-m5",
@@ -59,7 +59,9 @@
     "build/macos-arm64-debug/edgellm_m2_engine_transaction",
     "cmake --preset linux-arm64-debug -DEDGELLM_MLX=OFF",
     "build/linux-arm64-debug/edgellm_m2_engine_transaction --trace artifacts/M2/M2.03/raw/linux-arm64-mock.jsonl",
-    "build/linux-arm64-debug/edgellm_m2_completion_protocol validate artifacts/M2/M2.03/raw/linux-arm64-mock.jsonl"
+    "build/linux-arm64-debug/edgellm_m2_completion_protocol validate artifacts/M2/M2.03/raw/linux-arm64-mock.jsonl",
+    "python3 -I -c '<remove every owner_ row from mlx-fence.jsonl and renumber serials>' && build/macos-arm64-debug/edgellm_m2_completion_protocol validate /tmp/m203-owner-red.jsonl",
+    "M203_DESTRUCTION_ONLY=1 build/macos-arm64-debug/edgellm_m2_engine_transaction engine # pre-fix b0687be failing reproduction"
   ],
   "inputs": [
     {
@@ -124,19 +126,19 @@
     },
     {
       "path": "tests/fault/trace_format.hpp",
-      "sha256": "b71ab83e61cfcb538bc71b56e950c0461c4e50dc24574ef65db6a899b063d415"
+      "sha256": "228af0b9542a9c50ef9a0e8060dabec800f22e56d599158b144744e6ed8dedf3"
     },
     {
       "path": "tests/fault/completion_protocol.cpp",
-      "sha256": "8e82a76e56ac9efb63e6643228e1836efcdd1484e508cb73260f690a568707ea"
+      "sha256": "3860fe888a3af1103ab19688bea4a906baa1cece8e4de88d62cb807551e7b0d4"
     },
     {
       "path": "tests/integration/engine_transaction.cpp",
-      "sha256": "08d835de00ee15ac25a5dd0c90f372e80f8754c6e6c96bfe91196557752d455b"
+      "sha256": "f8663047f72ebaefa1432d65bc0c7367cfbf04919b270e79a49774365d4d97bf"
     },
     {
       "path": "tests/integration/mlx_fence.cpp",
-      "sha256": "29165f272cf427a55ea8e5e24e6b18094966c893f88e9889aa25c985b6af9131"
+      "sha256": "e14bba23000d6829cd28791d477bd6c6f699c7c22c2cdc275ad83aee11dd22c7"
     },
     {
       "path": ".github/workflows/linux-arm64-ci.yml",
@@ -165,8 +167,8 @@
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-asan-build.log",
-      "sha256": "c97c36676ec1d46a2a32432f927513f637108d04531ba1f0cd3f7725ffd13a45",
-      "bytes": 8446
+      "sha256": "e06dfa4f86b6e2103c35a5150770d76eb267edba4d8ee27a262273db03405680",
+      "bytes": 4239
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-asan-configure.log",
@@ -180,23 +182,23 @@
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-asan-m2.03.log",
-      "sha256": "b4f866972329a1c0d0825917c999ddf715ebfe92705a71ab8d9edb6eaf4a8039",
+      "sha256": "cc9a62f429bce2aeafc20e67e7f04acba3afe202633251f56c4ff4527f982f3e",
       "bytes": 3025
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-asan-predecessor.log",
-      "sha256": "0097089b7f90248ad6492574ed1072dba1b5e308730d06ad608ee01f297b3f41",
+      "sha256": "a61ea40f694350c0ebadd5e431f7e287a82b7ffdf7933f3bc38c6c289e3158b7",
       "bytes": 2069
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-debug-audit.log",
-      "sha256": "097cf2d9bb29a9aaacdfb4fb5bb9f1710b0c5cd3b656e18614e5ba4e036ab60a",
+      "sha256": "98e40381fe1b3cfe401a8b6462cef9784e4ca371b4d26049bd2a80afcfbce5b7",
       "bytes": 1909
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-debug-build.log",
-      "sha256": "68316ff422fa9122b6d72e582e2385f9e8a203e6a3c7f9919e73fd312ecd9812",
-      "bytes": 8446
+      "sha256": "7de35612c66875343fe7b4d187ad7dc2ad6162a55a79693a535e302f62cc09a8",
+      "bytes": 4239
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-debug-configure.log",
@@ -210,12 +212,12 @@
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-debug-m2.03.log",
-      "sha256": "9af72c1046ed2d3e4221b607d5682281c9fb462d033ea314a0670f3b3a1a9038",
+      "sha256": "72940f57444570947fe775c3a0c527401d95f0059f5f4639f0c9c2e5b7a846ca",
       "bytes": 3040
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-debug-predecessor.log",
-      "sha256": "4627fd0d83ea487f685d2ab4b8307f0c3c0975860eeb227943ceed64ed1ee6da",
+      "sha256": "34f071a4fead7627f7d538378216dfa6c869b33f06ad507f95d3da25675b38e4",
       "bytes": 2070
     },
     {
@@ -225,18 +227,18 @@
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-mock-trace-driver.log",
-      "sha256": "7dafa4fbb6f78b243397c3b675bc160ff15898597f8cd0014eb3be80119524a7",
+      "sha256": "39ab65ea4fa4fc4fb890346a97f70d149ac5f73d7e00b782e02fbfea84077e75",
       "bytes": 92
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-mock.jsonl",
-      "sha256": "01545a5640aaf0d1c34d317691fbf3bc28eab4618296b83cdf5b683498a18063",
-      "bytes": 54022
+      "sha256": "2e7fa5b2f22268f8ba285e64470187d4308a81ecdaab6f3feca8c23a75073f9b",
+      "bytes": 62021
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-release-build.log",
-      "sha256": "9fd3c0150cb6e892945516d536465e716818e52edf43e9a1594bcc650e72480d",
-      "bytes": 8446
+      "sha256": "8d3f3702a239625d59edb35e87c890df73c888444d6dd6701eae7cbc9bc94f24",
+      "bytes": 4239
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-release-configure.log",
@@ -250,23 +252,23 @@
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-release-m2.03.log",
-      "sha256": "bdb72fa0a0432a157480af4629952b3b2274d08d425419be88050c6e77011c82",
+      "sha256": "03bd02abfb6524f0275b96e7236b2cc6396c6007cb09cce6d4220f547df70988",
       "bytes": 3070
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-release-predecessor.log",
-      "sha256": "09c0ff4af3a5095bd2d85882faab43ec4bddf8cc96777b407869c8d4a9f1181f",
+      "sha256": "740a9287763ba9e2612d734ec001870bb8e714957f83ada5d3fd7f60346264b1",
       "bytes": 2072
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-trace-validate.log",
-      "sha256": "d1a16929031b2580861d12260c9f1591c6703a5288833adecf4fc0bd300768e5",
+      "sha256": "b81d25fe7e57562cfb25b17cf3ef4f1514ed26d8b2b841dc29d1b78e1cc2bfef",
       "bytes": 76
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-tsan-build.log",
-      "sha256": "52d872d6b7cccc4091f9940e1b0d510cbf21113944ad5db5edb8d36fdfc2c98d",
-      "bytes": 8446
+      "sha256": "bcec5ddfadedff8cbda471bbabb7ac2971ac0758121358ed3b3dc2447350b2fa",
+      "bytes": 4239
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-tsan-configure.log",
@@ -285,22 +287,22 @@
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-tsan-m2.03.log",
-      "sha256": "c30cde5ee8e0c9fce69f901a79d3dc4323f3a43cf49aa892c78c7ea2b1f23d86",
+      "sha256": "5bf98881493bf5abdd311826dc4ed740b4a4cdb3c635c00536de89963dd6e34e",
       "bytes": 3025
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-tsan-predecessor-repeat.log",
-      "sha256": "4bd7fbff0ea3f4f37a02dcd66eeef8563fd7bea15ec5304658e6e7c70718843c",
-      "bytes": 300
+      "sha256": "8832c7577ad6bee8d28a2bde1c47c0d442f2194cbfb9517ae829186bd45c5410",
+      "bytes": 2069
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-tsan-predecessor.log",
-      "sha256": "8499d3a89e5af9831dc82be8cd516b905a0a38c29a9b034c71a5098ca83be1f0",
+      "sha256": "cb2dd692c3ec926ab1ee6335180dee3cc2b3980fd5f6b09d095baaa632f9351d",
       "bytes": 2069
     },
     {
       "path": "artifacts/M2/M2.03/raw/macos-arm64-debug-full-suite.log",
-      "sha256": "af637968d0ffe41c7f73fc11438f92dbf55b8c994c5d5ed08dae7c93850560aa",
+      "sha256": "e63201270ba8a67b78ba903d1f73290ed9afa4ac14f1e933ad6479ace1746259",
       "bytes": 8680
     },
     {
@@ -320,7 +322,7 @@
     },
     {
       "path": "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log",
-      "sha256": "6e0172b4d87146adb7ebebf61af270f0ea767afc071b2b0f1fff216e1efd7632",
+      "sha256": "8ab6e819a2accf6c5b1000d08d91de4d50382a739c1291ce775677ff297dca0a",
       "bytes": 33014
     },
     {
@@ -330,37 +332,37 @@
     },
     {
       "path": "artifacts/M2/M2.03/raw/macos-arm64-release-verbose.log",
-      "sha256": "869db92437e6dbe616f0b77f40a0b4d67b49896eea4ca529088461fc5bc97322",
+      "sha256": "0adbebb0c46f0a787aa7af37125baa2993738c260bfbd1d1f6e85a2d09a4050c",
       "bytes": 33048
     },
     {
       "path": "artifacts/M2/M2.03/raw/mlx-fence.jsonl",
-      "sha256": "47d8d2bc9a5427ddb9ca9255c1098dcde066cc0a8f775ca7324673d3efdf7e7e",
-      "bytes": 12216
+      "sha256": "641a5a28191a1b3c4ffdb4c9cade8e88149dc9376a3b967a6c636f80848b5898",
+      "bytes": 13719
     },
     {
       "path": "artifacts/M2/M2.03/raw/mlx-trace-driver.log",
-      "sha256": "313c38c5a8e9f6d566162cfb6f8bed2edbcdb2c56259aeb39cf57dddc8e35bbf",
+      "sha256": "a12b255515c7137f1c77e69b0a2f3f14064d6dfdb238e884cab4fb7486c64a6f",
       "bytes": 28418
     },
     {
       "path": "artifacts/M2/M2.03/raw/mock-trace-driver.log",
-      "sha256": "5f0cfa57647dd4de310666e568b4dfbc047a76efe1c7d2c1269931734597798e",
+      "sha256": "58e2e104fc6365f47a144d2e78d11a8ed47aabc3313fde21eedaff4369a7d358",
       "bytes": 80
     },
     {
       "path": "artifacts/M2/M2.03/raw/mock.jsonl",
-      "sha256": "a590b7861054c6a54cfd6e3217fe1272faa6f1977e50a0e1331cc1a148c04a12",
-      "bytes": 54356
+      "sha256": "6f204c01f4dcbb3b12fa74fdf8f296682d99775b3b187fd1769480b3c141f390",
+      "bytes": 62277
     },
     {
       "path": "artifacts/M2/M2.03/raw/review-reproduction.log",
-      "sha256": "ba79937f83b02d0a85834700b4097c76fb0239fe6b60d33ce931a9dac287cc3f",
-      "bytes": 1461
+      "sha256": "11083e0f04e0fbc47ab2c5f0cb1f8cf65f6a7a9777f6ff4e362ac7c7cb42d9f8",
+      "bytes": 2604
     },
     {
       "path": "artifacts/M2/M2.03/raw/trace-validate.log",
-      "sha256": "40d6325f97f3664c0a7ce67049aebf51d21f852be358d0d41379d61038f015b0",
+      "sha256": "7efc4ec7bfcf4bd13ac8f50a9e21603c63c87c35a08d9102464fe35698bc0f2d",
       "bytes": 132
     },
     {
@@ -372,6 +374,11 @@
       "path": "artifacts/M2/M2.03/raw/trace-validator-green.log",
       "sha256": "fbf45312ccc425e80d275bd718c3b3ee5e2da250174027d1f1dec413d878e8a1",
       "bytes": 102
+    },
+    {
+      "path": "artifacts/M2/M2.03/raw/trace-validator-owner-red.log",
+      "sha256": "3bf333eb09f577e9ce165e55aeca39823b115645b82564f652696526e9f77cc1",
+      "bytes": 498
     },
     {
       "path": "artifacts/M2/M2.03/raw/trace-validator-red.log",
@@ -391,10 +398,10 @@
   "ci": {
     "provider": "github-actions",
     "workflow": ".github/workflows/linux-arm64-ci.yml",
-    "run_url": "https://github.com/skg7on/EdgeLLM/actions/runs/49282785591",
-    "conclusion": "success",
-    "tested_revision": "6e47361ea785fe4dd57cafa5ae8d9c15c9dcd891",
-    "note": "fixed-head Linux ARM64 CI run passed all four presets; the same presets were also run in the local native aarch64 Multipass VM",
+    "run_url": "pending fixed-head run for f5fa104; prior run https://github.com/skg7on/EdgeLLM/actions/runs/49282785591",
+    "conclusion": "pending",
+    "tested_revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
+    "note": "Multipass VM presets reconfigured, rebuilt and rerun at f5fa104; fixed-head GitHub Actions CI run for f5fa104 pending",
     "m2_03_inventory": [
       "commit",
       "engine",
@@ -409,11 +416,11 @@
   "metadata_files": [
     {
       "path": "artifacts/M2/M2.03/README.md",
-      "sha256": "f607e5eb9d87b88f100070b2f41a22dbe00fad9b3004696bfdf9733af1e9489a"
+      "sha256": "22f11f0a16706bb6397b59aa655a8c5d18cd3c207210e49c38bf386471b30eb7"
     },
     {
       "path": "artifacts/M2/M2.03/gate.json",
-      "sha256": "381cee987ff22797e9e594f4aa10a57a7a9a4ab50a53baad136187afafd1cb55"
+      "sha256": "e24071cfb69208f02db0d58d4899ecac2274cdeab6a7d3bc1827f5fa24f04e7b"
     },
     {
       "path": "artifacts/M2/M2.03/parity.json",
@@ -421,11 +428,11 @@
     },
     {
       "path": "artifacts/M2/M2.03/transition-faults.csv",
-      "sha256": "3e143bb890bf0f4e8d97b4d2029096b1adb613e7a0e102d372472bb4382aad1b"
+      "sha256": "054241d727c15fa830438939da72653d711cf98a55d50a40f41349948230fa64"
     },
     {
       "path": "artifacts/M2/M2.03/environment.json",
-      "sha256": "59e98d616648920ab22e7f52ea05760d84b9c080e93476114bf42c220894dbee"
+      "sha256": "7ea41d0c724ce0626d7903d9265ef424218034af6d16fd5e3da5469cd39707ca"
     },
     {
       "path": "artifacts/M2/M2.03/gate-inputs.json",
@@ -517,6 +524,49 @@
       "revision": "6e47361ea785fe4dd57cafa5ae8d9c15c9dcd891",
       "tests": [
         "T-M2-03.engine"
+      ]
+    },
+    {
+      "id": "readback-device-loss",
+      "revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
+      "tests": [
+        "T-M2-03.quarantine"
+      ]
+    },
+    {
+      "id": "retained-cleanup-ownership-charges",
+      "revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
+      "tests": [
+        "T-M2-03.engine"
+      ]
+    },
+    {
+      "id": "no-release-without-proof",
+      "revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
+      "tests": [
+        "T-M2-03.engine"
+      ]
+    },
+    {
+      "id": "actual-mlx-owner-decision-trace",
+      "revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
+      "tests": [
+        "T-M2-03.mlx_fence",
+        "T-M2-03.trace"
+      ]
+    },
+    {
+      "id": "real-poll-timeouts-detach",
+      "revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
+      "tests": [
+        "T-M2-03.engine"
+      ]
+    },
+    {
+      "id": "qualification-evidence-refresh",
+      "revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
+      "tests": [
+        "T-M2-03"
       ]
     }
   ]

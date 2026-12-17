@@ -1,0 +1,9 @@
+$ python3 -I -c "<remove every owner_ row from mlx-fence.jsonl and renumber serials>"
+$ build/macos-arm64-debug/edgellm_m2_completion_protocol validate /tmp/m203-owner-red.jsonl
+FAIL line 1040: verdict.ok
+FAIL line 1041: overflow_ok
+trace /tmp/m203-owner-red.jsonl rejected at record 4: missing owner decision for fenced command
+trace /tmp/m203-owner-red.jsonl: produced-epoch regression failed
+completion_protocol validate: 2 failures
+trace /tmp/m203-owner-red.jsonl: REJECTED (21 records)
+exit=1

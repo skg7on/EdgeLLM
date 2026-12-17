@@ -144,6 +144,25 @@ new negative controls for a published MLX row without a fence and
 verified-teardown rows with live handles. The core audit passes on macOS and
 Linux.
 
+**Re-review result (2026-12-17)** — `PASS` (local) at corrected revision
+`f5fa104fd8a3bf5ef9c6920551478a2582e7f174`, evidence revision
+`__EVIDENCE_REVISION__`; see the [package evidence](../../../artifacts/M2/M2.03/README.md)
+and [gate](../../../artifacts/M2/M2.03/gate.json). The PR #96 re-review fix wave
+preserves `device_lost` through result and selection readback, retains refused
+sequence ownership and resident charges through close/cleanup, blocks claims
+while retirement is unresolved, keeps quarantined owners and the backend
+session alive through forced shutdown without proof, traces one actual owner
+decision per MLX step with early `client_terminal` rows distinct and validates
+fence → decision → retirement by command identity, and exercises real poll
+`TIMEOUT`s with accumulated detach transitions. macOS debug/release pass 8/8
+and the full debug suite passes 72/72; the four Linux ARM64 presets were
+rebuilt and rerun in the Multipass VM (7/7 M2.03 and 17/17 predecessor each,
+zero TSan warnings). The macOS/Linux mock traces have 128 observations and the
+native MLX trace 28 with seven owner-decision rows; all validate, including
+missing-owner-decision and verified-teardown controls. Identifiable
+backend-owner review of `f5fa104` and a fixed-head GitHub Actions run remain
+pending.
+
 Deviations and handoff: Metal capture is `N/A`
 (`edgellm_m2_mlx_fence` emits the bounded JSONL fence trace, not
 `MTLCaptureManager`); existing capture tests still cover that path. Numeric
