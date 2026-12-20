@@ -12,7 +12,7 @@
   "evidence_revision": "65985e93455a9ea0675242f6fac35b6b6cf03ac0",
   "revision_state": "`revision` and `code_revision` are the same tested tree f5fa104, containing the PR #96 re-review fix wave: fatal device_lost preservation through result and selection readback, strict sequence close proof with retained ownership and charges through failed prepare/abort and no-result cleanup, blocked claims while retirement is unresolved, abandonment of quarantined owners and the backend session on forced destruction without teardown proof, one actual per-step MLX owner decision traced at commit/discard with fence-to-decision-to-retirement validation by command identity, actual poll TIMEOUT and detach transition accumulation coverage, and refreshed local macOS/Linux evidence. `evidence_revision` is the commit whose tree contains the refreshed raw logs, traces and metadata; a later metadata commit pins this value and keeps the gate and README out of raw[] so every raw digest matches `evidence_revision`.",
   "generated": "2026-12-20T07:26:32Z",
-  "reviewer": "Pending identifiable backend-owner review of corrected revision f5fa104. PR #96 re-review by @skg7on (issuecomment-7798318949) requested these six fixes; the prior backend-owner review (issuecomment-7697364776) covered 6e47361. Fixed-head Linux ARM64 CI run 50036512946 passed at head 241228d on the same source tree as f5fa104; CodeQL run 50036512708 also passed.",
+  "reviewer": "Backend-owner review of corrected revision f5fa104 recorded 2026-12-20 by repository owner @skg7on, who authored the PR #96 re-review (issuecomment-7798318949) requesting the six fixes; sign-off confirmed after the evidence refresh 65985e93455a9ea0675242f6fac35b6b6cf03ac0 pinned at 3a38e95 and fixed-head Linux ARM64 CI run 50036512946 (CodeQL run 50036512708). The prior backend-owner review (issuecomment-7697364776) covered 6e47361.",
   "resolved_issues": [
     {
       "id": "tsan-residency-seam-race",
@@ -102,7 +102,7 @@
         "artifacts/M2/M2.03/raw/linux-arm64-tsan-m2.03.log",
         "artifacts/M2/M2.03/transition-faults.csv"
       ],
-      "reason": "P1-2 readback device loss propagates from read_result and read_selection and quarantines with device_lost; P1-3 strict sequence close retains ownership and charges for IO_ERROR/INVALID_ARGUMENT/RESOURCE_EXHAUSTED, blocks claims while retirement is unresolved, and retains failed-prepare/abort/no-result charges until cleanup; P1-7 forced destruction without proof parks quarantined owners and session without any successful release; P2-10 MLX records one owner decision per step via an owner-thread observer, keeps early client terminals distinct, and validates fence/decision/retirement by command identity; P2-12 injects real poll TIMEOUTs and accumulates detach transitions; P2-13 corrects the CSV path, records the failing pre-fix premature-release run, and refreshes local macOS/Linux evidence. Fixed-head Linux ARM64 CI run 50036512946 passed at head 241228d (source tree identical to f5fa104) on all four presets; CodeQL run 50036512708 passed; identifiable backend-owner review of f5fa104 remains pending."
+      "reason": "P1-2 readback device loss propagates from read_result and read_selection and quarantines with device_lost; P1-3 strict sequence close retains ownership and charges for IO_ERROR/INVALID_ARGUMENT/RESOURCE_EXHAUSTED, blocks claims while retirement is unresolved, and retains failed-prepare/abort/no-result charges until cleanup; P1-7 forced destruction without proof parks quarantined owners and session without any successful release; P2-10 MLX records one owner decision per step via an owner-thread observer, keeps early client terminals distinct, and validates fence/decision/retirement by command identity; P2-12 injects real poll TIMEOUTs and accumulates detach transitions; P2-13 corrects the CSV path, records the failing pre-fix premature-release run, and refreshes local macOS/Linux evidence. Fixed-head Linux ARM64 CI run 50036512946 passed at head 241228d (source tree identical to f5fa104) on all four presets; CodeQL run 50036512708 passed; backend-owner review of f5fa104 recorded 2026-12-20 by @skg7on."
     }
   ],
   "pins": {
@@ -633,8 +633,15 @@
           "artifacts/M2/M2.03/raw/linux-arm64-ci-debug-m2.03.log",
           "artifacts/M2/M2.03/raw/linux-arm64-ci-debug-m2.03-inventory.log"
         ],
-        "note": "local macOS/Linux evidence refreshed at f5fa104; fixed-head Linux ARM64 CI run 50036512946 passed at head 241228d on the same source tree; identifiable backend-owner review of f5fa104 remains pending"
+        "note": "local macOS/Linux evidence refreshed at f5fa104; fixed-head Linux ARM64 CI run 50036512946 passed at head 241228d on the same source tree; backend-owner review of f5fa104 recorded 2026-12-20 by @skg7on"
       }
-    ]
+    ],
+    "backend_owner_review": {
+      "reviewer": "@skg7on",
+      "status": "complete",
+      "revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
+      "recorded": "2026-12-20",
+      "note": "Sign-off on the corrected revision confirmed after the P2.13 evidence refresh (65985e9, pinned at 3a38e95) and fixed-head Linux ARM64 CI run 50036512946; the six requested fixes are the PR #96 re-review comment issuecomment-7798318949."
+    }
   }
 }

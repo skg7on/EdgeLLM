@@ -163,8 +163,8 @@ missing-owner-decision and verified-teardown controls. The fixed-head GitHub
 Actions [Linux ARM64 CI run
 50036512946](https://github.com/skg7on/EdgeLLM/actions/runs/50036512946) passed
 at head `241228d` (source tree identical to `f5fa104`) on all four presets with
-the seven-case M2.03 inventory, and CodeQL run 50036512708 passed. Identifiable
-backend-owner review of `f5fa104` remains pending.
+the seven-case M2.03 inventory, and CodeQL run 50036512708 passed. Backend-owner
+review of `f5fa104` was recorded 2026-12-20 by `@skg7on`.
 
 Deviations and handoff: Metal capture is `N/A`
 (`edgellm_m2_mlx_fence` emits the bounded JSONL fence trace, not

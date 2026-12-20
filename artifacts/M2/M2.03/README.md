@@ -14,8 +14,8 @@ GitHub Actions [Linux ARM64 CI run
 50036512946](https://github.com/skg7on/EdgeLLM/actions/runs/50036512946) passed
 on all four presets at head `241228d` (source tree identical to tested
 `f5fa104`), and the same presets were rerun in the native aarch64 Multipass VM
-at the corrected revision. Identifiable backend-owner review of the corrected
-revision is still pending; the previous CI run 49282785591 qualified `6e47361`.
+at the corrected revision. Backend-owner review of the corrected revision was
+recorded on 2026-12-20; the previous CI run 49282785591 qualified `6e47361`.
 
 - **Tested code revision (`revision`)** `f5fa104fd8a3bf5ef9c6920551478a2582e7f174`.
   This is the tree built and tested on both hosts. It contains the PR #96
@@ -96,8 +96,8 @@ revision is still pending; the previous CI run 49282785591 qualified `6e47361`.
 - **Seed:** 2 (the mock's locked recipe seed).
 - **Inputs and digests:** [gate-inputs.json](gate-inputs.json)
 - **Gate:** [`gate.json`](gate.json) — decision `PASS` (local qualification and
-  fixed-head CI run 50036512946 passed; corrected-revision backend-owner review
-  is pending).
+  fixed-head CI run 50036512946 passed; backend-owner review of the corrected
+  revision recorded 2026-12-20).
 
 ## Review closure
 
@@ -117,7 +117,7 @@ revision is still pending; the previous CI run 49282785591 qualified `6e47361`.
 | 12. Real poll timeouts / detach | In-flight controls inject two real `ELLM_STATUS_TIMEOUT` responses and check lease/charge after timeout before fence; detach accumulates consumed transition records; `run_inflight_control_through_poll_timeout` for all five controls |
 | Trace validator controls | `published_without_fence_trace`, `verified_teardown_live_handles_trace`, missing/duplicate owner decisions and decision/retirement order by command identity rejected by `T-M2-03.trace` |
 | Fault matrix completion | cancel, repeated cancel, deadline, detach and shutdown through poll timeout and matching fence; prepare failure; see `transition-faults.csv` |
-| 13. Qualification refresh | Local macOS debug/release logs, full suite, parity, mock/MLX traces and all four Multipass Linux ARM64 presets regenerated at `f5fa104`; fixed-head CI run 50036512946 passed at head `241228d` on all four presets with the M2.03 logs and environment under `raw/linux-arm64-ci-*`; CSV path corrected to `transition-faults.csv`; pre-fix failing run recorded; identifiable backend-owner review of `f5fa104` pending |
+| 13. Qualification refresh | Local macOS debug/release logs, full suite, parity, mock/MLX traces and all four Multipass Linux ARM64 presets regenerated at `f5fa104`; fixed-head CI run 50036512946 passed at head `241228d` on all four presets with the M2.03 logs and environment under `raw/linux-arm64-ci-*`; CSV path corrected to `transition-faults.csv`; pre-fix failing run recorded; backend-owner review of `f5fa104` recorded 2026-12-20 |
 
 ## Test inventory
 
@@ -261,9 +261,9 @@ into the portable core.
 - **Reviewer:** PR #96 re-review by `@skg7on` (comment
   [#issuecomment-7798318949](https://github.com/skg7on/EdgeLLM/pull/96#issuecomment-7798318949))
   requested these six fixes. Local evidence is refreshed at `f5fa104` and
-  fixed-head CI run 50036512946 passed at head `241228d`, but identifiable
-  backend-owner review of the corrected revision `f5fa104` is still pending;
-  the previous review comment
+  fixed-head CI run 50036512946 passed at head `241228d`, and backend-owner
+  review of the corrected revision `f5fa104` was recorded 2026-12-20 by
+  `@skg7on`; the previous review comment
   [#issuecomment-7697364776](https://github.com/skg7on/EdgeLLM/pull/96#issuecomment-7697364776)
   covered `6e47361`.
 - Linux evidence was rebuilt locally in the native aarch64 Multipass VM at
