@@ -146,7 +146,7 @@ Linux.
 
 **Re-review result (2026-12-20)** — `PASS` at corrected revision
 `f5fa104fd8a3bf5ef9c6920551478a2582e7f174`, evidence revision
-`__EVIDENCE_REVISION__`; see the [package evidence](../../../artifacts/M2/M2.03/README.md)
+`65985e93455a9ea0675242f6fac35b6b6cf03ac0`; see the [package evidence](../../../artifacts/M2/M2.03/README.md)
 and [gate](../../../artifacts/M2/M2.03/gate.json). The PR #96 re-review fix wave
 preserves `device_lost` through result and selection readback, retains refused
 sequence ownership and resident charges through close/cleanup, blocks claims
