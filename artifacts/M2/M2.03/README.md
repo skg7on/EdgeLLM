@@ -7,20 +7,24 @@ qualification.
 
 ## Status
 
-**`PASS` (local)** — all eight macOS `T-M2-03` cases pass on debug and release,
-the full macOS debug suite passes 72/72, and the same seven portable cases pass
-on all four Linux ARM64 presets (debug, release, ASan+UBSan, TSan) rebuilt in
-the native aarch64 Multipass VM at the corrected revision. A fixed-head GitHub
-Actions Linux ARM64 CI run and backend-owner review of the corrected revision
-are still pending; the previous CI run 49282785591 qualified `6e47361`.
+**`PASS`** — all eight macOS `T-M2-03` cases pass on debug and release, the
+full macOS debug suite passes 72/72, and the same seven portable cases pass on
+all four Linux ARM64 presets (debug, release, ASan+UBSan, TSan). The fixed-head
+GitHub Actions [Linux ARM64 CI run
+50036512946](https://github.com/skg7on/EdgeLLM/actions/runs/50036512946) passed
+on all four presets at head `241228d` (source tree identical to tested
+`f5fa104`), and the same presets were rerun in the native aarch64 Multipass VM
+at the corrected revision. Identifiable backend-owner review of the corrected
+revision is still pending; the previous CI run 49282785591 qualified `6e47361`.
 
 - **Tested code revision (`revision`)** `f5fa104fd8a3bf5ef9c6920551478a2582e7f174`.
   This is the tree built and tested on both hosts. It contains the PR #96
   re-review fix wave.
-- **Evidence revision (`evidence_revision`)** `b07a2fc2b8b823c524a0af9d6204710a73498986` — the
-  commit whose tree adds the refreshed raw logs, traces and metadata. A later
-  metadata commit pins this value; the raw files did not change between the
-  evidence and pin commits, so every `raw[]` digest matches `evidence_revision`.
+- **Evidence revision (`evidence_revision`)** `__EVIDENCE_REVISION__` — the
+  commit whose tree adds the refreshed raw logs, traces, fixed-head CI logs and
+  metadata. A later metadata commit pins this value; the raw files did not
+  change between the evidence and pin commits, so every `raw[]` digest matches
+  `evidence_revision`.
 - **Review fixes carried in `f5fa104`** (each linked to its regression test in
   the review-closure table below):
   - Live cancellation, deadline and shutdown controls are rechecked under a
@@ -91,8 +95,9 @@ are still pending; the previous CI run 49282785591 qualified `6e47361`.
   `EDGELLM_TESTS=ON`.
 - **Seed:** 2 (the mock's locked recipe seed).
 - **Inputs and digests:** [gate-inputs.json](gate-inputs.json)
-- **Gate:** [`gate.json`](gate.json) — decision `PASS` (local qualification;
-  corrected-revision backend-owner review and fixed-head CI are pending).
+- **Gate:** [`gate.json`](gate.json) — decision `PASS` (local qualification and
+  fixed-head CI run 50036512946 passed; corrected-revision backend-owner review
+  is pending).
 
 ## Review closure
 
@@ -112,7 +117,7 @@ are still pending; the previous CI run 49282785591 qualified `6e47361`.
 | 12. Real poll timeouts / detach | In-flight controls inject two real `ELLM_STATUS_TIMEOUT` responses and check lease/charge after timeout before fence; detach accumulates consumed transition records; `run_inflight_control_through_poll_timeout` for all five controls |
 | Trace validator controls | `published_without_fence_trace`, `verified_teardown_live_handles_trace`, missing/duplicate owner decisions and decision/retirement order by command identity rejected by `T-M2-03.trace` |
 | Fault matrix completion | cancel, repeated cancel, deadline, detach and shutdown through poll timeout and matching fence; prepare failure; see `transition-faults.csv` |
-| 13. Qualification refresh | Local macOS debug/release logs, full suite, parity, mock/MLX traces and all four Multipass Linux ARM64 presets regenerated at `f5fa104`; CSV path corrected to `transition-faults.csv`; pre-fix failing run recorded; backend-owner review and fixed-head CI for `f5fa104` pending |
+| 13. Qualification refresh | Local macOS debug/release logs, full suite, parity, mock/MLX traces and all four Multipass Linux ARM64 presets regenerated at `f5fa104`; fixed-head CI run 50036512946 passed at head `241228d` on all four presets with the M2.03 logs and environment under `raw/linux-arm64-ci-*`; CSV path corrected to `transition-faults.csv`; pre-fix failing run recorded; identifiable backend-owner review of `f5fa104` pending |
 
 ## Test inventory
 
@@ -150,6 +155,7 @@ case ([raw/macos-arm64-debug-inventory.log](raw/macos-arm64-debug-inventory.log)
 | Native trace + parity | `build/macos-arm64-debug/edgellm-m2-mlx-fence --trace artifacts/M2/M2.03/raw/mlx-fence.jsonl --parity artifacts/M2/M2.03/parity.json` | 28 observations | [raw/mlx-fence.jsonl](raw/mlx-fence.jsonl), [parity.json](parity.json), [driver](raw/mlx-trace-driver.log) |
 | Emitted macOS trace validation | `build/macos-arm64-debug/edgellm_m2_completion_protocol validate artifacts/M2/M2.03/raw/mock.jsonl artifacts/M2/M2.03/raw/mlx-fence.jsonl` | both accepted | [raw/trace-validate.log](raw/trace-validate.log) |
 | Linux-prefixed mock trace | `build/linux-arm64-debug/edgellm_m2_engine_transaction --trace artifacts/M2/M2.03/raw/linux-arm64-mock.jsonl` + validate | 128 records accepted | [raw/linux-arm64-mock.jsonl](raw/linux-arm64-mock.jsonl), [driver](raw/linux-arm64-mock-trace-driver.log), [validation](raw/linux-arm64-trace-validate.log) |
+| Fixed-head Linux ARM64 CI | GitHub Actions run [50036512946](https://github.com/skg7on/EdgeLLM/actions/runs/50036512946) at head `241228d` | `PASS`: 7/7 M2.03 on all four presets | [debug](raw/linux-arm64-ci-debug-m2.03.log), [release](raw/linux-arm64-ci-release-m2.03.log), [asan](raw/linux-arm64-ci-asan-m2.03.log), [tsan](raw/linux-arm64-ci-tsan-m2.03.log), [CI environment](raw/linux-arm64-ci-environment.txt) |
 
 ## Linux ARM64 and CI
 
@@ -167,9 +173,13 @@ cases (no MLX case) and 17/17 predecessor cases.
 The four presets above were rebuilt and rerun in the Multipass VM at tested
 revision `f5fa104`, including the Linux debug `compile_commands.json` audit
 ([raw/linux-arm64-debug-audit.log](raw/linux-arm64-debug-audit.log)). The
-previous fixed-head GitHub Actions [Linux ARM64 CI run
-49282785591](https://github.com/skg7on/EdgeLLM/actions/runs/49282785591)
-qualified `6e47361`; a fixed-head run for `f5fa104` is pending.
+fixed-head GitHub Actions [Linux ARM64 CI run
+50036512946](https://github.com/skg7on/EdgeLLM/actions/runs/50036512946) also
+passed at head `241228d` (source tree identical to `f5fa104`; only `artifacts/`
+and `docs/` differ) on all four presets with the exact seven-case M2.03
+inventory; its M2.03 logs, inventories and environment are stored under `raw/`
+with the `linux-arm64-ci-` prefix. The previous fixed-head run 49282785591
+qualified `6e47361`. CodeQL run 50036512708 also passed at head `241228d`.
 
 ## Trace and validator
 
@@ -250,13 +260,16 @@ into the portable core.
 
 - **Reviewer:** PR #96 re-review by `@skg7on` (comment
   [#issuecomment-7798318949](https://github.com/skg7on/EdgeLLM/pull/96#issuecomment-7798318949))
-  requested these six fixes. Identifiable backend-owner review of the corrected
-  revision `f5fa104` is still pending; the previous review comment
+  requested these six fixes. Local evidence is refreshed at `f5fa104` and
+  fixed-head CI run 50036512946 passed at head `241228d`, but identifiable
+  backend-owner review of the corrected revision `f5fa104` is still pending;
+  the previous review comment
   [#issuecomment-7697364776](https://github.com/skg7on/EdgeLLM/pull/96#issuecomment-7697364776)
   covered `6e47361`.
 - Linux evidence was rebuilt locally in the native aarch64 Multipass VM at
-  `f5fa104`; the fixed-head GitHub Actions workflow run for `f5fa104` is
-  pending (the last fixed-head run 49282785591 qualified `6e47361`).
+  `f5fa104`, and fixed-head GitHub Actions [Linux ARM64 CI run
+  50036512946](https://github.com/skg7on/EdgeLLM/actions/runs/50036512946)
+  passed at head `241228d` on the same source tree.
 - The historical [raw/linux-arm64-tsan-initial-failure-excerpt.log](raw/linux-arm64-tsan-initial-failure-excerpt.log)
   and [raw/trace-validator-red.log](raw/trace-validator-red.log) record earlier
   RED steps. [raw/review-reproduction.log](raw/review-reproduction.log)

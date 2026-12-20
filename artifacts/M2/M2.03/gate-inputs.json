@@ -3,9 +3,9 @@
   "work_package": "M2.03",
   "revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
   "code_revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
-  "evidence_revision": "b07a2fc2b8b823c524a0af9d6204710a73498986",
-  "revision_state": "`revision` and `code_revision` are the same tested tree f5fa104, containing the PR #96 re-review fix wave: fatal device_lost preservation through result and selection readback, strict sequence close proof with retained ownership and charges through failed prepare/abort and no-result cleanup, blocked claims while retirement is unresolved, abandonment of quarantined owners and the backend session on forced destruction without teardown proof, one actual per-step MLX owner decision traced at commit/discard with fence-to-decision-to-retirement validation by command identity, actual poll TIMEOUT and detach transition accumulation coverage, and refreshed local macOS/Linux evidence. `evidence_revision` is the commit whose tree contains the refreshed raw logs, traces and metadata; a later metadata commit pins this value and keeps the gate and README out of raw[] so every raw digest matches `evidence_revision`.",
-  "generated": "2026-12-17T10:47:07Z",
+  "evidence_revision": "__EVIDENCE_REVISION__",
+  "revision_state": "`revision` and `code_revision` are the same tested tree f5fa104, containing the PR #96 re-review fix wave: fatal device_lost preservation through result and selection readback, strict sequence close proof with retained ownership and charges through failed prepare/abort and no-result cleanup, blocked claims while retirement is unresolved, abandonment of quarantined owners and the backend session on forced destruction without teardown proof, one actual per-step MLX owner decision traced at commit/discard with fence-to-decision-to-retirement validation by command identity, actual poll TIMEOUT and detach transition accumulation coverage, refreshed local macOS/Linux evidence, and fixed-head Linux ARM64 CI run 50036512946 (head 241228d, source tree identical to f5fa104) with CodeQL run 50036512708. `evidence_revision` is the commit whose tree contains the refreshed raw logs, traces and metadata; a later metadata commit pins this value and keeps the gate and README out of raw[] so every raw digest matches `evidence_revision`.",
+  "generated": "2026-12-20T07:26:32Z",
   "algorithm": "sha256",
   "targets": [
     "apple-m5",
@@ -61,7 +61,9 @@
     "build/linux-arm64-debug/edgellm_m2_engine_transaction --trace artifacts/M2/M2.03/raw/linux-arm64-mock.jsonl",
     "build/linux-arm64-debug/edgellm_m2_completion_protocol validate artifacts/M2/M2.03/raw/linux-arm64-mock.jsonl",
     "python3 -I -c '<remove every owner_ row from mlx-fence.jsonl and renumber serials>' && build/macos-arm64-debug/edgellm_m2_completion_protocol validate /tmp/m203-owner-red.jsonl",
-    "M203_DESTRUCTION_ONLY=1 build/macos-arm64-debug/edgellm_m2_engine_transaction engine # pre-fix b0687be failing reproduction"
+    "M203_DESTRUCTION_ONLY=1 build/macos-arm64-debug/edgellm_m2_engine_transaction engine # pre-fix b0687be failing reproduction",
+    "gh run view 50036512946 --repo skg7on/EdgeLLM --job 154247415603 --log # fixed-head Linux ARM64 CI",
+    "gh run download 50036512946 --repo skg7on/EdgeLLM -n linux-arm64-m0.01-evidence # CI raw logs"
   ],
   "inputs": [
     {
@@ -189,6 +191,51 @@
       "path": "artifacts/M2/M2.03/raw/linux-arm64-asan-predecessor.log",
       "sha256": "a61ea40f694350c0ebadd5e431f7e287a82b7ffdf7933f3bc38c6c289e3158b7",
       "bytes": 2069
+    },
+    {
+      "path": "artifacts/M2/M2.03/raw/linux-arm64-ci-asan-m2.03-inventory.log",
+      "sha256": "ecb90056f6b5f5e4806dd0896c84512f6b5b2cd9b1b0006e2fd0f50ee49b7fee",
+      "bytes": 282
+    },
+    {
+      "path": "artifacts/M2/M2.03/raw/linux-arm64-ci-asan-m2.03.log",
+      "sha256": "52a623f1b4d152afcac75e91f5730563e3314dea7fee0229b74845b707bb29ee",
+      "bytes": 3344
+    },
+    {
+      "path": "artifacts/M2/M2.03/raw/linux-arm64-ci-debug-m2.03-inventory.log",
+      "sha256": "764dcbf0653a8b7ef47b6de389c47b2f50599c8be683bab974410be15e8a5244",
+      "bytes": 283
+    },
+    {
+      "path": "artifacts/M2/M2.03/raw/linux-arm64-ci-debug-m2.03.log",
+      "sha256": "9e1a13cd1a30ffa7bba26b424359b09f03cb6039732a97eae9a6f830361efe6b",
+      "bytes": 3360
+    },
+    {
+      "path": "artifacts/M2/M2.03/raw/linux-arm64-ci-environment.txt",
+      "sha256": "108d4acffd3cdcdeefe54adefb0151ac67746913280acf8c5506e7e261250c0e",
+      "bytes": 503
+    },
+    {
+      "path": "artifacts/M2/M2.03/raw/linux-arm64-ci-release-m2.03-inventory.log",
+      "sha256": "f8712370e27a34a391970bbef2c0fa08091a7b3d3dd7a882e3f2d7f44be0af66",
+      "bytes": 285
+    },
+    {
+      "path": "artifacts/M2/M2.03/raw/linux-arm64-ci-release-m2.03.log",
+      "sha256": "2270577aea9db63d95de404fe53d9bceac24228c3eaaf7e7db2fb4a0a542dd16",
+      "bytes": 3392
+    },
+    {
+      "path": "artifacts/M2/M2.03/raw/linux-arm64-ci-tsan-m2.03-inventory.log",
+      "sha256": "6cc94b839116b92f4834d6443c4a860ac2f26f8fb4f10718a3fa35ecf970e7d3",
+      "bytes": 282
+    },
+    {
+      "path": "artifacts/M2/M2.03/raw/linux-arm64-ci-tsan-m2.03.log",
+      "sha256": "78cf1d1a53c0b7340ac57fc8405484202be9a25c923234b1e3ea71424384b62a",
+      "bytes": 3344
     },
     {
       "path": "artifacts/M2/M2.03/raw/linux-arm64-debug-audit.log",
@@ -398,10 +445,10 @@
   "ci": {
     "provider": "github-actions",
     "workflow": ".github/workflows/linux-arm64-ci.yml",
-    "run_url": "pending fixed-head run for f5fa104; prior run https://github.com/skg7on/EdgeLLM/actions/runs/49282785591",
-    "conclusion": "pending",
+    "run_url": "https://github.com/skg7on/EdgeLLM/actions/runs/50036512946",
+    "conclusion": "success",
     "tested_revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
-    "note": "Multipass VM presets reconfigured, rebuilt and rerun at f5fa104; fixed-head GitHub Actions CI run for f5fa104 pending",
+    "note": "Multipass VM presets reconfigured, rebuilt and rerun at f5fa104; fixed-head GitHub Actions Linux ARM64 CI run 50036512946 passed on all four presets at head 241228d with the seven-case M2.03 inventory; CodeQL run 50036512708 passed",
     "m2_03_inventory": [
       "commit",
       "engine",
@@ -411,16 +458,19 @@
       "submission",
       "trace"
     ],
-    "m2_02_expected_count": 8
+    "m2_02_expected_count": 8,
+    "job_url": "https://github.com/skg7on/EdgeLLM/actions/runs/50036512946/job/154247415603",
+    "head_revision": "241228de0f67fd8d8e11bce307aed9a4a5ffb655",
+    "source_tree_note": "head 241228d differs from tested f5fa104 only under artifacts/ and docs/"
   },
   "metadata_files": [
     {
       "path": "artifacts/M2/M2.03/README.md",
-      "sha256": "140a35cca9b699c1b8f87044da0f86b691f22161e9c8abf0b84c104336d1fd2c"
+      "sha256": "c1ee515533d20062a4e9b0dc69825f21ab091f94f6f26d08555a95074af8acfc"
     },
     {
       "path": "artifacts/M2/M2.03/gate.json",
-      "sha256": "e87b5b4db55b54671dfecc13612a60eb499a0aba8d20868f3c780ee3bded6e98"
+      "sha256": "5180528df947bd44de6de82073af7103fb77e9698099004ae769f19f7e6903ff"
     },
     {
       "path": "artifacts/M2/M2.03/parity.json",
@@ -432,7 +482,7 @@
     },
     {
       "path": "artifacts/M2/M2.03/environment.json",
-      "sha256": "7ea41d0c724ce0626d7903d9265ef424218034af6d16fd5e3da5469cd39707ca"
+      "sha256": "868bc7c08d0c1fbed88209dc70f80332bf5b211e8dd67d9a4978633d6e519ece"
     },
     {
       "path": "artifacts/M2/M2.03/gate-inputs.json",

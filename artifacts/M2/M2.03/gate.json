@@ -9,10 +9,10 @@
   ],
   "revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
   "code_revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
-  "evidence_revision": "b07a2fc2b8b823c524a0af9d6204710a73498986",
+  "evidence_revision": "__EVIDENCE_REVISION__",
   "revision_state": "`revision` and `code_revision` are the same tested tree f5fa104, containing the PR #96 re-review fix wave: fatal device_lost preservation through result and selection readback, strict sequence close proof with retained ownership and charges through failed prepare/abort and no-result cleanup, blocked claims while retirement is unresolved, abandonment of quarantined owners and the backend session on forced destruction without teardown proof, one actual per-step MLX owner decision traced at commit/discard with fence-to-decision-to-retirement validation by command identity, actual poll TIMEOUT and detach transition accumulation coverage, and refreshed local macOS/Linux evidence. `evidence_revision` is the commit whose tree contains the refreshed raw logs, traces and metadata; a later metadata commit pins this value and keeps the gate and README out of raw[] so every raw digest matches `evidence_revision`.",
-  "generated": "2026-12-17T10:47:07Z",
-  "reviewer": "Pending backend-owner review of corrected revision f5fa104. PR #96 re-review by @skg7on (issuecomment-7798318949) requested these six fixes; the prior backend-owner review (issuecomment-7697364776) covered 6e47361.",
+  "generated": "2026-12-20T07:26:32Z",
+  "reviewer": "Pending identifiable backend-owner review of corrected revision f5fa104. PR #96 re-review by @skg7on (issuecomment-7798318949) requested these six fixes; the prior backend-owner review (issuecomment-7697364776) covered 6e47361. Fixed-head Linux ARM64 CI run 50036512946 passed at head 241228d on the same source tree as f5fa104; CodeQL run 50036512708 also passed.",
   "resolved_issues": [
     {
       "id": "tsan-residency-seam-race",
@@ -102,7 +102,7 @@
         "artifacts/M2/M2.03/raw/linux-arm64-tsan-m2.03.log",
         "artifacts/M2/M2.03/transition-faults.csv"
       ],
-      "reason": "P1-2 readback device loss propagates from read_result and read_selection and quarantines with device_lost; P1-3 strict sequence close retains ownership and charges for IO_ERROR/INVALID_ARGUMENT/RESOURCE_EXHAUSTED, blocks claims while retirement is unresolved, and retains failed-prepare/abort/no-result charges until cleanup; P1-7 forced destruction without proof parks quarantined owners and session without any successful release; P2-10 MLX records one owner decision per step via an owner-thread observer, keeps early client terminals distinct, and validates fence/decision/retirement by command identity; P2-12 injects real poll TIMEOUTs and accumulates detach transitions; P2-13 corrects the CSV path, records the failing pre-fix premature-release run, and refreshes local macOS/Linux evidence. Backend-owner review of f5fa104 and fixed-head CI remain pending."
+      "reason": "P1-2 readback device loss propagates from read_result and read_selection and quarantines with device_lost; P1-3 strict sequence close retains ownership and charges for IO_ERROR/INVALID_ARGUMENT/RESOURCE_EXHAUSTED, blocks claims while retirement is unresolved, and retains failed-prepare/abort/no-result charges until cleanup; P1-7 forced destruction without proof parks quarantined owners and session without any successful release; P2-10 MLX records one owner decision per step via an owner-thread observer, keeps early client terminals distinct, and validates fence/decision/retirement by command identity; P2-12 injects real poll TIMEOUTs and accumulates detach transitions; P2-13 corrects the CSV path, records the failing pre-fix premature-release run, and refreshes local macOS/Linux evidence. Fixed-head Linux ARM64 CI run 50036512946 passed at head 241228d (source tree identical to f5fa104) on all four presets; CodeQL run 50036512708 passed; identifiable backend-owner review of f5fa104 remains pending."
     }
   ],
   "pins": {
@@ -111,8 +111,8 @@
     "plan": "docs/superpowers/plans/2026-12-13-m2-03-fence-backed-execution.md",
     "gate_inputs": "artifacts/M2/M2.03/gate-inputs.json",
     "workflow": ".github/workflows/linux-arm64-ci.yml",
-    "linux_ci_run": "pending fixed-head GitHub Actions Linux ARM64 run for f5fa104; prior run https://github.com/skg7on/EdgeLLM/actions/runs/49282785591 qualified 6e47361",
-    "linux_host": "Multipass VM leading-tarantula (Ubuntu 26.04 LTS, aarch64), reconfigured, rebuilt and rerun at f5fa104; fixed-head GitHub Actions pending"
+    "linux_ci_run": "https://github.com/skg7on/EdgeLLM/actions/runs/50036512946 (success at head 241228de0f67fd8d8e11bce307aed9a4a5ffb655; source tree identical to tested f5fa104fd8a3bf5ef9c6920551478a2582e7f174); prior run https://github.com/skg7on/EdgeLLM/actions/runs/49282785591 qualified 6e47361",
+    "linux_host": "Multipass VM leading-tarantula (Ubuntu 26.04 LTS, aarch64), reconfigured, rebuilt and rerun at f5fa104; fixed-head GitHub Actions run 50036512946 (ubuntu-24.04-arm, GCC 13.3.0, CMake 3.31.6) passed at head 241228d on the same source tree"
   },
   "rows": [
     {
@@ -310,9 +310,11 @@
       "evidence": [
         "artifacts/M2/M2.03/raw/linux-arm64-debug-m2.03.log",
         "artifacts/M2/M2.03/raw/linux-arm64-debug-m2.03-inventory.log",
-        "artifacts/M2/M2.03/raw/linux-arm64-debug-predecessor.log"
+        "artifacts/M2/M2.03/raw/linux-arm64-debug-predecessor.log",
+        "artifacts/M2/M2.03/raw/linux-arm64-ci-debug-m2.03.log",
+        "artifacts/M2/M2.03/raw/linux-arm64-ci-debug-m2.03-inventory.log"
       ],
-      "reason": "7/7 portable T-M2-03 cases and 17/17 predecessor cases pass on the Multipass aarch64 debug preset at corrected revision f5fa104; inventory is exactly the seven portable names and no MLX case; fixed-head GitHub Actions CI for the corrected revision is pending"
+      "reason": "7/7 portable T-M2-03 cases and 17/17 predecessor cases pass on the Multipass aarch64 debug preset at corrected revision f5fa104; inventory is exactly the seven portable names and no MLX case; fixed-head GitHub Actions CI run 50036512946 also passed 7/7 at head 241228d (source tree identical to f5fa104)"
     },
     {
       "id": "linux-arm64-release",
@@ -323,9 +325,11 @@
       "evidence": [
         "artifacts/M2/M2.03/raw/linux-arm64-release-m2.03.log",
         "artifacts/M2/M2.03/raw/linux-arm64-release-m2.03-inventory.log",
-        "artifacts/M2/M2.03/raw/linux-arm64-release-predecessor.log"
+        "artifacts/M2/M2.03/raw/linux-arm64-release-predecessor.log",
+        "artifacts/M2/M2.03/raw/linux-arm64-ci-release-m2.03.log",
+        "artifacts/M2/M2.03/raw/linux-arm64-ci-release-m2.03-inventory.log"
       ],
-      "reason": "7/7 portable T-M2-03 cases and 17/17 predecessor cases pass on the release preset at corrected revision f5fa104; no MLX case is registered"
+      "reason": "7/7 portable T-M2-03 cases and 17/17 predecessor cases pass on the release preset at corrected revision f5fa104; no MLX case is registered; fixed-head GitHub Actions CI run 50036512946 also passed 7/7 at head 241228d (source tree identical to f5fa104)"
     },
     {
       "id": "linux-arm64-asan",
@@ -336,9 +340,11 @@
       "evidence": [
         "artifacts/M2/M2.03/raw/linux-arm64-asan-m2.03.log",
         "artifacts/M2/M2.03/raw/linux-arm64-asan-m2.03-inventory.log",
-        "artifacts/M2/M2.03/raw/linux-arm64-asan-predecessor.log"
+        "artifacts/M2/M2.03/raw/linux-arm64-asan-predecessor.log",
+        "artifacts/M2/M2.03/raw/linux-arm64-ci-asan-m2.03.log",
+        "artifacts/M2/M2.03/raw/linux-arm64-ci-asan-m2.03-inventory.log"
       ],
-      "reason": "7/7 portable T-M2-03 cases and 17/17 predecessor cases pass under AddressSanitizer+UndefinedBehaviorSanitizer at corrected revision f5fa104; no MLX case is registered"
+      "reason": "7/7 portable T-M2-03 cases and 17/17 predecessor cases pass under AddressSanitizer+UndefinedBehaviorSanitizer at corrected revision f5fa104; no MLX case is registered; fixed-head GitHub Actions CI run 50036512946 also passed 7/7 at head 241228d (source tree identical to f5fa104)"
     },
     {
       "id": "linux-arm64-tsan",
@@ -349,9 +355,11 @@
       "evidence": [
         "artifacts/M2/M2.03/raw/linux-arm64-tsan-m2.03.log",
         "artifacts/M2/M2.03/raw/linux-arm64-tsan-m2.03-inventory.log",
-        "artifacts/M2/M2.03/raw/linux-arm64-tsan-initial-failure-excerpt.log"
+        "artifacts/M2/M2.03/raw/linux-arm64-tsan-initial-failure-excerpt.log",
+        "artifacts/M2/M2.03/raw/linux-arm64-ci-tsan-m2.03.log",
+        "artifacts/M2/M2.03/raw/linux-arm64-ci-tsan-m2.03-inventory.log"
       ],
-      "reason": "7/7 portable T-M2-03 cases pass under ThreadSanitizer with zero ThreadSanitizer warnings at corrected revision f5fa104; predecessor filter also passes 17/17 with zero warnings and is repeated"
+      "reason": "7/7 portable T-M2-03 cases pass under ThreadSanitizer with zero ThreadSanitizer warnings at corrected revision f5fa104; predecessor filter also passes 17/17 with zero warnings and is repeated; fixed-head GitHub Actions CI run 50036512946 also passed 7/7 at head 241228d (source tree identical to f5fa104)"
     },
     {
       "id": "linux-arm64-tsan-predecessor-filter",
@@ -372,11 +380,16 @@
       "required": true,
       "status": "PASS",
       "evidence": [
+        "artifacts/M2/M2.03/raw/linux-arm64-ci-debug-m2.03-inventory.log",
+        "artifacts/M2/M2.03/raw/linux-arm64-ci-release-m2.03-inventory.log",
+        "artifacts/M2/M2.03/raw/linux-arm64-ci-asan-m2.03-inventory.log",
+        "artifacts/M2/M2.03/raw/linux-arm64-ci-tsan-m2.03-inventory.log",
+        "artifacts/M2/M2.03/raw/linux-arm64-ci-environment.txt",
         "artifacts/M2/M2.03/raw/linux-arm64-debug-m2.03-inventory.log",
         "artifacts/M2/M2.03/raw/linux-arm64-tsan-m2.03-inventory.log",
         "artifacts/M2/M2.03/raw/review-reproduction.log"
       ],
-      "reason": "fixed-head GitHub Actions run 49282785591 passed on all four presets at 6e47361; a fixed-head run for corrected revision f5fa104 is pending; the workflow asserts exactly {commit,engine,plan,protocol,quarantine,submission,trace}, fails on missing/skipped counts, rejects MLX on Linux and keeps the M2.02 count at 8"
+      "reason": "fixed-head GitHub Actions run 50036512946 passed on all four presets at head 241228d (source tree identical to tested f5fa104), with the exact M2.03 inventory {commit,engine,plan,protocol,quarantine,submission,trace} and 7/7 results on each preset; prior run 49282785591 passed at 6e47361; the workflow fails on missing/skipped counts, rejects MLX on Linux and keeps the M2.02 count at 8"
     },
     {
       "id": "metal-capture",
@@ -616,9 +629,11 @@
           "artifacts/M2/M2.03/raw/macos-arm64-debug-verbose.log",
           "artifacts/M2/M2.03/raw/linux-arm64-debug-m2.03.log",
           "artifacts/M2/M2.03/raw/review-reproduction.log",
-          "artifacts/M2/M2.03/transition-faults.csv"
+          "artifacts/M2/M2.03/transition-faults.csv",
+          "artifacts/M2/M2.03/raw/linux-arm64-ci-debug-m2.03.log",
+          "artifacts/M2/M2.03/raw/linux-arm64-ci-debug-m2.03-inventory.log"
         ],
-        "note": "local evidence refreshed; backend-owner review and fixed-head CI for f5fa104 pending"
+        "note": "local macOS/Linux evidence refreshed at f5fa104; fixed-head Linux ARM64 CI run 50036512946 passed at head 241228d on the same source tree; identifiable backend-owner review of f5fa104 remains pending"
       }
     ]
   }
