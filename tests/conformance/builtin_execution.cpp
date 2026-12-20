@@ -30,6 +30,7 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <common/handle_table.hpp>
@@ -37,6 +38,7 @@
 #include <edgellm/backend/cpp_adapter.hpp>
 #include <edgellm/backend/registry.hpp>
 #include <edgellm/types.hpp>
+#include <execution/completion.hpp>
 #include <execution/descriptors.hpp>
 
 namespace {
@@ -56,7 +58,7 @@ using edgellm::BackendDomain;
 using edgellm::BackendRegistry;
 using edgellm::BackendSession;
 using edgellm::CheckedBatch;
-using edgellm::Event;
+using edgellm::EventHandle;
 using edgellm::ExecutionResult;
 using edgellm::HandleKind;
 using edgellm::ModelSource;
@@ -212,10 +214,14 @@ void expect_zero_runtime_handles(const ellm_telemetry &telemetry) {
   CHECK(telemetry.live_results == 0);
 }
 
-// One complete execution step. The sequence stays alive between calls; every
-// plan-scoped handle is released leaf-first before returning.
+// One complete execution step. The source sequence stays alive across calls;
+// the backend builds the new prefix in a private destination, which the caller
+// carries into the next step after closing result -> event -> plan ->
+// reservation. Every plan-scoped handle is released leaf-first before
+// returning.
 struct StepResult {
   bool ok = false;
+  ellm_handle destination = ELLM_HANDLE_INVALID;
   std::uint32_t processed = 0;
   std::uint32_t selection_mode = ELLM_SELECTION_NONE;
   std::vector<float> logits;
@@ -271,21 +277,26 @@ execute_step(BackendSession &session, ellm_handle sequence, std::uint64_t epoch,
   CHECK(api.prepare(&prepare_desc) == ELLM_STATUS_OK);
   CHECK(plan != ELLM_HANDLE_INVALID);
 
-  ellm_handle raw_event = ELLM_HANDLE_INVALID;
-  ellm_submit_desc submit_desc = make_desc<ellm_submit_desc>();
-  submit_desc.plan = plan;
-  submit_desc.event_out = &raw_event;
-  CHECK(api.submit(&submit_desc) == ELLM_STATUS_OK);
-  CHECK(raw_event != ELLM_HANDLE_INVALID);
-
-  auto event_result = Event::adopt(domain, raw_event);
-  CHECK(event_result.has_value());
-  if (!event_result) {
+  // The private destination is created after reservation and must be empty.
+  const ellm_handle candidate = create_sequence(session, session.model());
+  CHECK(candidate != ELLM_HANDLE_INVALID);
+  if (candidate == ELLM_HANDLE_INVALID) {
     (void)domain->release(plan, HandleKind::plan);
     (void)domain->release(reservation, HandleKind::reservation);
     return output;
   }
-  Event event = std::move(event_result).value();
+
+  auto outcome = edgellm::execution::submit_transaction(
+      domain, session.profile().actual.caps.feature_flags, plan, candidate);
+  auto *accepted = std::get_if<edgellm::execution::AcceptedEvent>(&outcome);
+  CHECK(accepted != nullptr);
+  if (accepted == nullptr) {
+    (void)domain->release(candidate, HandleKind::sequence);
+    (void)domain->release(plan, HandleKind::plan);
+    (void)domain->release(reservation, HandleKind::reservation);
+    return output;
+  }
+  EventHandle event = std::move(accepted->event());
 
   ellm_completion completion{};
   bool terminal = false;
@@ -317,7 +328,7 @@ execute_step(BackendSession &session, ellm_handle sequence, std::uint64_t epoch,
       if (!value.items().empty()) {
         const ExecutionResult::Item &item = value.items()[0];
         CHECK(item.request.slot == 1);
-        CHECK(item.state_disposition == ELLM_STATE_PRESERVED);
+        CHECK(item.state_disposition == ELLM_STATE_REPLACED);
         output.ok = true;
         output.processed = item.processed_count;
         output.selection_mode = item.selection_mode;
@@ -331,6 +342,11 @@ execute_step(BackendSession &session, ellm_handle sequence, std::uint64_t epoch,
   CHECK(event.close().has_value());
   CHECK(domain->release(plan, HandleKind::plan).has_value());
   CHECK(domain->release(reservation, HandleKind::reservation).has_value());
+  if (output.ok) {
+    output.destination = candidate;
+  } else {
+    CHECK(domain->release(candidate, HandleKind::sequence).has_value());
+  }
   return output;
 }
 
@@ -439,11 +455,26 @@ void run_abi_output_guards(BackendSession &session) {
   prepare.plan_out = &plan;
   CHECK(api.prepare(&prepare) == ELLM_STATUS_OK);
 
+  // The submission uses the transaction extension: the new prefix lands in a
+  // private destination, never in the source sequence.
+  const ellm_handle candidate = create_sequence(session, session.model());
+  CHECK(candidate != ELLM_HANDLE_INVALID);
   ellm_handle raw_event = ELLM_HANDLE_INVALID;
-  ellm_submit_desc submit = make_desc<ellm_submit_desc>();
-  submit.plan = plan;
-  submit.event_out = &raw_event;
-  CHECK(api.submit(&submit) == ELLM_STATUS_OK);
+  std::uint32_t outcome = ELLM_TX_UNPROVEN;
+  ellm_tx_submit_desc submit{};
+  submit.base.header.abi_version = ELLM_ABI_VERSION;
+  submit.base.header.struct_size =
+      static_cast<std::uint32_t>(sizeof(ellm_tx_submit_desc));
+  submit.base.plan = plan;
+  submit.base.event_out = &raw_event;
+  submit.tag = ELLM_TX_SUBMIT;
+  submit.reserved = 0;
+  submit.candidate = candidate;
+  submit.outcome_out = &outcome;
+  CHECK(api.submit(reinterpret_cast<const ellm_submit_desc *>(&submit)) ==
+        ELLM_STATUS_OK);
+  CHECK(outcome == ELLM_TX_ACCEPTED);
+  CHECK(raw_event != ELLM_HANDLE_INVALID);
 
   // poll: short header, then wrong major. Neither may advance the event and
   // neither may touch any completion field.
@@ -475,12 +506,12 @@ void run_abi_output_guards(BackendSession &session) {
 
   // Obtain a terminal completion through the checked core path, so the mock
   // script must still be at its pending step after the rejected raw polls.
-  auto event = Event::adopt(domain_of(session), raw_event);
+  auto event = EventHandle::adopt(domain_of(session), raw_event);
   CHECK(event.has_value());
   if (!event) {
     return;
   }
-  Event owner = std::move(event).value();
+  EventHandle owner = std::move(event).value();
 
   ellm_completion completion{};
   bool terminal = false;
@@ -537,7 +568,7 @@ void run_abi_output_guards(BackendSession &session) {
     CHECK(rows[0].request.slot == 0x11111111u);
   }
 
-  // Release leaf-first: result, event, plan, reservation, sequence.
+  // Release leaf-first: result, event, plan, reservation, destination, source.
   CHECK(domain_of(session)
             ->release(completion.result, HandleKind::result)
             .has_value());
@@ -546,6 +577,8 @@ void run_abi_output_guards(BackendSession &session) {
   CHECK(domain_of(session)
             ->release(reservation, HandleKind::reservation)
             .has_value());
+  CHECK(
+      domain_of(session)->release(candidate, HandleKind::sequence).has_value());
   CHECK(
       domain_of(session)->release(sequence, HandleKind::sequence).has_value());
 }
@@ -585,7 +618,7 @@ void run_driver(const Expectations &expected) {
   run_abi_output_guards(session);
 
   const std::shared_ptr<BackendDomain> domain = domain_of(session);
-  const ellm_handle sequence = create_sequence(session, session.model());
+  ellm_handle sequence = create_sequence(session, session.model());
   CHECK(sequence != ELLM_HANDLE_INVALID);
 
   const std::int32_t canonical[kPromptTokens] = {256, 259, 104, 101,
@@ -609,6 +642,12 @@ void run_driver(const Expectations &expected) {
     CHECK(first.logits[(257u + 1u) % kVocabSize] == 1.0f);
   }
 
+  // The accepted destination carries the new prefix; the source stays at zero,
+  // so it is now obsolete and may be released.
+  CHECK(first.destination != ELLM_HANDLE_INVALID);
+  CHECK(domain->release(sequence, HandleKind::sequence).has_value());
+  sequence = first.destination;
+
   const std::int32_t decode_token =
       static_cast<std::int32_t>(argmax(first.logits));
   const std::uint32_t decode_position = kPromptTokens;
@@ -628,8 +667,12 @@ void run_driver(const Expectations &expected) {
                         kVocabSize] == 1.0f);
   }
 
-  // Release the sequence, then confirm only the session's own device/model
-  // remain live before the drain fence and the reverse teardown.
+  CHECK(second.destination != ELLM_HANDLE_INVALID);
+  CHECK(domain->release(sequence, HandleKind::sequence).has_value());
+  sequence = second.destination;
+
+  // Release the final destination, then confirm only the session's own
+  // device/model remain live before the drain fence and the reverse teardown.
   CHECK(domain->release(sequence, HandleKind::sequence).has_value());
   const ellm_telemetry telemetry = query_telemetry(session);
   expect_zero_runtime_handles(telemetry);
@@ -677,7 +720,7 @@ void run_failure_injection(const Expectations &expected) {
   }
   CHECK(query_telemetry(session).live_sequences == 0);
 
-  const ellm_handle sequence = create_sequence(session, session.model());
+  ellm_handle sequence = create_sequence(session, session.model());
   CHECK(sequence != ELLM_HANDLE_INVALID);
 
   const std::int32_t tokens[kPromptTokens] = {256, 259, 104, 101,
@@ -706,6 +749,8 @@ void run_failure_injection(const Expectations &expected) {
   reserve_desc.estimate = &estimate;
   reserve_desc.reservation_out = &reservation;
   CHECK(api.reserve(&reserve_desc) == ELLM_STATUS_OK);
+  const ellm_handle candidate = create_sequence(session, session.model());
+  CHECK(candidate != ELLM_HANDLE_INVALID);
 
   // After reserve: a batch naming the wrong model and a sequence handle of the
   // wrong kind both fail without allocating a plan; the reservation survives.
@@ -763,10 +808,20 @@ void run_failure_injection(const Expectations &expected) {
   CHECK(query_telemetry(session).live_plans == 1);
   CHECK(query_telemetry(session).live_reservations == 1);
   {
-    ellm_submit_desc submit = make_desc<ellm_submit_desc>();
-    submit.plan = plan;
-    submit.event_out = nullptr;
-    CHECK(api.submit(&submit) == ELLM_STATUS_INVALID_ARGUMENT);
+    std::uint32_t outcome = ELLM_TX_UNPROVEN;
+    ellm_tx_submit_desc submit{};
+    submit.base.header.abi_version = ELLM_ABI_VERSION;
+    submit.base.header.struct_size =
+        static_cast<std::uint32_t>(sizeof(ellm_tx_submit_desc));
+    submit.base.plan = plan;
+    submit.base.event_out = nullptr;
+    submit.tag = ELLM_TX_SUBMIT;
+    submit.reserved = 0;
+    submit.candidate = candidate;
+    submit.outcome_out = &outcome;
+    CHECK(api.submit(reinterpret_cast<const ellm_submit_desc *>(&submit)) ==
+          ELLM_STATUS_INVALID_ARGUMENT);
+    CHECK(outcome == ELLM_TX_NO_WORK);
   }
   const ellm_telemetry after_submit = query_telemetry(session);
   CHECK(after_submit.live_plans == 1);
@@ -774,6 +829,7 @@ void run_failure_injection(const Expectations &expected) {
 
   CHECK(domain->release(plan, HandleKind::plan).has_value());
   CHECK(domain->release(reservation, HandleKind::reservation).has_value());
+  CHECK(domain->release(candidate, HandleKind::sequence).has_value());
   CHECK(query_telemetry(session).live_plans == 0);
   CHECK(query_telemetry(session).live_reservations == 0);
 
@@ -786,10 +842,82 @@ void run_failure_injection(const Expectations &expected) {
     CHECK(argmax(first.logits) == expected.first_token);
   }
 
+  CHECK(first.destination != ELLM_HANDLE_INVALID);
+  CHECK(domain->release(sequence, HandleKind::sequence).has_value());
+  sequence = first.destination;
   CHECK(domain->release(sequence, HandleKind::sequence).has_value());
   expect_zero_runtime_handles(query_telemetry(session));
   CHECK(domain->release(session.model(), HandleKind::model).has_value());
   CHECK(domain->release(session.device(), HandleKind::device).has_value());
+}
+
+// Reserves, prepares and transactionally submits one step into a fresh private
+// destination. The caller owns the returned handles and must close them
+// leaf-first.
+struct PreparedStep {
+  ellm_handle reservation = ELLM_HANDLE_INVALID;
+  ellm_handle plan = ELLM_HANDLE_INVALID;
+  ellm_handle candidate = ELLM_HANDLE_INVALID;
+  ellm_handle event = ELLM_HANDLE_INVALID;
+  std::uint32_t outcome = ELLM_TX_UNPROVEN;
+  bool accepted = false;
+};
+
+[[nodiscard]] PreparedStep prepare_and_submit(BackendSession &session,
+                                              const ellm_batch_desc &batch,
+                                              std::uint64_t epoch) {
+  PreparedStep step;
+  const ellm_backend_api &api = session.domain().api();
+
+  ellm_memory_estimate estimate{};
+  init_output_header(estimate);
+  ellm_estimate_desc estimate_desc = make_desc<ellm_estimate_desc>();
+  estimate_desc.model = session.model();
+  estimate_desc.batch = &batch;
+  estimate_desc.estimate_out = &estimate;
+  CHECK(api.estimate(&estimate_desc) == ELLM_STATUS_OK);
+
+  ellm_reserve_desc reserve_desc = make_desc<ellm_reserve_desc>();
+  reserve_desc.model = session.model();
+  reserve_desc.batch = &batch;
+  reserve_desc.estimate = &estimate;
+  reserve_desc.reservation_out = &step.reservation;
+  CHECK(api.reserve(&reserve_desc) == ELLM_STATUS_OK);
+
+  ellm_prepare_desc prepare_desc = make_desc<ellm_prepare_desc>();
+  prepare_desc.model = session.model();
+  prepare_desc.reservation = step.reservation;
+  prepare_desc.batch = &batch;
+  prepare_desc.epoch = epoch;
+  prepare_desc.plan_out = &step.plan;
+  CHECK(api.prepare(&prepare_desc) == ELLM_STATUS_OK);
+
+  step.candidate = create_sequence(session, session.model());
+  CHECK(step.candidate != ELLM_HANDLE_INVALID);
+
+  ellm_tx_submit_desc tx{};
+  tx.base.header.abi_version = ELLM_ABI_VERSION;
+  tx.base.header.struct_size =
+      static_cast<std::uint32_t>(sizeof(ellm_tx_submit_desc));
+  tx.base.plan = step.plan;
+  tx.base.event_out = &step.event;
+  tx.tag = ELLM_TX_SUBMIT;
+  tx.reserved = 0;
+  tx.candidate = step.candidate;
+  tx.outcome_out = &step.outcome;
+  const ellm_status status =
+      api.submit(reinterpret_cast<const ellm_submit_desc *>(&tx));
+  step.accepted = status == ELLM_STATUS_OK &&
+                  step.outcome == ELLM_TX_ACCEPTED &&
+                  step.event != ELLM_HANDLE_INVALID;
+  CHECK(step.accepted);
+  return step;
+}
+
+void close_prepared(const std::shared_ptr<BackendDomain> &domain,
+                    PreparedStep &step) {
+  CHECK(domain->release(step.plan, HandleKind::plan).has_value());
+  CHECK(domain->release(step.reservation, HandleKind::reservation).has_value());
 }
 
 // Mock-only protocol cases: no-emission, pending-then-terminal, a terminal
@@ -807,8 +935,7 @@ void run_mock_cases() {
   }
   BackendSession session = std::move(opened).value();
   const std::shared_ptr<BackendDomain> domain = domain_of(session);
-  const ellm_backend_api &api = session.domain().api();
-  const ellm_handle sequence = create_sequence(session, session.model());
+  ellm_handle sequence = create_sequence(session, session.model());
   CHECK(sequence != ELLM_HANDLE_INVALID);
 
   const std::int32_t tokens[kPromptTokens] = {256, 259, 104, 101,
@@ -824,66 +951,46 @@ void run_mock_cases() {
                                     positions, ELLM_EMIT_NONE);
     auto checked = CheckedBatch::from(session, batch.desc);
     CHECK(checked.has_value());
-    ellm_memory_estimate estimate{};
-    init_output_header(estimate);
-    ellm_estimate_desc estimate_desc = make_desc<ellm_estimate_desc>();
-    estimate_desc.model = session.model();
-    estimate_desc.batch = &batch.desc;
-    estimate_desc.estimate_out = &estimate;
-    CHECK(api.estimate(&estimate_desc) == ELLM_STATUS_OK);
-    ellm_handle reservation = ELLM_HANDLE_INVALID;
-    ellm_reserve_desc reserve_desc = make_desc<ellm_reserve_desc>();
-    reserve_desc.model = session.model();
-    reserve_desc.batch = &batch.desc;
-    reserve_desc.estimate = &estimate;
-    reserve_desc.reservation_out = &reservation;
-    CHECK(api.reserve(&reserve_desc) == ELLM_STATUS_OK);
-    ellm_handle plan = ELLM_HANDLE_INVALID;
-    ellm_prepare_desc prepare = make_desc<ellm_prepare_desc>();
-    prepare.model = session.model();
-    prepare.reservation = reservation;
-    prepare.batch = &batch.desc;
-    prepare.epoch = 1;
-    prepare.plan_out = &plan;
-    CHECK(api.prepare(&prepare) == ELLM_STATUS_OK);
-    ellm_handle raw_event = ELLM_HANDLE_INVALID;
-    ellm_submit_desc submit = make_desc<ellm_submit_desc>();
-    submit.plan = plan;
-    submit.event_out = &raw_event;
-    CHECK(api.submit(&submit) == ELLM_STATUS_OK);
-    auto event = Event::adopt(domain, raw_event);
-    CHECK(event.has_value());
-    if (event) {
-      auto polled = session.poll(event.value(), 0);
-      CHECK(polled.has_value());
-      if (polled) {
-        CHECK(polled.value().completion_state == ELLM_COMPLETION_PENDING);
-        auto terminal = session.poll(event.value(), 0);
-        CHECK(terminal.has_value());
-        if (terminal) {
-          CHECK(terminal.value().completion_state == ELLM_COMPLETION_OK);
-          auto adopted = session.adopt_result(event.value(), terminal.value());
-          CHECK(adopted.has_value());
-          if (adopted) {
-            ResultHandle result = std::move(adopted).value();
-            auto read = session.read_result(result, checked.value());
-            CHECK(read.has_value());
-            if (read) {
-              CHECK(read.value().items().size() == 1);
-              const ExecutionResult::Item &item = read.value().items()[0];
-              CHECK(item.processed_count == kPromptTokens);
-              CHECK(item.selection_mode == ELLM_SELECTION_NONE);
-              CHECK(item.logits.empty());
-              CHECK(item.token == -1);
+    PreparedStep step = prepare_and_submit(session, batch.desc, 1);
+    if (step.accepted) {
+      auto event = EventHandle::adopt(domain, step.event);
+      CHECK(event.has_value());
+      if (event) {
+        auto polled = session.poll(event.value(), 0);
+        CHECK(polled.has_value());
+        if (polled) {
+          CHECK(polled.value().completion_state == ELLM_COMPLETION_PENDING);
+          auto terminal = session.poll(event.value(), 0);
+          CHECK(terminal.has_value());
+          if (terminal) {
+            CHECK(terminal.value().completion_state == ELLM_COMPLETION_OK);
+            auto adopted =
+                session.adopt_result(event.value(), terminal.value());
+            CHECK(adopted.has_value());
+            if (adopted) {
+              ResultHandle result = std::move(adopted).value();
+              auto read = session.read_result(result, checked.value());
+              CHECK(read.has_value());
+              if (read) {
+                CHECK(read.value().items().size() == 1);
+                const ExecutionResult::Item &item = read.value().items()[0];
+                CHECK(item.processed_count == kPromptTokens);
+                CHECK(item.state_disposition == ELLM_STATE_REPLACED);
+                CHECK(item.selection_mode == ELLM_SELECTION_NONE);
+                CHECK(item.logits.empty());
+                CHECK(item.token == -1);
+              }
+              CHECK(result.close().has_value());
             }
-            CHECK(result.close().has_value());
           }
         }
+        CHECK(event.value().close().has_value());
       }
-      CHECK(event.value().close().has_value());
+      close_prepared(domain, step);
+      // Carry the destination forward; the source stayed at its old prefix.
+      CHECK(domain->release(sequence, HandleKind::sequence).has_value());
+      sequence = step.candidate;
     }
-    CHECK(domain->release(plan, HandleKind::plan).has_value());
-    CHECK(domain->release(reservation, HandleKind::reservation).has_value());
   }
 
   // Repeated terminal polls preserve the same result handle.
@@ -894,61 +1001,38 @@ void run_mock_cases() {
                    std::span<const std::uint32_t>(positions).subspan(0, 1));
     auto checked = CheckedBatch::from(session, batch.desc);
     CHECK(checked.has_value());
-    ellm_memory_estimate estimate{};
-    init_output_header(estimate);
-    ellm_estimate_desc estimate_desc = make_desc<ellm_estimate_desc>();
-    estimate_desc.model = session.model();
-    estimate_desc.batch = &batch.desc;
-    estimate_desc.estimate_out = &estimate;
-    CHECK(api.estimate(&estimate_desc) == ELLM_STATUS_OK);
-    ellm_handle reservation = ELLM_HANDLE_INVALID;
-    ellm_reserve_desc reserve_desc = make_desc<ellm_reserve_desc>();
-    reserve_desc.model = session.model();
-    reserve_desc.batch = &batch.desc;
-    reserve_desc.estimate = &estimate;
-    reserve_desc.reservation_out = &reservation;
-    CHECK(api.reserve(&reserve_desc) == ELLM_STATUS_OK);
-    ellm_handle plan = ELLM_HANDLE_INVALID;
-    ellm_prepare_desc prepare = make_desc<ellm_prepare_desc>();
-    prepare.model = session.model();
-    prepare.reservation = reservation;
-    prepare.batch = &batch.desc;
-    prepare.epoch = 2;
-    prepare.plan_out = &plan;
-    CHECK(api.prepare(&prepare) == ELLM_STATUS_OK);
-    ellm_handle raw_event = ELLM_HANDLE_INVALID;
-    ellm_submit_desc submit = make_desc<ellm_submit_desc>();
-    submit.plan = plan;
-    submit.event_out = &raw_event;
-    CHECK(api.submit(&submit) == ELLM_STATUS_OK);
-    auto event = Event::adopt(domain, raw_event);
-    CHECK(event.has_value());
-    if (event) {
-      auto pending = session.poll(event.value(), 0);
-      CHECK(pending.has_value());
-      if (pending) {
-        CHECK(pending.value().completion_state == ELLM_COMPLETION_PENDING);
-      }
-      auto first = session.poll(event.value(), 0);
-      auto second = session.poll(event.value(), 0);
-      CHECK(first.has_value());
-      CHECK(second.has_value());
-      if (first && second) {
-        CHECK(first.value().completion_state == ELLM_COMPLETION_OK);
-        CHECK(second.value().completion_state == ELLM_COMPLETION_OK);
-        CHECK(first.value().result == second.value().result);
-        CHECK(first.value().result != ELLM_HANDLE_INVALID);
-        auto adopted = session.adopt_result(event.value(), first.value());
-        CHECK(adopted.has_value());
-        if (adopted) {
-          ResultHandle result = std::move(adopted).value();
-          CHECK(result.close().has_value());
+    PreparedStep step = prepare_and_submit(session, batch.desc, 2);
+    if (step.accepted) {
+      auto event = EventHandle::adopt(domain, step.event);
+      CHECK(event.has_value());
+      if (event) {
+        auto pending = session.poll(event.value(), 0);
+        CHECK(pending.has_value());
+        if (pending) {
+          CHECK(pending.value().completion_state == ELLM_COMPLETION_PENDING);
         }
+        auto first = session.poll(event.value(), 0);
+        auto second = session.poll(event.value(), 0);
+        CHECK(first.has_value());
+        CHECK(second.has_value());
+        if (first && second) {
+          CHECK(first.value().completion_state == ELLM_COMPLETION_OK);
+          CHECK(second.value().completion_state == ELLM_COMPLETION_OK);
+          CHECK(first.value().result == second.value().result);
+          CHECK(first.value().result != ELLM_HANDLE_INVALID);
+          auto adopted = session.adopt_result(event.value(), first.value());
+          CHECK(adopted.has_value());
+          if (adopted) {
+            ResultHandle result = std::move(adopted).value();
+            CHECK(result.close().has_value());
+          }
+        }
+        CHECK(event.value().close().has_value());
       }
-      CHECK(event.value().close().has_value());
+      close_prepared(domain, step);
+      CHECK(domain->release(sequence, HandleKind::sequence).has_value());
+      sequence = step.candidate;
     }
-    CHECK(domain->release(plan, HandleKind::plan).has_value());
-    CHECK(domain->release(reservation, HandleKind::reservation).has_value());
   }
 
   // Terminal error: an out-of-vocabulary token is accepted, then reported as a
@@ -962,63 +1046,41 @@ void run_mock_cases() {
                    std::span<const std::uint32_t>(positions).subspan(0, 1));
     auto checked = CheckedBatch::from(session, batch.desc);
     CHECK(checked.has_value());
-    ellm_memory_estimate estimate{};
-    init_output_header(estimate);
-    ellm_estimate_desc estimate_desc = make_desc<ellm_estimate_desc>();
-    estimate_desc.model = session.model();
-    estimate_desc.batch = &batch.desc;
-    estimate_desc.estimate_out = &estimate;
-    CHECK(api.estimate(&estimate_desc) == ELLM_STATUS_OK);
-    ellm_handle reservation = ELLM_HANDLE_INVALID;
-    ellm_reserve_desc reserve_desc = make_desc<ellm_reserve_desc>();
-    reserve_desc.model = session.model();
-    reserve_desc.batch = &batch.desc;
-    reserve_desc.estimate = &estimate;
-    reserve_desc.reservation_out = &reservation;
-    CHECK(api.reserve(&reserve_desc) == ELLM_STATUS_OK);
-    ellm_handle plan = ELLM_HANDLE_INVALID;
-    ellm_prepare_desc prepare = make_desc<ellm_prepare_desc>();
-    prepare.model = session.model();
-    prepare.reservation = reservation;
-    prepare.batch = &batch.desc;
-    prepare.epoch = 3;
-    prepare.plan_out = &plan;
-    CHECK(api.prepare(&prepare) == ELLM_STATUS_OK);
-    ellm_handle raw_event = ELLM_HANDLE_INVALID;
-    ellm_submit_desc submit = make_desc<ellm_submit_desc>();
-    submit.plan = plan;
-    submit.event_out = &raw_event;
-    CHECK(api.submit(&submit) == ELLM_STATUS_OK);
-    auto event = Event::adopt(domain, raw_event);
-    CHECK(event.has_value());
-    if (event) {
-      ellm_completion completion{};
-      bool terminal = false;
-      for (int attempt = 0; attempt < 8; ++attempt) {
-        auto polled = session.poll(event.value(), 0);
-        CHECK(polled.has_value());
-        if (!polled) {
-          break;
+    PreparedStep step = prepare_and_submit(session, batch.desc, 3);
+    if (step.accepted) {
+      auto event = EventHandle::adopt(domain, step.event);
+      CHECK(event.has_value());
+      if (event) {
+        ellm_completion completion{};
+        bool terminal = false;
+        for (int attempt = 0; attempt < 8; ++attempt) {
+          auto polled = session.poll(event.value(), 0);
+          CHECK(polled.has_value());
+          if (!polled) {
+            break;
+          }
+          completion = polled.value();
+          if (completion.completion_state != ELLM_COMPLETION_PENDING) {
+            terminal = true;
+            break;
+          }
         }
-        completion = polled.value();
-        if (completion.completion_state != ELLM_COMPLETION_PENDING) {
-          terminal = true;
-          break;
+        CHECK(terminal);
+        CHECK(completion.completion_state == ELLM_COMPLETION_ERROR);
+        CHECK(completion.operation_status == ELLM_STATUS_INVALID_ARGUMENT);
+        auto adopted = session.adopt_result(event.value(), completion);
+        CHECK(!adopted.has_value());
+        if (!adopted) {
+          CHECK(adopted.error().code() == StatusCode::invalid_argument);
         }
+        CHECK(event.value().close().has_value());
       }
-      CHECK(terminal);
-      CHECK(completion.completion_state == ELLM_COMPLETION_ERROR);
-      CHECK(completion.operation_status == ELLM_STATUS_INVALID_ARGUMENT);
-      auto adopted = session.adopt_result(event.value(), completion);
-      CHECK(!adopted.has_value());
-      if (!adopted) {
-        CHECK(adopted.error().code() == StatusCode::invalid_argument);
-      }
-      CHECK(event.value().close().has_value());
+      close_prepared(domain, step);
+      // The terminal error proves no state change, so the empty destination is
+      // discarded and the source still holds the accepted prefix.
+      CHECK(domain->release(step.candidate, HandleKind::sequence).has_value());
+      CHECK(query_telemetry(session).live_results == 0);
     }
-    CHECK(domain->release(plan, HandleKind::plan).has_value());
-    CHECK(domain->release(reservation, HandleKind::reservation).has_value());
-    CHECK(query_telemetry(session).live_results == 0);
 
     const std::int32_t decode = 258;
     std::uint32_t position = kPromptTokens + 1;
@@ -1028,6 +1090,10 @@ void run_mock_cases() {
                      std::span<const std::uint32_t>(&position, 1));
     CHECK(valid.ok);
     CHECK(valid.processed == 1);
+    if (valid.ok) {
+      CHECK(domain->release(sequence, HandleKind::sequence).has_value());
+      sequence = valid.destination;
+    }
   }
 
   CHECK(domain->release(sequence, HandleKind::sequence).has_value());
@@ -1052,7 +1118,6 @@ void run_transfer_reclamation() {
   }
   BackendSession session = std::move(opened).value();
   const std::shared_ptr<BackendDomain> domain = domain_of(session);
-  const ellm_backend_api &api = session.domain().api();
 
   const std::int32_t bad_token = 300; // outside the 260-token vocabulary
   const std::uint32_t zero_position = 0;
@@ -1067,44 +1132,18 @@ void run_transfer_reclamation() {
         std::span<const std::int32_t>(&bad_token, 1),
         std::span<const std::uint32_t>(&zero_position, 1));
 
-    ellm_memory_estimate estimate{};
-    init_output_header(estimate);
-    ellm_estimate_desc estimate_desc = make_desc<ellm_estimate_desc>();
-    estimate_desc.model = session.model();
-    estimate_desc.batch = &batch.desc;
-    estimate_desc.estimate_out = &estimate;
-    CHECK(api.estimate(&estimate_desc) == ELLM_STATUS_OK);
-
-    ellm_handle reservation = ELLM_HANDLE_INVALID;
-    ellm_reserve_desc reserve = make_desc<ellm_reserve_desc>();
-    reserve.model = session.model();
-    reserve.batch = &batch.desc;
-    reserve.estimate = &estimate;
-    reserve.reservation_out = &reservation;
-    CHECK(api.reserve(&reserve) == ELLM_STATUS_OK);
-
-    ellm_handle plan = ELLM_HANDLE_INVALID;
-    ellm_prepare_desc prepare = make_desc<ellm_prepare_desc>();
-    prepare.model = session.model();
-    prepare.reservation = reservation;
-    prepare.batch = &batch.desc;
-    prepare.epoch = static_cast<std::uint64_t>(step + 1);
-    prepare.plan_out = &plan;
-    CHECK(api.prepare(&prepare) == ELLM_STATUS_OK);
-
-    ellm_handle raw_event = ELLM_HANDLE_INVALID;
-    ellm_submit_desc submit = make_desc<ellm_submit_desc>();
-    submit.plan = plan;
-    submit.event_out = &raw_event;
-    CHECK(api.submit(&submit) == ELLM_STATUS_OK);
-
-    auto event = Event::adopt(domain, raw_event);
+    PreparedStep prepared = prepare_and_submit(
+        session, batch.desc, static_cast<std::uint64_t>(step + 1));
+    if (!prepared.accepted) {
+      return;
+    }
+    auto event = EventHandle::adopt(domain, prepared.event);
     CHECK(event.has_value());
     if (!event) {
       return;
     }
     {
-      Event owner = std::move(event).value();
+      EventHandle owner = std::move(event).value();
       ellm_completion completion{};
       bool terminal = false;
       for (int attempt = 0; attempt < 8; ++attempt) {
@@ -1125,13 +1164,14 @@ void run_transfer_reclamation() {
       CHECK(!adopted.has_value());
     }
 
-    CHECK(domain->release(plan, HandleKind::plan).has_value());
-    CHECK(domain->release(reservation, HandleKind::reservation).has_value());
+    close_prepared(domain, prepared);
+    CHECK(
+        domain->release(prepared.candidate, HandleKind::sequence).has_value());
     CHECK(domain->release(sequence, HandleKind::sequence).has_value());
   }
 
   // A successful step proves the transfer table was reclaimed, not exhausted.
-  const ellm_handle sequence = create_sequence(session, session.model());
+  ellm_handle sequence = create_sequence(session, session.model());
   CHECK(sequence != ELLM_HANDLE_INVALID);
   if (sequence == ELLM_HANDLE_INVALID) {
     return;
@@ -1142,6 +1182,10 @@ void run_transfer_reclamation() {
       std::span<const std::uint32_t>(&zero_position, 1));
   CHECK(valid.ok);
   CHECK(valid.processed == 1);
+  if (valid.ok) {
+    CHECK(domain->release(sequence, HandleKind::sequence).has_value());
+    sequence = valid.destination;
+  }
   CHECK(domain->release(sequence, HandleKind::sequence).has_value());
   expect_zero_runtime_handles(query_telemetry(session));
   CHECK(domain->release(session.model(), HandleKind::model).has_value());

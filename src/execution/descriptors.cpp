@@ -346,6 +346,52 @@ Result<CheckedBatch> CheckedBatch::from(const BackendSession &session,
   return ok(std::move(checked));
 }
 
+Result<CheckedBatch>
+CheckedBatch::from_scripted(const ellm_batch_item &item,
+                            std::span<const std::int32_t> tokens,
+                            std::span<const std::uint32_t> positions) {
+  if (item.query_count == 0) {
+    return fail<CheckedBatch>(
+        Error(StatusCode::invalid_argument, "scripted batch: zero query"));
+  }
+  if (tokens.size() != item.query_count ||
+      positions.size() != item.query_count || item.token_range.offset != 0 ||
+      item.token_range.length != tokens.size() ||
+      item.position_range.offset != 0 ||
+      item.position_range.length != positions.size()) {
+    return fail<CheckedBatch>(
+        Error(StatusCode::invalid_argument, "scripted batch: range mismatch"));
+  }
+  CheckedBatch batch;
+  batch.model_ = ELLM_HANDLE_INVALID;
+  batch.layout_id_ = ELLM_LAYOUT_DENSE;
+  batch.mode_ = ELLM_STATE_MODE_DENSE;
+  batch.items_.push_back(item);
+  batch.tokens_.assign(tokens.begin(), tokens.end());
+  batch.positions_.assign(positions.begin(), positions.end());
+  return ok(std::move(batch));
+}
+
+ellm_batch_desc CheckedBatch::view() const noexcept {
+  ellm_batch_desc desc{};
+  desc.header.abi_version = ELLM_ABI_VERSION;
+  desc.header.struct_size = static_cast<std::uint32_t>(sizeof(ellm_batch_desc));
+  desc.model = model_;
+  desc.layout_id = layout_id_;
+  desc.mode = mode_;
+  desc.items = items_.data();
+  desc.item_count = items_.size();
+  desc.tokens = tokens_.data();
+  desc.token_count = tokens_.size();
+  desc.positions = positions_.data();
+  desc.position_count = positions_.size();
+  desc.page_ids = page_ids_.data();
+  desc.page_count = page_ids_.size();
+  desc.write_slots = write_slots_.data();
+  desc.slot_count = write_slots_.size();
+  return desc;
+}
+
 Result<ExecutionResult> ExecutionResult::from(const BackendSession &session,
                                               const ResultHandle &result,
                                               const CheckedBatch &batch) {
@@ -704,7 +750,7 @@ Result<ExecutionResult> ExecutionResult::from(const BackendSession &session,
 }
 
 Result<ellm_completion>
-BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
+BackendSession::poll(EventHandle &event, std::uint64_t timeout_ns) noexcept {
   if (!domain_ || !transfers_) {
     return fail<ellm_completion>(
         Error(StatusCode::internal_invariant, "session moved"));
@@ -753,6 +799,18 @@ BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
     return fail<void>(Error(StatusCode::internal_invariant, "transfer record"));
   };
 
+  // A later pending or timeout call must not revoke an established terminal
+  // record; doing so would clear the raw result binding of an adopted result.
+  const auto record_pending = [&]() -> Result<void> {
+    const detail::TransferStore::Record *existing =
+        transfers_->find_event(event.get());
+    if (existing != nullptr &&
+        existing->completion_state != ELLM_COMPLETION_PENDING) {
+      return ok();
+    }
+    return record(ELLM_COMPLETION_PENDING, ELLM_STATUS_OK, ELLM_HANDLE_INVALID);
+  };
+
   ellm_completion completion{};
   completion.header.abi_version = ELLM_ABI_VERSION;
   completion.header.struct_size =
@@ -767,13 +825,32 @@ BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
 
   const ellm_status status =
       guard_thunk([&]() -> ellm_status { return domain_->api().poll(&desc); });
-  switch (status) {
-  case ELLM_STATUS_OK:
-  case ELLM_STATUS_PENDING:
-  case ELLM_STATUS_TIMEOUT:
-    break;
-  default:
-    return fail<ellm_completion>(Error(to_status_code(status), "poll failed"));
+
+  // The poll call status is authoritative. A pending or timeout call grants no
+  // terminal proof even if the backend left terminal-looking bytes in the
+  // completion record, so normalize the envelope to pending before it can be
+  // read as a result. Only an OK call may report a completed state.
+  if (status != ELLM_STATUS_OK) {
+    switch (status) {
+    case ELLM_STATUS_PENDING:
+    case ELLM_STATUS_TIMEOUT:
+      break;
+    default:
+      // A proven call failure is not a completion error: report it as a typed
+      // error without recording or adopting anything.
+      return fail<ellm_completion>(
+          Error(to_status_code(status), "poll failed"));
+    }
+    completion.header.abi_version = ELLM_ABI_VERSION;
+    completion.header.struct_size =
+        static_cast<std::uint32_t>(sizeof(ellm_completion));
+    completion.completion_state = ELLM_COMPLETION_PENDING;
+    completion.operation_status = ELLM_STATUS_OK;
+    completion.result = ELLM_HANDLE_INVALID;
+    if (auto recorded = record_pending(); !recorded) {
+      return fail<ellm_completion>(recorded.error());
+    }
+    return ok(completion);
   }
 
   if (ellm_check_header(&completion.header,
@@ -782,18 +859,33 @@ BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
     return fail<ellm_completion>(
         Error(StatusCode::internal_invariant, "completion hdr"));
   }
+  if (normalize_status(completion.operation_status) !=
+      completion.operation_status) {
+    return fail<ellm_completion>(
+        Error(StatusCode::internal_invariant, "bad completion"));
+  }
 
   switch (completion.completion_state) {
   case ELLM_COMPLETION_PENDING:
-    // Pending grants no result and no release; every other field is ignored.
-    // It still binds this event to the polling progress.
-    if (auto recorded = record(ELLM_COMPLETION_PENDING, ELLM_STATUS_OK,
-                               ELLM_HANDLE_INVALID);
-        !recorded) {
+    // A pending envelope must not smuggle a result. The operation status is
+    // not meaningful until a completed state and is ignored here.
+    if (completion.result != ELLM_HANDLE_INVALID) {
+      return fail<ellm_completion>(
+          Error(StatusCode::internal_invariant, "pending with a result"));
+    }
+    // Pending grants no result and no release; it still binds this event to the
+    // polling progress without revoking a terminal record.
+    if (auto recorded = record_pending(); !recorded) {
       return fail<ellm_completion>(recorded.error());
     }
     return ok(completion);
   case ELLM_COMPLETION_OK:
+    if (completion.operation_status > ELLM_STATUS_OK) {
+      // A completion is terminal; a positive notification status contradicts
+      // the completed state.
+      return fail<ellm_completion>(Error(StatusCode::internal_invariant,
+                                         "ok with a nonterminal status"));
+    }
     if (completion.result == ELLM_HANDLE_INVALID) {
       return fail<ellm_completion>(
           Error(StatusCode::internal_invariant, "missing result"));
@@ -803,13 +895,10 @@ BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
       return fail<ellm_completion>(
           Error(StatusCode::internal_invariant, "result scope"));
     }
-    if (normalize_status(completion.operation_status) !=
-        completion.operation_status) {
-      return fail<ellm_completion>(
-          Error(StatusCode::internal_invariant, "bad completion"));
-    }
     // Bind the raw result to the event that produced it. Replacing this
-    // event's prior record keeps repeated terminal polls stable.
+    // event's prior record keeps repeated terminal polls stable. A negative
+    // operation status may still carry a state disposition; the result is
+    // adopted and read so the owner can decide.
     if (auto recorded = record(ELLM_COMPLETION_OK, completion.operation_status,
                                completion.result);
         !recorded) {
@@ -817,12 +906,16 @@ BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
     }
     return ok(completion);
   case ELLM_COMPLETION_ERROR:
-    if (normalize_status(completion.operation_status) !=
-        completion.operation_status) {
-      return fail<ellm_completion>(
-          Error(StatusCode::internal_invariant, "bad completion"));
+    if (completion.operation_status > ELLM_STATUS_OK) {
+      return fail<ellm_completion>(Error(StatusCode::internal_invariant,
+                                         "error with a nonterminal status"));
     }
-    // A completed error may carry no result; nothing is adopted.
+    // A completed error carries no result; nothing is adopted. A nonzero
+    // result handle is contradictory.
+    if (completion.result != ELLM_HANDLE_INVALID) {
+      return fail<ellm_completion>(
+          Error(StatusCode::internal_invariant, "error with a result"));
+    }
     if (auto recorded =
             record(ELLM_COMPLETION_ERROR, completion.operation_status,
                    ELLM_HANDLE_INVALID);
@@ -837,7 +930,7 @@ BackendSession::poll(Event &event, std::uint64_t timeout_ns) noexcept {
 }
 
 Result<ResultHandle>
-BackendSession::adopt_result(Event &event,
+BackendSession::adopt_result(EventHandle &event,
                              const ellm_completion &completion) noexcept {
   if (!domain_ || !transfers_) {
     return fail<ResultHandle>(
@@ -916,5 +1009,48 @@ BackendSession::read_result(const ResultHandle &result,
                             const CheckedBatch &batch) const {
   return ExecutionResult::from(*this, result, batch);
 }
+
+Result<ExecutionResult>
+ExecutionResult::from_scripted(ellm_request_key request, std::uint64_t epoch,
+                               std::uint32_t processed_count,
+                               std::uint32_t state_disposition,
+                               std::uint32_t selection_mode, std::int32_t token,
+                               ellm_status operation_status) {
+  if (selection_mode != ELLM_SELECTION_NONE &&
+      selection_mode != ELLM_SELECTION_TOKEN) {
+    return fail<ExecutionResult>(
+        Error(StatusCode::invalid_argument,
+              "scripted result: unsupported selection"));
+  }
+  if (selection_mode == ELLM_SELECTION_NONE && token != -1) {
+    return fail<ExecutionResult>(
+        Error(StatusCode::invalid_argument,
+              "scripted result: token without a selection"));
+  }
+  ExecutionResult output;
+  Item item;
+  item.request = request;
+  item.epoch = epoch;
+  item.processed_count = processed_count;
+  item.state_disposition = state_disposition;
+  item.selection_mode = selection_mode;
+  item.token = token;
+  output.items_.push_back(item);
+  output.operation_status_ = operation_status;
+  return ok(std::move(output));
+}
+
+namespace detail {
+
+ExecutionResult
+ExecutionResultTestAccess::make(std::vector<ExecutionResult::Item> items,
+                                ellm_status operation_status) {
+  ExecutionResult result;
+  result.items_ = std::move(items);
+  result.operation_status_ = operation_status;
+  return result;
+}
+
+} // namespace detail
 
 } // namespace edgellm

@@ -81,6 +81,62 @@ inline std::string sized_string(const char *data, std::uint64_t size) {
   return std::string(data, static_cast<std::size_t>(size));
 }
 
+// How an operation descriptor relates to the ELLM_FEATURE_TRANSACTION record
+// that extends it. `absent` means the base record is unextended, `invalid`
+// means the caller declared an extended size but the tail is malformed, and
+// `present` means the extension was validated and may be read.
+enum class TxRecordStatus {
+  absent,
+  invalid,
+  present,
+};
+
+static_assert(offsetof(ellm_tx_submit_desc, base) == 0,
+              "transaction submit base must be the first member");
+static_assert(offsetof(ellm_tx_teardown_desc, base) == 0,
+              "transaction teardown base must be the first member");
+
+// An extended call declares the full record size in the base header. The
+// pointer a backend receives names the first member, so casting back to the
+// enclosing record is valid once the declared size covers it.
+inline TxRecordStatus tx_submit_status(const ellm_submit_desc *desc) noexcept {
+  if (desc == nullptr ||
+      desc->header.struct_size <
+          static_cast<std::uint32_t>(sizeof(ellm_tx_submit_desc))) {
+    return TxRecordStatus::absent;
+  }
+  const auto *tx = reinterpret_cast<const ellm_tx_submit_desc *>(desc);
+  if (tx->tag != ELLM_TX_SUBMIT || tx->reserved != 0 ||
+      tx->outcome_out == nullptr) {
+    return TxRecordStatus::invalid;
+  }
+  return TxRecordStatus::present;
+}
+
+inline TxRecordStatus tx_teardown_status(const ellm_drain_desc *desc) noexcept {
+  if (desc == nullptr ||
+      desc->header.struct_size <
+          static_cast<std::uint32_t>(sizeof(ellm_tx_teardown_desc))) {
+    return TxRecordStatus::absent;
+  }
+  const auto *tx = reinterpret_cast<const ellm_tx_teardown_desc *>(desc);
+  if (tx->tag != ELLM_TX_TEARDOWN || tx->reserved != 0 ||
+      tx->destroyed_out == nullptr) {
+    return TxRecordStatus::invalid;
+  }
+  return TxRecordStatus::present;
+}
+
+inline const ellm_tx_submit_desc *
+tx_submit_of(const ellm_submit_desc *desc) noexcept {
+  return reinterpret_cast<const ellm_tx_submit_desc *>(desc);
+}
+
+inline const ellm_tx_teardown_desc *
+tx_teardown_of(const ellm_drain_desc *desc) noexcept {
+  return reinterpret_cast<const ellm_tx_teardown_desc *>(desc);
+}
+
 // Reads a whole file into memory. The caller owns the resulting string.
 inline Result<std::string> read_whole_file(const std::string &path) {
   std::ifstream input(path, std::ios::binary);

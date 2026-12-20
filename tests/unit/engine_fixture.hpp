@@ -86,7 +86,7 @@ private:
 inline Result<std::unique_ptr<Engine>>
 build_engine(RawLimits raw, std::shared_ptr<Clock> clock,
              std::unique_ptr<StepSource> source) {
-  auto limits = Limits::from(raw);
+  auto limits = EngineLimits::from(raw);
   if (!limits) {
     return fail<std::unique_ptr<Engine>>(limits.error());
   }

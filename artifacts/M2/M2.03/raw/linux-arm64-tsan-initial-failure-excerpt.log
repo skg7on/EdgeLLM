@@ -1,0 +1,28 @@
+# Excerpt of the first TSan run on revision a47aec9 (before the trace-read fix).
+# The full log was overwritten when the tree was re-synced to the amended
+# revision; these are the reported lines captured during the session.
+
+WARNING: ThreadSanitizer: data race
+  Write of size 1 at 0xffffef403441 by thread T34:
+    #0 std::optional<edgellm::MemoryEstimate>::reset() /usr/include/c++/15/optional:1402
+    #4 close_if_terminal /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1137
+    #5 run_device_step /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1567
+    #6 run_turn_device /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1651
+    #8 owner_main /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1871
+
+  Previous read of size 1 at 0xffffef403440 by main thread:
+    #0 std::_Optional_base<edgellm::MemoryEstimate, true, true>::_M_is_engaged() const /usr/include/c++/15/optional:563
+    #2 edgellm::EngineAccess::residency(edgellm::Engine&) /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:2032
+    #3 make_trace_record /home/ubuntu/EdgeLLM/tests/integration/engine_transaction.cpp:86
+    #4 poll_terminal /home/ubuntu/EdgeLLM/tests/integration/engine_transaction.cpp:636
+    #5 test_close_refusal_retries /home/ubuntu/EdgeLLM/tests/integration/engine_transaction.cpp:1020
+
+SUMMARY: ThreadSanitizer: data race /home/ubuntu/EdgeLLM/src/runtime/engine.cpp:1137 in close_if_terminal
+==================
+engine_transaction engine: pass
+ThreadSanitizer: reported 1 warnings
+
+83% tests passed, 1 tests failed out of 6
+The following tests FAILED:
+	 28 - T-M2-03.engine (Failed)                           fault integration
+Errors while running CTest

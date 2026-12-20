@@ -1026,10 +1026,10 @@ void test_reverse_destruction() {
   {
     auto dev = adopt<edgellm::Device>(dom, device);
     auto mdl = adopt<edgellm::Model>(dom, model);
-    auto seq = adopt<edgellm::Sequence>(dom, sequence);
+    auto seq = adopt<edgellm::SequenceHandle>(dom, sequence);
     auto res = adopt<edgellm::Reservation>(dom, reservation);
     auto pln = adopt<edgellm::Plan>(dom, plan);
-    auto evt = adopt<edgellm::Event>(dom, event);
+    auto evt = adopt<edgellm::EventHandle>(dom, event);
     auto rsl = adopt<edgellm::ResultHandle>(dom, result);
     CHECK(dev && mdl && seq && res && pln && evt && rsl);
   }
@@ -1055,7 +1055,7 @@ void test_pending_event_pins_plan() {
       static_cast<std::uint32_t>(a.table.live_count());
   {
     auto plan = adopt<edgellm::Plan>(dom, plan_handle);
-    auto event = adopt<edgellm::Event>(dom, event_handle);
+    auto event = adopt<edgellm::EventHandle>(dom, event_handle);
     CHECK(plan && event);
 
     // Early plan destruction is refused while the event pins it.

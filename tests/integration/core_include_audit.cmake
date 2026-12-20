@@ -215,12 +215,22 @@ function(edgellm_core_audit_run)
     "src/execution/registry.cpp"
     "src/execution/cpp_adapter.cpp"
     "src/execution/capabilities.cpp"
-    "src/execution/descriptors.cpp")
+    "src/execution/descriptors.cpp"
+    "src/execution/completion.cpp"
+    "src/execution/device_worker.cpp"
+    "src/execution/plan.cpp"
+    "src/execution/reservation.cpp"
+    "src/state/sequence_state.cpp")
   set(_execution_files
     "src/execution/registry.cpp"
     "src/execution/cpp_adapter.cpp"
     "src/execution/capabilities.cpp"
-    "src/execution/descriptors.cpp")
+    "src/execution/descriptors.cpp"
+    "src/execution/completion.cpp"
+    "src/execution/device_worker.cpp"
+    "src/execution/plan.cpp"
+    "src/execution/reservation.cpp"
+    "src/state/sequence_state.cpp")
   set(_core_seen "")
   set(_mlx_seen FALSE)
   set(_consumer_seen FALSE)
@@ -392,7 +402,12 @@ function(_edgellm_write_synthetic_compile_commands path omit_file poison_file ex
     src/execution/registry.cpp
     src/execution/cpp_adapter.cpp
     src/execution/capabilities.cpp
-    src/execution/descriptors.cpp)
+    src/execution/descriptors.cpp
+    src/execution/completion.cpp
+    src/execution/device_worker.cpp
+    src/execution/plan.cpp
+    src/execution/reservation.cpp
+    src/state/sequence_state.cpp)
   set(_entries "")
   foreach(_rel IN LISTS _files)
     if(NOT "${omit_file}" STREQUAL "" AND _rel STREQUAL omit_file)

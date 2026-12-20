@@ -25,6 +25,10 @@
 
 namespace edgellm {
 
+namespace detail {
+struct ExecutionResultTestAccess;
+} // namespace detail
+
 // A fully validated, plan-owned copy of one immutable execution batch. The
 // caller's arrays may be overwritten as soon as `from` returns: every range,
 // pointer, identity and cursor invariant was checked and copied first.
@@ -32,6 +36,15 @@ class CheckedBatch {
 public:
   static Result<CheckedBatch> from(const BackendSession &session,
                                    const ellm_batch_desc &batch);
+
+  // Scripted source adapter: the engine has no backend session, so it builds
+  // the equivalent dense batch from already validated values. Model and
+  // sequence handles are the invalid sentinel, matching a scripted
+  // `SequenceState` whose owner is absent.
+  [[nodiscard]] static Result<CheckedBatch>
+  from_scripted(const ellm_batch_item &item,
+                std::span<const std::int32_t> tokens,
+                std::span<const std::uint32_t> positions);
 
   CheckedBatch(CheckedBatch &&) noexcept = default;
   CheckedBatch &operator=(CheckedBatch &&) noexcept = default;
@@ -60,6 +73,11 @@ public:
     return std::span<const std::uint32_t>(write_slots_.data(),
                                           write_slots_.size());
   }
+
+  // Builds the ABI descriptor from this object's const spans at the point of
+  // use. The result never caches a self-pointer, so moving the batch and
+  // asking again yields a descriptor into the new owner's storage.
+  [[nodiscard]] ellm_batch_desc view() const noexcept;
 
 private:
   CheckedBatch() = default;
@@ -93,6 +111,15 @@ public:
                                       const ResultHandle &result,
                                       const CheckedBatch &batch);
 
+  // Scripted source adapter: a already-sampled, already-fenced reply. It
+  // carries exactly the row an in-memory source produced; the shared commit
+  // decision validates identity, counts, selection and cursor against it.
+  [[nodiscard]] static Result<ExecutionResult>
+  from_scripted(ellm_request_key request, std::uint64_t epoch,
+                std::uint32_t processed_count, std::uint32_t state_disposition,
+                std::uint32_t selection_mode, std::int32_t token,
+                ellm_status operation_status);
+
   ExecutionResult(ExecutionResult &&) noexcept = default;
   ExecutionResult &operator=(ExecutionResult &&) noexcept = default;
   ExecutionResult(const ExecutionResult &) = delete;
@@ -107,10 +134,26 @@ public:
   }
 
 private:
+  friend struct detail::ExecutionResultTestAccess;
+
   ExecutionResult() = default;
 
   std::vector<Item> items_;
   ellm_status operation_status_ = ELLM_STATUS_OK;
 };
+
+namespace detail {
+
+// Test-only construction seam. Production code builds results exclusively
+// through `ExecutionResult::from`, which keeps every protocol check; this
+// accessor exists so fault-injection tests can hand the owner a synthetic
+// payload (a wrong row, a duplicated row or a NaN logits row) that `from`
+// would have rejected before the owner ever saw it.
+struct ExecutionResultTestAccess {
+  [[nodiscard]] static ExecutionResult
+  make(std::vector<ExecutionResult::Item> items, ellm_status operation_status);
+};
+
+} // namespace detail
 
 } // namespace edgellm

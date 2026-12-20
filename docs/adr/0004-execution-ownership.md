@@ -90,6 +90,29 @@ Rules:
    an internal invariant failure.
 7. Plan metadata is owned by the plan, not a span into mutable request
    vectors, and survives until completion or abort.
+8. An accepted submit writes its new dense state into an empty private
+   destination named by the plan transaction, never into the source sequence.
+   The source advances only when the owner publishes the replacement after a
+   real fence; a held, discarded or failed candidate leaves it intact.
+9. Only a documented pre-transfer failure with an explicit no-work proof and a
+   zero event permits rollback. An exception after a possible transfer, a
+   malformed or foreign event handle or any missing proof is unproven: the plan,
+   destination and charge stay live until verified teardown.
+10. The event handle is validated for kind and owner before ownership is
+    adopted, because adopting a wrong-kind same-owner handle would release it.
+    The backend binds the event to its plan and destination so the command
+    remains reachable even when the caller loses the event output.
+
+The poll call status is authoritative. A pending or timeout call grants no
+completion proof even when terminal-looking bytes remain in the completion
+record; the core normalizes such a call to pending and does not adopt its
+result. A terminal OK envelope is adopted once and read against the original
+batch, including when a negative operation status carries a state disposition.
+A pending envelope with a result, an error envelope with a result, or a
+completed envelope with a nonterminal operation status is contradictory and
+fails closed. The result, event, plan and backend reservation close child-first
+before a sequence is discarded; an unclosed child keeps every parent and its
+charge live.
 
 The mock event script is the deterministic reference: pending is reported
 first, then one terminal `ok` or `error`; later polls repeat the terminal
@@ -145,6 +168,33 @@ stored copy. The new fixed constants are `ELLM_DTYPE_*`, `ELLM_LAYOUT_*` and
 `internal_invariant`, `normalize_status` rejects undocumented status values,
 and `api_field_present` checks an optional field against the declared byte size
 before it is inspected. No existing struct field or layout changed.
+
+### 4.2 M2.03 transaction extension
+
+`ELLM_FEATURE_TRANSACTION` (`1u << 9`) extends the existing `submit` and
+`drain` operations without adding a dispatch-table slot or changing the
+1.1 base layouts, the 136-byte required prefix or any existing slot offset. A
+table advertises it in `provided_features`; a profile row may advertise it only
+when the table does, and a request that requires it fails negotiation on a
+legacy profile before reservation.
+
+The extended records embed the base record as their first member, so the caller
+passes the base member's address and declares the full record size in
+`base.header.struct_size`. A backend checks the size, tag, reserved word and
+output pointers before reading the tail.
+
+| Record | LP64 size | Tag | Outputs |
+|---|---|---|---|
+| `ellm_tx_submit_desc` | 48 | `ELLM_TX_SUBMIT` | `candidate`, `outcome_out` |
+| `ellm_tx_teardown_desc` | 40 | `ELLM_TX_TEARDOWN` | `destroyed_out` |
+
+The submit outcome is one of `ELLM_TX_UNPROVEN`, `ELLM_TX_NO_WORK` or
+`ELLM_TX_ACCEPTED`, defaulting to unproven before any work. An unextended submit
+is rejected (`unsupported_capability`) rather than writing into the live source.
+A plain drain stays nondestructive; only an explicit teardown request reports
+whether a quarantined context was destroyed. The C++ core maps these to
+`execution::SubmitOutcome = std::variant<RejectedNoWork, AcceptedEvent,
+Unproven>`; only `AcceptedEvent` owns a validated event handle.
 
 ### 5. M2 and M6 ownership
 

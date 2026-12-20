@@ -35,10 +35,10 @@ namespace {
 using edgellm::Action;
 using edgellm::ActionKind;
 using edgellm::Deadline;
+using edgellm::EngineLimits;
 using edgellm::Event;
 using edgellm::IdSource;
 using edgellm::Ingress;
-using edgellm::Limits;
 using edgellm::Mailbox;
 using edgellm::Phase;
 using edgellm::RawLimits;
@@ -176,7 +176,8 @@ std::optional<Phase> expected_next(Phase from, ActionKind action) {
   using A = ActionKind;
   const bool control = action == A::Cancel || action == A::Detach ||
                        action == A::Shutdown || action == A::Deadline;
-  const bool fenced = action == A::Progress || action == A::LastStep ||
+  const bool fenced = action == A::Retry || action == A::ControlCommit ||
+                      action == A::Progress || action == A::LastStep ||
                       action == A::Error || action == A::Overflow ||
                       action == A::Fence;
 
@@ -197,6 +198,10 @@ std::optional<Phase> expected_next(Phase from, ActionKind action) {
     return from == P::Runnable ? std::optional{P::InFlight} : std::nullopt;
   case A::Preempt:
     return from == P::Runnable ? std::optional{P::Preempted} : std::nullopt;
+  case A::Retry:
+    return from == P::InFlight ? std::optional{P::Preempted} : std::nullopt;
+  case A::ControlCommit:
+    return from == P::InFlight ? std::optional{P::Cancelled} : std::nullopt;
   case A::Replay:
     return from == P::Preempted ? std::optional{P::Queued} : std::nullopt;
   case A::Progress:
@@ -209,6 +214,30 @@ std::optional<Phase> expected_next(Phase from, ActionKind action) {
     return from == P::InFlight ? std::optional{P::Cancelled} : std::nullopt;
   case A::Fence:
     return from == P::Draining ? std::optional{P::Cancelled} : std::nullopt;
+  case A::Quarantine:
+    switch (from) {
+    case P::Queued:
+    case P::Runnable:
+    case P::Preempted:
+      return std::optional{P::Failed};
+    case P::InFlight:
+      return std::optional{P::Draining};
+    case P::Draining:
+    case P::Finished:
+    case P::Failed:
+    case P::Cancelled:
+      return std::optional{from};
+    default:
+      return std::nullopt;
+    }
+  case A::TeardownVerified:
+    if (from == P::Draining) {
+      return std::optional{P::Failed};
+    }
+    if (from == P::Finished || from == P::Failed || from == P::Cancelled) {
+      return std::optional{from};
+    }
+    return std::nullopt;
   case A::Cancel:
   case A::Detach:
   case A::Shutdown:
@@ -291,6 +320,8 @@ DrivenRequest drive_to(Phase phase) {
 
 bool is_fenced_action(ActionKind action) {
   switch (action) {
+  case ActionKind::Retry:
+  case ActionKind::ControlCommit:
   case ActionKind::Progress:
   case ActionKind::LastStep:
   case ActionKind::Error:
@@ -302,16 +333,115 @@ bool is_fenced_action(ActionKind action) {
   }
 }
 
+// A fenced Retry is the only transition that recovers an invalidated source:
+// InFlight -> Preempted, releasing exactly one device lease with no
+// publication. A stale epoch is rejected without mutation and a second retry
+// from the wrong phase is an invalid transition; the rebuild then proceeds
+// through Replay, Admit and a fresh Dispatch with a new epoch.
+void test_retry_releases_one_lease() {
+  CHECK(edgellm::next_phase(Phase::InFlight, ActionKind::Retry) ==
+        std::optional<Phase>{Phase::Preempted});
+  CHECK(!edgellm::next_phase(Phase::Runnable, ActionKind::Retry).has_value());
+
+  auto table = RequestTable::from(1);
+  CHECK(table.has_value());
+  if (!table)
+    return;
+  RequestTable t = std::move(table).value();
+  RequestKey key = t.allocate(21).value();
+  CHECK(t.apply(key, Action{ActionKind::Admit, 0}).has_value());
+  const std::uint64_t epoch =
+      t.apply(key, Action{ActionKind::Dispatch, 0}).value().epoch;
+  CHECK(t.outstanding_leases() == 1);
+
+  auto retried = t.apply(key, Action{ActionKind::Retry, epoch});
+  CHECK(retried.has_value());
+  if (retried)
+    CHECK(retried.value().kind == edgellm::EffectKind::None);
+  CHECK(t.phase_of(key).value() == Phase::Preempted);
+  CHECK(t.outstanding_leases() == 0);
+  CHECK(t.terminal_count(key).value() == 0);
+
+  // Stale epoch: rejected before any mutation.
+  auto stale = t.apply(key, Action{ActionKind::Retry, epoch - 1});
+  CHECK(!stale.has_value());
+  if (!stale)
+    CHECK(stale.error().code() == StatusCode::invalid_argument);
+  CHECK(t.phase_of(key).value() == Phase::Preempted);
+  CHECK(t.outstanding_leases() == 0);
+
+  // A repeated retry is outside the transition table.
+  auto repeated = t.apply(key, Action{ActionKind::Retry, epoch});
+  CHECK(!repeated.has_value());
+  if (!repeated)
+    CHECK(repeated.error().code() == StatusCode::internal_invariant);
+  CHECK(t.phase_of(key).value() == Phase::Preempted);
+
+  // Replay -> Admit -> Dispatch admits the rebuild with a new epoch.
+  CHECK(t.apply(key, Action{ActionKind::Replay, 0}).has_value());
+  CHECK(t.phase_of(key).value() == Phase::Queued);
+  CHECK(t.apply(key, Action{ActionKind::Admit, 0}).has_value());
+  CHECK(t.phase_of(key).value() == Phase::Runnable);
+  auto dispatched = t.apply(key, Action{ActionKind::Dispatch, 0});
+  CHECK(dispatched.has_value());
+  if (dispatched)
+    CHECK(dispatched.value().epoch == epoch + 1);
+  CHECK(t.outstanding_leases() == 1);
+}
+
+// The owner's control decision is exactly one fenced transition:
+// InFlight -> Cancelled, one PublishTerminal carrying the requested reason and
+// one lease release. A repeated delivery is a terminal no-op and never a
+// second terminal.
+void test_control_commit_is_one_transition() {
+  auto table = RequestTable::from(1);
+  CHECK(table.has_value());
+  if (!table)
+    return;
+  RequestTable t = std::move(table).value();
+  RequestKey key = t.allocate(22).value();
+  CHECK(t.apply(key, Action{ActionKind::Admit, 0}).has_value());
+  const std::uint64_t epoch =
+      t.apply(key, Action{ActionKind::Dispatch, 0}).value().epoch;
+  CHECK(t.outstanding_leases() == 1);
+
+  auto effects = t.apply(key, Action{ActionKind::ControlCommit, epoch,
+                                     edgellm::EndReason::deadline});
+  CHECK(effects.has_value());
+  if (effects) {
+    CHECK(effects.value().kind == edgellm::EffectKind::PublishTerminal);
+    CHECK(effects.value().terminal_reason == edgellm::EndReason::deadline);
+  }
+  CHECK(t.phase_of(key).value() == Phase::Cancelled);
+  CHECK(t.terminal_count(key).value() == 1);
+  CHECK(t.outstanding_leases() == 0);
+
+  // A stale epoch is rejected before any mutation.
+  auto stale = t.apply(key, Action{ActionKind::ControlCommit, epoch - 1,
+                                   edgellm::EndReason::deadline});
+  CHECK(!stale.has_value());
+  if (!stale)
+    CHECK(stale.error().code() == StatusCode::invalid_argument);
+  CHECK(t.terminal_count(key).value() == 1);
+
+  // A repeated delivery is a harmless terminal no-op.
+  CHECK(t.apply(key, Action{ActionKind::ControlCommit, epoch,
+                            edgellm::EndReason::deadline})
+            .has_value());
+  CHECK(t.terminal_count(key).value() == 1);
+}
+
 void test_all_state_action_pairs() {
   constexpr Phase kPhases[] = {
       Phase::Queued,    Phase::Runnable, Phase::InFlight,  Phase::Draining,
       Phase::Preempted, Phase::Finished, Phase::Cancelled, Phase::Failed};
   constexpr ActionKind kActions[] = {
-      ActionKind::Admit,    ActionKind::ZeroOutput, ActionKind::Dispatch,
-      ActionKind::Preempt,  ActionKind::Replay,     ActionKind::Progress,
-      ActionKind::LastStep, ActionKind::Error,      ActionKind::Overflow,
-      ActionKind::Fence,    ActionKind::Cancel,     ActionKind::Detach,
-      ActionKind::Shutdown, ActionKind::Deadline};
+      ActionKind::Admit,   ActionKind::ZeroOutput, ActionKind::Dispatch,
+      ActionKind::Preempt, ActionKind::Retry,      ActionKind::ControlCommit,
+      ActionKind::Replay,  ActionKind::Progress,   ActionKind::LastStep,
+      ActionKind::Error,   ActionKind::Overflow,   ActionKind::Fence,
+      ActionKind::Cancel,  ActionKind::Detach,     ActionKind::Shutdown,
+      ActionKind::Deadline};
 
   for (Phase phase : kPhases) {
     for (ActionKind action : kActions) {
@@ -489,34 +619,34 @@ Result<RequestSpec> make_spec(std::vector<TokenId> prompt,
 
 void test_limits_validation() {
   const RawLimits base = load_limits();
-  CHECK(edgellm::Limits::from(base).has_value());
+  CHECK(edgellm::EngineLimits::from(base).has_value());
 
   RawLimits z = base;
   z.slots = 0;
-  CHECK(!edgellm::Limits::from(z).has_value());
+  CHECK(!edgellm::EngineLimits::from(z).has_value());
   z = base;
   z.mailbox_tokens = 0;
-  CHECK(!edgellm::Limits::from(z).has_value());
+  CHECK(!edgellm::EngineLimits::from(z).has_value());
 
   RawLimits small = base;
   small.max_prompt_bytes = 8; // below 5 tokens * 4 bytes
-  CHECK(!edgellm::Limits::from(small).has_value());
+  CHECK(!edgellm::EngineLimits::from(small).has_value());
 
   RawLimits ctx = base;
   ctx.max_prompt_tokens = 9; // exceeds context 8
-  CHECK(!edgellm::Limits::from(ctx).has_value());
+  CHECK(!edgellm::EngineLimits::from(ctx).has_value());
   ctx = base;
   ctx.max_new_tokens = 9; // exceeds context 8
-  CHECK(!edgellm::Limits::from(ctx).has_value());
+  CHECK(!edgellm::EngineLimits::from(ctx).has_value());
 }
 
 void test_admission_is_all_or_nothing() {
+  using edgellm::EngineLimits;
   using edgellm::Ingress;
-  using edgellm::Limits;
 
   // Base fixture: two 2-ID prompts fill the 16-byte budget.
   {
-    auto limits = Limits::from(load_limits());
+    auto limits = EngineLimits::from(load_limits());
     CHECK(limits.has_value());
     if (!limits)
       return;
@@ -555,7 +685,7 @@ void test_admission_is_all_or_nothing() {
   {
     RawLimits raw = load_limits();
     raw.ingress_count = 3;
-    auto limits = Limits::from(raw);
+    auto limits = EngineLimits::from(raw);
     if (!limits)
       return;
     auto ingress = Ingress::create(std::move(limits.value()));
@@ -574,7 +704,7 @@ void test_admission_is_all_or_nothing() {
   {
     RawLimits raw = load_limits();
     raw.ingress_bytes = 32;
-    auto limits = Limits::from(raw);
+    auto limits = EngineLimits::from(raw);
     if (!limits)
       return;
     auto ingress = Ingress::create(std::move(limits.value()));
@@ -593,7 +723,7 @@ void test_admission_is_all_or_nothing() {
   {
     RawLimits raw = load_limits();
     raw.ingress_bytes = 12;
-    auto limits = Limits::from(raw);
+    auto limits = EngineLimits::from(raw);
     if (!limits)
       return;
     auto ingress = Ingress::create(std::move(limits.value()));
@@ -608,7 +738,7 @@ void test_admission_is_all_or_nothing() {
 
   // Oversized caller capacity is normalized to retained storage.
   {
-    auto limits = Limits::from(load_limits());
+    auto limits = EngineLimits::from(load_limits());
     if (!limits)
       return;
     auto ingress = Ingress::create(std::move(limits.value()));
@@ -630,7 +760,7 @@ void test_admission_is_all_or_nothing() {
 
   // Injected storage failure rolls back with no state change.
   {
-    auto limits = Limits::from(load_limits());
+    auto limits = EngineLimits::from(load_limits());
     if (!limits)
       return;
     auto ingress = Ingress::create(std::move(limits.value()));
@@ -688,6 +818,8 @@ int main() {
   test_live_empty_mailbox_reports_timeout();
   test_zero_capacity_rejected();
   test_request_spec_rejects_malformed_input();
+  test_retry_releases_one_lease();
+  test_control_commit_is_one_transition();
   test_all_state_action_pairs();
   test_stale_keys_rejected_before_indexing();
   test_reuse_requires_both_releases();
