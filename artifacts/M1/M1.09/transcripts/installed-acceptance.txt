@@ -1,0 +1,26 @@
+# T-M1-09.installed redacted transcript (arrays and raw prompt bytes omitted)
+debug relocated prefix:
+  command: edgellm generate --model "$QWEN25_MODEL_ROOT/" --prompt "explain how kv cache works" --max-new-tokens 256 --text
+  stdout: 1162 bytes, sha256 198421ea93817ca1363cf465cc0fd4bbef7e6b3bbec17a2ade8a891c12395e99
+  stderr: stats: prompt_tokens=34 emitted=256 forward_calls=256 status=max_tokens
+  streaming: first_byte_alive=1 child_exit=0
+  prompt-ids.json replay without --text: exact 256-ID receipt match
+  prompt-ids.json replay with --text: exact receipt bytes match
+  explicit --greedy: exact receipt bytes match
+  bundled libmlx.dylib sha256: fbf4efd845f5a617c43edf278bb408e6ba90f89d18601bbf6a6cc5d426a120b4
+  bundled mlx.metallib sha256: 0cc855473cb625fb1f300ac5aef196b6ffbd1d8e0b1b4fe1f777dd8a97470eee
+  libmlx withheld: failure; restored: pass
+  mlx.metallib withheld: failure; restored: pass
+  tokenizer files withheld: failure before forward; restored: pass
+  manifest-only invalid root: rejected with empty stdout and no stats
+  root file set and digests: unchanged
+release relocated prefix:
+  T-M1-09.installed PASS (47.56 s)
+release tests-disabled prefix (EDGELLM_TESTS=OFF):
+  independent env -i launch: stdout 1162 bytes, sha256 198421ea93817ca1363cf465cc0fd4bbef7e6b3bbec17a2ade8a891c12395e99
+  stats: prompt_tokens=34 emitted=256 forward_calls=256 status=max_tokens
+  same installed_qwen.cmake harness passed
+final tests-disabled release independent launch:
+  stdout 1162 bytes, sha256 198421ea93817ca1363cf465cc0fd4bbef7e6b3bbec17a2ade8a891c12395e99
+  stats: prompt_tokens=34 emitted=256 forward_calls=256 status=max_tokens
+  same installed_qwen.cmake harness passed at final revision

@@ -1,0 +1,6 @@
+# Release preset checks at revision d3daa131b006d013dca9c3a054644bd7034b74ed
+T-M0-01.core_audit PASS
+T-M2-02.core_audit PASS
+T-M0-01.installed PASS
+T-M1-06.installed PASS
+T-M1-09.installed PASS (46.93 s)

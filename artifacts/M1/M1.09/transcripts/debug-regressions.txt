@@ -1,0 +1,73 @@
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m1-09-native-qwen25/build/macos-arm64-debug
+      Start  4: T-M1-02.load
+ 1/30 Test  #4: T-M1-02.load .....................   Passed    1.18 sec
+      Start  5: T-M1-02.cycles
+ 2/30 Test  #5: T-M1-02.cycles ...................   Passed    0.04 sec
+      Start  6: T-M1-04.golden
+ 3/30 Test  #6: T-M1-04.golden ...................   Passed    0.64 sec
+      Start  7: T-M1-07.qwen3
+ 4/30 Test  #7: T-M1-07.qwen3 ....................   Passed    0.65 sec
+      Start  8: T-M1-04.linear
+ 5/30 Test  #8: T-M1-04.linear ...................   Passed    0.79 sec
+      Start  9: T-M1-04.attention
+ 6/30 Test  #9: T-M1-04.attention ................   Passed    0.46 sec
+      Start 10: T-M1-05.dense
+ 7/30 Test #10: T-M1-05.dense ....................   Passed    0.49 sec
+      Start 14: T-M1-09.native
+ 8/30 Test #14: T-M1-09.native ...................   Passed   92.20 sec
+      Start 29: T-M1-01.types
+ 9/30 Test #29: T-M1-01.types ....................   Passed    0.41 sec
+      Start 30: T-M1-01.json
+10/30 Test #30: T-M1-01.json .....................   Passed    0.95 sec
+      Start 31: T-M1-01.digest
+11/30 Test #31: T-M1-01.digest ...................   Passed    0.61 sec
+      Start 32: T-M1-01.model_spec
+12/30 Test #32: T-M1-01.model_spec ...............   Passed    0.80 sec
+      Start 33: T-M1-02.safetensors
+13/30 Test #33: T-M1-02.safetensors ..............   Passed    0.57 sec
+      Start 34: T-M1-02.budget
+14/30 Test #34: T-M1-02.budget ...................   Passed    0.41 sec
+      Start 35: T-M1-05.cursor
+15/30 Test #35: T-M1-05.cursor ...................   Passed    0.42 sec
+      Start 45: T-M1-06.sampler
+16/30 Test #45: T-M1-06.sampler ..................   Passed    0.47 sec
+      Start 52: T-M1-06.tokenizer
+17/30 Test #52: T-M1-06.tokenizer ................   Passed    0.51 sec
+      Start 53: T-M1-09.resolve
+18/30 Test #53: T-M1-09.resolve ..................   Passed    7.53 sec
+      Start 54: T-M1-09.tokenizer
+19/30 Test #54: T-M1-09.tokenizer ................   Passed    6.47 sec
+      Start 55: T-M1-03.attention
+20/30 Test #55: T-M1-03.attention ................   Passed    0.42 sec
+      Start 56: T-M1-03.golden
+21/30 Test #56: T-M1-03.golden ...................   Passed    0.58 sec
+      Start 57: T-M1-06.generation
+22/30 Test #57: T-M1-06.generation ...............   Passed    0.49 sec
+      Start 58: T-M1-06.cli
+23/30 Test #58: T-M1-06.cli ......................   Passed    0.48 sec
+      Start 59: T-M0-01.core_audit
+24/30 Test #59: T-M0-01.core_audit ...............   Passed    0.16 sec
+      Start 60: T-M2-02.core_audit
+25/30 Test #60: T-M2-02.core_audit ...............   Passed    0.22 sec
+      Start 62: T-M0-01.installed
+26/30 Test #62: T-M0-01.installed ................   Passed    2.10 sec
+      Start 63: T-M1-06.installed
+27/30 Test #63: T-M1-06.installed ................   Passed    0.83 sec
+      Start 65: T-M1-09.installed
+28/30 Test #65: T-M1-09.installed ................   Passed   53.72 sec
+      Start 66: T-M1-01.dependency
+29/30 Test #66: T-M1-01.dependency ...............   Passed    0.04 sec
+      Start 68: T-M1-07.baseline
+30/30 Test #68: T-M1-07.baseline .................   Passed    0.04 sec
+
+100% tests passed, 0 tests failed out of 30
+
+Label Time Summary:
+conformance    =   0.26 sec*proc (2 tests)
+golden         =   8.85 sec*proc (5 tests)
+integration    = 151.54 sec*proc (9 tests)
+mlx            = 150.17 sec*proc (9 tests)
+perf           =   0.08 sec*proc (2 tests)
+unit           =  21.87 sec*proc (19 tests)
+
+Total Test time (real) = 174.70 sec

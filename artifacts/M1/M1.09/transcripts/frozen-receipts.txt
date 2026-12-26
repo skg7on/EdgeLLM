@@ -1,0 +1,12 @@
+frozen offline reference receipt hashes (2026-12-26):
+  fixtures/manifests/qwen2.5-1.5b-instruct.json sha256 9a7a65ec20d168508ba0ea267b2a7acbea95dcfa20b95bb7e513000a6aa027ef
+  fixtures/qwen2.5/tokenizer-vectors.json sha256 b83f0a5096ae96826939a7b481c91d1e06123bb6f177c50ef19f82c4f0dfda50
+  acceptance/cli.json sha256 a4f54dafee38fd49a9e433fe2a08d1162bca39afb8aa059bb326e33fd055fb18
+  acceptance/prompt-ids.json sha256 20f4165b7d2d8c80f61f3f6b890383bd2392495de12165b1c223a10d4fa03353
+  short/fixture.json sha256 bef658ee59d4e90ec85fecc20b34089f9d6e62cead870019f879de9347ee0a1f
+  rendered UTF-8 sha256 3042bc959a51c4334e531de5927fd2209ac20bac0af6ac4e42f77f5c5663cbb5
+  input IDs (34, LE uint32) sha256 b49d40b9af0b289f8fc84532e0869e02dc5d0555807aec0eda1589598e2560cc
+  generated IDs (256, LE uint32) sha256 e0f14ad00dcfddf2cf18213b3fdcfed3a57edeb9e7993699615dc4c7ef9cd36e
+  decoded bytes (1162) sha256 198421ea93817ca1363cf465cc0fd4bbef7e6b3bbec17a2ade8a891c12395e99
+  offline exporter deterministic repeat: byte-identical cli.json and prompt-ids.json
+  oracle calibration anchor: PASS (19 full logits rows)

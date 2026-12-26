@@ -1,0 +1,9 @@
+command:
+  QWEN25_MODEL_ROOT=$QWEN25_MODEL_ROOT QWEN25_CASES=$QWEN25_CASES \
+    build/macos-arm64-debug/edgellm-m1-09-native \
+    build/macos-arm64-debug/edgellm \
+    build/macos-arm64-debug/edgellm-native-generate
+sampling point: after_complete_run for the 128-token prompt, 2 new tokens (128 -> 256 growth)
+memory: sample=after_run ledger_peak_bytes=881105664 mlx_allocator_peak_bytes=1553394988 process_maxrss_bytes=994541568
+units: ledger and MLX allocator bytes; process maxrss bytes from macOS getrusage(RUSAGE_SELF)
+result: qwen_generation: pass
