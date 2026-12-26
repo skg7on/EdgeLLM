@@ -133,5 +133,6 @@
       "tr 4 Draining Fence Cancelled"
     ]
   },
-  "source": "raw/replay-trace.txt"
+  "source": "raw/replay-trace.txt",
+  "source_pruned": true
 }

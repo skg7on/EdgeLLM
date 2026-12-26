@@ -1,5 +1,9 @@
 # M1.04 — Native MLX dense Qwen2.5 forward pass: gate evidence
 
+> **Raw evidence pruned.** Raw test log `ctest.log` was pruned from this
+> directory; summary evidence is retained and the raw snapshot remains in git
+> history at `d349f2966fdc9b54221063a31a0e7d9bcfee4f15`.
+
 This directory records the evidence for the M1.04 acceptance gate: the
 `mlx_backend` forward lowers the tiny-gqa recipe to native MLX operations and
 matches the frozen oracle's selected logits and candidate cache roots within a

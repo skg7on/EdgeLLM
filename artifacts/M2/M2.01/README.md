@@ -3,6 +3,13 @@
 Issue [#18](https://github.com/skg7on/EdgeLLM/issues/18). Owner A (runtime).
 Pull request [#87](https://github.com/skg7on/EdgeLLM/pull/87).
 
+> **Raw evidence pruned.** The raw logs, traces and environment dumps that were
+> previously referenced below as `raw/...` are not kept in the working tree.
+> This directory retains the summary evidence: `gate.json`, `gate-inputs.json`,
+> `README.md`, `watermarks.json`, `replay.json` and `transitions.csv`. The raw
+> snapshot remains in git history at `cf5360f1eb3151c1a856063d84742f1b5de4bd10`
+> and is reproducible from the commands recorded in `gate-inputs.json`.
+
 ## Status
 
 The owner checks completion identity, shutdown and deadlines before publishing
@@ -14,14 +21,14 @@ qualification belongs to M2.03.
 - **Review-2 baseline:** `46a339d`
 - **Original defect baseline:** `e1a9ea5`
 - **Host:** Apple M5, macOS 27.2.1 (26B131), arm64, Apple clang 21, CMake 4.2.3,
-  Ninja 1.13.2. See [raw/environment.txt](raw/environment.txt).
+  Ninja 1.13.2. See `raw/environment.txt`.
 - **Inputs and digests:** [gate-inputs.json](gate-inputs.json)
 - **Gate:** [`gate.json`](gate.json)
 
 ## Review 3
 
 Four regression tests in [engine_queues.cpp](../../../tests/integration/engine_queues.cpp)
-failed against `7dadcec` before the runtime changes. The [red log](raw/red-review-3.log)
+failed against `7dadcec` before the runtime changes. The `raw/red-review-3.log`
 records nine failed assertions. All four cases pass in the debug and release runs below.
 
 | Case | Expected behavior |
@@ -72,11 +79,11 @@ Draining leases still count as outstanding until a real fence.
 
 | Test | Command | Status | Evidence |
 | --- | --- | --- | --- |
-| `T-M2-01.lifecycle` | `ctest --preset macos-arm64-debug -R '^T-M2-01[.]'` | `PASS` | [raw/macos-arm64-debug-m2.01.log](raw/macos-arm64-debug-m2.01.log) |
+| `T-M2-01.lifecycle` | `ctest --preset macos-arm64-debug -R '^T-M2-01[.]'` | `PASS` | `raw/macos-arm64-debug-m2.01.log` |
 | `T-M2-01.queues` | same | `PASS` | same |
-| Release preset | `ctest --preset macos-arm64-release -R '^T-M2-01[.]'` | `PASS` | [raw/macos-arm64-release-m2.01.log](raw/macos-arm64-release-m2.01.log) |
-| Full debug suite | `ctest --preset macos-arm64-debug` | `PASS` 55/55 | [raw/macos-arm64-debug-full-suite.log](raw/macos-arm64-debug-full-suite.log) |
-| 20-run stability | `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-01[.]' --repeat until-fail:20` | `PASS` | [raw/stress-20-runs.log](raw/stress-20-runs.log) |
+| Release preset | `ctest --preset macos-arm64-release -R '^T-M2-01[.]'` | `PASS` | `raw/macos-arm64-release-m2.01.log` |
+| Full debug suite | `ctest --preset macos-arm64-debug` | `PASS` 55/55 | `raw/macos-arm64-debug-full-suite.log` |
+| 20-run stability | `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-01[.]' --repeat until-fail:20` | `PASS` | `raw/stress-20-runs.log` |
 
 Earlier regressions in `tests/integration/engine_queues.cpp`:
 
@@ -136,10 +143,10 @@ The concurrent submit/cancel race, including duplicate cancellation, passed all
 
 - **Review 1** at `e1a9ea5` with observer seams only: 8 assertion failures in
   each of three runs for the idle-release and delayed-completion probes
-  ([raw/red-probes-run1.log](raw/red-probes-run1.log) and runs 2–3).
+  (`raw/red-probes-run1.log` and runs 2–3).
 - **Review 2** at `46a339d`: 7 assertion failures covering a late token in both
   control orderings, more than one outstanding lease, and the reused ID
-  ([raw/red-control-and-id.log](raw/red-control-and-id.log)); the reviewer
+  (`raw/red-control-and-id.log`); the reviewer
   reproduced each ordering 3/3.
 
 ## Linux ARM64 and sanitizers
@@ -150,14 +157,14 @@ both tests pass 2/2 on each.
 
 | Preset | Status | Evidence |
 | --- | --- | --- |
-| `linux-arm64-debug` | `PASS` | [raw/linux-arm64-debug-m2.01.log](raw/linux-arm64-debug-m2.01.log) |
-| `linux-arm64-release` | `PASS` | [raw/linux-arm64-release-m2.01.log](raw/linux-arm64-release-m2.01.log) |
-| `linux-arm64-asan` | `PASS` | [raw/linux-arm64-asan-m2.01.log](raw/linux-arm64-asan-m2.01.log) |
-| `linux-arm64-tsan` | `PASS` | [raw/linux-arm64-tsan-m2.01.log](raw/linux-arm64-tsan-m2.01.log) |
+| `linux-arm64-debug` | `PASS` | `raw/linux-arm64-debug-m2.01.log` |
+| `linux-arm64-release` | `PASS` | `raw/linux-arm64-release-m2.01.log` |
+| `linux-arm64-asan` | `PASS` | `raw/linux-arm64-asan-m2.01.log` |
+| `linux-arm64-tsan` | `PASS` | `raw/linux-arm64-tsan-m2.01.log` |
 
 Local macOS sanitizer runs are `NOT_RUN`: the Apple clang 21 ASan/UBSan and
 TSan runtimes fault on a trivial program on this host
-([raw/sanitizer-host-probe.log](raw/sanitizer-host-probe.log)); the Linux TSan
+(`raw/sanitizer-host-probe.log`); the Linux TSan
 row supplies the race evidence.
 
 ## Handoff

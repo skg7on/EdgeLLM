@@ -5,8 +5,9 @@
   "decision": "PASS",
   "target": "apple-m5",
   "generated": "2026-12-05",
+  "evidence_retention": {"raw_pruned": true, "raw_snapshot_commit": "5983ba60d29c2110fa2d48d02de1e071168be1ee"},
   "rows": [
-    {"id": "fixture-regeneration", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.03/regeneration.log", "reason": ""},
+    {"id": "fixture-regeneration", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.03/fixture_digests.json", "reason": ""},
     {"id": "model-locks", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.03/real_model_results.json", "reason": ""},
     {"id": "oracle-slices", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "fixtures/tiny-gqa/oracle/slices.json", "reason": ""},
     {"id": "tolerances", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M0/M0.03/tolerance_table.json", "reason": ""},

@@ -28,5 +28,6 @@
     "fifo": "queued token precedes its single cancelled terminal",
     "blocked_shutdown_poller": "woke with shutdown terminal before the fence"
   },
-  "caps_respected": true
+  "caps_respected": true,
+  "source_pruned": true
 }

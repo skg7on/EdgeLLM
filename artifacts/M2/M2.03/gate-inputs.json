@@ -466,11 +466,11 @@
   "metadata_files": [
     {
       "path": "artifacts/M2/M2.03/README.md",
-      "sha256": "638b00e8e190282145dabcaf6ab51fc58666bb15e7c468b08b3af75441f9a8db"
+      "sha256": "d96d0e52cef55443f1f8692d26d3b0a977a731c4c9ec9f072111dda2660880d7"
     },
     {
       "path": "artifacts/M2/M2.03/gate.json",
-      "sha256": "cfcb3f7b73ce98341fa832e23ecbb261fd1cc3c771826a66f4c6f5b7666e7657"
+      "sha256": "941512681b71d504059688b7c054ef52fd2f351e2ef71e991c3bbb1a21a4ce0b"
     },
     {
       "path": "artifacts/M2/M2.03/parity.json",
@@ -482,7 +482,7 @@
     },
     {
       "path": "artifacts/M2/M2.03/environment.json",
-      "sha256": "868bc7c08d0c1fbed88209dc70f80332bf5b211e8dd67d9a4978633d6e519ece"
+      "sha256": "9f1353740045388a51027420919b5815d55d7091a2f6b7a756f6e316cb69b098"
     },
     {
       "path": "artifacts/M2/M2.03/gate-inputs.json",
@@ -619,5 +619,19 @@
         "T-M2-03"
       ]
     }
-  ]
+  ],
+  "evidence_retention": {
+    "raw_pruned": true,
+    "retained": [
+      "gate.json",
+      "gate-inputs.json",
+      "README.md",
+      "environment.json",
+      "parity.json",
+      "transition-faults.csv"
+    ],
+    "raw_snapshot_commit": "65985e93455a9ea0675242f6fac35b6b6cf03ac0",
+    "note": "Raw logs, traces, inventories and environment dumps were pruned from the working tree to keep only summary evidence. Pruned files remain in git history at raw_snapshot_commit and are reproducible from the commands recorded in gate-inputs.json."
+  },
+  "metadata_files_note": "sha256 values refreshed after the raw-evidence prune"
 }

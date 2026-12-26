@@ -44,5 +44,18 @@
       "path": "tests/unit/request_lifecycle.cpp",
       "sha256": "60653dd54cdf7ae5da2975fdf99a46749c32357a5ccf13a8db40df0c73960dfe"
     }
-  ]
+  ],
+  "evidence_retention": {
+    "raw_pruned": true,
+    "retained": [
+      "gate.json",
+      "gate-inputs.json",
+      "README.md",
+      "watermarks.json",
+      "replay.json",
+      "transitions.csv"
+    ],
+    "raw_snapshot_commit": "cf5360f1eb3151c1a856063d84742f1b5de4bd10",
+    "note": "Raw logs, traces, inventories and environment dumps were pruned from the working tree to keep only summary evidence. Pruned files remain in git history at raw_snapshot_commit and are reproducible from the commands recorded in gate-inputs.json."
+  }
 }

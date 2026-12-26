@@ -58,7 +58,7 @@ RFC §14 governs ownership, memory, execution and ABI whenever an earlier sketch
 
 ## Recording results
 
-Put raw evidence under `artifacts/Mx/Mx.yy/` and the milestone roll-up in `artifacts/Mx/gate.json`. Each check carries `id`, `required_for`, `status`, `evidence[]` and an explanation for a failure, missing run or excluded capability. Key a result by acceptance case, target, backend and profile so a Linux fixture cannot satisfy a Mac device row. Record the source revision, locks, device/OS/SDK, commands, timestamps, seed, configuration and raw-file digests. A build or harness self-test can pass while a hardware row stays open. [Execution guide](../high-level/00-execution-guide.md)
+Keep summary evidence under `artifacts/Mx/Mx.yy/` (`gate.json`, `gate-inputs.json`, `README.md` and structured results) and the milestone roll-up in `artifacts/Mx/gate.json`. Raw logs, traces and inventories are pruned once summarized, with the raw snapshot commit and reproduction commands recorded. Each check carries `id`, `required_for`, `status`, `evidence[]` and an explanation for a failure, missing run or excluded capability. Key a result by acceptance case, target, backend and profile so a Linux fixture cannot satisfy a Mac device row. Record the source revision, locks, device/OS/SDK, commands, timestamps, seed, configuration and raw-file digests. A build or harness self-test can pass while a hardware row stays open. [Execution guide](../high-level/00-execution-guide.md)
 
 | Status | Evidence required |
 |---|---|

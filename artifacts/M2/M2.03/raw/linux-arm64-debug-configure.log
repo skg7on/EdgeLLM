@@ -1,5 +1,0 @@
--- Verified vendored nlohmann/json 3.12.0
--- clang-format not found; T-M0-01.format is not registered
--- Configuring done (0.1s)
--- Generating done (0.0s)
--- Build files have been written to: /home/ubuntu/EdgeLLM/build/linux-arm64-debug
