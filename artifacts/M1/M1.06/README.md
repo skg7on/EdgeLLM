@@ -1,5 +1,9 @@
 # M1.06 — token-ID generation, reference sampling and streaming
 
+> **Raw evidence pruned.** Raw test log `ctest.log` was pruned from this
+> directory; summary evidence is retained and the raw snapshot remains in git
+> history at `b48d0e22bbe09ef045e713fee134cbc53bce17e3`.
+
 **Date:** 2026-12-06
 **Work package:** M1.06 — expose token-ID generation, reference sampling and streaming (issue #16)
 **Branch:** `feat/m1-06-token-id-sampling-streaming` (worktree)
@@ -9,7 +13,7 @@
 The portable reference sampler, byte-level tokenizer/template, streaming
 detokenizer and the `edgellm generate` CLI are implemented in C++ and pass the
 T-M1-06 package on macOS ARM64. The token-ID CLI runs from the install prefix
-with Python absent. [Raw ctest transcript](ctest.log) · [Implementation plan](../../../docs/superpowers/plans/2026-12-06-m1-06-token-id-sampling-streaming.md)
+with Python absent. [Implementation plan](../../../docs/superpowers/plans/2026-12-06-m1-06-token-id-sampling-streaming.md)
 
 ## Evidence states
 
@@ -105,8 +109,8 @@ cmake --install build/macos-arm64-debug --prefix /tmp/edgellm-m106-prefix
   --tokens '[1,2,3]' --max-new-tokens 2 --greedy
 ```
 
-`ctest.log` records the registered result: `T-M1-06.sampler`,
-`T-M1-06.tokenizer` and `T-M1-06.cli` all passed. The wider regression
+The registered result: `T-M1-06.sampler`, `T-M1-06.tokenizer` and
+`T-M1-06.cli` all passed. The wider regression
 (`T-M1-01`, `T-M1-03`, `T-M1-05`, `T-M0-01.format`) also passed.
 
 ## Acceptance closure (2026-12-12)

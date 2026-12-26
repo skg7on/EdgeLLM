@@ -168,7 +168,7 @@ review of `f5fa104` was recorded 2026-12-20 by `@skg7on`.
 
 **Closure result (2026-12-26)** — `PASS` at tested revision
 `01f9f4eb20453c619957d5c9759a60468132ab02`, evidence revision
-`3814016c3e0b7d877c51ed2533f4c3d0319ba208`; see the
+`1804e3ad8dc2426152cb53c4bc327dd2a044ffa7`; see the
 [package evidence](../../../artifacts/M2/M2.03/README.md) and
 [gate](../../../artifacts/M2/M2.03/gate.json). The closure keeps the owned
 batch metadata and the full unresolved reservation grant (resident bytes, held
@@ -178,9 +178,9 @@ from failed identity checks are never closed early; owner-side pre-submit
 rejections abort the staged batch through one helper; and trace validation now
 enforces per-request terminal and dense-step token uniqueness, native
 fence/decision/retirement identity with positive equal root counts, and linear
-bounded parsing. Red controls are preserved in
-`artifacts/M2/M2.03/raw/red-*.log`; all green evidence is refreshed at
-`01f9f4e`. macOS debug and release pass 8/8 `T-M2-03` cases and the full debug
+bounded parsing. Red controls and the raw logs are preserved in the raw snapshot commit
+`1804e3ad8dc2426152cb53c4bc327dd2a044ffa7` (see `gate-inputs.json`); all green
+evidence is refreshed at `01f9f4e`. macOS debug and release pass 8/8 `T-M2-03` cases and the full debug
 suite passes 72/72; the four Linux ARM64 presets were rebuilt and rerun in the
 Multipass VM and passed 7/7 M2.03 with 17/17 predecessor cases and no
 sanitizer diagnostics, matching fixed-head GitHub Actions [Linux ARM64 CI run

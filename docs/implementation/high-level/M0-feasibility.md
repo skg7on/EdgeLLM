@@ -39,7 +39,7 @@ Pin a Qwen2.5-1.5B-Instruct MLX affine 4-bit checkpoint as first real model and 
 
 Run matched MLX-LM single-request and batch/server benchmark (read pinned APIs and use equivalent generation mode). Measure 512/128 and 2K/256 input/output, 4K and 8K context if memory admits, batch/concurrency 1/2/4; save exact token IDs and generated counts. Separate cold load, first compile, warm TTFT, steady decode, wall end-to-end. Fix seed, temperature/greedy, EOS handling, cache resets, KV dtype and sample counts. Define mixed-arrival trace (short decode sessions plus large prompt bursts) and shared-prefix trace with ≥75% common tokens, disjoint private suffixes; choose TTFT and ITL goodput thresholds from baseline and freeze prior to optimization. Record physical RAM, available headroom, MLX and OS counters, thermal/power profile. Use comparable batch/server path; if unavailable, label concurrent comparison not yet valid and resolve before M5.
 
-**T-M0-04:** benchmark reproducible from manifest, raw logs parse against schema, report median/tails with sample counts, baseline config digest and documented unavailable cases. No fabricated hardware data.
+**T-M0-04:** benchmark reproducible from manifest, structured results parse against schema (raw snapshot commit recorded), report median/tails with sample counts, baseline config digest and documented unavailable cases. No fabricated hardware data.
 
 ## M0.05 — Direct physical paging feasibility decision (B; after M0.02)
 

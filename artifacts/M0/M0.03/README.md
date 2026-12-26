@@ -1,5 +1,9 @@
 # M0.03 — model and tokenizer reference evidence
 
+> **Raw evidence pruned.** Raw test logs (`*.log`) were pruned from this
+> directory; summary evidence is retained and the raw snapshot remains in git
+> history at `5983ba60d29c2110fa2d48d02de1e071168be1ee`.
+
 **Date:** 2026-12-02
 **Work package:** M0.03 — lock model and tokenizer revisions and generate oracle fixtures
 **Branch:** `feat/m0.02-mlx-ops-memory-completion` (worktree)
@@ -11,7 +15,7 @@ The synthetic fixture is reproducible. Both nominated Qwen snapshots now have ve
 
 | Item | State | Evidence |
 |---|---|---|
-| Tiny GQA fixture regenerates from a clean directory | **PASS** | `regeneration.log`, `fixture_digests.json` |
+| Tiny GQA fixture regenerates from a clean directory | **PASS** | `fixture_digests.json` |
 | Weight hash, tokenizer, quantization and inventory digests | **PASS** | `fixture_digests.json` |
 | Byte-exact token IDs (empty, BOS, whitespace, multilingual, added/special, max shape) | **PASS** | `fixture_digests.json`, `tests/golden/fixture_contract.py` |
 | One-field quantization mutation changes digests | **PASS** | `mutation_results.json` |
@@ -24,7 +28,7 @@ The synthetic fixture is reproducible. Both nominated Qwen snapshots now have ve
 | Independent MLX numerical cross-check (GPU device) | **FAIL / precision finding** | `oracle_gpu.json`, `gpu_precision.md` |
 | Qwen2.5-1.5B-Instruct local lock and oracle | **PASS** | `real_model_results.json`, `tolerances/qwen2.5-1.5b-instruct.json` |
 | Qwen3-4B local lock and oracle | **PASS** | `real_model_results.json`, `tolerances/qwen3-4b.json` |
-| Portable closeout and native macOS regression | **PASS** | `portable_closeout.log`, `real_model_ctest.log` |
+| Portable closeout and native macOS regression | **PASS** | `real_model_results.json` |
 
 `environment.json` records the initial synthetic run. The real-model closeout environment and receipts are in `real_model_results.json`.
 
@@ -52,7 +56,7 @@ The synthetic fixture is reproducible. Both nominated Qwen snapshots now have ve
 1. **Reproduce fixture hashes and exact token IDs from a clean output directory;
    mutated layout/tokenizer settings produce different digests; incomplete
    inventories fail with the offending artifact.** `PASS` for the tiny fixture:
-   `regeneration.log` regenerates into an empty directory and matches the lock;
+   `fixture_digests.json` records the regenerated fixture digests matching the lock;
    `mutation_results.json` covers group size, bits, pack order, tokenizer
    normalization and a dropped tensor; the contract test asserts byte-exact IDs.
 2. **Capture checked tensor inventories, pack/group/scale/bias layouts, tied
@@ -89,8 +93,8 @@ ctest --preset macos-arm64-debug --no-tests=error \
   --output-on-failure -R '^T-M0-03'
 ```
 
-`ctest.log` records the registered result: `T-M0-03.contract` passed in 3.1 s
-and `T-M0-03.oracle_mlx` passed in 0.1 s (4200 checks per dtype).
+The registered result recorded `T-M0-03.contract` passing in 3.1 s and
+`T-M0-03.oracle_mlx` passing in 0.1 s (4200 checks per dtype).
 
 ## Remaining coverage
 

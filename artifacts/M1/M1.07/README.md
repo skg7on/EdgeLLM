@@ -1,5 +1,9 @@
 # M1.07 — Qualify Qwen3 and measure batch-1 native throughput
 
+> **Raw evidence pruned.** Raw test log `ctest.log` was pruned from this
+> directory; summary evidence is retained and the raw snapshot remains in git
+> history at `fde058c59e9353e711b284625bae0aff57c58aae`.
+
 **Date:** 2026-12-12
 **Work package:** M1.07 (issue #17)
 **Branch:** `claude/qwen3-qualify-throughput-13e887`
@@ -12,7 +16,7 @@ size — is qualified through the native MLX path against a deterministic oracle
 The real Qwen2.5-1.5B-Instruct checkpoint is run natively and compared stage by
 stage to the matched MLX-LM reference: token IDs match exactly and the KV dtype
 is FP16, while warm batch-1 prefill and decode throughput are measured with a
-documented shortfall below the 0.90 target. [Raw ctest transcript](ctest.log) ·
+documented shortfall below the 0.90 target.
 [Gate](gate.json) · [Comparison](comparison-qwen2.5-batch1.json)
 
 ## Evidence states

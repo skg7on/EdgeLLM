@@ -1,5 +1,9 @@
 # M1.03 — independent CPU numerical oracle: gate evidence
 
+> **Raw evidence pruned.** Raw test log `ctest.log` was pruned from this
+> directory; summary evidence is retained and the raw snapshot remains in git
+> history at `738284abebd7c5c74d0f8acd4f63a3c672ff2a5a`.
+
 This directory records the evidence for the M1.03 acceptance gate: the
 independent `cpu_ref` decoder is compared against the locked tiny-GQA oracle in
 `float32`, and the offline comparator `tools/oracle/compare.py` reproduces the
@@ -66,10 +70,9 @@ No tolerance was widened for this gate.
 | First divergence | none |
 | Observed `max_abs` | `0` on every stage (reference matches the oracle exactly) |
 
-The committed `ctest.log` is the `T-M1-03` gate log only, produced by the
-`-R '^T-M1-03'` run above (2/2 tests); the full
+The `T-M1-03` gate run (`-R '^T-M1-03'`, 2/2 tests) passed; the full
 `./ci/test-preset.sh macos-arm64-debug` loop passing 40/40 was a local
-observation and is not captured in a committed log.
+observation and its log was pruned.
 
 Greedy agreement across the 12 dumped records (6 prefill + 6 decode):
 

@@ -66,6 +66,7 @@ The backend is responsible for physical storage. A logical page is not evidence 
 - Never silently fall back from a fused quantized device operation to full-model dequantization, or from full attention to sliding window. Reject unsupported features or select an explicit tested alternative.
 - Keep the portable model representation small: embedding, linear (including quantized), normalization, RoPE, attention, gated activation, residual, logits. Backends may fuse entire layers or compile a full decode graph.
 - Prefer correctness and bounded memory over speculative scheduling speed. Every in-flight command retains its state leases until actual completion.
+- Keep only the most important evidence in the repository: under `artifacts/Mx/Mx.yy/` retain `gate.json`, `gate-inputs.json`, `README.md` and structured result summaries (digests, measurements, trace data). Raw logs, verbose traces, inventories and environment dumps are pruned once summarized; record the raw snapshot commit and reproduction commands so pruned files remain retrievable from git history.
 
 ## 5. First backend plan
 

@@ -1,2 +1,0 @@
-$ g++-14 -std=c++20 -Iinclude -Ibackends -fsyntax-only tests/conformance/registry.cpp
-exit=0

@@ -1,9 +1,0 @@
-utc=2026-12-26T09:05:18Z
-uname=Linux leading-tarantula 7.0.0-27-generic #27-Ubuntu SMP PREEMPT_DYNAMIC Thu Jun 18 18:59:57 UTC 2026 aarch64 GNU/Linux
-distro=Ubuntu 26.04 LTS
-arch=aarch64
-compiler=g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0
-cmake=cmake version 4.2.3
-ninja=1.13.2
-cores=4
-file=artifacts/M2/M2.03/raw/linux-arm64-environment.txt

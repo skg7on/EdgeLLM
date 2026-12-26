@@ -20,7 +20,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/macos-arm64-debug-m2.01.log",
+      "evidence": "artifacts/M2/M2.01/README.md",
       "reason": "exhaustive state/action matrix, stale keys, both release orders, generation retirement before wrap, epoch and ID exhaustion, and atomic count/byte admission"
     },
     {
@@ -28,7 +28,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/macos-arm64-debug-m2.01.log",
+      "evidence": "artifacts/M2/M2.01/README.md",
       "reason": "macOS debug and release both 2/2; each binary passed 20 consecutive runs"
     },
     {
@@ -36,7 +36,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/macos-arm64-debug-m2.01.log",
+      "evidence": "artifacts/M2/M2.01/README.md",
       "reason": "Only the active epoch can publish. A duplicate token and stale error leave the next step intact. A mismatched processed count fails without emitting."
     },
     {
@@ -44,7 +44,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/macos-arm64-debug-m2.01.log",
+      "evidence": "artifacts/M2/M2.01/README.md",
       "reason": "After a timeout, the outstanding fence completes shutdown without emitting another token or starting another step. Queued credits return to zero."
     },
     {
@@ -52,7 +52,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/macos-arm64-debug-m2.01.log",
+      "evidence": "artifacts/M2/M2.01/README.md",
       "reason": "An earlier synchronous step advances time to the next deadline. The waiting request expires without a backend call."
     },
     {
@@ -60,7 +60,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/red-review-3.log",
+      "evidence": "artifacts/M2/M2.01/README.md",
       "reason": "Four tests failed nine assertions on 7dadcec before the runtime changes."
     },
     {
@@ -68,7 +68,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/macos-arm64-debug-m2.01.log",
+      "evidence": "artifacts/M2/M2.01/README.md",
       "reason": "cancel-first and deadline-first both suppress a queued token completion while the first dispatch is outstanding; red run recorded 3 failures in each ordering at 46a339d"
     },
     {
@@ -76,7 +76,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/macos-arm64-debug-m2.01.log",
+      "evidence": "artifacts/M2/M2.01/README.md",
       "reason": "default request IDs are process-wide; a retired ID from a destroyed engine cannot cancel a request in a new engine"
     },
     {
@@ -84,7 +84,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/macos-arm64-debug-m2.01.log",
+      "evidence": "artifacts/M2/M2.01/README.md",
       "reason": "reader release alone wakes an idle owner; both release orders recycle only after the lease and client reference drain"
     },
     {
@@ -92,7 +92,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/macos-arm64-debug-m2.01.log",
+      "evidence": "artifacts/M2/M2.01/README.md",
       "reason": "EOS is readable before shutdown for parked and dispatch-adjacent completions; late fences emit no token and no second terminal"
     },
     {
@@ -124,7 +124,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/stress-20-runs.log",
+      "evidence": "artifacts/M2/M2.01/README.md",
       "reason": "20 consecutive runs of each binary, including the concurrent submit/cancel race with a single outstanding command, without a missing terminal"
     },
     {
@@ -132,7 +132,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/red-probes-run1.log",
+      "evidence": "artifacts/M2/M2.01/README.md",
       "reason": "original defects: 8 assertion failures in each of three independent runs at e1a9ea5 with only the observer seams added"
     },
     {
@@ -140,7 +140,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/red-control-and-id.log",
+      "evidence": "artifacts/M2/M2.01/README.md",
       "reason": "review-2 defects: late token in both control orderings, more than one lease, and a reused ID at 46a339d; the reviewer reproduced each ordering 3/3"
     },
     {
@@ -148,7 +148,7 @@
       "target": "linux-arm64",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/linux-arm64-debug-m2.01.log",
+      "evidence": "artifacts/M2/M2.01/README.md",
       "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 debug in CI run 49053367141"
     },
     {
@@ -156,7 +156,7 @@
       "target": "linux-arm64",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/linux-arm64-release-m2.01.log",
+      "evidence": "artifacts/M2/M2.01/README.md",
       "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 release in CI run 49053367141"
     },
     {
@@ -164,7 +164,7 @@
       "target": "linux-arm64",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/linux-arm64-asan-m2.01.log",
+      "evidence": "artifacts/M2/M2.01/README.md",
       "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 asan in CI run 49053367141"
     },
     {
@@ -172,7 +172,7 @@
       "target": "linux-arm64",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M2/M2.01/raw/linux-arm64-tsan-m2.01.log",
+      "evidence": "artifacts/M2/M2.01/README.md",
       "reason": "T-M2-01.lifecycle and T-M2-01.queues 2/2 on Linux ARM64 tsan in CI run 49053367141"
     },
     {
@@ -180,8 +180,21 @@
       "target": "apple-m5",
       "status": "NOT_RUN",
       "required": false,
-      "evidence": "artifacts/M2/M2.01/raw/sanitizer-host-probe.log",
+      "evidence": "artifacts/M2/M2.01/README.md",
       "reason": "the Apple clang 21 ASan/UBSan and TSan runtimes fault on a trivial program on this host; sanitizer coverage is delegated to Linux ARM64 CI"
     }
-  ]
+  ],
+  "evidence_retention": {
+    "raw_pruned": true,
+    "retained": [
+      "gate.json",
+      "gate-inputs.json",
+      "README.md",
+      "watermarks.json",
+      "replay.json",
+      "transitions.csv"
+    ],
+    "raw_snapshot_commit": "cf5360f1eb3151c1a856063d84742f1b5de4bd10",
+    "note": "Raw logs, traces, inventories and environment dumps were pruned from the working tree to keep only summary evidence. Pruned files remain in git history at raw_snapshot_commit and are reproducible from the commands recorded in gate-inputs.json."
+  }
 }

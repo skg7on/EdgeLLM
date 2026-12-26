@@ -1,5 +1,10 @@
 # M0.06 evidence: contract lock and M0 gate
 
+> **Raw evidence pruned.** Raw test logs (`abi-c11.log`, `abi-cpp.log`,
+> `mock-events.log`, `catalog.log`, `fixtures.log`, `gate-contract.log`) were
+> pruned from this directory; summary evidence is retained and the raw snapshot
+> remains in git history at `2a729fc2311ed57fd26c3bb1c61ab4b4d69a2b8d`.
+
 **Package status:** verified on the nominated Apple M5 and in Linux ARM64 CI
 **Decision:** draft contracts locked; M0 rollup PASS for `dense-stable`
 **Implementation revision:** `857f9eaa0003077288a1c2a86b4889397455de9c`
@@ -23,12 +28,12 @@ and [gate-inputs.json](gate-inputs.json).
 
 | Contract | Check | Status | Evidence |
 | --- | --- | --- | --- |
-| C11 descriptors | sizes, offsets, headers, handle encoding | `PASS` | [abi-c11.log](abi-c11.log) |
-| C++ `Result<T>` | value, void, move-only, status mapping | `PASS` | [abi-cpp.log](abi-cpp.log) |
-| Mock events | pending → OK / error, terminal repetition, reset | `PASS` | [mock-events.log](mock-events.log) |
-| Catalog | 48 packages, unique acceptance, acyclic prerequisites | `PASS` | [catalog.log](catalog.log) |
-| Route C fixture | dense M0 rows qualify; paged rows are absent | `PASS` | [fixtures.log](fixtures.log), [validator-report.txt](validator-report.txt) |
-| Gate contract | duplicate IDs, missing receipts, wrong target, route C behavior | `PASS` | [gate-contract.log](gate-contract.log) |
+| C11 descriptors | sizes, offsets, headers, handle encoding | `PASS` | `abi-c11.log` (pruned) |
+| C++ `Result<T>` | value, void, move-only, status mapping | `PASS` | `abi-cpp.log` (pruned) |
+| Mock events | pending → OK / error, terminal repetition, reset | `PASS` | `mock-events.log` (pruned) |
+| Catalog | 48 packages, unique acceptance, acyclic prerequisites | `PASS` | [catalog-summary.json](catalog-summary.json) |
+| Route C fixture | dense M0 rows qualify; paged rows are absent | `PASS` | [validator-report.txt](validator-report.txt) |
+| Gate contract | duplicate IDs, missing receipts, wrong target, route C behavior | `PASS` | [validator-report.txt](validator-report.txt) |
 | M0 rollup | six package gates → `artifacts/M0/gate.json` | `PASS` | [gate.json](../gate.json) |
 
 ## Linux ARM64 verification

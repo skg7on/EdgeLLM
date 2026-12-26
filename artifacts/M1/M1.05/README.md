@@ -1,5 +1,9 @@
 # M1.05 — Dense KV growth and committed token cursor: gate evidence
 
+> **Raw evidence pruned.** Raw test log `ctest.log` was pruned from this
+> directory; summary evidence is retained and the raw snapshot remains in git
+> history at `a10986191b50c7a2aa023885943c488def8ff027`.
+
 This directory records the evidence for the M1.05 acceptance gate. M1.05 is a
 pure-dense, single-request package: a portable `Sequence` cursor advances on
 completed steps (2/2/1 prompt chunking, decode, replay, terminal), and the MLX
@@ -49,7 +53,7 @@ The two test binaries keep their default behavior: with no arguments they print
 | `dense-delayed-completion` | `T-M1-05.dense` `test_delayed_completion_keeps_old_roots` | PASS |
 | `dense-forced-failure` | `T-M1-05.dense` `test_forced_failure_aborts_and_preserves_state` | PASS |
 
-`ctest.log` shows both test packages passing (`2/2`, `100%`).
+Both test packages passed (`2/2`, `100%`).
 
 ## Cursor trace
 
@@ -101,4 +105,4 @@ Non-blocking items surfaced during review and deferred to the M1.06 driver, whic
 - **KV dtype is not distinguished** — `DenseConfig::dtype_bytes` maps `2 -> float16` and any other value to `float16`; `DenseCache::create` does not validate `dtype_bytes ∈ {2,4}` or `initial_capacity <= max_context` / non-zero dimensions. A real KV dtype enum (FP16 vs BF16) is needed before the real-model path.
 - **`publish` validates only the candidate layer count**, not per-array shape/dtype.
 - **Coverage gaps** (all behavior correct by inspection, not yet pinned): contiguity rejection (`prior_kv != committed_`), `query_count == 0`, `max_context` clamp, `terminal && emitted_token` rejection, and the `commit_step` publish-failure → `abort` branch.
-- **`gate.json` omits two test rows** (`test_publish_advances_committed`, `test_commit_step_advances_cursor`); they pass via `ctest.log` but are not individually gated.
+- **`gate.json` omits two test rows** (`test_publish_advances_committed`, `test_commit_step_advances_cursor`); they pass in the test run recorded above but are not individually gated.
