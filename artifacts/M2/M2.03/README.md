@@ -3,8 +3,9 @@
 Issue [#20](https://github.com/skg7on/EdgeLLM/issues/20). Evidence for the
 [M2.03 closure plan](../../../docs/superpowers/plans/2026-12-20-m2-03-fence-backed-execution-closure.md)
 and the [original implementation plan](../../../docs/superpowers/plans/2026-12-13-m2-03-fence-backed-execution.md).
-The prior `f5fa104` package is preserved under
-[`raw/f5fa104/`](raw/f5fa104/); this package records the closure revision.
+The prior `f5fa104` package remains available in git history at evidence
+revision `65985e93455a9ea0675242f6fac35b6b6cf03ac0`; this package records the
+closure revision with a pruned raw evidence set.
 
 ## Status
 
@@ -19,15 +20,14 @@ head `01f9f4e`.
 - **Tested code revision (`revision`)** `01f9f4eb20453c619957d5c9759a60468132ab02`.
   This is the tree built and tested on both hosts.
 - **Evidence revision (`evidence_revision`)**
-  `1804e3ad8dc2426152cb53c4bc327dd2a044ffa7` — the commit whose tree adds the
-  refreshed raw logs, traces and archived `f5fa104` raw files. A later
-  metadata commit pins this value; the raw files did not change between the
-  evidence and pin commits, so every `raw[]` digest matches
+  `3814016c3e0b7d877c51ed2533f4c3d0319ba208` — the commit whose tree holds
+  the pruned raw evidence (result logs, traces, environments, audit and red
+  controls). A later metadata commit pins this value; the raw files did not
+  change between the evidence and pin commits, so every `raw[]` digest matches
   `evidence_revision`.
 - **Previous package revision** `f5fa104fd8a3bf5ef9c6920551478a2582e7f174`
-  (evidence revision `65985e93455a9ea0675242f6fac35b6b6cf03ac0`), retained
-  under [`raw/f5fa104/`](raw/f5fa104/) and linked from the dated work-package
-  entries.
+  (evidence revision `65985e93455a9ea0675242f6fac35b6b6cf03ac0`), available
+  in git history and linked from the dated work-package entries.
 - **Closure fixes carried in `01f9f4e`**:
   - **Batch metadata lifetime.** The owned `ExecutionPlan` metadata is kept on
     the worker until a real child-first cleanup or retire acknowledgment; the
@@ -96,14 +96,13 @@ head `01f9f4e`.
 |---|---|---|
 | 1 · Transaction and controls | Proven pre-submit rejection restores prior state, grant and metadata ([red-lifetime](raw/red-lifetime-engine.log), [red-grant](raw/red-grant-quarantine.log), `test_staged_budget_rejection`, `test_cancel_before_transfer_blocks_submit`, `test_deadline_before_transfer_blocks_submit`, `test_shutdown_before_transfer_blocks_submit`); cancel, repeated cancel, deadline, detach and shutdown retain the lease across timeout (`run_inflight_control_through_poll_timeout`); stale generation, epoch, prior cursor, processed count and duplicate rows rejected (`test_wrong_epoch_payload_fails_closed`, `test_stale_generation_payload_fails_closed`, `test_duplicate_result_fails_closed`, `test_trace_request_outcomes`); no token/cursor/history/RNG change leaks (`test_reject_before_publication`). | `PASS` |
 | 2 · Quarantine and terminal uniqueness | Fault CSV rows for lost metadata, held peak, second-step loss, unmatched returned event and failed/withheld teardown ([`transition-faults.csv`](transition-faults.csv)); before/pending/quarantined/reclaimed bytes, lease, release proof and terminal counts in `test_event_lost_after_write`, `test_quarantine_preserves_peak`, `test_quarantine_after_first_token`, `test_returned_candidate_without_event`, `check_destruction_without_proof`; zero premature reuse, duplicate terminals or fatal restarts; successful retry ends with zero transient handles; forced containment retains ownership ([red logs](raw/red-grant-quarantine.log), [raw/quarantine log](raw/macos-arm64-debug-m2.03.log)). | `PASS` |
-| 3 · Native fence and parity | On the locked FP32 tiny-GQA fixture, full 8-token prefill, split 3/3/2 and decode compare against the CPU reference and oracle with `abs(actual-reference) <= 0.05 + 0.05*abs(reference)`, greedy IDs `173, 93`, both layers' K/V and each selected logits row materialized on the same stream ([`parity.json`](parity.json), [raw/mlx-fence.jsonl](raw/mlx-fence.jsonl), [raw/mlx-fence trace log](raw/macos-arm64-debug-mlx-fence.log)); six committed steps and one cancelled suppression each fenced and retired; missing-last-V and skipped-synchronization controls withhold the fence. | `PASS` |
+| 3 · Native fence and parity | On the locked FP32 tiny-GQA fixture, full 8-token prefill, split 3/3/2 and decode compare against the CPU reference and oracle with `abs(actual-reference) <= 0.05 + 0.05*abs(reference)`, greedy IDs `173, 93`, both layers' K/V and each selected logits row materialized on the same stream ([`parity.json`](parity.json), [raw/mlx-fence.jsonl](raw/mlx-fence.jsonl), [native verbose log](raw/macos-arm64-debug-m2.03.log)); six committed steps and one cancelled suppression each fenced and retired; missing-last-V and skipped-synchronization controls withhold the fence. | `PASS` |
 
 ## Test inventory
 
 macOS `ctest -N -R '^T-M2-03[.]'` lists eight cases: seven portable and the
 Apple-only `mlx_fence`. Linux lists exactly seven portable cases with no MLX
-case ([raw/macos-arm64-debug-m2.03-inventory.log](raw/macos-arm64-debug-m2.03-inventory.log),
-[raw/linux-arm64-debug-m2.03-inventory.log](raw/linux-arm64-debug-m2.03-inventory.log)).
+case; the inventories are enforced by the fixed-head CI filter.
 
 | # | Case | Targets | Required |
 |---|---|---|---|
@@ -121,17 +120,15 @@ case ([raw/macos-arm64-debug-m2.03-inventory.log](raw/macos-arm64-debug-m2.03-in
 | Check | Command | Status | Evidence |
 |---|---|---|---|
 | Debug focused verbose | `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -V -R '^T-M2-03[.]'` | `PASS` 8/8 | [raw/macos-arm64-debug-m2.03.log](raw/macos-arm64-debug-m2.03.log) |
-| Debug inventory | `ctest --preset macos-arm64-debug -N -R '^T-M2-03[.]'` | 8 cases | [raw/macos-arm64-debug-m2.03-inventory.log](raw/macos-arm64-debug-m2.03-inventory.log) |
 | Debug full suite | `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure` | `PASS` 72/72 | [raw/macos-arm64-debug-full-suite.log](raw/macos-arm64-debug-full-suite.log) |
 | Release focused verbose | `ctest --preset macos-arm64-release --no-tests=error --output-on-failure -V -R '^T-M2-03[.]'` | `PASS` 8/8 | [raw/macos-arm64-release-m2.03.log](raw/macos-arm64-release-m2.03.log) |
-| Release inventory | `ctest --preset macos-arm64-release -N -R '^T-M2-03[.]'` | 8 cases | [raw/macos-arm64-release-m2.03-inventory.log](raw/macos-arm64-release-m2.03-inventory.log) |
 | Predecessor filter (macOS) | `ctest --preset macos-arm64-{debug,release} --no-tests=error --output-on-failure -V -R '^T-(M0-06[.]|M1-05[.]cursor|M1-06[.]sampler|M2-0[12][.])'` | `PASS` 18/18 each | [debug](raw/macos-arm64-debug-predecessor.log), [release](raw/macos-arm64-release-predecessor.log) |
 | Core audits | `ctest --preset macos-arm64-debug -V -R '^T-M0-01[.]core_audit$\|^T-M2-02[.]core_audit$'` | `PASS` | [raw/core-audit-m0.log](raw/core-audit-m0.log), [raw/core-audit-m2.log](raw/core-audit-m2.log) |
-| Native fence verbose | `ctest --preset macos-arm64-debug -V -R '^T-M2-03[.]mlx_fence$'` | `PASS` | [raw/macos-arm64-debug-mlx-fence.log](raw/macos-arm64-debug-mlx-fence.log) |
-| Trace validator verbose | `ctest --preset macos-arm64-debug -V -R '^T-M2-03[.]trace$'` | `PASS` | [raw/macos-arm64-debug-trace.log](raw/macos-arm64-debug-trace.log) |
+| Native fence verbose | `ctest --preset macos-arm64-debug -V -R '^T-M2-03[.]mlx_fence$'` | `PASS` | [raw/macos-arm64-debug-m2.03.log](raw/macos-arm64-debug-m2.03.log) |
+| Trace validator verbose | `ctest --preset macos-arm64-debug -V -R '^T-M2-03[.]trace$'` | `PASS` | [raw/macos-arm64-debug-m2.03.log](raw/macos-arm64-debug-m2.03.log) |
 | Real-trace negative controls | nine mutated `mock.jsonl` / `mlx-fence.jsonl` copies rejected with reason | rejected | [raw/red-real-trace-validations.log](raw/red-real-trace-validations.log) |
-| Engine trace | `build/macos-arm64-debug/edgellm_m2_engine_transaction --trace artifacts/M2/M2.03/raw/mock.jsonl` | 133 observations | [raw/mock.jsonl](raw/mock.jsonl), [driver](raw/mock-trace-driver.log), [validation](raw/mock-trace-validate.log) |
-| Native trace + parity | `build/macos-arm64-debug/edgellm-m2-mlx-fence --trace artifacts/M2/M2.03/raw/mlx-fence.jsonl --parity artifacts/M2/M2.03/parity.json` | 28 observations | [raw/mlx-fence.jsonl](raw/mlx-fence.jsonl), [parity.json](parity.json), [driver](raw/mlx-trace-driver.log), [validation](raw/mlx-trace-validate.log) |
+| Engine trace | `build/macos-arm64-debug/edgellm_m2_engine_transaction --trace artifacts/M2/M2.03/raw/mock.jsonl` | 133 observations | [raw/mock.jsonl](raw/mock.jsonl), [driver](raw/mock-trace-driver.log), [validation](raw/trace-validate.log) |
+| Native trace + parity | `build/macos-arm64-debug/edgellm-m2-mlx-fence --trace artifacts/M2/M2.03/raw/mlx-fence.jsonl --parity artifacts/M2/M2.03/parity.json` | 28 observations | [raw/mlx-fence.jsonl](raw/mlx-fence.jsonl), [parity.json](parity.json), [validation](raw/trace-validate.log) |
 | Combined trace validation | `build/macos-arm64-debug/edgellm_m2_completion_protocol validate artifacts/M2/M2.03/raw/mock.jsonl artifacts/M2/M2.03/raw/mlx-fence.jsonl` | both accepted | [raw/trace-validate.log](raw/trace-validate.log) |
 | Linux-prefixed mock trace | `build/linux-arm64-debug/edgellm_m2_engine_transaction --trace artifacts/M2/M2.03/raw/linux-arm64-mock.jsonl` + validate | 133 records accepted | [raw/linux-arm64-mock.jsonl](raw/linux-arm64-mock.jsonl), [driver](raw/linux-arm64-mock-trace-driver.log), [validation](raw/linux-arm64-trace-validate.log) |
 | Fixed-head Linux ARM64 CI | GitHub Actions run [51925729028](https://github.com/skg7on/EdgeLLM/actions/runs/51925729028) at head `01f9f4e` | `PASS`: 7/7 M2.03 on all four presets | [debug](raw/linux-arm64-ci-debug-m2.03.log), [release](raw/linux-arm64-ci-release-m2.03.log), [asan](raw/linux-arm64-ci-asan-m2.03.log), [tsan](raw/linux-arm64-ci-tsan-m2.03.log), [CI environment](raw/linux-arm64-ci-environment.txt) |
@@ -144,15 +141,15 @@ MLX case) and 17/17 predecessor cases; no sanitizer diagnostics were reported.
 
 | Preset | M2.03 | Predecessor | Evidence |
 |---|---|---|---|
-| `linux-arm64-debug` | `PASS` 7/7 | `PASS` 17/17 | [log](raw/linux-arm64-debug-m2.03.log), [inventory](raw/linux-arm64-debug-m2.03-inventory.log), [predecessor](raw/linux-arm64-debug-predecessor.log) |
-| `linux-arm64-release` | `PASS` 7/7 | `PASS` 17/17 | [log](raw/linux-arm64-release-m2.03.log), [inventory](raw/linux-arm64-release-m2.03-inventory.log), [predecessor](raw/linux-arm64-release-predecessor.log) |
-| `linux-arm64-asan` | `PASS` 7/7 (ASan+UBSan) | `PASS` 17/17 | [log](raw/linux-arm64-asan-m2.03.log), [inventory](raw/linux-arm64-asan-m2.03-inventory.log), [predecessor](raw/linux-arm64-asan-predecessor.log) |
-| `linux-arm64-tsan` | `PASS` 7/7, zero warnings | `PASS` 17/17, zero warnings | [log](raw/linux-arm64-tsan-m2.03.log), [inventory](raw/linux-arm64-tsan-m2.03-inventory.log), [predecessor](raw/linux-arm64-tsan-predecessor.log) |
+| `linux-arm64-debug` | `PASS` 7/7 | `PASS` 17/17 | [log](raw/linux-arm64-debug-m2.03.log), [predecessor](raw/linux-arm64-debug-predecessor.log) |
+| `linux-arm64-release` | `PASS` 7/7 | `PASS` 17/17 | [log](raw/linux-arm64-release-m2.03.log), [predecessor](raw/linux-arm64-release-predecessor.log) |
+| `linux-arm64-asan` | `PASS` 7/7 (ASan+UBSan) | `PASS` 17/17 | [log](raw/linux-arm64-asan-m2.03.log), [predecessor](raw/linux-arm64-asan-predecessor.log) |
+| `linux-arm64-tsan` | `PASS` 7/7, zero warnings | `PASS` 17/17, zero warnings | [log](raw/linux-arm64-tsan-m2.03.log), [predecessor](raw/linux-arm64-tsan-predecessor.log) |
 
 The fixed-head GitHub Actions [Linux ARM64 CI run
 51925729028](https://github.com/skg7on/EdgeLLM/actions/runs/51925729028)
 passed at head `01f9f4e` on all four presets with the exact seven-case M2.03
-inventory; its logs, inventories and environment are under `raw/` with the
+inventory; its logs and environment are under `raw/` with the
 `linux-arm64-ci-` prefix. The Linux debug core audits also pass
 ([raw/linux-arm64-debug-audit.log](raw/linux-arm64-debug-audit.log)).
 
@@ -176,7 +173,7 @@ isolation keys are never written.
   single-pass parser keeps bounded reads linear.
 - **Parser bound:** [raw/red-trace.log](raw/red-trace.log) shows the old
   validator/reader accepting all of those mutations, and
-  [raw/macos-arm64-debug-trace.log](raw/macos-arm64-debug-trace.log) records
+  [raw/macos-arm64-debug-m2.03.log](raw/macos-arm64-debug-m2.03.log) records
   the fixed `T-M2-03.trace` pass.
 - **Native output counts:**
   [`parity.json`](parity.json) records `expected_outputs` and
@@ -219,11 +216,12 @@ phase, cursor delta, lease/charge timeline, terminal count and release proof.
 - **Reviewer:** Backend-owner review of closure revision `01f9f4e` is
   requested and not yet recorded. The previous re-review of `f5fa104` was
   recorded 2026-12-20 by `@skg7on`; its evidence and raw files are preserved
-  under [`raw/f5fa104/`](raw/f5fa104/).
+  in git history at evidence revision `65985e93455a9ea0675242f6fac35b6b6cf03ac0`.
 - **Historical results:** dated `6e47361` (2026-12-14) and `f5fa104`
   (2026-12-20) results remain in
   [docs/implementation/detailed/M2-engine-memory.md](../../../docs/implementation/detailed/M2-engine-memory.md),
-  and their raw logs remain identifiable under [`raw/f5fa104/`](raw/f5fa104/).
+  and their raw logs remain identifiable in git history at evidence revision
+  `65985e93455a9ea0675242f6fac35b6b6cf03ac0`.
 - **Fault-matrix red/green controls:** red logs under `raw/` were produced by
   reverting only the relevant fix (metadata release in `device_worker.cpp`,
   `abort_staged` in `engine.cpp`, grant hold in `hold_quarantine`, and the old

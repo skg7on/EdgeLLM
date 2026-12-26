@@ -168,7 +168,7 @@ review of `f5fa104` was recorded 2026-12-20 by `@skg7on`.
 
 **Closure result (2026-12-26)** — `PASS` at tested revision
 `01f9f4eb20453c619957d5c9759a60468132ab02`, evidence revision
-`1804e3ad8dc2426152cb53c4bc327dd2a044ffa7`; see the
+`3814016c3e0b7d877c51ed2533f4c3d0319ba208`; see the
 [package evidence](../../../artifacts/M2/M2.03/README.md) and
 [gate](../../../artifacts/M2/M2.03/gate.json). The closure keeps the owned
 batch metadata and the full unresolved reservation grant (resident bytes, held
