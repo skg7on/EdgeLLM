@@ -145,7 +145,9 @@ target_link_libraries(edgellm_m1_09_native PRIVATE
 target_compile_definitions(edgellm_m1_09_native PRIVATE
   EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME T-M1-09.native
-  COMMAND edgellm_m1_09_native $<TARGET_FILE:edgellm_cli>)
+  COMMAND edgellm_m1_09_native
+    $<TARGET_FILE:edgellm_cli>
+    $<TARGET_FILE:edgellm_native_generate>)
 set_tests_properties(T-M1-09.native PROPERTIES
   LABELS "integration;mlx"
   TIMEOUT 600)

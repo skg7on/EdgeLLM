@@ -57,6 +57,23 @@ Error internal(std::string context) {
   return Error(StatusCode::internal_invariant, std::move(context));
 }
 
+class ReservedPeakGuard {
+public:
+  ReservedPeakGuard(LocalBudget &budget, MemoryEstimate estimate)
+      : budget_(&budget), estimate_(estimate) {}
+  ReservedPeakGuard(const ReservedPeakGuard &) = delete;
+  ReservedPeakGuard &operator=(const ReservedPeakGuard &) = delete;
+  ~ReservedPeakGuard() {
+    if (budget_ != nullptr) {
+      budget_->commit(estimate_);
+    }
+  }
+
+private:
+  LocalBudget *budget_;
+  MemoryEstimate estimate_;
+};
+
 Status validate_profile(const LocalRecipe &recipe,
                         std::span<const TokenId> prompt,
                         std::uint32_t max_new_tokens,
@@ -446,6 +463,25 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
     }
     DenseAppend append = std::move(append_result.value());
     notify_budget();
+
+    // The frontier logits output plus its float32 readback and host row are
+    // transient scratch counted while the append reservation is still held.
+    MemoryEstimate scratch;
+    if (frontier) {
+      auto scratch_bytes = checked_mul(static_cast<std::uint64_t>(spec.vocab_size),
+                                       10ull, "generation logits scratch");
+      if (!scratch_bytes) {
+        append.abort();
+        return fail<StepOutcome>(scratch_bytes.error());
+      }
+      scratch.extra_peak_temp_bytes = scratch_bytes.value();
+      if (auto reserved = budget.reserve(scratch); !reserved) {
+        append.abort();
+        return fail<StepOutcome>(reserved.error());
+      }
+      notify_budget();
+    }
+    ReservedPeakGuard scratch_guard(budget, scratch);
 
     MlxPast past;
     past.prior_kv = prior_kv;

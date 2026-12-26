@@ -16,6 +16,7 @@
 // frozen trace parity, supported chunk splits, rejection of unstable short
 // splits, terminal EOS/stop/cancellation behavior and tokenizer-free IDs.
 
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -177,6 +178,29 @@ GenerationOptions greedy_options(std::uint32_t max_new_tokens,
   GenerationOptions options{edgellm::SamplingOptions::greedy(), 0,
                             max_new_tokens, render_text, std::move(stops)};
   return options;
+}
+
+std::string quote_shell(const std::string &value) {
+  std::string out = "'";
+  for (const char ch : value) {
+    if (ch == '\'') {
+      out += "'\\''";
+    } else {
+      out.push_back(ch);
+    }
+  }
+  out.push_back('\'');
+  return out;
+}
+
+std::string root_file_digest(const ModelRoot &root, const std::string &name) {
+  const fs::path path = fs::path(root.path) / name;
+  std::error_code error;
+  const std::uint64_t size = fs::file_size(path, error);
+  CHECK(!error);
+  auto digest = edgellm::detail::hash_file_bounded(path, size, name);
+  CHECK(digest.has_value());
+  return digest ? digest.value() : std::string();
 }
 
 void test_observer_route(const ModelRoot &root, const LocalRecipe &recipe) {
@@ -585,6 +609,320 @@ void test_terminal_controls(const ModelRoot &root, const LocalRecipe &recipe,
   CHECK(MlxWeights::live_models() == 0);
 }
 
+void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
+                        const std::string &helper_path) {
+  std::uint64_t weights_payload = 0;
+  for (const edgellm::ValidatedRange &range : recipe.checkpoint.ranges) {
+    weights_payload += range.length;
+  }
+  CHECK(recipe.checkpoint.shards.size() == 1);
+  const std::uint64_t data_start = recipe.checkpoint.shards[0].data_start;
+  const std::uint64_t load_peak = weights_payload + data_start;
+  CHECK(load_peak == recipe.checkpoint.shards[0].bytes);
+
+  DenseConfig geometry;
+  geometry.max_context = edgellm::cli::kQwen25QualificationCap;
+  geometry.initial_capacity = 128;
+  geometry.num_layers = 28;
+  geometry.heads_kv = 2;
+  geometry.head_dim = 128;
+  geometry.kv_dtype = edgellm::DType::float16;
+  geometry.growth_factor = 2.0;
+  const std::uint64_t b128 = edgellm::mlx_backend::dense_buffer_bytes(geometry, 128);
+  const std::uint64_t b256 = edgellm::mlx_backend::dense_buffer_bytes(geometry, 256);
+  const std::uint64_t b1 = edgellm::mlx_backend::dense_buffer_bytes(geometry, 1);
+  const std::uint64_t scratch =
+      static_cast<std::uint64_t>(recipe.spec.vocab_size) * 10;
+  CHECK(b128 == 3670016);
+  CHECK(b256 == 7340032);
+  CHECK(b1 == 28672);
+
+  const std::vector<TokenId> repeated(128, 100);
+
+  // A cap that fits weights and the cache separately but fails their combined
+  // peak must reject cleanly before any forward.
+  {
+    int model_loads = 0;
+    int forwards = 0;
+    int terminals = 0;
+    std::uint64_t last_charged = 0;
+    std::uint64_t last_reserved = 1;
+    QwenGenerationObserver observer;
+    observer.on_model_loaded = [&](const ModelSpec &, std::string_view) {
+      ++model_loads;
+    };
+    observer.on_forward = [&](std::uint32_t, std::uint32_t, bool) {
+      ++forwards;
+    };
+    observer.on_budget = [&](std::uint64_t charged, std::uint64_t reserved,
+                             std::uint64_t, std::uint64_t) {
+      last_charged = charged;
+      last_reserved = reserved;
+    };
+    observer.on_terminal = [&](FinishReason, std::span<const TokenId>) {
+      ++terminals;
+    };
+    std::ostringstream out;
+    auto options = greedy_options(0);
+    options.budget_bytes = load_peak;
+    auto run = run_qwen_generation(root, recipe, nullptr, repeated, options,
+                                   out, []() { return false; }, &observer);
+    CHECK(!run && run.error().code() == StatusCode::resource_exhausted);
+    CHECK(model_loads == 1);
+    CHECK(forwards == 0);
+    CHECK(terminals == 0);
+    CHECK(out.str().empty());
+    CHECK(last_charged == weights_payload);
+    CHECK(last_reserved == 0);
+    CHECK(load_peak > b128);
+    CHECK(MlxWeights::live_models() == 0);
+  }
+
+  // The helper inherits the single request budget and fails the same cap with
+  // the resource-exhausted exit code instead of using independent budgets.
+  {
+    TempDir temp;
+    const fs::path empty = temp.path / "empty";
+    fs::create_directory(empty);
+    const fs::path out_path = temp.path / "out.txt";
+    const fs::path err_path = temp.path / "err.txt";
+    const std::string tokens = "[" + [&]() {
+      std::string text;
+      for (std::size_t index = 0; index < 128; ++index) {
+        if (index > 0) {
+          text += ",";
+        }
+        text += "100";
+      }
+      return text;
+    }() + "]";
+    std::string command = "/usr/bin/env -i " + quote_shell("PATH=" + empty.string()) +
+                          " " + quote_shell("HOME=" + empty.string()) + " " +
+                          quote_shell(helper_path) + " --model-root " +
+                          quote_shell(root.path) + " --tokens " +
+                          quote_shell(tokens) + " --max-new-tokens 0 " +
+                          "--budget-bytes " + std::to_string(load_peak) +
+                          " > " + quote_shell(out_path.string()) + " 2> " +
+                          quote_shell(err_path.string());
+    const int status = std::system(command.c_str());
+    const int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    CHECK(code == 8);
+    CHECK(read_text(out_path).empty());
+    const std::string err = read_text(err_path);
+    CHECK(err.find("FAIL:") != std::string::npos);
+    CHECK(MlxWeights::live_models() == 0);
+  }
+
+  // Measure the combined request peak for a two-token request from 128 slots
+  // (growth 128 -> 256) using the ledger itself.
+  std::uint64_t measured_peak = 0;
+  {
+    mlx::core::synchronize();
+    mlx::core::clear_cache();
+    mlx::core::reset_peak_memory();
+    std::ostringstream out;
+    auto options = greedy_options(2);
+    auto run = run_qwen_generation(root, recipe, nullptr, repeated, options,
+                                   out, []() { return false; });
+    CHECK(run.has_value());
+    if (!run) {
+      return;
+    }
+    CHECK(run.value().generated_ids ==
+          std::vector<TokenId>({235, 76565}));
+    CHECK(run.value().committed_kv == 129);
+    CHECK(run.value().cache_capacity == 256);
+    measured_peak = run.value().peak_ledger_bytes;
+    const std::uint64_t expected_peak =
+        weights_payload + b256 + b128 + b1 + scratch;
+    CHECK(measured_peak == expected_peak);
+    const std::size_t mlx_peak = mlx::core::get_peak_memory();
+    struct rusage usage {};
+    CHECK(getrusage(RUSAGE_SELF, &usage) == 0);
+    std::printf(
+        "memory: sample=after_run ledger_peak_bytes=%llu "
+        "mlx_allocator_peak_bytes=%zu process_maxrss_bytes=%ld\n",
+        static_cast<unsigned long long>(measured_peak), mlx_peak,
+        static_cast<long>(usage.ru_maxrss));
+  }
+  CHECK(MlxWeights::live_models() == 0);
+
+  // Fresh state at exact B succeeds; B - 1 rejects at growth with the prior
+  // cursor, published IDs, resident charges and root digests preserved.
+  const std::string shard_name = recipe.checkpoint.shards[0].name;
+  const std::string shard_before = root_file_digest(root, shard_name);
+  {
+    std::ostringstream out;
+    auto options = greedy_options(2);
+    options.budget_bytes = measured_peak;
+    auto run = run_qwen_generation(root, recipe, nullptr, repeated, options,
+                                   out, []() { return false; });
+    CHECK(run.has_value());
+    if (run) {
+      CHECK(run.value().generated_ids ==
+            std::vector<TokenId>({235, 76565}));
+      CHECK(run.value().peak_ledger_bytes == measured_peak);
+      CHECK(out.str() == "235\n76565\n");
+    }
+  }
+  CHECK(MlxWeights::live_models() == 0);
+  {
+    int forwards = 0;
+    int commits = 0;
+    int terminals = 0;
+    std::uint32_t last_committed = 0;
+    std::uint64_t last_charged = 0;
+    std::uint64_t last_reserved = 1;
+    QwenGenerationObserver observer;
+    observer.on_forward = [&](std::uint32_t, std::uint32_t, bool) {
+      ++forwards;
+    };
+    observer.on_commit = [&](std::uint32_t committed, std::uint32_t,
+                             edgellm::DType, std::size_t) {
+      ++commits;
+      last_committed = committed;
+    };
+    observer.on_budget = [&](std::uint64_t charged, std::uint64_t reserved,
+                             std::uint64_t, std::uint64_t) {
+      last_charged = charged;
+      last_reserved = reserved;
+    };
+    observer.on_terminal = [&](FinishReason, std::span<const TokenId>) {
+      ++terminals;
+    };
+    std::ostringstream out;
+    auto options = greedy_options(2);
+    options.budget_bytes = measured_peak - 1;
+    auto run = run_qwen_generation(root, recipe, nullptr, repeated, options,
+                                   out, []() { return false; }, &observer);
+    CHECK(!run && run.error().code() == StatusCode::resource_exhausted);
+    CHECK(forwards == 1);
+    CHECK(commits == 1);
+    CHECK(last_committed == 128);
+    CHECK(terminals == 0);
+    CHECK(out.str() == "235\n");
+    CHECK(last_charged == weights_payload + b128);
+    CHECK(last_reserved == 0);
+    CHECK(MlxWeights::live_models() == 0);
+  }
+  CHECK(root_file_digest(root, shard_name) == shard_before);
+
+  // Abort a submitted candidate: retain prior cursor/output and release the
+  // candidate and growth charges without publication.
+  {
+    bool abort = false;
+    int commits = 0;
+    int forwards = 0;
+    int terminals = 0;
+    std::uint64_t last_reserved = 1;
+    QwenGenerationObserver observer;
+    observer.on_before_publish = [&](std::uint32_t, std::uint32_t) {
+      abort = true;
+    };
+    observer.on_forward = [&](std::uint32_t, std::uint32_t, bool) {
+      ++forwards;
+    };
+    observer.on_commit = [&](std::uint32_t, std::uint32_t, edgellm::DType,
+                             std::size_t) { ++commits; };
+    observer.on_budget = [&](std::uint64_t, std::uint64_t reserved,
+                             std::uint64_t, std::uint64_t) {
+      last_reserved = reserved;
+    };
+    observer.on_terminal = [&](FinishReason reason,
+                               std::span<const TokenId> ids) {
+      ++terminals;
+      CHECK(reason == FinishReason::cancelled);
+      CHECK(ids.empty());
+    };
+    std::ostringstream out;
+    auto options = greedy_options(1);
+    auto run = run_qwen_generation(
+        root, recipe, nullptr, repeated, options, out,
+        [&abort]() { return abort; }, &observer);
+    CHECK(run.has_value());
+    if (run) {
+      CHECK(run.value().reason == FinishReason::cancelled);
+      CHECK(run.value().forward_calls == 1);
+      CHECK(run.value().generated_ids.empty());
+      CHECK(run.value().committed_kv == 0);
+      CHECK(run.value().final_ledger_resident_bytes ==
+            weights_payload + b128);
+      CHECK(run.value().peak_ledger_bytes ==
+            weights_payload + 3 * b128 + scratch);
+    }
+    CHECK(forwards == 1);
+    CHECK(commits == 0);
+    CHECK(terminals == 1);
+    CHECK(out.str().empty());
+    CHECK(last_reserved == 0);
+    CHECK(MlxWeights::live_models() == 0);
+  }
+
+  // Context boundary pairs: (2048,0) and (2048,1) succeed; (2048,2) and
+  // (2049,0) reject before loading weights or running any forward.
+  {
+    std::vector<TokenId> at_cap(edgellm::cli::kQwen25QualificationCap, 100);
+    std::ostringstream out;
+    auto zero_options = greedy_options(0);
+    auto zero = run_qwen_generation(root, recipe, nullptr, at_cap,
+                                    zero_options, out,
+                                    []() { return false; });
+    CHECK(zero.has_value());
+    if (zero) {
+      CHECK(zero.value().forward_calls == 0);
+      CHECK(zero.value().generated_ids.empty());
+      CHECK(zero.value().committed_kv == 0);
+      CHECK(zero.value().reason == FinishReason::max_tokens);
+      CHECK(out.str().empty());
+    }
+    CHECK(MlxWeights::live_models() == 0);
+
+    std::ostringstream one_out;
+    auto one = run_qwen_generation(root, recipe, nullptr, at_cap,
+                                   greedy_options(1), one_out,
+                                   []() { return false; });
+    CHECK(one.has_value());
+    if (one) {
+      CHECK(one.value().forward_calls == 1);
+      CHECK(one.value().generated_ids.size() == 1);
+      CHECK(one.value().committed_kv ==
+            edgellm::cli::kQwen25QualificationCap);
+      CHECK(one_out.str().size() > 0);
+    }
+    CHECK(MlxWeights::live_models() == 0);
+
+    std::ostringstream reject_out;
+    auto reject_two = run_qwen_generation(root, recipe, nullptr, at_cap,
+                                          greedy_options(2), reject_out,
+                                          []() { return false; });
+    CHECK(!reject_two &&
+          reject_two.error().code() == StatusCode::invalid_argument);
+    CHECK(reject_out.str().empty());
+    std::vector<TokenId> over_cap(at_cap);
+    over_cap.push_back(100);
+    auto reject_over = run_qwen_generation(root, recipe, nullptr, over_cap,
+                                           greedy_options(0), reject_out,
+                                           []() { return false; });
+    CHECK(!reject_over &&
+          reject_over.error().code() == StatusCode::invalid_argument);
+    CHECK(reject_out.str().empty());
+    CHECK(MlxWeights::live_models() == 0);
+  }
+
+  // Repeated real load/unload releases live models and budget charges.
+  {
+    const std::vector<TokenId> tiny_prompt{100};
+    for (int iteration = 0; iteration < 2; ++iteration) {
+      std::ostringstream out;
+      auto options = greedy_options(0);
+      auto run = run_qwen_generation(root, recipe, nullptr, tiny_prompt,
+                                     options, out, []() { return false; });
+      CHECK(run.has_value());
+      CHECK(MlxWeights::live_models() == 0);
+    }
+  }
+}
+
 void test_cli_tokenizer_view(const std::string &cli_path, const ModelRoot &root) {
   TempDir temp;
   const fs::path view = temp.path / "view";
@@ -596,30 +934,19 @@ void test_cli_tokenizer_view(const std::string &cli_path, const ModelRoot &root)
   }
   const fs::path empty = temp.path / "empty";
   fs::create_directory(empty);
-  const auto quote = [](const std::string &value) {
-    std::string out = "'";
-    for (const char ch : value) {
-      if (ch == '\'') {
-        out += "'\\''";
-      } else {
-        out.push_back(ch);
-      }
-    }
-    out.push_back('\'');
-    return out;
-  };
   const auto run_cli = [&](const std::vector<std::string> &args,
                            std::string &stdout_text, std::string &stderr_text) {
     const fs::path out_path = temp.path / "out.txt";
     const fs::path err_path = temp.path / "err.txt";
-    std::string command = "/usr/bin/env -i " + quote("PATH=" + empty.string()) +
-                          " " + quote("HOME=" + empty.string()) + " " +
-                          quote(cli_path);
+    std::string command = "/usr/bin/env -i " +
+                          quote_shell("PATH=" + empty.string()) + " " +
+                          quote_shell("HOME=" + empty.string()) + " " +
+                          quote_shell(cli_path);
     for (const std::string &arg : args) {
-      command += " " + quote(arg);
+      command += " " + quote_shell(arg);
     }
-    command += " > " + quote(out_path.string()) + " 2> " +
-               quote(err_path.string());
+    command += " > " + quote_shell(out_path.string()) + " 2> " +
+               quote_shell(err_path.string());
     const int status = std::system(command.c_str());
     const int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     stdout_text = read_text(out_path);
@@ -924,8 +1251,10 @@ void test_parity_slices(const LocalRecipe &recipe,
 } // namespace
 
 int main(int argc, char **argv) {
-  if (argc < 2) {
-    std::fprintf(stderr, "usage: %s <edgellm-cli-path>\n", argv[0]);
+  if (argc < 3) {
+    std::fprintf(stderr,
+                 "usage: %s <edgellm-cli-path> <native-helper-path>\n",
+                 argv[0]);
     return 2;
   }
   const char *root_env = std::getenv("QWEN25_MODEL_ROOT");
@@ -961,6 +1290,7 @@ int main(int argc, char **argv) {
   test_tokenizer_free_ids(root, recipe.value(), tokenizer.value());
   test_terminal_controls(root, recipe.value(), tokenizer.value());
   test_cli_tokenizer_view(argv[1], root);
+  test_memory_bounds(root, recipe.value(), argv[2]);
   test_parity_slices(recipe.value(), cases / "short");
 
   if (edgellm::test::failures == 0) {
