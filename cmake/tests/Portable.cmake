@@ -263,6 +263,10 @@ edgellm_add_fixture_test(edgellm_m1_tokenizer T-M1-06.tokenizer
   tests/golden/tokenizer.cpp edgellm_core "golden;unit" 60)
 edgellm_use_json(edgellm_m1_tokenizer)
 
+edgellm_add_fixture_test(edgellm_m1_09_resolve T-M1-09.resolve
+  tests/unit/local_recipe.cpp edgellm_core unit 300)
+edgellm_use_json(edgellm_m1_09_resolve)
+
 edgellm_add_fixture_test(edgellm_m1_attention_ref T-M1-03.attention
   tests/unit/attention_reference.cpp edgellm_cpu_ref unit 60)
 

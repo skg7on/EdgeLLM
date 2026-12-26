@@ -149,6 +149,7 @@ void test_load_unaligned_shard() {
         .dtype = edgellm::DType::uint32,
         .shape = {2},
         .logical_shape = {2}}},
+      {},
       {}};
   LocalBudget budget(fs::file_size(shard_path) + payload.size());
   {
@@ -183,17 +184,13 @@ void test_injected_second_shard_failure() {
     return;
   }
 
-  std::uint64_t shard_a_resident = 0;
-  for (const edgellm::ValidatedRange &range : checkpoint.ranges) {
-    if (range.shard == kShardA) {
-      shard_a_resident += range.length;
-    }
-  }
   const std::uint64_t shard_a_file = fs::file_size(
       edgellm::test::source_path("fixtures/m1-02") + "/" + kShardA);
 
-  // Admit shard one exactly; shard two must then fail to reserve.
-  LocalBudget budget(shard_a_resident + shard_a_file);
+  // The streaming loader reserves each shard's resident arrays plus its
+  // bounded header frame; admitting shard one exactly leaves too little for
+  // the second shard's resident arrays and frame.
+  LocalBudget budget(shard_a_file);
   auto weights = edgellm::load_weights(checkpoint, budget);
   CHECK(!weights.has_value());
   CHECK(weights.error().code() == StatusCode::resource_exhausted);

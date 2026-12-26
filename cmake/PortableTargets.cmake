@@ -14,7 +14,11 @@
 
 find_package(Threads REQUIRED)
 
+include(GenerateQwenLocks)
+edgellm_generate_qwen_locks(_edgellm_qwen_locks_source)
+
 add_library(edgellm_core STATIC
+  ${_edgellm_qwen_locks_source}
   src/runtime/version.cpp
   src/runtime/queue.cpp
   src/runtime/request_table.cpp
@@ -32,6 +36,7 @@ add_library(edgellm_core STATIC
   src/model/canonical_json.cpp
   src/model/spec.cpp
   src/model/registry.cpp
+  src/model/local_recipe.cpp
   src/state/sequence_cursor.cpp
   src/state/sequence_state.cpp
   src/weights/manifest.cpp
@@ -52,6 +57,11 @@ target_include_directories(edgellm_core PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/backends")
 edgellm_use_json(edgellm_core)
 target_link_libraries(edgellm_core PUBLIC Threads::Threads)
+
+# Integrity hashing runs over multi-hundred-megabyte shards during debug tests;
+# optimize only the SHA-256 translation unit so debug builds remain usable.
+set_source_files_properties(src/model/sha256.cpp PROPERTIES
+  COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 
 add_library(edgellm_mock STATIC backends/mock/registration.cpp)
 edgellm_configure_cxx(edgellm_mock PUBLIC)

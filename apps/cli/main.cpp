@@ -22,8 +22,10 @@
 #include "load_tiny.hpp"
 #include "model/canonical_json.hpp"
 #include "model/json.hpp"
+#include "model/local_recipe.hpp"
 #include "model/sha256.hpp"
 #include "model/spec.hpp"
+#include "weights/loader.hpp"
 #include "sampling/reference.hpp"
 #include "tokenizer/adapter.hpp"
 #include "tokenizer/stream_decoder.hpp"
@@ -165,36 +167,9 @@ int self_test() {
   return sum == 5 ? 0 : 2;
 }
 
-edgellm::Result<edgellm::ModelSpec> load_spec(const std::string &dir) {
-  auto manifest = read_file(dir + "/manifest.json");
-  if (!manifest) {
-    return edgellm::fail<edgellm::ModelSpec>(manifest.error());
-  }
-  return edgellm::parse_model_spec(manifest.value(), edgellm::Limits{});
-}
-
-// Verified M0.03 locks for the tiny-gqa recipe. A digest read from the model
-// directory alone cannot authorize a recipe; these are the checked-in values.
-constexpr std::string_view kTinyConfigDigest =
-    "853aa8f1ffb119aa6ae47a37ab297ff4d035a94eef83898141e46bf7d2d40bbb";
+// Verified M0.03 tokenizer digest for the tiny-gqa recipe.
 constexpr std::string_view kTinyTokenizerDigest =
     "ac34141bac924f27db46e36089073d4152617ccd18e7ef131ea87d7c88b6c1ad";
-
-edgellm::Result<void> verify_recipe(const edgellm::ModelSpec &spec) {
-  if (spec.architecture != edgellm::Architecture::tiny_gqa) {
-    return edgellm::fail<void>(
-        edgellm::Error(edgellm::StatusCode::unsupported_capability,
-                       "model: unverified architecture"));
-  }
-  const std::string expected =
-      std::string("sha256:") + std::string(kTinyConfigDigest);
-  if (spec.config_digest != expected) {
-    return edgellm::fail<void>(
-        edgellm::Error(edgellm::StatusCode::unsupported_capability,
-                       "model: unverified config digest"));
-  }
-  return edgellm::ok();
-}
 
 edgellm::Result<edgellm::Tokenizer>
 load_verified_tokenizer(const std::string &dir,
@@ -412,21 +387,26 @@ int generate_main(int argc, char **argv) {
 
   SignalGuard signals;
 
-  // Read the manifest and derive the spec before any request validation.
-  auto spec_result = load_spec(model_dir);
-  if (!spec_result) {
+  // Resolve one local recipe by verified contents before any request
+  // validation or text file access.
+  auto resolved =
+      edgellm::resolve_local_recipe(edgellm::ModelRoot{model_dir},
+                                    edgellm::Limits{});
+  if (!resolved) {
     std::fprintf(stderr, "error: %s\n",
-                 std::string(spec_result.error().context()).c_str());
-    return exit_code(spec_result.error().code());
+                 std::string(resolved.error().context()).c_str());
+    return exit_code(resolved.error().code());
   }
-  const edgellm::ModelSpec spec = std::move(spec_result.value());
+  edgellm::LocalRecipe local_recipe = std::move(resolved.value());
+  const edgellm::ModelSpec &spec = local_recipe.spec;
 
-  // Verify the model recipe against the checked-in lock before any generation.
-  auto recipe = verify_recipe(spec);
-  if (!recipe) {
-    std::fprintf(stderr, "error: %s\n",
-                 std::string(recipe.error().context()).c_str());
-    return exit_code(recipe.error().code());
+  if (!local_recipe.tiny) {
+    // Qwen text generation is enabled on the Apple MLX driver in M1.09; any
+    // other verified identity remains unsupported at execution time.
+    std::fprintf(stderr,
+                 "error: model: native generation unavailable for this "
+                 "verified recipe\n");
+    return kExitUnsupported;
   }
 
   // Build the prompt. The tokenizer is loaded only when text is involved.
