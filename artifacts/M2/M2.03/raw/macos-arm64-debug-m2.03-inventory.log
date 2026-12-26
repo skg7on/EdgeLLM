@@ -1,0 +1,11 @@
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-debug
+  Test #11: T-M2-03.mlx_fence
+  Test #35: T-M2-03.plan
+  Test #45: T-M2-03.commit
+  Test #46: T-M2-03.protocol
+  Test #47: T-M2-03.trace
+  Test #48: T-M2-03.submission
+  Test #49: T-M2-03.engine
+  Test #50: T-M2-03.quarantine
+
+Total Tests: 8

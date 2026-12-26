@@ -1,5 +1,5 @@
-UpdateCTestConfiguration  from :/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/DartConfiguration.tcl
-Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-debug
+UpdateCTestConfiguration  from :/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/DartConfiguration.tcl
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-debug
 Constructing a list of tests
 Done constructing a list of tests
 Updating test list for fixtures
@@ -9,8 +9,8 @@ Checking test dependency graph end
 test 56
     Start 56: T-M0-01.core_audit
 
-56: Test command: /opt/homebrew/bin/cmake "-DCOMPILE_COMMANDS=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-debug/compile_commands.json" "-DEDGELLM_CLI=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-debug/edgellm" "-DEDGELLM_MLX=ON" "-DEDGELLM_MLX_INCLUDE_DIR=/opt/homebrew/opt/mlx/include" "-DEDGELLM_MLX_SMOKE=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-debug/edgellm-mlx-smoke" "-DAUDIT_WORK_DIR=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-debug/m001-audit" "-P" "/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/tests/integration/core_include_audit.cmake"
-56: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-fence-backed-execution/build/macos-arm64-debug
+56: Test command: /opt/homebrew/bin/cmake "-DCOMPILE_COMMANDS=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-debug/compile_commands.json" "-DEDGELLM_CLI=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-debug/edgellm" "-DEDGELLM_MLX=ON" "-DEDGELLM_MLX_INCLUDE_DIR=/opt/homebrew/opt/mlx/include" "-DEDGELLM_MLX_SMOKE=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-debug/edgellm-mlx-smoke" "-DAUDIT_WORK_DIR=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-debug/m001-audit" "-P" "/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/tests/integration/core_include_audit.cmake"
+56: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-debug
 56: Test timeout computed to be: 10000000
 56: -- core audit self-test: synthetic MLX include entry rejected
 56: -- core audit self-test: synthetic MLX link entry rejected

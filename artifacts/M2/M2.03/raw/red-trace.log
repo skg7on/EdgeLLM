@@ -1,0 +1,25 @@
+FAIL line 831: !accepts(std::span<const TraceRecord>{})
+FAIL line 832: !accepts(second_terminal) && !accepts(token_after_terminal)
+FAIL line 833: !accepts(duplicate_token)
+FAIL line 838: edgellm::test::trace::validate(std::span<const TraceRecord>{}) .reason.find("empty trace") != std::string::npos
+FAIL line 840: edgellm::test::trace::validate(second_terminal) .reason.find("duplicate terminal") != std::string::npos
+FAIL line 842: edgellm::test::trace::validate(token_after_terminal) .reason.find("token after terminal") != std::string::npos
+FAIL line 844: edgellm::test::trace::validate(duplicate_token) .reason.find("duplicate token") != std::string::npos
+FAIL line 857: !accepts(wrong_submit)
+FAIL line 859: edgellm::test::trace::validate(wrong_submit) .reason.find("decision identity") != std::string::npos
+FAIL line 864: !accepts(wrong_fence)
+FAIL line 873: !accepts(zero_roots)
+FAIL line 876: edgellm::test::trace::validate(zero_roots).reason.find("expected K/V") != std::string::npos
+FAIL line 883: !accepts(orphan_retirement)
+FAIL line 885: edgellm::test::trace::validate(orphan_retirement) .reason.find("orphan retirement") != std::string::npos
+FAIL line 891: !accepts(commit_after_cancel)
+FAIL line 893: edgellm::test::trace::validate(commit_after_cancel) .reason.find("commit after aborted") != std::string::npos
+FAIL line 895: !accepts(wrong_submit) && !accepts(wrong_fence)
+FAIL line 896: !accepts(zero_roots) && !accepts(orphan_retirement)
+FAIL line 898: !accepts(commit_after_cancel) && accepts(native_early_client_terminal_trace())
+FAIL line 1050: !bound_ok
+FAIL line 1051: bound_records.size() == kSmallBound
+FAIL line 1063: !accepts(oversized)
+FAIL line 1065: edgellm::test::trace::validate(oversized).reason.find("record bound") != std::string::npos
+completion_protocol trace: 23 failures
+trace exit=1

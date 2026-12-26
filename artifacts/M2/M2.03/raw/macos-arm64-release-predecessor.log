@@ -1,0 +1,202 @@
+UpdateCTestConfiguration  from :/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/DartConfiguration.tcl
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 3
+      Start  3: T-M2-02.mlx_registration
+
+3: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/edgellm_m2_mlx_registration
+3: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release
+3: Test timeout computed to be: 300
+ 1/18 Test  #3: T-M2-02.mlx_registration .........   Passed    0.04 sec
+test 24
+      Start 24: T-M0-06.abi_c11
+
+24: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/edgellm_abi_contract_c11
+24: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release
+24: Test timeout computed to be: 10000000
+ 2/18 Test #24: T-M0-06.abi_c11 ..................   Passed    0.00 sec
+test 25
+      Start 25: T-M2-02.abi_c11
+
+25: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/edgellm_m2_abi_table
+25: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release
+25: Test timeout computed to be: 10000000
+ 3/18 Test #25: T-M2-02.abi_c11 ..................   Passed    0.00 sec
+test 26
+      Start 26: T-M0-06.abi_cpp
+
+26: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/edgellm_abi_contract_cpp
+26: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release
+26: Test timeout computed to be: 10000000
+ 4/18 Test #26: T-M0-06.abi_cpp ..................   Passed    0.00 sec
+test 27
+      Start 27: T-M0-06.mock_events
+
+27: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/edgellm_mock_events
+27: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release
+27: Test timeout computed to be: 10000000
+ 5/18 Test #27: T-M0-06.mock_events ..............   Passed    0.00 sec
+test 34
+      Start 34: T-M1-05.cursor
+
+34: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/edgellm_m1_sequence_cursor
+34: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release
+34: Test timeout computed to be: 60
+34: sequence_cursor: pass
+ 6/18 Test #34: T-M1-05.cursor ...................   Passed    0.00 sec
+test 36
+      Start 36: T-M2-02.registry
+
+36: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/edgellm_m2_registry
+36: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release
+36: Test timeout computed to be: 60
+ 7/18 Test #36: T-M2-02.registry .................   Passed    0.00 sec
+test 37
+      Start 37: T-M2-02.handles
+
+37: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/edgellm_m2_handles
+37: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release
+37: Test timeout computed to be: 60
+ 8/18 Test #37: T-M2-02.handles ..................   Passed    0.00 sec
+test 38
+      Start 38: T-M2-02.profiles
+
+38: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/edgellm_m2_profiles
+38: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release
+38: Test timeout computed to be: 60
+ 9/18 Test #38: T-M2-02.profiles .................   Passed    0.00 sec
+test 39
+      Start 39: T-M2-02.descriptors
+
+39: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/edgellm_m2_descriptors
+39: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release
+39: Test timeout computed to be: 60
+10/18 Test #39: T-M2-02.descriptors ..............   Passed    0.01 sec
+test 40
+      Start 40: T-M2-02.cpu_ref
+
+40: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/edgellm_m2_builtin_execution "cpu_ref"
+40: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release
+40: Test timeout computed to be: 300
+11/18 Test #40: T-M2-02.cpu_ref ..................   Passed    0.00 sec
+test 41
+      Start 41: T-M2-02.mock
+
+41: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/edgellm_m2_builtin_execution "mock"
+41: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release
+41: Test timeout computed to be: 60
+12/18 Test #41: T-M2-02.mock .....................   Passed    0.00 sec
+test 42
+      Start 42: T-M2-01.lifecycle
+
+42: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/edgellm_m2_lifecycle
+42: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release
+42: Test timeout computed to be: 60
+42: request_lifecycle: pass
+13/18 Test #42: T-M2-01.lifecycle ................   Passed    0.00 sec
+test 43
+      Start 43: T-M2-01.queues
+
+43: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/edgellm_m2_queues
+43: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release
+43: Test timeout computed to be: 60
+43: engine_queues: pass
+14/18 Test #43: T-M2-01.queues ...................   Passed    0.39 sec
+test 44
+      Start 44: T-M1-06.sampler
+
+44: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/edgellm_m1_sampler
+44: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release
+44: Test timeout computed to be: 60
+44: sampler: pass
+15/18 Test #44: T-M1-06.sampler ..................   Passed    0.01 sec
+test 57
+      Start 57: T-M2-02.core_audit
+
+57: Test command: /opt/homebrew/bin/cmake "-DCOMPILE_COMMANDS=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/compile_commands.json" "-DEDGELLM_CLI=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/edgellm" "-DEDGELLM_MLX=ON" "-DEDGELLM_MLX_INCLUDE_DIR=/opt/homebrew/opt/mlx/include" "-DEDGELLM_MLX_SMOKE=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/edgellm-mlx-smoke" "-DPORTABLE_CONSUMER=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/edgellm_m2_backend_headers" "-DPORTABLE_CORE=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/libedgellm_core.a" "-DPORTABLE_CONSUMER_SOURCE=tests/conformance/backend_headers.cpp" "-DPORTABLE_INCLUDE_DIR=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/include" "-DAUDIT_WORK_DIR=/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release/m202-audit" "-P" "/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/tests/integration/core_include_audit.cmake"
+57: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release
+57: Test timeout computed to be: 120
+57: -- core audit self-test: synthetic MLX include entry rejected
+57: -- core audit self-test: synthetic MLX link entry rejected
+57: -- core audit self-test: missing execution translation unit rejected
+57: -- core audit self-test: synthetic libmlx dependency rejected
+57: -- core audit self-test: synthetic Python dependency rejected
+57: -- core audit self-test: synthetic accelerator symbol rejected
+57: -- core include and linkage audit passed (128 compile units)
+16/18 Test #57: T-M2-02.core_audit ...............   Passed    0.17 sec
+test 65
+      Start 65: T-M0-06.catalog
+
+65: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.venv/bin/python "-I" "/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/tests/conformance/catalog_contract.py"
+65: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release
+65: Test timeout computed to be: 60
+65: T-M0-06.catalog: PASS
+17/18 Test #65: T-M0-06.catalog ..................   Passed    0.02 sec
+test 66
+      Start 66: T-M0-06.contract
+
+66: Test command: /Users/skg7on/Workspace/Projects/EdgeLLM/.venv/bin/python "-I" "/Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/tests/conformance/gate_contract.py"
+66: Working Directory: /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-03-closure-impl/build/macos-arm64-release
+66: Test timeout computed to be: 120
+66: test_bare_evidence_path_is_rejected (__main__.CandidateContract.test_bare_evidence_path_is_rejected) ... ok
+66: test_documented_route_c_forbids_hidden_hardware_paging (__main__.CandidateContract.test_documented_route_c_forbids_hidden_hardware_paging) ... ok
+66: test_missing_hardware_receipt_is_rejected (__main__.CandidateContract.test_missing_hardware_receipt_is_rejected) ... ok
+66: test_not_run_is_not_pass (__main__.CandidateContract.test_not_run_is_not_pass) ... ok
+66: test_paged_profile_requires_m4_rows (__main__.CandidateContract.test_paged_profile_requires_m4_rows) ... ok
+66: test_receipt_from_another_package_is_rejected (__main__.CandidateContract.test_receipt_from_another_package_is_rejected) ... ok
+66: test_route_c_cannot_enable_hardware_paging (__main__.CandidateContract.test_route_c_cannot_enable_hardware_paging) ... ok
+66: test_route_c_dense_candidate_qualifies (__main__.CandidateContract.test_route_c_dense_candidate_qualifies) ... ok
+66: test_route_c_requires_documented_decision (__main__.CandidateContract.test_route_c_requires_documented_decision) ... ok
+66: test_target_unsupported_by_package_is_rejected (__main__.CandidateContract.test_target_unsupported_by_package_is_rejected) ... ok
+66: test_unknown_target_is_rejected (__main__.CandidateContract.test_unknown_target_is_rejected) ... ok
+66: test_wrong_target_is_rejected (__main__.CandidateContract.test_wrong_target_is_rejected) ... ok
+66: test_cycle_is_rejected (__main__.CatalogContract.test_cycle_is_rejected) ... ok
+66: test_duplicate_acceptance_is_rejected (__main__.CatalogContract.test_duplicate_acceptance_is_rejected) ... ok
+66: test_real_catalog_validates (__main__.CatalogContract.test_real_catalog_validates) ... ok
+66: test_unknown_prerequisite_is_rejected (__main__.CatalogContract.test_unknown_prerequisite_is_rejected) ... ok
+66: test_m0_06_package_check_rejects_missing_row (__main__.PackageCheckContract.test_m0_06_package_check_rejects_missing_row) ... ok
+66: test_checked_in_m0_gate_matches_rollup (__main__.RollupContract.test_checked_in_m0_gate_matches_rollup) ... ok
+66: test_rollup_rejects_selected_route_not_run (__main__.RollupContract.test_rollup_rejects_selected_route_not_run) ... ok
+66: test_rollup_rejects_unknown_row_target (__main__.RollupContract.test_rollup_rejects_unknown_row_target) ... ok
+66: test_rollup_requires_selected_route (__main__.RollupContract.test_rollup_requires_selected_route) ... ok
+66: 
+66: ----------------------------------------------------------------------
+66: Ran 21 tests in 0.021s
+66: 
+66: OK
+18/18 Test #66: T-M0-06.contract .................   Passed    0.08 sec
+
+The following tests passed:
+	T-M2-02.mlx_registration
+	T-M0-06.abi_c11
+	T-M2-02.abi_c11
+	T-M0-06.abi_cpp
+	T-M0-06.mock_events
+	T-M1-05.cursor
+	T-M2-02.registry
+	T-M2-02.handles
+	T-M2-02.profiles
+	T-M2-02.descriptors
+	T-M2-02.cpu_ref
+	T-M2-02.mock
+	T-M2-01.lifecycle
+	T-M2-01.queues
+	T-M1-06.sampler
+	T-M2-02.core_audit
+	T-M0-06.catalog
+	T-M0-06.contract
+
+100% tests passed, 0 tests failed out of 18
+
+Label Time Summary:
+conformance    =   0.34 sec*proc (14 tests)
+integration    =   0.39 sec*proc (1 test)
+mlx            =   0.04 sec*proc (1 test)
+unit           =   0.34 sec*proc (15 tests)
+
+Total Test time (real) =   0.74 sec

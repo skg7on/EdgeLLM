@@ -35,14 +35,14 @@ test 26
 26: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan
 26: Test timeout computed to be: 60
 26: completion_protocol trace: pass
-4/7 Test #26: T-M2-03.trace ....................   Passed    0.01 sec
+4/7 Test #26: T-M2-03.trace ....................   Passed    9.28 sec
 test 27
     Start 27: T-M2-03.submission
 
 27: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan/edgellm_m2_submission
 27: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan
 27: Test timeout computed to be: 120
-5/7 Test #27: T-M2-03.submission ...............   Passed    8.48 sec
+5/7 Test #27: T-M2-03.submission ...............   Passed    8.54 sec
 test 28
     Start 28: T-M2-03.engine
 
@@ -50,7 +50,7 @@ test 28
 28: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan
 28: Test timeout computed to be: 180
 28: engine_transaction engine: pass
-6/7 Test #28: T-M2-03.engine ...................   Passed   14.67 sec
+6/7 Test #28: T-M2-03.engine ...................   Passed   14.74 sec
 test 29
     Start 29: T-M2-03.quarantine
 
@@ -58,7 +58,7 @@ test 29
 29: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan
 29: Test timeout computed to be: 180
 29: engine_transaction quarantine: pass
-7/7 Test #29: T-M2-03.quarantine ...............   Passed    0.20 sec
+7/7 Test #29: T-M2-03.quarantine ...............   Passed    0.64 sec
 
 The following tests passed:
 	T-M2-03.plan
@@ -72,9 +72,9 @@ The following tests passed:
 100% tests passed, 0 tests failed out of 7
 
 Label Time Summary:
-conformance    =   8.58 sec*proc (3 tests)
-fault          =  23.37 sec*proc (5 tests)
-integration    =  14.87 sec*proc (2 tests)
-unit           =   0.13 sec*proc (4 tests)
+conformance    =   8.64 sec*proc (3 tests)
+fault          =  33.21 sec*proc (5 tests)
+integration    =  15.38 sec*proc (2 tests)
+unit           =   9.39 sec*proc (4 tests)
 
-Total Test time (real) =  23.48 sec
+Total Test time (real) =  33.31 sec

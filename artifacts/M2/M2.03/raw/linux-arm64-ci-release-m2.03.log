@@ -35,7 +35,7 @@ test 26
 26: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release
 26: Test timeout computed to be: 60
 26: completion_protocol trace: pass
-4/7 Test #26: T-M2-03.trace ....................   Passed    0.00 sec
+4/7 Test #26: T-M2-03.trace ....................   Passed    0.02 sec
 test 27
     Start 27: T-M2-03.submission
 
@@ -50,7 +50,7 @@ test 28
 28: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release
 28: Test timeout computed to be: 180
 28: engine_transaction engine: pass
-6/7 Test #28: T-M2-03.engine ...................   Passed    5.91 sec
+6/7 Test #28: T-M2-03.engine ...................   Passed    5.93 sec
 test 29
     Start 29: T-M2-03.quarantine
 
@@ -58,7 +58,7 @@ test 29
 29: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release
 29: Test timeout computed to be: 180
 29: engine_transaction quarantine: pass
-7/7 Test #29: T-M2-03.quarantine ...............   Passed    0.14 sec
+7/7 Test #29: T-M2-03.quarantine ...............   Passed    0.56 sec
 
 The following tests passed:
 	T-M2-03.plan
@@ -73,8 +73,8 @@ The following tests passed:
 
 Label Time Summary:
 conformance    =   0.01 sec*proc (3 tests)
-fault          =   6.06 sec*proc (5 tests)
-integration    =   6.05 sec*proc (2 tests)
-unit           =   0.01 sec*proc (4 tests)
+fault          =   6.51 sec*proc (5 tests)
+integration    =   6.48 sec*proc (2 tests)
+unit           =   0.03 sec*proc (4 tests)
 
-Total Test time (real) =   6.07 sec
+Total Test time (real) =   6.52 sec
