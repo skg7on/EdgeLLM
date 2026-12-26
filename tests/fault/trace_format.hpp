@@ -33,6 +33,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -136,8 +137,28 @@ inline bool is_terminal_phase(const std::string &phase) noexcept {
 //    identity.
 inline Verdict validate(std::span<const Record> records) {
   Verdict verdict;
-  std::vector<std::array<std::uint64_t, 4>> terminal_commands;
-  // The last produced observation of each command, used to prove that a
+  if (records.empty()) {
+    verdict.ok = false;
+    verdict.record_index = 0;
+    verdict.reason = "empty trace";
+    return verdict;
+  }
+  if (records.size() > kMaxRecords) {
+    verdict.ok = false;
+    verdict.record_index = kMaxRecords;
+    verdict.reason =
+        "trace exceeds the record bound of " + std::to_string(kMaxRecords);
+    return verdict;
+  }
+  struct RequestOutcome {
+    std::array<std::uint64_t, 3> key{};
+    bool terminal_seen = false;
+  };
+  std::vector<RequestOutcome> requests;
+  // A dense step emits at most one token row; two token rows for the same
+  // request and epoch duplicate the same step's output.
+  std::vector<std::array<std::uint64_t, 4>> token_steps;
+  // The last produced observation of each request, used to prove that a
   // produced row carries the step that actually produced it: at most one epoch
   // per KV range, contiguous KV when the epoch advances, and a restart only
   // from the beginning of the history.
@@ -153,21 +174,45 @@ inline Verdict validate(std::span<const Record> records) {
     std::uint64_t submit_sequence = 0;
     std::uint64_t fence_sequence = 0;
     std::size_t index = 0;
+    std::uint64_t cursor_before = 0;
+    std::uint64_t cursor_after = 0;
+    std::uint32_t expected_k = 0;
+    std::uint32_t expected_v = 0;
+    std::uint32_t available_k = 0;
+    std::uint32_t available_v = 0;
   };
   struct MlxDecisionRow {
     std::array<std::uint64_t, 4> key{};
+    std::uint64_t submit_sequence = 0;
     std::uint64_t fence_sequence = 0;
     std::uint64_t decision_sequence = 0;
     std::size_t index = 0;
+    std::uint64_t cursor_before = 0;
+    std::uint64_t cursor_after = 0;
+    std::uint32_t expected_k = 0;
+    std::uint32_t expected_v = 0;
+    std::uint32_t available_k = 0;
+    std::uint32_t available_v = 0;
   };
   struct MlxRetirementRow {
     std::array<std::uint64_t, 4> key{};
+    std::uint64_t submit_sequence = 0;
+    std::uint64_t fence_sequence = 0;
     std::uint64_t retirement_sequence = 0;
     std::size_t index = 0;
+    std::uint64_t cursor_before = 0;
+    std::uint64_t cursor_after = 0;
+    std::uint32_t expected_k = 0;
+    std::uint32_t expected_v = 0;
+    std::uint32_t available_k = 0;
+    std::uint32_t available_v = 0;
   };
   std::vector<MlxFencedStep> mlx_fenced_steps;
   std::vector<MlxDecisionRow> mlx_decisions;
   std::vector<MlxRetirementRow> mlx_retirements;
+  // An aborted, unproduced client terminal before the fence permits only
+  // suppression of that live step.
+  std::vector<std::array<std::uint64_t, 4>> aborted_client_terminals;
   for (std::size_t index = 0; index < records.size(); ++index) {
     const Record &record = records[index];
     const auto fail = [&](std::string reason) {
@@ -186,6 +231,54 @@ inline Verdict validate(std::span<const Record> records) {
     const bool token_row = record.disposition == "token";
     if (token_row && record.produced == 0) {
       return fail("token row claims no producing step");
+    }
+    const std::array<std::uint64_t, 3> request_key{record.instance, record.slot,
+                                                   record.generation};
+    auto request_outcome = [&]() -> RequestOutcome & {
+      for (RequestOutcome &seen : requests) {
+        if (seen.key == request_key) {
+          return seen;
+        }
+      }
+      requests.push_back(RequestOutcome{request_key, false});
+      return requests.back();
+    };
+    const std::array<std::uint64_t, 4> command_key{
+        record.instance, record.slot, record.generation, record.epoch};
+    if (token_row && request_outcome().terminal_seen) {
+      return fail("token after terminal: instance " +
+                  std::to_string(record.instance) + " slot " +
+                  std::to_string(record.slot) + " generation " +
+                  std::to_string(record.generation) +
+                  " emitted a token after its terminal");
+    }
+    if (token_row && record.produced != 0) {
+      for (const auto &seen : token_steps) {
+        if (seen == command_key) {
+          return fail("duplicate token: instance " +
+                      std::to_string(record.instance) + " slot " +
+                      std::to_string(record.slot) + " generation " +
+                      std::to_string(record.generation) + " epoch " +
+                      std::to_string(record.epoch) +
+                      " emitted a second token for the dense step");
+        }
+      }
+      token_steps.push_back(command_key);
+    }
+    const bool aborted_client_terminal =
+        record.path == "mlx" && record.disposition == "client_terminal" &&
+        record.phase == "aborted" && record.produced == 0;
+    if (aborted_client_terminal) {
+      aborted_client_terminals.push_back(command_key);
+    } else {
+      for (const auto &seen : aborted_client_terminals) {
+        if (seen == command_key && (record.disposition == "token" ||
+                                    record.disposition == "owner_committed")) {
+          return fail(record.disposition == "owner_committed"
+                          ? "commit after aborted client terminal"
+                          : "token after aborted client terminal");
+        }
+      }
     }
     if (record.produced != 0) {
       if (record.epoch < 2) {
@@ -207,7 +300,7 @@ inline Verdict validate(std::span<const Record> records) {
         }
       }
       if (previous == nullptr) {
-        // The first produced step of a command begins at the admitted prefix.
+        // The first produced step of a request begins at the admitted prefix.
         if (record.cursor_before != 0) {
           return fail("first produced step starts at KV " +
                       std::to_string(record.cursor_before) +
@@ -309,12 +402,19 @@ inline Verdict validate(std::span<const Record> records) {
         record.decision_sequence <= record.fence_sequence) {
       return fail("fence order: owner decided before the observed fence");
     }
-    const std::array<std::uint64_t, 4> command_key{
-        record.instance, record.slot, record.generation, record.epoch};
     if (record.path == "mlx" && record.produced != 0 &&
         record.phase == "fenced" && record.disposition == "fence_proven") {
       if (record.submit_sequence == 0 || record.fence_sequence == 0) {
         return fail("fenced record has no submission/fence proof");
+      }
+      if (record.expected_k == 0 || record.expected_v == 0 ||
+          record.expected_k != record.expected_v) {
+        return fail("fenced command has non-positive or unequal expected K/V "
+                    "layer counts");
+      }
+      if (record.available_k != record.expected_k ||
+          record.available_v != record.expected_v) {
+        return fail("fenced command withheld a root");
       }
       for (const auto &seen : mlx_fenced_steps) {
         if (seen.key == command_key) {
@@ -322,7 +422,9 @@ inline Verdict validate(std::span<const Record> records) {
         }
       }
       mlx_fenced_steps.push_back(MlxFencedStep{
-          command_key, record.submit_sequence, record.fence_sequence, index});
+          command_key, record.submit_sequence, record.fence_sequence, index,
+          record.cursor_before, record.cursor_after, record.expected_k,
+          record.expected_v, record.available_k, record.available_v});
     }
     const bool mlx_owner_decision =
         record.path == "mlx" && (record.disposition == "owner_committed" ||
@@ -342,35 +444,37 @@ inline Verdict validate(std::span<const Record> records) {
           return fail("duplicate owner decision for one native command");
         }
       }
-      mlx_decisions.push_back(MlxDecisionRow{command_key, record.fence_sequence,
-                                             record.decision_sequence, index});
+      mlx_decisions.push_back(MlxDecisionRow{
+          command_key, record.submit_sequence, record.fence_sequence,
+          record.decision_sequence, index, record.cursor_before,
+          record.cursor_after, record.expected_k, record.expected_v,
+          record.available_k, record.available_v});
     }
     if (record.path == "mlx" && record.phase == "aborted" &&
         record.disposition == "retired") {
       if (record.retirement_sequence == 0) {
         return fail("retired record has no retirement sequence");
       }
-      mlx_retirements.push_back(
-          MlxRetirementRow{command_key, record.retirement_sequence, index});
+      mlx_retirements.push_back(MlxRetirementRow{
+          command_key, record.submit_sequence, record.fence_sequence,
+          record.retirement_sequence, index, record.cursor_before,
+          record.cursor_after, record.expected_k, record.expected_v,
+          record.available_k, record.available_v});
     }
     if (record.terminal_count > 1) {
       return fail("duplicate terminal: one record reports " +
                   std::to_string(record.terminal_count) + " terminals");
     }
-    if (record.terminal_count == 1 && detail::is_terminal_phase(record.phase)) {
-      const std::array<std::uint64_t, 4> command{
-          record.instance, record.slot, record.generation, record.epoch};
-      for (const auto &seen : terminal_commands) {
-        if (seen == command) {
-          return fail("duplicate terminal: instance " +
-                      std::to_string(record.instance) + " slot " +
-                      std::to_string(record.slot) + " generation " +
-                      std::to_string(record.generation) + " epoch " +
-                      std::to_string(record.epoch) +
-                      " reached a second terminal");
-        }
+    if (record.terminal_count == 1) {
+      RequestOutcome &outcome = request_outcome();
+      if (outcome.terminal_seen) {
+        return fail(
+            "duplicate terminal: instance " + std::to_string(record.instance) +
+            " slot " + std::to_string(record.slot) + " generation " +
+            std::to_string(record.generation) + " epoch " +
+            std::to_string(record.epoch) + " reached a second terminal");
       }
-      terminal_commands.push_back(command);
+      outcome.terminal_seen = true;
     }
   }
   const auto fail_post = [&](std::size_t index, std::string reason) {
@@ -379,8 +483,44 @@ inline Verdict validate(std::span<const Record> records) {
     verdict.reason = std::move(reason);
     return verdict;
   };
-  // Every owner decision names a fenced produced command, and follows that
-  // command's fence by identity.
+  // Every owner decision names a fenced produced command, and matches its
+  // identity, submission, KV range and root counts. An engine-step retirement
+  // must name a fenced produced command too; epoch-zero direct-fence rows stay
+  // separate.
+  for (const MlxRetirementRow &retirement : mlx_retirements) {
+    if (retirement.key[3] == 0) {
+      continue; // direct-fence cleanup row
+    }
+    const MlxFencedStep *fenced = nullptr;
+    for (const MlxFencedStep &candidate : mlx_fenced_steps) {
+      if (candidate.key == retirement.key) {
+        fenced = &candidate;
+        break;
+      }
+    }
+    if (fenced == nullptr) {
+      return fail_post(retirement.index,
+                       "orphan retirement for an engine step");
+    }
+    if (retirement.submit_sequence != fenced->submit_sequence ||
+        retirement.fence_sequence != fenced->fence_sequence ||
+        retirement.submit_sequence == 0 || retirement.fence_sequence == 0) {
+      return fail_post(retirement.index,
+                       "retirement identity does not match its command");
+    }
+    if (retirement.cursor_before != fenced->cursor_before ||
+        retirement.cursor_after != fenced->cursor_after) {
+      return fail_post(retirement.index,
+                       "retirement KV range does not match its command");
+    }
+    if (retirement.expected_k != fenced->expected_k ||
+        retirement.expected_v != fenced->expected_v ||
+        retirement.available_k != fenced->available_k ||
+        retirement.available_v != fenced->available_v) {
+      return fail_post(retirement.index,
+                       "retirement root counts do not match its command");
+    }
+  }
   for (const MlxDecisionRow &decision : mlx_decisions) {
     const MlxFencedStep *fenced = nullptr;
     for (const MlxFencedStep &candidate : mlx_fenced_steps) {
@@ -392,13 +532,26 @@ inline Verdict validate(std::span<const Record> records) {
     if (fenced == nullptr) {
       return fail_post(decision.index, "owner decision has no fenced command");
     }
-    if (decision.fence_sequence != fenced->fence_sequence) {
+    if (decision.submit_sequence != fenced->submit_sequence ||
+        decision.fence_sequence != fenced->fence_sequence) {
       return fail_post(decision.index,
-                       "owner decision fence identity does not match command");
+                       "owner decision identity does not match command");
     }
     if (decision.decision_sequence <= fenced->fence_sequence) {
       return fail_post(decision.index,
                        "owner decision did not follow its command fence");
+    }
+    if (decision.cursor_before != fenced->cursor_before ||
+        decision.cursor_after != fenced->cursor_after) {
+      return fail_post(decision.index,
+                       "owner decision KV range does not match command");
+    }
+    if (decision.expected_k != fenced->expected_k ||
+        decision.expected_v != fenced->expected_v ||
+        decision.available_k != fenced->available_k ||
+        decision.available_v != fenced->available_v) {
+      return fail_post(decision.index,
+                       "owner decision root counts do not match command");
     }
   }
   // Every produced fenced command has exactly one owner decision and one
@@ -430,6 +583,10 @@ inline Verdict validate(std::span<const Record> records) {
     if (retirement_count > 1) {
       return fail_post(retirement->index,
                        "duplicate retirement for one native command");
+    }
+    if (retirement->retirement_sequence <= fenced.fence_sequence) {
+      return fail_post(retirement->index,
+                       "retirement order: roots retired before the fence");
     }
     if (retirement->retirement_sequence <= decision->decision_sequence) {
       return fail_post(retirement->index, "retirement before owner decision");
@@ -487,89 +644,238 @@ inline std::optional<std::uint64_t> json_u64(std::string_view line,
 
 // Parses one writer-emitted JSONL line. Returns nullopt when any required field
 // is absent or malformed, so read_jsonl can report a dropped/truncated record.
+// The scanner is single-pass so bounded reads at kMaxRecords stay linear.
 inline std::optional<Record> parse_line(std::string_view line) {
-  auto serial = detail::json_u64(line, "serial");
-  auto instance = detail::json_u64(line, "instance");
-  auto slot = detail::json_u64(line, "slot");
-  auto generation = detail::json_u64(line, "generation");
-  auto epoch = detail::json_u64(line, "epoch");
-  auto produced = detail::json_u64(line, "produced");
-  auto phase = detail::json_string(line, "phase");
-  auto disposition = detail::json_string(line, "disposition");
-  auto path = detail::json_string(line, "path");
-  if (!serial || !instance || !slot || !generation || !epoch || !produced ||
-      !phase || !disposition || !path) {
+  if (line.size() < 2 || line.front() != '{' || line.back() != '}') {
     return std::nullopt;
   }
   Record record;
-  record.serial = *serial;
-  record.instance = *instance;
-  record.slot = *slot;
-  record.generation = *generation;
-  record.epoch = *epoch;
-  record.produced = static_cast<std::uint32_t>(*produced);
-  record.phase = std::string(*phase);
-  record.disposition = std::string(*disposition);
-  record.path = std::string(*path);
-  const std::pair<const char *, std::uint64_t *> numbers[] = {
-      {"cursor_before", &record.cursor_before},
-      {"cursor_after", &record.cursor_after},
-      {"leased", nullptr},
-      {"resident", &record.resident},
-      {"pending", &record.pending},
-      {"time_ns", &record.time_ns},
-      {"live_plans", nullptr},
-      {"live_events", nullptr},
-      {"live_results", nullptr},
-      {"live_reservations", nullptr},
-      {"live_sequences", nullptr},
-      {"submit_sequence", &record.submit_sequence},
-      {"fence_sequence", &record.fence_sequence},
-      {"decision_sequence", &record.decision_sequence},
-      {"retirement_sequence", &record.retirement_sequence},
-      {"expected_k", nullptr},
-      {"expected_v", nullptr},
-      {"available_k", nullptr},
-      {"available_v", nullptr},
-      {"terminal_count", nullptr},
+  std::uint32_t seen = 0;
+  std::size_t pos = 1;
+  const std::size_t end = line.size() - 1;
+  const auto read_string = [&](std::string_view &out) -> bool {
+    if (pos >= end || line[pos] != '"') {
+      return false;
+    }
+    ++pos;
+    const std::size_t close = line.find('"', pos);
+    if (close == std::string_view::npos || close > end) {
+      return false;
+    }
+    out = line.substr(pos, close - pos);
+    pos = close + 1;
+    return true;
   };
-  for (const auto &[key, target] : numbers) {
-    const auto value = detail::json_u64(line, key);
-    if (!value) {
+  const auto read_u64 = [&](std::uint64_t &out) -> bool {
+    if (pos >= end ||
+        std::isdigit(static_cast<unsigned char>(line[pos])) == 0) {
+      return false;
+    }
+    std::uint64_t value = 0;
+    while (pos < end &&
+           std::isdigit(static_cast<unsigned char>(line[pos])) != 0) {
+      const std::uint64_t digit = static_cast<std::uint64_t>(line[pos] - '0');
+      if (value > (std::numeric_limits<std::uint64_t>::max() - digit) / 10) {
+        return false;
+      }
+      value = value * 10 + digit;
+      ++pos;
+    }
+    out = value;
+    return true;
+  };
+  const auto mark = [&](std::uint32_t bit) -> bool {
+    const std::uint32_t mask = 1U << bit;
+    if ((seen & mask) != 0) {
+      return false;
+    }
+    seen |= mask;
+    return true;
+  };
+  while (pos < end) {
+    std::string_view key;
+    if (!read_string(key) || pos >= end || line[pos] != ':') {
       return std::nullopt;
     }
-    if (target != nullptr) {
-      *target = *value;
-    } else if (std::string_view(key) == "leased") {
-      record.leased = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "live_plans") {
-      record.live_plans = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "live_events") {
-      record.live_events = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "live_results") {
-      record.live_results = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "live_reservations") {
-      record.live_reservations = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "live_sequences") {
-      record.live_sequences = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "expected_k") {
-      record.expected_k = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "expected_v") {
-      record.expected_v = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "available_k") {
-      record.available_k = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "available_v") {
-      record.available_v = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "terminal_count") {
-      record.terminal_count = static_cast<std::uint32_t>(*value);
+    ++pos;
+    if (pos < end && line[pos] == '"') {
+      std::string_view text;
+      if (!read_string(text)) {
+        return std::nullopt;
+      }
+      if (key == "phase") {
+        if (!mark(6)) {
+          return std::nullopt;
+        }
+        record.phase = std::string(text);
+      } else if (key == "disposition") {
+        if (!mark(7)) {
+          return std::nullopt;
+        }
+        record.disposition = std::string(text);
+      } else if (key == "path") {
+        if (!mark(8)) {
+          return std::nullopt;
+        }
+        record.path = std::string(text);
+      }
+    } else {
+      std::uint64_t value = 0;
+      if (!read_u64(value)) {
+        return std::nullopt;
+      }
+      if (key == "serial") {
+        if (!mark(0)) {
+          return std::nullopt;
+        }
+        record.serial = value;
+      } else if (key == "instance") {
+        if (!mark(1)) {
+          return std::nullopt;
+        }
+        record.instance = value;
+      } else if (key == "slot") {
+        if (!mark(2)) {
+          return std::nullopt;
+        }
+        record.slot = value;
+      } else if (key == "generation") {
+        if (!mark(3)) {
+          return std::nullopt;
+        }
+        record.generation = value;
+      } else if (key == "epoch") {
+        if (!mark(4)) {
+          return std::nullopt;
+        }
+        record.epoch = value;
+      } else if (key == "produced") {
+        if (!mark(5)) {
+          return std::nullopt;
+        }
+        record.produced = static_cast<std::uint32_t>(value);
+      } else if (key == "cursor_before") {
+        if (!mark(9)) {
+          return std::nullopt;
+        }
+        record.cursor_before = value;
+      } else if (key == "cursor_after") {
+        if (!mark(10)) {
+          return std::nullopt;
+        }
+        record.cursor_after = value;
+      } else if (key == "leased") {
+        if (!mark(11)) {
+          return std::nullopt;
+        }
+        record.leased = static_cast<std::uint32_t>(value);
+      } else if (key == "resident") {
+        if (!mark(12)) {
+          return std::nullopt;
+        }
+        record.resident = value;
+      } else if (key == "pending") {
+        if (!mark(13)) {
+          return std::nullopt;
+        }
+        record.pending = value;
+      } else if (key == "time_ns") {
+        if (!mark(14)) {
+          return std::nullopt;
+        }
+        record.time_ns = value;
+      } else if (key == "live_plans") {
+        if (!mark(15)) {
+          return std::nullopt;
+        }
+        record.live_plans = static_cast<std::uint32_t>(value);
+      } else if (key == "live_events") {
+        if (!mark(16)) {
+          return std::nullopt;
+        }
+        record.live_events = static_cast<std::uint32_t>(value);
+      } else if (key == "live_results") {
+        if (!mark(17)) {
+          return std::nullopt;
+        }
+        record.live_results = static_cast<std::uint32_t>(value);
+      } else if (key == "live_reservations") {
+        if (!mark(18)) {
+          return std::nullopt;
+        }
+        record.live_reservations = static_cast<std::uint32_t>(value);
+      } else if (key == "live_sequences") {
+        if (!mark(19)) {
+          return std::nullopt;
+        }
+        record.live_sequences = static_cast<std::uint32_t>(value);
+      } else if (key == "submit_sequence") {
+        if (!mark(20)) {
+          return std::nullopt;
+        }
+        record.submit_sequence = value;
+      } else if (key == "fence_sequence") {
+        if (!mark(21)) {
+          return std::nullopt;
+        }
+        record.fence_sequence = value;
+      } else if (key == "decision_sequence") {
+        if (!mark(22)) {
+          return std::nullopt;
+        }
+        record.decision_sequence = value;
+      } else if (key == "retirement_sequence") {
+        if (!mark(23)) {
+          return std::nullopt;
+        }
+        record.retirement_sequence = value;
+      } else if (key == "expected_k") {
+        if (!mark(24)) {
+          return std::nullopt;
+        }
+        record.expected_k = static_cast<std::uint32_t>(value);
+      } else if (key == "expected_v") {
+        if (!mark(25)) {
+          return std::nullopt;
+        }
+        record.expected_v = static_cast<std::uint32_t>(value);
+      } else if (key == "available_k") {
+        if (!mark(26)) {
+          return std::nullopt;
+        }
+        record.available_k = static_cast<std::uint32_t>(value);
+      } else if (key == "available_v") {
+        if (!mark(27)) {
+          return std::nullopt;
+        }
+        record.available_v = static_cast<std::uint32_t>(value);
+      } else if (key == "terminal_count") {
+        if (!mark(28)) {
+          return std::nullopt;
+        }
+        record.terminal_count = static_cast<std::uint32_t>(value);
+      }
     }
+    if (pos < end) {
+      if (line[pos] != ',') {
+        return std::nullopt;
+      }
+      ++pos;
+    }
+  }
+  constexpr std::uint32_t kAllFields = (1U << 29) - 1U;
+  if (seen != kAllFields) {
+    return std::nullopt;
   }
   return record;
 }
 
 // Reads a whole JSONL file. `ok` is false on an unreadable file or any malformed
 // line, so a dropped or truncated observation cannot be silently ignored.
-inline std::vector<Record> read_jsonl(const std::string &path, bool &ok) {
+// At most `limit` records (kMaxRecords by default) are kept; an extra line
+// fails the read before insertion.
+inline std::vector<Record> read_jsonl(const std::string &path, bool &ok,
+                                      std::size_t limit = kMaxRecords) {
   std::vector<Record> records;
   std::ifstream input(path);
   ok = input.is_open();
@@ -586,6 +892,10 @@ inline std::vector<Record> read_jsonl(const std::string &path, bool &ok) {
     }
     auto record = parse_line(line);
     if (!record) {
+      ok = false;
+      return records;
+    }
+    if (records.size() >= limit) {
       ok = false;
       return records;
     }
@@ -617,6 +927,7 @@ public:
 
   [[nodiscard]] bool ok() const noexcept { return ok_; }
   [[nodiscard]] std::size_t count() const noexcept { return count_; }
+  [[nodiscard]] std::size_t limit() const noexcept { return limit_; }
   [[nodiscard]] const std::string &path() const noexcept { return path_; }
 
   void observe(Record record) {

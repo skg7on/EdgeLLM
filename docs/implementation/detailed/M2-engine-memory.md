@@ -106,14 +106,14 @@ rejected before allocation and remains M2.03.
 
 **Interfaces** — Immutable plan owns packed arrays and `StepIntent{key,epoch,prior_kv,query_count,emit}` until release. Normalize typed submit to rejected-with-no-work, accepted-with-event, or unproven/quarantined. `apply_completion(Plan&, ExecutionResult) -> Result<void>` runs on the logical owner.
 
-- [ ] Register T-M2-03. Accept a write, cancel, force a timeout, then return a real fence. Assert `leases_before_fence == 1 && emitted_delta == 0`, followed by `leases_after_fence == 0`. Inject ambiguous submit failure with no usable event and assert admission stops with the roots still charged.
-- [ ] Red — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-03'` must detect premature release by a seam that treats submission as completion.
-- [ ] Adapt the M1 single-request byte budget to a move-only reservation for this first transaction test. Take private ranges and leases before exposing a prepared descriptor. Roll back on prepare error, pre-submit cancel or proven submission rejection. Preserve old and candidate dense roots while submitted. Let ingress/cancel handlers progress during execution. M2.04 supplies the multi-request ledger behind the same reservation.
-- [ ] Implement the M0-validated completion primitive on the device owner. As the conservative fallback, evaluate all selected output and KV roots and synchronize before signaling. Trace submit and observed fence separately.
-- [ ] For a completed plan validate every item's key, epoch, prior cursor and processed count before publication. Advance, sample and publish output once. For cancellation suppress emission. On error retain proven intact state or invalidate touched state and reset valid KV. Permit replay only for a recoverable request with retained history and legal continuation.
-- [ ] Inject each transaction transition failure, including partial writes, duplicate result, stale generation, wrong epoch and shutdown. Use live lease identity to resolve the original command. Ignore a duplicate only if already resolved. Unmatched live identity is an invariant failure. Quarantine ambiguous/fatal work until verified teardown.
-- [ ] Green — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-03'` and `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-03'`. Expect zero premature reuse/double terminals and materialized cache/output parity on real MLX.
-- [ ] Commit transaction and completion changes with backend-owner review. Save transition fault matrix and a Mac fence trace.
+- [x] Register T-M2-03. Accept a write, cancel, force a timeout, then return a real fence. Assert `leases_before_fence == 1 && emitted_delta == 0`, followed by `leases_after_fence == 0`. Inject ambiguous submit failure with no usable event and assert admission stops with the roots still charged.
+- [x] Red — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-03'` must detect premature release by a seam that treats submission as completion.
+- [x] Adapt the M1 single-request byte budget to a move-only reservation for this first transaction test. Take private ranges and leases before exposing a prepared descriptor. Roll back on prepare error, pre-submit cancel or proven submission rejection. Preserve old and candidate dense roots while submitted. Let ingress/cancel handlers progress during execution. M2.04 supplies the multi-request ledger behind the same reservation.
+- [x] Implement the M0-validated completion primitive on the device owner. As the conservative fallback, evaluate all selected output and KV roots and synchronize before signaling. Trace submit and observed fence separately.
+- [x] For a completed plan validate every item's key, epoch, prior cursor and processed count before publication. Advance, sample and publish output once. For cancellation suppress emission. On error retain proven intact state or invalidate touched state and reset valid KV. Permit replay only for a recoverable request with retained history and legal continuation.
+- [x] Inject each transaction transition failure, including partial writes, duplicate result, stale generation, wrong epoch and shutdown. Use live lease identity to resolve the original command. Ignore a duplicate only if already resolved. Unmatched live identity is an invariant failure. Quarantine ambiguous/fatal work until verified teardown.
+- [x] Green — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-03'` and `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-03'`. Expect zero premature reuse/double terminals and materialized cache/output parity on real MLX.
+- [x] Commit transaction and completion changes with backend-owner review. Save transition fault matrix and a Mac fence trace.
 
 **Result (2026-12-14)** — `PASS` at the tested revision `6e47361`, evidence
 revision `f4483933276b2d459ed729d89c1e010656e67638`; see the
@@ -165,6 +165,32 @@ Actions [Linux ARM64 CI run
 at head `241228d` (source tree identical to `f5fa104`) on all four presets with
 the seven-case M2.03 inventory, and CodeQL run 50036512708 passed. Backend-owner
 review of `f5fa104` was recorded 2026-12-20 by `@skg7on`.
+
+**Closure result (2026-12-26)** — `PASS` at tested revision
+`01f9f4eb20453c619957d5c9759a60468132ab02`, evidence revision
+`1804e3ad8dc2426152cb53c4bc327dd2a044ffa7`; see the
+[package evidence](../../../artifacts/M2/M2.03/README.md) and
+[gate](../../../artifacts/M2/M2.03/gate.json). The closure keeps the owned
+batch metadata and the full unresolved reservation grant (resident bytes, held
+peak, margin and writer slot) alive through quarantine and forced containment
+until verified teardown or child-first cleanup; returned candidates and plans
+from failed identity checks are never closed early; owner-side pre-submit
+rejections abort the staged batch through one helper; and trace validation now
+enforces per-request terminal and dense-step token uniqueness, native
+fence/decision/retirement identity with positive equal root counts, and linear
+bounded parsing. Red controls and the raw logs are preserved in the raw snapshot commit
+`1804e3ad8dc2426152cb53c4bc327dd2a044ffa7` (see `gate-inputs.json`); all green
+evidence is refreshed at `01f9f4e`. macOS debug and release pass 8/8 `T-M2-03` cases and the full debug
+suite passes 72/72; the four Linux ARM64 presets were rebuilt and rerun in the
+Multipass VM and passed 7/7 M2.03 with 17/17 predecessor cases and no
+sanitizer diagnostics, matching fixed-head GitHub Actions [Linux ARM64 CI run
+51925729028](https://github.com/skg7on/EdgeLLM/actions/runs/51925729028) at
+head `01f9f4e`. The macOS and Linux mock traces have 133 observations and the
+native MLX trace 28 with seven owner decisions; all validate, and nine
+mutated trace copies are rejected. Backend-owner review of `01f9f4e` is
+requested and not yet recorded. The single-request reservation seam remains
+for the M2.04 shared ledger and pressure policy, M2.05 100,000-operation
+replay, and the M2.06 installed engine and CLI path.
 
 Deviations and handoff: Metal capture is `N/A`
 (`edgellm_m2_mlx_fence` emits the bounded JSONL fence trace, not

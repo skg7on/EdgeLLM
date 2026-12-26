@@ -33,6 +33,7 @@
 #include "execution/control_gate.hpp"
 #include "execution/descriptors.hpp"
 #include "execution/plan.hpp"
+#include "execution/reservation.hpp"
 #include "runtime/event_loop.hpp"
 #include "runtime/request_table.hpp"
 #include "state/local_budget.hpp"
@@ -46,6 +47,15 @@ namespace edgellm::execution {
 // the physical command may already exist. Production never installs one.
 using HostFaultHook = void (*)();
 void set_host_fault_hook_for_test(HostFaultHook hook) noexcept;
+
+struct FencedReply;
+
+// Test-only hook invoked on the worker thread immediately before a successful
+// fenced reply (with plan and candidate already moved in) is returned to the
+// owner. It lets a test clear or alter the reply event at that handoff while
+// the worker keeps its real event pinned. Production never installs one.
+using ReplyHook = void (*)(FencedReply &reply) noexcept;
+void set_reply_hook_for_test(ReplyHook hook) noexcept;
 
 // Engine-bound backend configuration. It owns the registry, the explicit
 // backend ID, the model source, the requested profile and the application
@@ -155,6 +165,29 @@ struct FencedReply {
   bool pinned = false;
 };
 
+// One command quarantined before teardown could be proven. The slot names the
+// request that still owns the source prefix; the active reservation keeps the
+// full grant (resident, peak, margin and the capacity-one writer slot) until
+// verified teardown; any plan metadata or candidate returned by the worker
+// before a failed identity check stay owned here and are never closed early.
+struct QuarantinedStep {
+  std::size_t slot = 0;
+  std::optional<StepReservation> reservation;
+  std::optional<ExecutionPlan> plan;
+  std::optional<SequenceHandle> candidate;
+};
+
+// Forced-containment package moved from the owner through abandon/stop into
+// process-lifetime storage when no teardown proof exists. The extra handles,
+// budget and writer are declared before the optional hold so the grant's
+// dependencies outlive it.
+struct AbandonPackage {
+  std::vector<SequenceHandle> handles;
+  std::unique_ptr<LocalBudget> budget;
+  std::unique_ptr<WriterSlot> writer;
+  std::optional<QuarantinedStep> hold;
+};
+
 struct TeardownReply {
   bool drained = false;
   bool destroyed = false;
@@ -258,9 +291,10 @@ public:
 
   // Stops the worker thread without releasing any retained handle or the
   // session. Used for forced engine destruction when no teardown proof or
-  // cleanup success exists: quarantined owners and borrowed storage stay
-  // physically alive for the process lifetime.
-  void abandon(std::vector<SequenceHandle> extra_handles) noexcept;
+  // cleanup success exists: quarantined owners, borrowed storage, the budget
+  // and writer, and any unresolved grant stay physically alive for the process
+  // lifetime.
+  void abandon(AbandonPackage package) noexcept;
 
   // Last telemetry snapshot captured on the worker thread immediately before
   // its session was destroyed. Valid after `shutdown()` completes.
@@ -295,7 +329,7 @@ private:
     bool commit = false;
     bool preserve = false;
     std::optional<SequenceHandle> sequence;
-    std::vector<SequenceHandle> handles;
+    AbandonPackage package;
   };
 
   struct Staged {
@@ -307,9 +341,8 @@ private:
   explicit DeviceWorker(BackendConfig config);
 
   void loop(std::stop_token token);
-  void stop_worker(std::vector<SequenceHandle> extra_handles,
-                   bool preserve) noexcept;
-  void park_quarantined(std::vector<SequenceHandle> extra_handles) noexcept;
+  void stop_worker(AbandonPackage package, bool preserve) noexcept;
+  void park_quarantined(AbandonPackage package) noexcept;
 
   [[nodiscard]] WorkerReply execute(Command command);
   [[nodiscard]] WorkerReply execute_stage(StageRequest &request);

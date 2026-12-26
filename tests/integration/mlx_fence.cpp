@@ -625,6 +625,8 @@ void test_direct_fence(const MlxFixture &fixture, const json &oracle) {
                             {"expected_v", final.expected_v},
                             {"available_k", final.available_k},
                             {"available_v", final.available_v},
+                            {"expected_outputs", final.expected_outputs},
+                            {"available_outputs", final.available_outputs},
                             {"fence_proven", final.fence_proven},
                             {"retired", final.retired},
                             {"max_kv_abs_error", kv_error},
@@ -954,6 +956,8 @@ void compare_with_cpu(const CpuReference &reference,
       {"expected_v", observation.expected_v},
       {"available_k", observation.available_k},
       {"available_v", observation.available_v},
+      {"expected_outputs", observation.expected_outputs},
+      {"available_outputs", observation.available_outputs},
       {"fence_proven", observation.fence_proven},
       {"retired", observation.retired},
       {"max_kv_abs_error", kv_max_error},
@@ -1059,6 +1063,13 @@ void test_native_fence_and_parity(const CpuReference &reference,
       const std::size_t available_outputs = observation.available_outputs;
       const std::uint32_t early_releases = observation.early_releases;
       CHECK(available_outputs == (emit ? 1u : 0u) && early_releases == 0);
+      // Every successful native step carries exactly the output count its
+      // position implies: zero for intermediate prefill chunks and one at the
+      // prompt frontier or on a decode step.
+      const bool expect_emit =
+          observation.prior_kv + observation.q_len >= kCanonical.size();
+      CHECK(observation.expected_outputs == (expect_emit ? 1u : 0u));
+      CHECK(available_outputs == (expect_emit ? 1u : 0u));
 
       CHECK(observation.submitted && observation.synchronized &&
             observation.fence_proven && observation.retired);
@@ -1113,10 +1124,9 @@ void test_cancellation_after_enqueue() {
     barrier_hit =
         edgellm::mlx_backend::fence_test_controls().wait_barrier_entered(5s);
     engine->cancel(handle.value().id());
-    // Client observes the control terminal before the worker fence returns;
-    // the trace must distinguish this early terminal from the owner decision,
-    // which is recorded later, after the fence.
-    std::this_thread::sleep_for(15ms);
+    // The enqueue barrier holds the worker until the client has read the
+    // control terminal; the trace must distinguish this early terminal from
+    // the owner decision, which is recorded later, after the fence.
     auto event = engine->poll(handle.value(), 10s);
     CHECK(event.has_value());
     if (event) {
@@ -1143,18 +1153,27 @@ void test_cancellation_after_enqueue() {
   // The command was fenced before the owner suppressed it; the fence proof and
   // physical retirement are recorded separately from the owner decision and
   // never mislabeled as committed.
+  CHECK(records.size() == 1);
+  CHECK(decisions.size() == 1 && decisions.front() == "suppressed");
   for (const FenceObservation &record : records) {
     CHECK(record.early_releases == 0);
     CHECK(record.fence_proven && record.retired);
     CHECK(record.retirement_sequence > record.fence_sequence);
+    CHECK(record.expected_outputs == 1);
+    CHECK(record.available_outputs == 1);
   }
-  CHECK(decisions.size() == 1 && decisions.front() == "suppressed");
+  const std::size_t cancelled_expected_outputs =
+      records.empty() ? 0 : records.front().expected_outputs;
+  const std::size_t cancelled_available_outputs =
+      records.empty() ? 0 : records.front().available_outputs;
   g_parity_paths.push_back(
       {{"id", "cancellation_after_enqueue"},
        {"fence_proven", !records.empty() && records.front().fence_proven},
        {"owner_decision", "suppressed"},
        {"retired", !records.empty() && records.front().retired},
        {"early_releases", records.empty() ? 0 : records.front().early_releases},
+       {"expected_outputs", cancelled_expected_outputs},
+       {"available_outputs", cancelled_available_outputs},
        {"published_token", false},
        {"terminal", "cancelled"},
        {"max_kv_abs_error", nullptr},

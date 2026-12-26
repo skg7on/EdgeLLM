@@ -30,6 +30,7 @@ namespace edgellm::execution {
 namespace {
 
 HostFaultHook g_host_fault_hook = nullptr;
+std::atomic<ReplyHook> g_reply_hook{nullptr};
 
 constexpr std::chrono::milliseconds kPollSlice{1};
 
@@ -82,6 +83,10 @@ void set_host_fault_hook_for_test(HostFaultHook hook) noexcept {
   g_host_fault_hook = hook;
 }
 
+void set_reply_hook_for_test(ReplyHook hook) noexcept {
+  g_reply_hook.store(hook, std::memory_order_release);
+}
+
 namespace {
 
 // Child-first release. A transient refusal (resource_exhausted) retains the
@@ -119,14 +124,22 @@ close_sequence_owned(std::optional<SequenceHandle> &handle) noexcept {
 // Storage parked for the process lifetime when forced destruction has no
 // teardown proof. Its handles are deliberately never destroyed, so no backend
 // release runs without proof.
+// Storage parked for the process lifetime when forced destruction has no
+// teardown proof. Its handles are deliberately never destroyed, so no backend
+// release runs without proof. The extra handles, budget and writer are
+// declared before the optional hold so the grant's dependencies outlive it.
 struct ParkedWorkerState {
+  std::vector<SequenceHandle> extra;
+  std::unique_ptr<LocalBudget> budget;
+  std::unique_ptr<WriterSlot> writer;
   std::optional<SequenceHandle> candidate;
   std::optional<Plan> plan;
   std::optional<Reservation> reservation;
   std::optional<edgellm::EventHandle> event;
   std::optional<ResultHandle> result;
   std::optional<BackendSession> session;
-  std::vector<SequenceHandle> extra;
+  std::optional<ExecutionPlan> metadata;
+  std::optional<QuarantinedStep> hold;
 };
 
 void retain_parked_state(std::unique_ptr<ParkedWorkerState> state) noexcept {
@@ -418,15 +431,16 @@ void DeviceWorker::shutdown() noexcept { shutdown({}); }
 
 void DeviceWorker::shutdown(
     std::vector<SequenceHandle> extra_handles) noexcept {
-  stop_worker(std::move(extra_handles), false);
+  AbandonPackage package;
+  package.handles = std::move(extra_handles);
+  stop_worker(std::move(package), false);
 }
 
-void DeviceWorker::abandon(std::vector<SequenceHandle> extra_handles) noexcept {
-  stop_worker(std::move(extra_handles), true);
+void DeviceWorker::abandon(AbandonPackage package) noexcept {
+  stop_worker(std::move(package), true);
 }
 
-void DeviceWorker::stop_worker(std::vector<SequenceHandle> extra_handles,
-                               bool preserve) noexcept {
+void DeviceWorker::stop_worker(AbandonPackage package, bool preserve) noexcept {
   {
     std::unique_lock<std::mutex> lock(mutex_);
     if (stopping_) {
@@ -447,7 +461,7 @@ void DeviceWorker::stop_worker(std::vector<SequenceHandle> extra_handles,
     Command stop;
     stop.kind = CommandKind::stop;
     stop.preserve = preserve;
-    stop.handles = std::move(extra_handles);
+    stop.package = std::move(package);
     command_ = std::move(stop);
     command_cv_.notify_all();
     reply_cv_.wait(lock, [&] {
@@ -462,19 +476,25 @@ void DeviceWorker::stop_worker(std::vector<SequenceHandle> extra_handles,
   }
 }
 
-void DeviceWorker::park_quarantined(
-    std::vector<SequenceHandle> extra_handles) noexcept {
+void DeviceWorker::park_quarantined(AbandonPackage package) noexcept {
   auto parked = std::make_unique<ParkedWorkerState>();
+  parked->extra = std::move(package.handles);
+  parked->budget = std::move(package.budget);
+  parked->writer = std::move(package.writer);
+  parked->hold = std::move(package.hold);
   parked->candidate = std::move(live_candidate_);
   parked->plan = std::move(live_plan_);
   parked->reservation = std::move(live_reservation_);
   parked->event = std::move(live_event_);
   parked->result = std::move(live_result_);
+  if (staged_) {
+    parked->metadata = std::move(staged_->plan);
+    staged_.reset();
+  }
   if (session_) {
     parked->session.emplace(std::move(*session_));
     session_.reset();
   }
-  parked->extra = std::move(extra_handles);
   retain_parked_state(std::move(parked));
   preserve_on_exit_ = true;
 }
@@ -754,9 +774,10 @@ WorkerReply DeviceWorker::execute(Command command) {
   }
   case CommandKind::stop: {
     if (command.preserve) {
-      // Forced destruction without teardown proof: keep every owner and the
-      // backend session alive instead of attempting release.
-      park_quarantined(std::move(command.handles));
+      // Forced destruction without teardown proof: keep every owner, the
+      // backend session, the budget, writer and unresolved grant alive instead
+      // of attempting release.
+      park_quarantined(std::move(command.package));
       reply.kind = WorkerReply::Kind::stopped;
       return reply;
     }
@@ -764,12 +785,12 @@ WorkerReply DeviceWorker::execute(Command command) {
     // close is retained until the forced reset below, which also runs on this
     // thread, so no backend handle is ever destroyed on the owner thread.
     (void)cleanup_pinned();
-    for (SequenceHandle &sequence : command.handles) {
+    for (SequenceHandle &sequence : command.package.handles) {
       if (sequence) {
         (void)sequence.close_requiring_proof();
       }
     }
-    command.handles.clear();
+    command.package.handles.clear();
     staged_.reset();
     deferred_closes_.clear();
     // Capture the last telemetry snapshot before session destruction.
@@ -1004,9 +1025,8 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
     return reply;
   }
   if (std::holds_alternative<Unproven>(outcome)) {
-    // Nothing proves the write did not transfer: keep every root, the plan and
-    // the destination pinned for verified teardown.
-    staged_.reset();
+    // Nothing proves the write did not transfer: keep every root, the plan,
+    // its owned metadata and the destination pinned for verified teardown.
     reply.kind = WorkerReply::Kind::fenced;
     reply.fenced.submission = SubmissionKind::unproven;
     reply.fenced.status = StatusCode::internal_invariant;
@@ -1044,7 +1064,6 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
         reply.fenced.submission = SubmissionKind::unproven;
         reply.fenced.status = code;
       }
-      staged_.reset();
       return reply;
     }
     const ellm_completion completion = polled.value();
@@ -1063,18 +1082,16 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
       }
       reply.fenced.has_result = false;
       reply.fenced.pinned = has_pinned();
-      staged_.reset();
       return reply;
     }
     if (completion.operation_status == ELLM_STATUS_DEVICE_LOST) {
       // Terminal device loss must not release the borrowed result or pin any
-      // cleanup; keep every root for verified teardown.
+      // cleanup; keep every root and the batch metadata for verified teardown.
       reply.fenced.submission = SubmissionKind::device_lost;
       reply.fenced.status = StatusCode::device_lost;
       reply.fenced.read_status = StatusCode::device_lost;
       reply.fenced.has_result = false;
       reply.fenced.pinned = has_pinned();
-      staged_.reset();
       return reply;
     }
     auto adopted = session_->adopt_result(*live_event_, completion);
@@ -1083,7 +1100,6 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
       reply.fenced.has_result = false;
       reply.fenced.read_status = adopted.error().code();
       reply.fenced.pinned = has_pinned();
-      staged_.reset();
       return reply;
     }
     ResultHandle result = std::move(adopted).value();
@@ -1095,12 +1111,11 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
       if (read_code == StatusCode::device_lost) {
         // Preserve the fatal status from either result or selection readback
         // and close the command as device loss, keeping the borrowed result
-        // owned for verified teardown.
+        // and metadata owned for verified teardown.
         live_result_ = std::move(result);
         reply.fenced.submission = SubmissionKind::device_lost;
         reply.fenced.status = StatusCode::device_lost;
         reply.fenced.pinned = true;
-        staged_.reset();
         return reply;
       }
     } else {
@@ -1113,10 +1128,42 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
     if (result) {
       live_result_ = std::move(result);
     }
+    // Successfully fenced and read back: transfer the owned batch metadata
+    // and the private destination to the owner. Vector move preserves the
+    // heap storage the backend observed at prepare; verify it before trusting
+    // the reply.
+    const ellm_batch_item *const items_before =
+        staged_->plan.batch().items().data();
+    const std::int32_t *const tokens_before =
+        staged_->plan.batch().tokens().data();
+    const std::uint32_t *const positions_before =
+        staged_->plan.batch().positions().data();
+    const std::size_t token_count_before =
+        staged_->plan.batch().tokens().size();
+    const std::size_t position_count_before =
+        staged_->plan.batch().positions().size();
     reply.fenced.plan = std::move(staged_->plan);
     staged_.reset();
+    const bool moved_identity_preserved =
+        reply.fenced.plan &&
+        reply.fenced.plan->batch().items().data() == items_before &&
+        reply.fenced.plan->batch().tokens().data() == tokens_before &&
+        reply.fenced.plan->batch().tokens().size() == token_count_before &&
+        reply.fenced.plan->batch().positions().data() == positions_before &&
+        reply.fenced.plan->batch().positions().size() == position_count_before;
+    if (!moved_identity_preserved) {
+      // The moved batch no longer addresses the storage presented at prepare.
+      // Never publish on an unproven identity.
+      reply.fenced.has_result = false;
+      reply.fenced.read_status = StatusCode::internal_invariant;
+      reply.fenced.status = StatusCode::internal_invariant;
+    }
     reply.fenced.candidate = std::move(live_candidate_);
     reply.kind = WorkerReply::Kind::fenced;
+    if (const ReplyHook hook = g_reply_hook.load(std::memory_order_acquire);
+        hook != nullptr) {
+      hook(reply.fenced);
+    }
     return reply;
   }
 }

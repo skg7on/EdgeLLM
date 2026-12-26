@@ -29,7 +29,9 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
 #include <limits>
+#include <span>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -724,7 +726,8 @@ std::vector<TraceRecord> native_command_trace() {
 }
 
 // An early control terminal observed by the client before the fence is a
-// distinct row, never the owner's step decision.
+// distinct row, never the owner's step decision. The owner may only suppress
+// that live step after the fence.
 std::vector<TraceRecord> native_early_client_terminal_trace() {
   TraceRecord early = phase_record(0, "aborted", 0, 0);
   early.instance = 4;
@@ -739,6 +742,10 @@ std::vector<TraceRecord> native_early_client_terminal_trace() {
 
   std::vector<TraceRecord> records = native_command_trace();
   records.insert(records.begin(), early);
+  // [early, fenced, decision, retired]: the owner's only legal decision is a
+  // suppression, never a commit.
+  records[2].phase = "aborted";
+  records[2].disposition = "owner_suppressed";
   return sequenced(records);
 }
 
@@ -754,6 +761,141 @@ void test_trace_dropped_observation() {
   dropped.erase(dropped.begin() + 1);
   CHECK(edgellm::test::trace::accepts(complete));
   CHECK(!edgellm::test::trace::accepts(dropped));
+}
+
+// Request outcomes are keyed by the admitted request (instance, slot,
+// generation) across all epochs, while produced steps are keyed by that plus
+// the step epoch. A request may reach one terminal and publish at most one
+// token per dense step.
+void test_trace_request_outcomes() {
+  const auto token_at = [](std::uint64_t instance, std::uint64_t epoch,
+                           std::uint64_t before, std::uint64_t after) {
+    TraceRecord record = phase_record(1, "committed", 0, 0);
+    record.instance = instance;
+    record.generation = 1;
+    record.epoch = epoch;
+    record.produced = 1;
+    record.cursor_before = before;
+    record.cursor_after = after;
+    record.disposition = "token";
+    record.terminal_count = 0;
+    return record;
+  };
+  const auto terminal_at = [](std::uint64_t epoch, std::uint64_t before,
+                              std::uint64_t after) {
+    TraceRecord record = phase_record(1, "committed", 0, 0);
+    record.instance = 1;
+    record.generation = 1;
+    record.epoch = epoch;
+    record.produced = 1;
+    record.cursor_before = before;
+    record.cursor_after = after;
+    record.disposition = "max_tokens";
+    record.terminal_count = 1;
+    return record;
+  };
+  const std::vector<TraceRecord> base = sequenced({
+      token_at(1, 2, 0, 8),
+      terminal_at(3, 8, 9),
+  });
+  CHECK(accepts(base));
+
+  std::vector<TraceRecord> second_terminal = base;
+  second_terminal.push_back(terminal_at(4, 9, 10));
+  second_terminal = sequenced(second_terminal);
+
+  std::vector<TraceRecord> token_after_terminal = base;
+  token_after_terminal.push_back(token_at(1, 4, 9, 10));
+  token_after_terminal = sequenced(token_after_terminal);
+
+  const std::vector<TraceRecord> duplicate_token = sequenced({
+      token_at(1, 2, 0, 8),
+      token_at(1, 2, 0, 8),
+      terminal_at(3, 8, 9),
+  });
+
+  std::vector<TraceRecord> reused_slot = base;
+  reused_slot.push_back(token_at(1, 2, 0, 8));
+  reused_slot.back().generation = 2;
+  reused_slot = sequenced(reused_slot);
+
+  std::vector<TraceRecord> other_instance = base;
+  other_instance.push_back(token_at(2, 2, 0, 8));
+  other_instance = sequenced(other_instance);
+
+  const std::vector<TraceRecord> token_then_terminal_same_step = sequenced({
+      token_at(1, 2, 0, 8),
+      terminal_at(2, 0, 8),
+  });
+
+  CHECK(!accepts(std::span<const TraceRecord>{}));
+  CHECK(!accepts(second_terminal) && !accepts(token_after_terminal));
+  CHECK(!accepts(duplicate_token));
+  CHECK(accepts(reused_slot) && accepts(other_instance));
+  CHECK(accepts(token_then_terminal_same_step));
+
+  CHECK(edgellm::test::trace::validate(std::span<const TraceRecord>{})
+            .reason.find("empty trace") != std::string::npos);
+  CHECK(edgellm::test::trace::validate(second_terminal)
+            .reason.find("duplicate terminal") != std::string::npos);
+  CHECK(edgellm::test::trace::validate(token_after_terminal)
+            .reason.find("token after terminal") != std::string::npos);
+  CHECK(edgellm::test::trace::validate(duplicate_token)
+            .reason.find("duplicate token") != std::string::npos);
+}
+
+// A native engine command's fence, owner decision and retirement must share
+// one request/epoch identity, submission/fence identities, KV range and
+// positive equal root counts. An early aborted client terminal permits only
+// suppression of that live step.
+void test_native_command_identity() {
+  const std::vector<TraceRecord> native_command = native_command_trace();
+  CHECK(accepts(native_command));
+
+  std::vector<TraceRecord> wrong_submit = native_command;
+  wrong_submit[1].submit_sequence = 9;
+  CHECK(!accepts(wrong_submit));
+  CHECK(edgellm::test::trace::validate(wrong_submit)
+            .reason.find("decision identity") != std::string::npos);
+
+  std::vector<TraceRecord> wrong_fence = native_command;
+  wrong_fence[2].fence_sequence = 10;
+  wrong_fence[2].submit_sequence = 9;
+  CHECK(!accepts(wrong_fence));
+
+  std::vector<TraceRecord> zero_roots = native_command;
+  for (TraceRecord &record : zero_roots) {
+    record.expected_k = 0;
+    record.expected_v = 0;
+    record.available_k = 0;
+    record.available_v = 0;
+  }
+  CHECK(!accepts(zero_roots));
+  CHECK(
+      edgellm::test::trace::validate(zero_roots).reason.find("expected K/V") !=
+      std::string::npos);
+
+  std::vector<TraceRecord> orphan_retirement = native_command;
+  TraceRecord orphan = orphan_retirement.back();
+  orphan.generation = 7;
+  orphan_retirement.push_back(orphan);
+  orphan_retirement = sequenced(orphan_retirement);
+  CHECK(!accepts(orphan_retirement));
+  CHECK(edgellm::test::trace::validate(orphan_retirement)
+            .reason.find("orphan retirement") != std::string::npos);
+
+  std::vector<TraceRecord> commit_after_cancel =
+      native_early_client_terminal_trace();
+  commit_after_cancel[2].phase = "committed";
+  commit_after_cancel[2].disposition = "owner_committed";
+  CHECK(!accepts(commit_after_cancel));
+  CHECK(edgellm::test::trace::validate(commit_after_cancel)
+            .reason.find("commit after aborted") != std::string::npos);
+
+  CHECK(!accepts(wrong_submit) && !accepts(wrong_fence));
+  CHECK(!accepts(zero_roots) && !accepts(orphan_retirement));
+  CHECK(!accepts(commit_after_cancel) &&
+        accepts(native_early_client_terminal_trace()));
 }
 
 void test_trace_negative_controls() {
@@ -877,9 +1019,55 @@ void test_trace_writer_bounds(const std::string &path) {
   bounded.observe(phase_record(1, "submitted", 1, 1));
   bounded.close();
   CHECK(!bounded.ok());
+  CHECK(bounded.count() == 1);
+  TraceWriter default_bound(path + ".default");
+  CHECK(default_bound.limit() == edgellm::test::trace::kMaxRecords);
+
+  // A persisted stream at a parse bound keeps exactly the bounded records and
+  // refuses one extra record before insertion; the validator's own bound is
+  // the fixed kMaxRecords limit.
+  constexpr std::size_t kSmallBound = 4;
+  const std::string bound_path = path + ".bound";
+  {
+    std::ofstream out(bound_path, std::ios::out | std::ios::trunc);
+    const std::string middle =
+        ",\"instance\":0,\"slot\":0,\"generation\":0,\"epoch\":0,"
+        "\"produced\":0,\"phase\":\"\",\"cursor_before\":0,\"cursor_after\":0,"
+        "\"leased\":0,\"resident\":0,\"pending\":0,\"disposition\":\"\","
+        "\"path\":\"\",\"time_ns\":0,\"live_plans\":0,\"live_events\":0,"
+        "\"live_results\":0,\"live_reservations\":0,\"live_sequences\":0,"
+        "\"submit_sequence\":0,\"fence_sequence\":0,\"decision_sequence\":0,"
+        "\"retirement_sequence\":0,\"expected_k\":0,\"expected_v\":0,"
+        "\"available_k\":0,\"available_v\":0,\"terminal_count\":0}\n";
+    for (std::size_t index = 0; index < kSmallBound + 1; ++index) {
+      out << "{\"serial\":" << (index + 1) << middle;
+    }
+    CHECK(out.good());
+  }
+  bool bound_ok = false;
+  const std::vector<TraceRecord> bound_records =
+      edgellm::test::trace::read_jsonl(bound_path, bound_ok, kSmallBound);
+  CHECK(!bound_ok);
+  CHECK(bound_records.size() == kSmallBound);
+  CHECK(accepts(bound_records));
+
+  std::vector<TraceRecord> at_bound(edgellm::test::trace::kMaxRecords);
+  for (std::size_t index = 0; index < at_bound.size(); ++index) {
+    at_bound[index].serial = index + 1;
+  }
+  CHECK(accepts(at_bound));
+  std::vector<TraceRecord> oversized(edgellm::test::trace::kMaxRecords + 1);
+  for (std::size_t index = 0; index < oversized.size(); ++index) {
+    oversized[index].serial = index + 1;
+  }
+  CHECK(!accepts(oversized));
+  CHECK(edgellm::test::trace::validate(oversized).reason.find("record bound") !=
+        std::string::npos);
 
   std::remove(written.c_str());
   std::remove((path + ".bounded").c_str());
+  std::remove((path + ".default").c_str());
+  std::remove(bound_path.c_str());
 }
 
 // The mailbox-overflow shape: a previously published token fills the ring, so
@@ -1061,6 +1249,8 @@ int main(int argc, char **argv) {
   const std::string mode = argc > 1 ? argv[1] : "";
   if (mode == "trace") {
     test_trace_negative_controls();
+    test_trace_request_outcomes();
+    test_native_command_identity();
     test_trace_produced_epochs();
     test_trace_writer_bounds("m203-trace-control");
     CHECK(accepts(suppressed_value_root_trace()));

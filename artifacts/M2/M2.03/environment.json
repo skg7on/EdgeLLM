@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "work_package": "M2.03",
-  "revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
+  "revision": "01f9f4eb20453c619957d5c9759a60468132ab02",
   "seed": 2,
-  "generated_utc": "2026-12-20T07:26:32Z",
+  "generated_utc": "2026-12-26T09:11:50Z",
   "presets": [
     "macos-arm64-debug",
     "macos-arm64-release",
@@ -40,7 +40,7 @@
   "linux": {
     "host": "leading-tarantula",
     "provider": "Multipass VM",
-    "note": "native aarch64 Multipass VM reconfigured, rebuilt and rerun at f5fa104; fixed-head GitHub Actions Linux ARM64 CI run 50036512946 passed at head 241228d (source tree identical to f5fa104)",
+    "note": "native aarch64 Multipass VM reconfigured, rebuilt and rerun at 01f9f4eb20453c619957d5c9759a60468132ab02; fixed-head GitHub Actions Linux ARM64 CI run 51925729028 passed at head 01f9f4eb20453c619957d5c9759a60468132ab02",
     "uname": "Linux leading-tarantula 7.0.0-27-generic #27-Ubuntu SMP PREEMPT_DYNAMIC Thu Jun 18 18:59:57 UTC 2026 aarch64 GNU/Linux",
     "os": "Ubuntu 26.04 LTS",
     "arch": "aarch64",
@@ -61,20 +61,19 @@
   "ci": {
     "provider": "github-actions",
     "workflow": ".github/workflows/linux-arm64-ci.yml",
-    "run_url": "https://github.com/skg7on/EdgeLLM/actions/runs/50036512946",
-    "job_url": "https://github.com/skg7on/EdgeLLM/actions/runs/50036512946/job/154247415603",
+    "run_url": "https://github.com/skg7on/EdgeLLM/actions/runs/51925729028",
+    "job_url": "https://github.com/skg7on/EdgeLLM/actions/runs/51925729028/job/160543166733",
     "conclusion": "success",
-    "head_revision": "241228de0f67fd8d8e11bce307aed9a4a5ffb655",
-    "tested_revision": "f5fa104fd8a3bf5ef9c6920551478a2582e7f174",
-    "source_tree_note": "head 241228d differs from tested f5fa104 only under artifacts/ and docs/",
+    "head_revision": "01f9f4eb20453c619957d5c9759a60468132ab02",
+    "tested_revision": "01f9f4eb20453c619957d5c9759a60468132ab02",
+    "source_tree_note": "head 01f9f4eb20453c619957d5c9759a60468132ab02 is the tested revision",
     "runner": "ubuntu-24.04-arm (GCC 13.3.0, CMake 3.31.6, Ninja 1.13.2)",
-    "codeql_run_url": "https://github.com/skg7on/EdgeLLM/actions/runs/50036512708",
     "presets": [
       "linux-arm64-debug",
       "linux-arm64-release",
       "linux-arm64-asan",
       "linux-arm64-tsan"
     ],
-    "m2_03_result": "7/7 on each preset with the exact seven-case inventory"
+    "m2_03_result": "7/7 on each preset with the exact seven-case inventory; full workflow success"
   }
 }

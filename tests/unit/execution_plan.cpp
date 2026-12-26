@@ -307,12 +307,16 @@ void test_rollback_once() {
       CHECK(budget.charged_resident_bytes() == 80);
       CHECK(budget.reserved_peak_bytes() == 16 + 4);
 
-      // The transfer target is move-only and its source must not roll back.
+      // The transfer target is move-only and its source must not roll back;
+      // the capacity-one writer slot stays occupied until the final owner
+      // rolls the grant back once.
       StepReservation moved = std::move(acquired.value());
       CHECK(moved.active());
+      CHECK(writer.occupied());
     }
     // Both the moved-from Result and the moved reservation die here.
   }
+  CHECK(!writer.occupied());
   CHECK(budget.charged_resident_bytes() == 60);
   CHECK(budget.reserved_peak_bytes() == 0);
 
