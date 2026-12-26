@@ -15,7 +15,10 @@
 
 """Portable contract for scheduling the pinned MLX-LM reference exporter."""
 
+import hashlib
+import json
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import unittest
@@ -104,6 +107,325 @@ class OracleExportTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "chunks"):
             run_case([1, 2, 3], [1, 1], 1, 16, [], lambda *_: self.fail("unexpected forward"))
+
+
+class QwenCliExporterTests(unittest.TestCase):
+    def _pieces(self):
+        return {
+            50: b"hello ",
+            51: b"ST",
+            52: b"OP world",
+            53: b" A",
+            54: b"B",
+            99: b"<|im_end|>",
+        }
+
+    def _forward(self, sequence, calls):
+        iterator = iter(sequence)
+
+        def forward(ids, start, label, phase, frontier):
+            calls.append((list(ids), start, label, phase, frontier))
+            return next(iterator)
+
+        return forward
+
+    def _receipt(self, result, **overrides):
+        from tools.oracle.export_qwen_cli import make_cli_receipt
+
+        arguments = {
+            "profile": "qwen2.5-1.5b-instruct-4bit",
+            "model_revision": "8b403126fc14f14cfc99bb4cfa72ecbc129ea677",
+            "identities": {
+                "lock_sha256": "a" * 64,
+                "exporter_sha256": "b" * 64,
+            },
+            "template_arguments": {"add_generation_prompt": True},
+            "rendered_utf8_hex": "<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n".encode().hex(),
+            "max_new_tokens": 4,
+            "eos_token_ids": [99],
+            "stop_strings": [],
+        }
+        arguments.update(overrides)
+        return make_cli_receipt(result, **arguments)
+
+    def test_zero_tokens_makes_no_forward_calls(self):
+        from tools.oracle.export_qwen_cli import render_cli_output
+
+        def forbidden(*_):
+            self.fail("a zero-output request forwarded tokens")
+
+        result = render_cli_output(
+            [1, 2], 0, 16, [99], forbidden, lambda token: self._pieces()[token])
+        self.assertEqual([], result["generated_ids"])
+        self.assertEqual([1, 2], result["history"])
+        self.assertEqual(b"", result["output_bytes"])
+        self.assertEqual(0, result["output_count"])
+        self.assertEqual(0, result["output_byte_count"])
+        self.assertEqual("max_tokens", result["finish_reason"])
+        self.assertEqual(0, result["forward_calls"])
+        receipt = self._receipt(result, max_new_tokens=0)
+        self.assertEqual("max_tokens", receipt["finish_reason"])
+        self.assertEqual([], receipt["generated_ids"])
+        self.assertIsNone(receipt["terminal_token_id"])
+
+    def test_eos_first_retains_id_once_and_hides_bytes(self):
+        from tools.oracle.export_qwen_cli import render_cli_output
+
+        calls = []
+        decoded = []
+
+        def piece(token):
+            decoded.append(token)
+            return self._pieces()[token]
+
+        result = render_cli_output(
+            [1, 2], 4, 16, [99], self._forward([99, 50], calls), piece)
+        self.assertEqual(1, len(calls))
+        self.assertEqual([99], result["generated_ids"])
+        self.assertEqual([1, 2, 99], result["history"])
+        self.assertEqual(b"", result["output_bytes"])
+        self.assertEqual("eos", result["finish_reason"])
+        self.assertEqual(1, result["output_count"])
+        self.assertEqual(0, result["output_byte_count"])
+        self.assertEqual(1, result["forward_calls"])
+        self.assertNotIn(99, decoded)
+        receipt = self._receipt(result)
+        self.assertEqual("eos", receipt["finish_reason"])
+        self.assertEqual(99, receipt["terminal_token_id"])
+        self.assertEqual([99], receipt["generated_ids"])
+        self.assertEqual(1, receipt["output_count"])
+
+    def test_two_token_cap_stops_without_extra_decode(self):
+        from tools.oracle.export_qwen_cli import render_cli_output
+
+        calls = []
+        result = render_cli_output(
+            [1, 2], 2, 16, [99], self._forward([50, 53, 54], calls),
+            lambda token: self._pieces()[token])
+        self.assertEqual(2, len(calls))
+        self.assertEqual([50, 53], result["generated_ids"])
+        self.assertEqual([1, 2, 50, 53], result["history"])
+        self.assertEqual(b"hello  A", result["output_bytes"])
+        self.assertEqual("max_tokens", result["finish_reason"])
+        self.assertEqual("length", result["reference_stop_reason"])
+        self.assertEqual(2, result["output_count"])
+        self.assertEqual(8, result["output_byte_count"])
+        self.assertEqual(2, result["forward_calls"])
+        receipt = self._receipt(result, max_new_tokens=2)
+        self.assertEqual("max_tokens", receipt["finish_reason"])
+
+    def test_token_completing_stop_is_retained_and_stop_hidden(self):
+        from tools.oracle.export_qwen_cli import render_cli_output
+
+        calls = []
+        result = render_cli_output(
+            [1, 2], 4, 16, [99], self._forward([50, 51, 52], calls),
+            lambda token: self._pieces()[token], stop_strings=["STOP"])
+        self.assertEqual(3, len(calls))
+        self.assertEqual([50, 51, 52], result["generated_ids"])
+        self.assertEqual([1, 2, 50, 51, 52], result["history"])
+        self.assertEqual(b"hello ", result["output_bytes"])
+        self.assertEqual("stop", result["finish_reason"])
+        self.assertEqual(3, result["output_count"])
+        self.assertEqual(6, result["output_byte_count"])
+        self.assertEqual(3, result["forward_calls"])
+
+        calls = []
+        result = render_cli_output(
+            [1, 2], 4, 16, [99], self._forward([51, 52], calls),
+            lambda token: self._pieces()[token], stop_strings=["ST"])
+        self.assertEqual(1, len(calls))
+        self.assertEqual([51], result["generated_ids"])
+        self.assertEqual(b"", result["output_bytes"])
+        self.assertEqual("stop", result["finish_reason"])
+
+        calls = []
+        result = render_cli_output(
+            [1, 2], 4, 16, [99], self._forward([52], calls),
+            lambda token: {52: b"abSTOPcd"}[token], stop_strings=["STOP"])
+        self.assertEqual(1, len(calls))
+        self.assertEqual([52], result["generated_ids"])
+        self.assertEqual(b"ab", result["output_bytes"])
+        self.assertEqual("stop", result["finish_reason"])
+
+    def test_missing_token_id_is_rejected(self):
+        from tools.oracle.export_qwen_cli import render_cli_output
+
+        calls = []
+        with self.assertRaisesRegex(ValueError, "missing token ID 77"):
+            render_cli_output(
+                [1, 2], 2, 16, [99], self._forward([77], calls),
+                lambda token: (_ for _ in ()).throw(
+                    ValueError(f"missing token ID {token}")))
+        self.assertEqual(1, len(calls))
+
+    def test_stream_decoder_reference_cases(self):
+        from tools.oracle.export_qwen_cli import ReferenceStreamDecoder
+
+        decoder = ReferenceStreamDecoder()
+        self.assertEqual(b"", decoder.feed(b"\xf0\x9f"))
+        self.assertEqual("🙂".encode(), decoder.feed(b"\x99\x82"))
+        self.assertEqual(b"", decoder.finish())
+
+        decoder = ReferenceStreamDecoder(["###"])
+        self.assertEqual(b"ok", decoder.feed(b"ok#"))
+        self.assertEqual(b"", decoder.feed(b"#"))
+        self.assertEqual(b"", decoder.feed(b"#"))
+        self.assertTrue(decoder.matched_stop)
+        self.assertEqual(b"", decoder.feed(b"tail"))
+        self.assertEqual(b"", decoder.finish())
+
+        decoder = ReferenceStreamDecoder(["###"])
+        self.assertEqual(b"ok", decoder.feed(b"ok##"))
+        self.assertEqual(b"##", decoder.finish())
+
+        decoder = ReferenceStreamDecoder(["ab", "bc"])
+        self.assertEqual(b"", decoder.feed(b"a"))
+        self.assertEqual(b"", decoder.feed(b"b"))
+        self.assertTrue(decoder.matched_stop)
+
+        decoder = ReferenceStreamDecoder()
+        self.assertEqual(b"a", decoder.feed(b"a\xc3"))
+        self.assertEqual(b"", decoder.finish())
+
+        decoder = ReferenceStreamDecoder()
+        self.assertEqual(b"", decoder.feed(b"\x9c"))
+        self.assertEqual(b"a", decoder.feed(b"a\x9c"))
+        self.assertEqual("é".encode(), decoder.feed(b"\xc3\xa9\x9c"))
+        self.assertEqual(b"", decoder.finish())
+
+        decoder = ReferenceStreamDecoder()
+        self.assertEqual(b"", decoder.feed(b"\xff"))
+        self.assertEqual(b"", decoder.finish())
+
+        decoder = ReferenceStreamDecoder()
+        self.assertEqual(b"", decoder.feed(b"\xe2\x82"))
+        self.assertEqual("€".encode(), decoder.feed(b"\xac"))
+        self.assertEqual(b"", decoder.finish())
+
+        with self.assertRaisesRegex(ValueError, "stop"):
+            ReferenceStreamDecoder([""])
+
+    def test_finish_reason_normalization_is_explicit(self):
+        from tools.oracle.export_qwen_cli import normalize_finish_reason
+
+        self.assertEqual("max_tokens", normalize_finish_reason("length"))
+        self.assertEqual("max_tokens", normalize_finish_reason(None))
+        self.assertEqual("eos", normalize_finish_reason("eos"))
+        self.assertEqual("stop", normalize_finish_reason("stop"))
+        with self.assertRaises(ValueError):
+            normalize_finish_reason("cancelled")
+
+    def test_receipt_hashes_and_rejections(self):
+        from tools.oracle.export_qwen_cli import render_cli_output, validate_cli_receipt
+
+        calls = []
+        result = render_cli_output(
+            [1, 2], 2, 16, [99], self._forward([50, 53], calls),
+            lambda token: self._pieces()[token])
+        receipt = self._receipt(result, max_new_tokens=2)
+        self.assertEqual(
+            hashlib.sha256(struct.pack("<II", 1, 2)).hexdigest(),
+            receipt["field_hashes"]["input_ids_sha256"])
+        self.assertEqual(
+            hashlib.sha256(struct.pack("<II", 50, 53)).hexdigest(),
+            receipt["field_hashes"]["generated_ids_sha256"])
+        self.assertEqual(
+            hashlib.sha256(b"hello  A").hexdigest(),
+            receipt["field_hashes"]["decoded_utf8_sha256"])
+        validate_cli_receipt(receipt)
+
+        altered = json.loads(json.dumps(receipt))
+        altered["decoded_utf8_hex"] = altered["decoded_utf8_hex"][:-2] + "58"
+        with self.assertRaisesRegex(ValueError, "hash mismatch"):
+            validate_cli_receipt(altered)
+
+        partial = json.loads(json.dumps(receipt))
+        del partial["field_hashes"]
+        with self.assertRaisesRegex(ValueError, "partial receipt"):
+            validate_cli_receipt(partial)
+
+        stale = json.loads(json.dumps(receipt))
+        with self.assertRaisesRegex(ValueError, "stale receipt"):
+            validate_cli_receipt(stale, lock_sha256="c" * 64)
+        with self.assertRaisesRegex(ValueError, "stale receipt"):
+            validate_cli_receipt(stale, exporter_sha256="d" * 64)
+        with self.assertRaisesRegex(ValueError, "stale receipt"):
+            validate_cli_receipt(stale, model_revision="0" * 40)
+
+        extra = json.loads(json.dumps(receipt))
+        extra["forward_calls"] += 1
+        with self.assertRaisesRegex(ValueError, "decode step"):
+            validate_cli_receipt(extra)
+
+        with self.assertRaisesRegex(ValueError, "prompt-ids"):
+            validate_cli_receipt(receipt, prompt_ids_json="[1,2,3]\n")
+
+    def test_stale_directory_partial_and_deterministic_repeat(self):
+        from tools.oracle.export_qwen_cli import (
+            collect_identities,
+            render_cli_output,
+            verify_cli_receipt_dir,
+            write_cli_receipt,
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            lock = root / "lock.json"
+            exporter = root / "exporter.py"
+            lock.write_text('{"revision": {"resolved_commit": "abc"}}\n')
+            exporter.write_text("# tool\n")
+            identities = {
+                "lock_sha256": hashlib.sha256(lock.read_bytes()).hexdigest(),
+                "exporter_sha256": hashlib.sha256(exporter.read_bytes()).hexdigest(),
+            }
+            first = root / "first"
+            second = root / "second"
+            receipts = []
+            for out in (first, second):
+                calls = []
+                result = render_cli_output(
+                    [1, 2], 2, 16, [99], self._forward([50, 53], calls),
+                    lambda token: self._pieces()[token])
+                receipt = self._receipt(
+                    result, model_revision="abc", identities=identities,
+                    max_new_tokens=2)
+                write_cli_receipt(out, receipt, result["input_ids"],
+                                  lock_path=lock, exporter_path=exporter)
+                receipts.append((out / "cli.json").read_bytes())
+            self.assertEqual(receipts[0], receipts[1])
+            self.assertEqual((first / "prompt-ids.json").read_bytes(),
+                             (second / "prompt-ids.json").read_bytes())
+            self.assertEqual((first / "prompt-ids.json").read_text(), "[1,2]\n")
+            verify_cli_receipt_dir(first, lock_path=lock, exporter_path=exporter)
+
+            lock.write_text('{"revision": {"resolved_commit": "changed"}}\n')
+            with self.assertRaisesRegex(ValueError, "stale receipt"):
+                verify_cli_receipt_dir(first, lock_path=lock, exporter_path=exporter)
+            lock.write_text('{"revision": {"resolved_commit": "abc"}}\n')
+            exporter.write_text("# changed tool\n")
+            with self.assertRaisesRegex(ValueError, "stale receipt"):
+                verify_cli_receipt_dir(first, lock_path=lock, exporter_path=exporter)
+            exporter.write_text("# tool\n")
+
+            (first / "prompt-ids.json").unlink()
+            with self.assertRaisesRegex(ValueError, "partial receipt"):
+                verify_cli_receipt_dir(first, lock_path=lock, exporter_path=exporter)
+            (first / "prompt-ids.json").write_text("[1,2]\n")
+            (first / "cli.json").write_text("{")
+            with self.assertRaisesRegex(ValueError, "partial or corrupt"):
+                verify_cli_receipt_dir(first, lock_path=lock, exporter_path=exporter)
+
+            # A partial identity collector still hashes every input.
+            req = root / "requirements.lock"
+            req.write_text("# pinned\n")
+            locker = root / "locker.py"
+            locker.write_text("# locker\n")
+            collected = collect_identities(lock, exporter, locker, req)
+            self.assertEqual(
+                hashlib.sha256(lock.read_bytes()).hexdigest(),
+                collected["lock_sha256"])
+            self.assertEqual(64, len(collected["requirements_sha256"]))
 
 
 if __name__ == "__main__":
