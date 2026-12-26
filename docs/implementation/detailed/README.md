@@ -63,7 +63,7 @@ Keep summary evidence under `artifacts/Mx/Mx.yy/` (`gate.json`, `gate-inputs.jso
 | Status | Evidence required |
 |---|---|
 | `PASS` | The named test or measurement ran on the declared target and met its criterion. |
-| `FAIL` | A run violated its assertion or threshold. Retain the raw data, impact and owner. |
+| `FAIL` | A run violated its assertion or threshold. Retain the summary evidence, impact and owner; record the raw snapshot commit for raw data. |
 | `NOT_RUN` | Record the missing device, artifact, comparison or unfinished run. A required row holds qualification. |
 | `N/A` | An optional capability was excluded from this profile. Record the reason and check its capability flag. |
 

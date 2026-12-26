@@ -59,7 +59,7 @@ feature_gate: dense_batch
 - `tests/unit`: no hardware, pure C++ invariants; `tests/property`: seeded randomized operations with replay; `tests/conformance`: same tests against each backend; `tests/golden`: exact input tokens and numeric reference; `tests/integration`: CLI/engine and real device; `tests/perf`: opt-in hardware; `tests/fault`: mock failure injection.
 - Each golden fixture stores model revision, configuration digest, tokenizer revision, dtype, quantization mode/group, input IDs, selected layer tensors and reference logits, tolerance and top-1 margin. Use small synthetic weights checked in; larger checkpoints and fixtures fetched locally using hashes and license-aware manifest. No model weights in release archives.
 - Proposed CMake presets: `macos-arm64-debug`, `macos-arm64-release`, `linux-arm64-debug`, `linux-arm64-release`, `linux-arm64-asan`, `linux-arm64-tsan`; ASan/UBSan and TSan separately, not conflated with GPU validation. CTest labels `unit`, `property`, `conformance`, `golden`, `mlx`, `perf`, `soak`. Actual presets delivered in M0/M2.
-- Evidence directory `artifacts/Mx/` contains config lock, environment JSON, test summary, raw CSV/JSONL, profiler trace reference, deviations.md, gate.json. Gate states `PASS`, `FAIL`, `NOT_RUN`, `N/A` (only optional capability, explanation required). Record git commit, seed, commands and timestamp. A mandatory gate cannot pass on `NOT_RUN`.
+- Evidence directory `artifacts/Mx/` contains config lock, environment JSON, test summary, structured result summaries, profiler trace reference, deviations.md, gate.json. Keep only the most important summary evidence; prune raw logs, verbose traces, inventories and environment dumps once summarized, recording the raw snapshot commit and reproduction commands so they remain retrievable from git history. Gate states `PASS`, `FAIL`, `NOT_RUN`, `N/A` (only optional capability, explanation required). Record git commit, seed, commands and timestamp. A mandatory gate cannot pass on `NOT_RUN`.
 - Store test budgets in `configs/test_profiles/*.json`; reject integer overflow/invalid context before allocation. Test small caps to reliably force pressure; avoid forcing OS-wide OOM. Never rely on swap to pass.
 
 ## Definition of Done (all milestones)
@@ -68,7 +68,7 @@ feature_gate: dense_batch
 2. Capability gating, error propagation, cancellation and buffer ownership tested for new paths.
 3. No undocumented changes in dtype, context, prompt handling or sampling semantics.
 4. Unit and integration tests pass, or report explicit unresolved mandatory failure; experimental capability default off.
-5. Performance changes have matched baseline, raw evidence, thermal/precision/cache controls, and rollback switch.
+5. Performance changes have matched baseline, summarized measurements (with the raw snapshot commit), thermal/precision/cache controls, and rollback switch.
 6. Architecture changes reflected in ADR and architecture document; update public interface comments and capability matrix.
 
 ## Benchmark contract
@@ -130,7 +130,7 @@ Pin a Qwen2.5-1.5B-Instruct MLX affine 4-bit checkpoint as first real model and 
 
 Run matched MLX-LM single-request and batch/server benchmark (read pinned APIs and use equivalent generation mode). Measure 512/128 and 2K/256 input/output, 4K and 8K context if memory admits, batch/concurrency 1/2/4; save exact token IDs and generated counts. Separate cold load, first compile, warm TTFT, steady decode, wall end-to-end. Fix seed, temperature/greedy, EOS handling, cache resets, KV dtype and sample counts. Define mixed-arrival trace (short decode sessions plus large prompt bursts) and shared-prefix trace with ≥75% common tokens, disjoint private suffixes; choose TTFT and ITL goodput thresholds from baseline and freeze prior to optimization. Record physical RAM, available headroom, MLX and OS counters, thermal/power profile. Use comparable batch/server path; if unavailable, label concurrent comparison not yet valid and resolve before M5.
 
-**T-M0-04:** benchmark reproducible from manifest, raw logs parse against schema, report median/tails with sample counts, baseline config digest and documented unavailable cases. No fabricated hardware data.
+**T-M0-04:** benchmark reproducible from manifest, structured results parse against schema (raw snapshot commit recorded), report median/tails with sample counts, baseline config digest and documented unavailable cases. No fabricated hardware data.
 
 ## M0.05 — Direct physical paging feasibility decision (B; after M0.02)
 
@@ -422,7 +422,7 @@ Goal: achieve useful single-user and multi-session performance on M5 within the 
 
 Instrument ingress, queue, plan, metadata preparation, reserve, backend submit, eval/sync, sampling, output and completion. Use macOS Instruments/Metal System Trace or supported GPU capture; correlate batch ID with device timeline. Collect CPU allocation counts, copy bytes, MLX active/cache/peak, process footprint, thermal state; separate observed GPU time from wall wait. Profile B=1 and B=4/8, short and long context, cold/warm cache, quantized formats. Classify dominant bottleneck (host idle gaps, weight bandwidth, attention bandwidth, cache copy, padding, GEMM, sampling, compile). Calculate approximate roofline from measured bandwidth/compute and known tensor sizes, not theoretical peak as achieved. Rank by critical-path share and implementation risk; select two or three high-impact changes. Freeze A/B experiment plan before changes.
 
-**T-M5-01:** matched baseline reproduces within recorded variance; timeline accounts for visible critical path and identifies unknown gaps; raw traces and metric definitions attached. No generic claim of GPU neural accelerator usage without evidence.
+**T-M5-01:** matched baseline reproduces within recorded variance; timeline accounts for visible critical path and identifies unknown gaps; summarized traces (raw snapshot commit recorded) and metric definitions attached. No generic claim of GPU neural accelerator usage without evidence.
 
 ## M5.02 — Persistent request/batch buffers (A/B; M5.01)
 
@@ -550,7 +550,7 @@ Run unit/property/golden/integration/conformance and sanitizer suites from prior
 
 Run matched MLX-LM and same-host vLLM Metal comparisons where the profiles overlap. Keep M0 regression traces and apply the separate absolute SLO and offered-load sweep on the installed candidate. Report startup, p50/p95/p99 TTFT/ITL, goodput through drain, rejection, recovery, peak footprint, and versioned evidence. Cap simulations supplement physical RAM tier data.
 
-**T-M7-04:** raw data reproducible and schema valid, matched baseline and results with limitations, no unexplained regression vs candidate stable path. Report SLO definition and denominator. Independent reviewer reruns representative profile.
+**T-M7-04:** run data reproducible and schema valid (raw snapshot commit recorded), matched baseline and results with limitations, no unexplained regression vs candidate stable path. Report SLO definition and denominator. Independent reviewer reruns representative profile.
 
 ## M7.05 — Packaging, SDK integration and deployment docs (A/B, M2.06 and M7.02)
 

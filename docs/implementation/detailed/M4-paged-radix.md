@@ -130,6 +130,6 @@ M4 qualifies the `paged-stable` profile. The dense profiles use their own gates.
 
 ## Exit, evidence and handoff
 
-In `artifacts/M4/gate.json` write rows with `id`, `required_for`, `status`, `evidence[]` and a reason for each failed, absent or excluded case. Attach config/environment/lock digests, commands, seeds, timestamps, raw traces, parity and decision ADR. Use `PASS`, `FAIL`, `NOT_RUN` or justified optional `N/A`.
+In `artifacts/M4/gate.json` write rows with `id`, `required_for`, `status`, `evidence[]` and a reason for each failed, absent or excluded case. Attach config/environment/lock digests, commands, seeds, timestamps, structured traces (raw snapshot commit recorded), parity and decision ADR. Use `PASS`, `FAIL`, `NOT_RUN` or justified optional `N/A`.
 
 Promote `paged-stable` only with physical addressing, no reconstruction, parity, isolation, lifetime, accounting and performance all verified. Physical paging with verified safety and parity that misses a performance target may be `paged-experimental` with explicit opt-in. Unsafe or unproved safety/parity means `unsupported`. Hand M5 the tested layout/profile, counters and switch, or the dense-only decision and blocker. Dense qualification continues in every branch.

@@ -117,7 +117,7 @@
 - [ ] Interpolate only within supported measured neighboring cells. Use p90 duration or a conservative margin for scheduling, update keyed EWMA after stable samples. Persist schema/version and full lock digest. Invalidate stale profiles. For unknown shapes constrain work to the conservative cap and trace the choice.
 - [ ] Split calibration combinations from held-out evaluation before fitting. For positive observed durations compute |pred−actual|/actual and signed underprediction (actual−pred)/actual. Report median absolute percentage error and p90 underprediction, units, coverage and sample count. Report zero/unusable observations separately.
 - [ ] Green — `ctest --preset linux-arm64-debug --no-tests=error --output-on-failure -R '^T-M3-05'` checks fixture behavior. Run `ctest --preset macos-arm64-release --no-tests=error --output-on-failure -R '^T-M3-05'` on the nominated profile. Initial target ≤25% median relative error. On a miss record it, enable conservative caps and preserve the frozen SLO.
-- [ ] Commit forecasting and profile schema. Save calibration/holdout manifests, raw residuals, derived profile and fallback decision.
+- [ ] Commit forecasting and profile schema. Save calibration/holdout manifests, residual data, derived profile and fallback decision.
 
 ### M3.06 — Trace-driven benchmark and local serving adapter
 
