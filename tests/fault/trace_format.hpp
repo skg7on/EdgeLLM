@@ -33,6 +33,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -643,82 +644,228 @@ inline std::optional<std::uint64_t> json_u64(std::string_view line,
 
 // Parses one writer-emitted JSONL line. Returns nullopt when any required field
 // is absent or malformed, so read_jsonl can report a dropped/truncated record.
+// The scanner is single-pass so bounded reads at kMaxRecords stay linear.
 inline std::optional<Record> parse_line(std::string_view line) {
-  auto serial = detail::json_u64(line, "serial");
-  auto instance = detail::json_u64(line, "instance");
-  auto slot = detail::json_u64(line, "slot");
-  auto generation = detail::json_u64(line, "generation");
-  auto epoch = detail::json_u64(line, "epoch");
-  auto produced = detail::json_u64(line, "produced");
-  auto phase = detail::json_string(line, "phase");
-  auto disposition = detail::json_string(line, "disposition");
-  auto path = detail::json_string(line, "path");
-  if (!serial || !instance || !slot || !generation || !epoch || !produced ||
-      !phase || !disposition || !path) {
+  if (line.size() < 2 || line.front() != '{' || line.back() != '}') {
     return std::nullopt;
   }
   Record record;
-  record.serial = *serial;
-  record.instance = *instance;
-  record.slot = *slot;
-  record.generation = *generation;
-  record.epoch = *epoch;
-  record.produced = static_cast<std::uint32_t>(*produced);
-  record.phase = std::string(*phase);
-  record.disposition = std::string(*disposition);
-  record.path = std::string(*path);
-  const std::pair<const char *, std::uint64_t *> numbers[] = {
-      {"cursor_before", &record.cursor_before},
-      {"cursor_after", &record.cursor_after},
-      {"leased", nullptr},
-      {"resident", &record.resident},
-      {"pending", &record.pending},
-      {"time_ns", &record.time_ns},
-      {"live_plans", nullptr},
-      {"live_events", nullptr},
-      {"live_results", nullptr},
-      {"live_reservations", nullptr},
-      {"live_sequences", nullptr},
-      {"submit_sequence", &record.submit_sequence},
-      {"fence_sequence", &record.fence_sequence},
-      {"decision_sequence", &record.decision_sequence},
-      {"retirement_sequence", &record.retirement_sequence},
-      {"expected_k", nullptr},
-      {"expected_v", nullptr},
-      {"available_k", nullptr},
-      {"available_v", nullptr},
-      {"terminal_count", nullptr},
+  std::uint32_t seen = 0;
+  std::size_t pos = 1;
+  const std::size_t end = line.size() - 1;
+  const auto read_string = [&](std::string_view &out) -> bool {
+    if (pos >= end || line[pos] != '"') {
+      return false;
+    }
+    ++pos;
+    const std::size_t close = line.find('"', pos);
+    if (close == std::string_view::npos || close > end) {
+      return false;
+    }
+    out = line.substr(pos, close - pos);
+    pos = close + 1;
+    return true;
   };
-  for (const auto &[key, target] : numbers) {
-    const auto value = detail::json_u64(line, key);
-    if (!value) {
+  const auto read_u64 = [&](std::uint64_t &out) -> bool {
+    if (pos >= end ||
+        std::isdigit(static_cast<unsigned char>(line[pos])) == 0) {
+      return false;
+    }
+    std::uint64_t value = 0;
+    while (pos < end &&
+           std::isdigit(static_cast<unsigned char>(line[pos])) != 0) {
+      const std::uint64_t digit = static_cast<std::uint64_t>(line[pos] - '0');
+      if (value > (std::numeric_limits<std::uint64_t>::max() - digit) / 10) {
+        return false;
+      }
+      value = value * 10 + digit;
+      ++pos;
+    }
+    out = value;
+    return true;
+  };
+  const auto mark = [&](std::uint32_t bit) -> bool {
+    const std::uint32_t mask = 1U << bit;
+    if ((seen & mask) != 0) {
+      return false;
+    }
+    seen |= mask;
+    return true;
+  };
+  while (pos < end) {
+    std::string_view key;
+    if (!read_string(key) || pos >= end || line[pos] != ':') {
       return std::nullopt;
     }
-    if (target != nullptr) {
-      *target = *value;
-    } else if (std::string_view(key) == "leased") {
-      record.leased = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "live_plans") {
-      record.live_plans = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "live_events") {
-      record.live_events = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "live_results") {
-      record.live_results = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "live_reservations") {
-      record.live_reservations = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "live_sequences") {
-      record.live_sequences = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "expected_k") {
-      record.expected_k = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "expected_v") {
-      record.expected_v = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "available_k") {
-      record.available_k = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "available_v") {
-      record.available_v = static_cast<std::uint32_t>(*value);
-    } else if (std::string_view(key) == "terminal_count") {
-      record.terminal_count = static_cast<std::uint32_t>(*value);
+    ++pos;
+    if (pos < end && line[pos] == '"') {
+      std::string_view text;
+      if (!read_string(text)) {
+        return std::nullopt;
+      }
+      if (key == "phase") {
+        if (!mark(6)) {
+          return std::nullopt;
+        }
+        record.phase = std::string(text);
+      } else if (key == "disposition") {
+        if (!mark(7)) {
+          return std::nullopt;
+        }
+        record.disposition = std::string(text);
+      } else if (key == "path") {
+        if (!mark(8)) {
+          return std::nullopt;
+        }
+        record.path = std::string(text);
+      }
+    } else {
+      std::uint64_t value = 0;
+      if (!read_u64(value)) {
+        return std::nullopt;
+      }
+      if (key == "serial") {
+        if (!mark(0)) {
+          return std::nullopt;
+        }
+        record.serial = value;
+      } else if (key == "instance") {
+        if (!mark(1)) {
+          return std::nullopt;
+        }
+        record.instance = value;
+      } else if (key == "slot") {
+        if (!mark(2)) {
+          return std::nullopt;
+        }
+        record.slot = value;
+      } else if (key == "generation") {
+        if (!mark(3)) {
+          return std::nullopt;
+        }
+        record.generation = value;
+      } else if (key == "epoch") {
+        if (!mark(4)) {
+          return std::nullopt;
+        }
+        record.epoch = value;
+      } else if (key == "produced") {
+        if (!mark(5)) {
+          return std::nullopt;
+        }
+        record.produced = static_cast<std::uint32_t>(value);
+      } else if (key == "cursor_before") {
+        if (!mark(9)) {
+          return std::nullopt;
+        }
+        record.cursor_before = value;
+      } else if (key == "cursor_after") {
+        if (!mark(10)) {
+          return std::nullopt;
+        }
+        record.cursor_after = value;
+      } else if (key == "leased") {
+        if (!mark(11)) {
+          return std::nullopt;
+        }
+        record.leased = static_cast<std::uint32_t>(value);
+      } else if (key == "resident") {
+        if (!mark(12)) {
+          return std::nullopt;
+        }
+        record.resident = value;
+      } else if (key == "pending") {
+        if (!mark(13)) {
+          return std::nullopt;
+        }
+        record.pending = value;
+      } else if (key == "time_ns") {
+        if (!mark(14)) {
+          return std::nullopt;
+        }
+        record.time_ns = value;
+      } else if (key == "live_plans") {
+        if (!mark(15)) {
+          return std::nullopt;
+        }
+        record.live_plans = static_cast<std::uint32_t>(value);
+      } else if (key == "live_events") {
+        if (!mark(16)) {
+          return std::nullopt;
+        }
+        record.live_events = static_cast<std::uint32_t>(value);
+      } else if (key == "live_results") {
+        if (!mark(17)) {
+          return std::nullopt;
+        }
+        record.live_results = static_cast<std::uint32_t>(value);
+      } else if (key == "live_reservations") {
+        if (!mark(18)) {
+          return std::nullopt;
+        }
+        record.live_reservations = static_cast<std::uint32_t>(value);
+      } else if (key == "live_sequences") {
+        if (!mark(19)) {
+          return std::nullopt;
+        }
+        record.live_sequences = static_cast<std::uint32_t>(value);
+      } else if (key == "submit_sequence") {
+        if (!mark(20)) {
+          return std::nullopt;
+        }
+        record.submit_sequence = value;
+      } else if (key == "fence_sequence") {
+        if (!mark(21)) {
+          return std::nullopt;
+        }
+        record.fence_sequence = value;
+      } else if (key == "decision_sequence") {
+        if (!mark(22)) {
+          return std::nullopt;
+        }
+        record.decision_sequence = value;
+      } else if (key == "retirement_sequence") {
+        if (!mark(23)) {
+          return std::nullopt;
+        }
+        record.retirement_sequence = value;
+      } else if (key == "expected_k") {
+        if (!mark(24)) {
+          return std::nullopt;
+        }
+        record.expected_k = static_cast<std::uint32_t>(value);
+      } else if (key == "expected_v") {
+        if (!mark(25)) {
+          return std::nullopt;
+        }
+        record.expected_v = static_cast<std::uint32_t>(value);
+      } else if (key == "available_k") {
+        if (!mark(26)) {
+          return std::nullopt;
+        }
+        record.available_k = static_cast<std::uint32_t>(value);
+      } else if (key == "available_v") {
+        if (!mark(27)) {
+          return std::nullopt;
+        }
+        record.available_v = static_cast<std::uint32_t>(value);
+      } else if (key == "terminal_count") {
+        if (!mark(28)) {
+          return std::nullopt;
+        }
+        record.terminal_count = static_cast<std::uint32_t>(value);
+      }
     }
+    if (pos < end) {
+      if (line[pos] != ',') {
+        return std::nullopt;
+      }
+      ++pos;
+    }
+  }
+  constexpr std::uint32_t kAllFields = (1U << 29) - 1U;
+  if (seen != kAllFields) {
+    return std::nullopt;
   }
   return record;
 }
