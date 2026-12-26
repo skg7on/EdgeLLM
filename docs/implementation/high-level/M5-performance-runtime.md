@@ -10,7 +10,7 @@ Goal: achieve useful single-user and multi-session performance on M5 within the 
 
 Instrument ingress, queue, plan, metadata preparation, reserve, backend submit, eval/sync, sampling, output and completion. Use macOS Instruments/Metal System Trace or supported GPU capture; correlate batch ID with device timeline. Collect CPU allocation counts, copy bytes, MLX active/cache/peak, process footprint, thermal state; separate observed GPU time from wall wait. Profile B=1 and B=4/8, short and long context, cold/warm cache, quantized formats. Classify dominant bottleneck (host idle gaps, weight bandwidth, attention bandwidth, cache copy, padding, GEMM, sampling, compile). Calculate approximate roofline from measured bandwidth/compute and known tensor sizes, not theoretical peak as achieved. Rank by critical-path share and implementation risk; select two or three high-impact changes. Freeze A/B experiment plan before changes.
 
-**T-M5-01:** matched baseline reproduces within recorded variance; timeline accounts for visible critical path and identifies unknown gaps; raw traces and metric definitions attached. No generic claim of GPU neural accelerator usage without evidence.
+**T-M5-01:** matched baseline reproduces within recorded variance; timeline accounts for visible critical path and identifies unknown gaps; summarized traces (raw snapshot commit recorded) and metric definitions attached. No generic claim of GPU neural accelerator usage without evidence.
 
 ## M5.02 — Persistent request/batch buffers (A/B; M5.01)
 

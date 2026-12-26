@@ -5,6 +5,15 @@ the [M2.03 implementation plan](../../../docs/superpowers/plans/2026-12-13-m2-03
 This package covers the PR #96 review and re-review fixes and refreshed local
 qualification.
 
+> **Raw evidence pruned.** The raw logs, traces, inventories and environment
+> dumps that were previously referenced below as `raw/...` are not kept in the
+> working tree. This directory retains the summary evidence: `gate.json`,
+> `gate-inputs.json`, `README.md`, `environment.json`, `parity.json` and
+> `transition-faults.csv` (with the `raw[]` digest manifest in
+> `gate-inputs.json`). The raw snapshot remains in git history at
+> `65985e93455a9ea0675242f6fac35b6b6cf03ac0` and is reproducible from the
+> recorded commands.
+
 ## Status
 
 **`PASS`** — all eight macOS `T-M2-03` cases pass on debug and release, the
@@ -76,7 +85,7 @@ recorded on 2026-12-20; the previous CI run 49282785591 qualified `6e47361`.
     identity, in addition to a published MLX decision without a fence and
     verified-teardown rows with live handles.
 - **Original failing lease assertion / reproduction:**
-  [raw/review-reproduction.log](raw/review-reproduction.log) records the
+  `raw/review-reproduction.log` records the
   original Task 1 assertions
   (`CHECK(leases_before_fence == 1 && emitted_delta == 0)`,
   `CHECK(leases_after_fence == 0 && releases == 1 && terminals == 1)`), their
@@ -86,10 +95,10 @@ recorded on 2026-12-20; the previous CI run 49282785591 qualified `6e47361`.
   the pre-fix reviewed revision `b0687be`, and the fixed-revision probe outputs.
 - **Mac host:** Apple M5, macOS 27.2.1 (26B131), arm64, Apple clang 21.0.0,
   CMake 4.2.3, Ninja 1.13.2, MLX 0.30.5, Metal available. See
-  [raw/environment.txt](raw/environment.txt).
+  `raw/environment.txt`.
 - **Linux host:** Multipass VM `leading-tarantula`, Ubuntu 26.04 LTS, aarch64,
   GCC 15.2.0, CMake 4.2.3, Ninja 1.13.2, 4 cores. See
-  [raw/linux-arm64-environment.txt](raw/linux-arm64-environment.txt).
+  `raw/linux-arm64-environment.txt`.
 - **CMake flags:** macOS presets use `EDGELLM_MLX=ON`, `EDGELLM_TESTS=ON`,
   `EDGELLM_BUNDLE_MLX=ON`; Linux presets use `EDGELLM_MLX=OFF`,
   `EDGELLM_TESTS=ON`.
@@ -123,8 +132,8 @@ recorded on 2026-12-20; the previous CI run 49282785591 qualified `6e47361`.
 
 macOS `ctest -N -R '^T-M2-03[.]'` lists eight cases: seven portable and the
 Apple-only `mlx_fence`. Linux lists exactly seven portable cases with no MLX
-case ([raw/macos-arm64-debug-inventory.log](raw/macos-arm64-debug-inventory.log),
-[raw/linux-arm64-debug-m2.03-inventory.log](raw/linux-arm64-debug-m2.03-inventory.log)).
+case (`raw/macos-arm64-debug-inventory.log`,
+`raw/linux-arm64-debug-m2.03-inventory.log`).
 
 | # | Case | Targets | Required |
 |---|---|---|---|
@@ -141,21 +150,21 @@ case ([raw/macos-arm64-debug-inventory.log](raw/macos-arm64-debug-inventory.log)
 
 | Check | Command | Status | Evidence |
 |---|---|---|---|
-| Debug focused verbose | `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -V -R '^T-M2-03[.]'` | `PASS` 8/8 | [raw/macos-arm64-debug-verbose.log](raw/macos-arm64-debug-verbose.log) |
-| Debug inventory | `ctest --preset macos-arm64-debug -N -R '^T-M2-03[.]'` | 8 cases | [raw/macos-arm64-debug-inventory.log](raw/macos-arm64-debug-inventory.log) |
-| Debug full suite | `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure` | `PASS` 72/72 | [raw/macos-arm64-debug-full-suite.log](raw/macos-arm64-debug-full-suite.log) |
-| Release focused verbose | `ctest --preset macos-arm64-release --no-tests=error --output-on-failure -V -R '^T-M2-03[.]'` | `PASS` 8/8 | [raw/macos-arm64-release-verbose.log](raw/macos-arm64-release-verbose.log) |
-| Release inventory | `ctest --preset macos-arm64-release -N -R '^T-M2-03[.]'` | 8 cases | [raw/macos-arm64-release-inventory.log](raw/macos-arm64-release-inventory.log) |
-| Native fence verbose | `ctest --preset macos-arm64-debug -V -R '^T-M2-03[.]mlx_fence$'` | `PASS` | [raw/macos-arm64-debug-mlx-fence.log](raw/macos-arm64-debug-mlx-fence.log) |
-| Trace validator verbose | `ctest --preset macos-arm64-debug -V -R '^T-M2-03[.]trace$'` | `PASS` | [raw/macos-arm64-debug-trace.log](raw/macos-arm64-debug-trace.log) |
-| Core audit | `ctest --preset macos-arm64-debug -V -R '^T-M0-01[.]core_audit$\|^T-M2-02[.]core_audit$'` | `PASS` | [raw/core-audit-m0.log](raw/core-audit-m0.log), [raw/core-audit-m2.log](raw/core-audit-m2.log) |
-| Review reproduction | pre-fix failing regression at `b0687be`, fixed `completion_protocol` / `trace` / validate | fixed `PASS` exit 0 | [raw/review-reproduction.log](raw/review-reproduction.log) |
-| Missing owner-decision negative control | remove all `owner_` rows from `mlx-fence.jsonl` and validate | rejected: `missing owner decision for fenced command` | [raw/trace-validator-owner-red.log](raw/trace-validator-owner-red.log) |
-| Engine trace | `build/macos-arm64-debug/edgellm_m2_engine_transaction --trace artifacts/M2/M2.03/raw/mock.jsonl` | 128 observations | [raw/mock.jsonl](raw/mock.jsonl), [driver](raw/mock-trace-driver.log) |
-| Native trace + parity | `build/macos-arm64-debug/edgellm-m2-mlx-fence --trace artifacts/M2/M2.03/raw/mlx-fence.jsonl --parity artifacts/M2/M2.03/parity.json` | 28 observations | [raw/mlx-fence.jsonl](raw/mlx-fence.jsonl), [parity.json](parity.json), [driver](raw/mlx-trace-driver.log) |
-| Emitted macOS trace validation | `build/macos-arm64-debug/edgellm_m2_completion_protocol validate artifacts/M2/M2.03/raw/mock.jsonl artifacts/M2/M2.03/raw/mlx-fence.jsonl` | both accepted | [raw/trace-validate.log](raw/trace-validate.log) |
-| Linux-prefixed mock trace | `build/linux-arm64-debug/edgellm_m2_engine_transaction --trace artifacts/M2/M2.03/raw/linux-arm64-mock.jsonl` + validate | 128 records accepted | [raw/linux-arm64-mock.jsonl](raw/linux-arm64-mock.jsonl), [driver](raw/linux-arm64-mock-trace-driver.log), [validation](raw/linux-arm64-trace-validate.log) |
-| Fixed-head Linux ARM64 CI | GitHub Actions run [50036512946](https://github.com/skg7on/EdgeLLM/actions/runs/50036512946) at head `241228d` | `PASS`: 7/7 M2.03 on all four presets | [debug](raw/linux-arm64-ci-debug-m2.03.log), [release](raw/linux-arm64-ci-release-m2.03.log), [asan](raw/linux-arm64-ci-asan-m2.03.log), [tsan](raw/linux-arm64-ci-tsan-m2.03.log), [CI environment](raw/linux-arm64-ci-environment.txt) |
+| Debug focused verbose | `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -V -R '^T-M2-03[.]'` | `PASS` 8/8 | `raw/macos-arm64-debug-verbose.log` |
+| Debug inventory | `ctest --preset macos-arm64-debug -N -R '^T-M2-03[.]'` | 8 cases | `raw/macos-arm64-debug-inventory.log` |
+| Debug full suite | `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure` | `PASS` 72/72 | `raw/macos-arm64-debug-full-suite.log` |
+| Release focused verbose | `ctest --preset macos-arm64-release --no-tests=error --output-on-failure -V -R '^T-M2-03[.]'` | `PASS` 8/8 | `raw/macos-arm64-release-verbose.log` |
+| Release inventory | `ctest --preset macos-arm64-release -N -R '^T-M2-03[.]'` | 8 cases | `raw/macos-arm64-release-inventory.log` |
+| Native fence verbose | `ctest --preset macos-arm64-debug -V -R '^T-M2-03[.]mlx_fence$'` | `PASS` | `raw/macos-arm64-debug-mlx-fence.log` |
+| Trace validator verbose | `ctest --preset macos-arm64-debug -V -R '^T-M2-03[.]trace$'` | `PASS` | `raw/macos-arm64-debug-trace.log` |
+| Core audit | `ctest --preset macos-arm64-debug -V -R '^T-M0-01[.]core_audit$\|^T-M2-02[.]core_audit$'` | `PASS` | `raw/core-audit-m0.log`, `raw/core-audit-m2.log` |
+| Review reproduction | pre-fix failing regression at `b0687be`, fixed `completion_protocol` / `trace` / validate | fixed `PASS` exit 0 | `raw/review-reproduction.log` |
+| Missing owner-decision negative control | remove all `owner_` rows from `mlx-fence.jsonl` and validate | rejected: `missing owner decision for fenced command` | `raw/trace-validator-owner-red.log` |
+| Engine trace | `build/macos-arm64-debug/edgellm_m2_engine_transaction --trace artifacts/M2/M2.03/raw/mock.jsonl` | 128 observations | `raw/mock.jsonl`, `raw/mock-trace-driver.log` |
+| Native trace + parity | `build/macos-arm64-debug/edgellm-m2-mlx-fence --trace artifacts/M2/M2.03/raw/mlx-fence.jsonl --parity artifacts/M2/M2.03/parity.json` | 28 observations | `raw/mlx-fence.jsonl`, [parity.json](parity.json), `raw/mlx-trace-driver.log` |
+| Emitted macOS trace validation | `build/macos-arm64-debug/edgellm_m2_completion_protocol validate artifacts/M2/M2.03/raw/mock.jsonl artifacts/M2/M2.03/raw/mlx-fence.jsonl` | both accepted | `raw/trace-validate.log` |
+| Linux-prefixed mock trace | `build/linux-arm64-debug/edgellm_m2_engine_transaction --trace artifacts/M2/M2.03/raw/linux-arm64-mock.jsonl` + validate | 128 records accepted | `raw/linux-arm64-mock.jsonl`, `raw/linux-arm64-mock-trace-driver.log`, `raw/linux-arm64-trace-validate.log` |
+| Fixed-head Linux ARM64 CI | GitHub Actions run [50036512946](https://github.com/skg7on/EdgeLLM/actions/runs/50036512946) at head `241228d` | `PASS`: 7/7 M2.03 on all four presets | `raw/linux-arm64-ci-debug-m2.03.log`, `raw/linux-arm64-ci-release-m2.03.log`, `raw/linux-arm64-ci-asan-m2.03.log`, `raw/linux-arm64-ci-tsan-m2.03.log`, `raw/linux-arm64-ci-environment.txt` |
 
 ## Linux ARM64 and CI
 
@@ -165,20 +174,20 @@ cases (no MLX case) and 17/17 predecessor cases.
 
 | Preset | M2.03 | Predecessor | Evidence |
 |---|---|---|---|
-| `linux-arm64-debug` | `PASS` 7/7 | `PASS` 17/17 | [log](raw/linux-arm64-debug-m2.03.log), [inventory](raw/linux-arm64-debug-m2.03-inventory.log), [predecessor](raw/linux-arm64-debug-predecessor.log) |
-| `linux-arm64-release` | `PASS` 7/7 | `PASS` 17/17 | [log](raw/linux-arm64-release-m2.03.log), [inventory](raw/linux-arm64-release-m2.03-inventory.log), [predecessor](raw/linux-arm64-release-predecessor.log) |
-| `linux-arm64-asan` | `PASS` 7/7 (ASan+UBSan) | `PASS` 17/17 | [log](raw/linux-arm64-asan-m2.03.log), [inventory](raw/linux-arm64-asan-m2.03-inventory.log), [predecessor](raw/linux-arm64-asan-predecessor.log) |
-| `linux-arm64-tsan` | `PASS` 7/7, zero warnings | `PASS` 17/17, zero warnings | [log](raw/linux-arm64-tsan-m2.03.log), [inventory](raw/linux-arm64-tsan-m2.03-inventory.log), [predecessor](raw/linux-arm64-tsan-predecessor.log), [repeat](raw/linux-arm64-tsan-predecessor-repeat.log) |
+| `linux-arm64-debug` | `PASS` 7/7 | `PASS` 17/17 | `raw/linux-arm64-debug-m2.03.log`, `raw/linux-arm64-debug-m2.03-inventory.log`, `raw/linux-arm64-debug-predecessor.log` |
+| `linux-arm64-release` | `PASS` 7/7 | `PASS` 17/17 | `raw/linux-arm64-release-m2.03.log`, `raw/linux-arm64-release-m2.03-inventory.log`, `raw/linux-arm64-release-predecessor.log` |
+| `linux-arm64-asan` | `PASS` 7/7 (ASan+UBSan) | `PASS` 17/17 | `raw/linux-arm64-asan-m2.03.log`, `raw/linux-arm64-asan-m2.03-inventory.log`, `raw/linux-arm64-asan-predecessor.log` |
+| `linux-arm64-tsan` | `PASS` 7/7, zero warnings | `PASS` 17/17, zero warnings | `raw/linux-arm64-tsan-m2.03.log`, `raw/linux-arm64-tsan-m2.03-inventory.log`, `raw/linux-arm64-tsan-predecessor.log`, `raw/linux-arm64-tsan-predecessor-repeat.log` |
 
 The four presets above were rebuilt and rerun in the Multipass VM at tested
 revision `f5fa104`, including the Linux debug `compile_commands.json` audit
-([raw/linux-arm64-debug-audit.log](raw/linux-arm64-debug-audit.log)). The
+(`raw/linux-arm64-debug-audit.log`). The
 fixed-head GitHub Actions [Linux ARM64 CI run
 50036512946](https://github.com/skg7on/EdgeLLM/actions/runs/50036512946) also
 passed at head `241228d` (source tree identical to `f5fa104`; only `artifacts/`
 and `docs/` differ) on all four presets with the exact seven-case M2.03
-inventory; its M2.03 logs, inventories and environment are stored under `raw/`
-with the `linux-arm64-ci-` prefix. The previous fixed-head run 49282785591
+inventory; its M2.03 logs, inventories and environment are in the pruned
+`raw/` snapshot with the `linux-arm64-ci-` prefix. The previous fixed-head run 49282785591
 qualified `6e47361`. CodeQL run 50036512708 also passed at head `241228d`.
 
 ## Trace and validator
@@ -208,13 +217,13 @@ token IDs and isolation keys are never written.
   decision before its fence** by command identity; it accepts fenced abort,
   verified teardown, suppression and distinct early `client_terminal` rows.
   Removing every owner row from the emitted MLX trace is rejected by
-  [raw/trace-validator-owner-red.log](raw/trace-validator-owner-red.log).
-  [raw/trace-validator-red.log](raw/trace-validator-red.log) preserves the
+  `raw/trace-validator-owner-red.log`.
+  `raw/trace-validator-red.log` preserves the
   original Task 7 RED run of the incomplete checker; the fixed-revision GREEN
-  control is [raw/trace-validator-green.log](raw/trace-validator-green.log).
+  control is `raw/trace-validator-green.log`.
   The produced-epoch regression still rejects an overflow token relabelled to
   the later step's epoch/KV range
-  ([raw/trace-validator-epoch-red.log](raw/trace-validator-epoch-red.log)).
+  (`raw/trace-validator-epoch-red.log`).
 
 ## Native MLX parity
 
@@ -270,10 +279,10 @@ into the portable core.
   `f5fa104`, and fixed-head GitHub Actions [Linux ARM64 CI run
   50036512946](https://github.com/skg7on/EdgeLLM/actions/runs/50036512946)
   passed at head `241228d` on the same source tree.
-- The historical [raw/linux-arm64-tsan-initial-failure-excerpt.log](raw/linux-arm64-tsan-initial-failure-excerpt.log)
-  and [raw/trace-validator-red.log](raw/trace-validator-red.log) record earlier
-  RED steps. [raw/review-reproduction.log](raw/review-reproduction.log)
-  preserves the actual failing pre-fix run at `b0687be` and the fixed probes at
-  `f5fa104`.
+- The pruned raw snapshot included the historical
+  `raw/linux-arm64-tsan-initial-failure-excerpt.log` and
+  `raw/trace-validator-red.log` recording earlier RED steps, and
+  `raw/review-reproduction.log` preserving the actual failing pre-fix run at
+  `b0687be` and the fixed probes at `f5fa104`.
 - Allocator/process footprint evidence belongs to M2.04/M5; installed CLI and
   shared-ledger work remain in their planned later milestones.

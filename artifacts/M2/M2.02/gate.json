@@ -25,7 +25,7 @@
       "required_for": "T-M2-02",
       "required": true,
       "status": "PASS",
-      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-m2.02.log",
+      "evidence": "artifacts/M2/M2.02/README.md",
       "reason": "explicit registration rejects empty/duplicate IDs, wrong major/short tables and missing required slots; lookup returns owned values or typed errors"
     },
     {
@@ -34,7 +34,7 @@
       "required_for": "T-M2-02",
       "required": true,
       "status": "PASS",
-      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-m2.02.log",
+      "evidence": "artifacts/M2/M2.02/README.md",
       "reason": "shared C11 ABI source compiles with -std=c11 -Wall -Wextra -Wpedantic -Werror and exercises the M2.02 table asserts and callbacks"
     },
     {
@@ -43,7 +43,7 @@
       "required_for": "T-M2-02",
       "required": true,
       "status": "PASS",
-      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-m2.02.log",
+      "evidence": "artifacts/M2/M2.02/README.md",
       "reason": "wrong kind, wrong owner, zero/forged/stale handles are rejected before dispatch; release travels through the allocating backend exactly once"
     },
     {
@@ -52,7 +52,7 @@
       "required_for": "T-M2-02",
       "required": true,
       "status": "PASS",
-      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-m2.02.log",
+      "evidence": "artifacts/M2/M2.02/README.md",
       "reason": "pairwise intersection matrix passes: model ceilings, exact shapes, categorical mismatch, page span and feature subsets all fail closed; paged falls through only to an explicit dense choice"
     },
     {
@@ -61,7 +61,7 @@
       "required_for": "T-M2-02",
       "required": true,
       "status": "PASS",
-      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-m2.02.log",
+      "evidence": "artifacts/M2/M2.02/README.md",
       "reason": "overflow-safe range checks, nested headers, call status vs completion state, borrowed results and typed output validation pass"
     },
     {
@@ -71,7 +71,7 @@
       "required_for": "T-M2-02",
       "required": true,
       "status": "PASS",
-      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-m2.02.log",
+      "evidence": "artifacts/M2/M2.02/README.md",
       "reason": "locked tiny-gqa prefill emits 173 at 8 tokens and decode emits 93 at 1; zero live runtime handles at teardown"
     },
     {
@@ -81,7 +81,7 @@
       "required_for": "T-M2-02",
       "required": true,
       "status": "PASS",
-      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-m2.02.log",
+      "evidence": "artifacts/M2/M2.02/README.md",
       "reason": "same protocol as CPU with synthetic logits, no-emission, pending then terminal, terminal error and stable repeated polls; zero live runtime handles"
     },
     {
@@ -90,7 +90,7 @@
       "required_for": "T-M2-02",
       "required": true,
       "status": "PASS",
-      "evidence": "artifacts/M2/M2.02/raw/core-audit.log",
+      "evidence": "artifacts/M2/M2.02/README.md",
       "reason": "115 compile units; four execution TUs present; consumer compile command carries only include/; consumer deps only libc++/libSystem; core and consumer nm -u clean of MLX/Metal/Accelerate/Python; six negative controls (three compile-command, three dependency/symbol) rejected first"
     },
     {
@@ -100,7 +100,7 @@
       "required_for": "T-M2-02",
       "required": true,
       "status": "PASS",
-      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-mlx-registration.log",
+      "evidence": "artifacts/M2/M2.02/README.md",
       "reason": "Apple composition registers mlx; real device probe reports dense F32/F16/BF16 rows at 16K; tiny model row reports F32/64 exact batch 1; unsupported profiles reject and release leaves no live handles"
     },
     {
@@ -109,7 +109,7 @@
       "required_for": "T-M2-02",
       "required": true,
       "status": "PASS",
-      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-inventory.log",
+      "evidence": "artifacts/M2/M2.02/README.md",
       "reason": "ctest -N lists all nine cases: eight portable plus Apple-only mlx_registration"
     },
     {
@@ -118,7 +118,7 @@
       "required_for": "portability",
       "required": true,
       "status": "PASS",
-      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-full-suite.log",
+      "evidence": "artifacts/M2/M2.02/README.md",
       "reason": "64/64 tests pass, including T-M0-01.core_audit and T-M0-01.format"
     },
     {
@@ -127,7 +127,7 @@
       "required_for": "T-M2-02",
       "required": true,
       "status": "PASS",
-      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-release-m2.02.log",
+      "evidence": "artifacts/M2/M2.02/README.md",
       "reason": "9/9 T-M2-02 cases pass on the release preset, including the core audit self-test"
     },
     {
@@ -136,7 +136,7 @@
       "required_for": "T-M2-02",
       "required": true,
       "status": "PASS",
-      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-regression.log",
+      "evidence": "artifacts/M2/M2.02/README.md",
       "reason": "25/25 tests pass for ^T-(M0-01[.]|M0-06[.]|M1-0[2346][.]|M2-01[.])"
     },
     {
@@ -146,10 +146,7 @@
       "required": true,
       "status": "PASS",
       "evidence": [
-        "artifacts/M2/M2.02/raw/audit-negative-mlx-include.log",
-        "artifacts/M2/M2.02/raw/audit-negative-mlx-link.log",
-        "artifacts/M2/M2.02/raw/audit-negative-missing-tu.log",
-        "artifacts/M2/M2.02/raw/core-audit.log"
+        "artifacts/M2/M2.02/README.md"
       ],
       "reason": "compile-command controls (synthetic MLX include, synthetic MLX link, missing execution TU) and dependency/symbol controls (synthetic libmlx link text, synthetic Python runtime text, synthetic accelerator nm -u symbol) each fail with the intended reason before the clean case; the inline self-test prints all six rejections"
     },
@@ -159,7 +156,7 @@
       "required_for": "M0.01",
       "required": true,
       "status": "PASS",
-      "evidence": "artifacts/M2/M2.02/raw/core-audit-m0.log",
+      "evidence": "artifacts/M2/M2.02/README.md",
       "reason": "the original T-M0-01.core_audit registration still runs and passes with its existing checks plus the new controls"
     },
     {
@@ -168,7 +165,7 @@
       "required_for": "portability",
       "required": true,
       "status": "PASS",
-      "evidence": "artifacts/M2/M2.02/raw/portable-mlx-off-tests-off-build.log",
+      "evidence": "artifacts/M2/M2.02/README.md",
       "reason": "EDGELLM_MLX=OFF and EDGELLM_TESTS=OFF configure and build succeed; no MLX targets are generated"
     },
     {
@@ -178,7 +175,7 @@
       "required_for": "M2.03",
       "required": false,
       "status": "N/A",
-      "evidence": "artifacts/M2/M2.02/raw/macos-arm64-debug-mlx-registration.log",
+      "evidence": "artifacts/M2/M2.02/README.md",
       "reason": "fenced MLX execution is excluded from M2.02 by the Task 6 ruling; every execution entry rejects before allocation and the fenced path belongs to M2.03"
     },
     {
@@ -189,8 +186,7 @@
       "status": "PASS",
       "reason": "8/8 portable T-M2-02 cases pass on Linux ARM64 debug in final CI run 49086639771 (head f47ec4e76c5bc5c1823d4938dce3af6b1ff2b926); the inventory lists exactly eight portable cases and no MLX case",
       "evidence": [
-        "artifacts/M2/M2.02/raw/linux-arm64-debug-m2.02.log",
-        "artifacts/M2/M2.02/raw/linux-arm64-debug-m2.02-inventory.log"
+        "artifacts/M2/M2.02/README.md"
       ]
     },
     {
@@ -201,8 +197,7 @@
       "status": "PASS",
       "reason": "8/8 portable T-M2-02 cases pass on Linux ARM64 release in final CI run 49086639771 (head f47ec4e76c5bc5c1823d4938dce3af6b1ff2b926); the inventory lists exactly eight portable cases and no MLX case",
       "evidence": [
-        "artifacts/M2/M2.02/raw/linux-arm64-release-m2.02.log",
-        "artifacts/M2/M2.02/raw/linux-arm64-release-m2.02-inventory.log"
+        "artifacts/M2/M2.02/README.md"
       ]
     },
     {
@@ -213,8 +208,7 @@
       "status": "PASS",
       "reason": "8/8 portable T-M2-02 cases pass on Linux ARM64 asan in final CI run 49086639771 (head f47ec4e76c5bc5c1823d4938dce3af6b1ff2b926); the inventory lists exactly eight portable cases and no MLX case",
       "evidence": [
-        "artifacts/M2/M2.02/raw/linux-arm64-asan-m2.02.log",
-        "artifacts/M2/M2.02/raw/linux-arm64-asan-m2.02-inventory.log"
+        "artifacts/M2/M2.02/README.md"
       ]
     },
     {
@@ -225,8 +219,7 @@
       "status": "PASS",
       "reason": "8/8 portable T-M2-02 cases pass on Linux ARM64 tsan in final CI run 49086639771 (head f47ec4e76c5bc5c1823d4938dce3af6b1ff2b926); the inventory lists exactly eight portable cases and no MLX case",
       "evidence": [
-        "artifacts/M2/M2.02/raw/linux-arm64-tsan-m2.02.log",
-        "artifacts/M2/M2.02/raw/linux-arm64-tsan-m2.02-inventory.log"
+        "artifacts/M2/M2.02/README.md"
       ]
     }
   ],
@@ -244,5 +237,15 @@
     "round_3": "978ffee8a1a7c4ea04e36e41984573294dc0462b bounds MLX telemetry output; ties transfer state to handle lifetime with release observers; reclaims no-result errors and results closed without a read; bounds profile-row vocabulary (logits offsets 1/259 accepted and 260/261 rejected; token 259 accepted and 260 rejected for a 260-token vocabulary); removes the 64-read horizon (70-event test)",
     "abi": "ellm_profile_row grew from 64 to 72 bytes at draft ABI 1.1 for the trailing vocab_size/reserved pair",
     "horizon": "the full cross-milestone transfer-record ownership horizon remains with M2.03/M3"
+  },
+  "evidence_retention": {
+    "raw_pruned": true,
+    "retained": [
+      "gate.json",
+      "gate-inputs.json",
+      "README.md"
+    ],
+    "raw_snapshot_commit": "815ac829f75dcc7be74d8e6291ae45f2ca31c0e8",
+    "note": "Raw logs, traces, inventories and environment dumps were pruned from the working tree to keep only summary evidence. Pruned files remain in git history at raw_snapshot_commit and are reproducible from the commands recorded in gate-inputs.json."
   }
 }

@@ -6,10 +6,11 @@
   "target": "apple-m5",
   "revision": "8ffa84019f74b32c63b4731d772a7020eb051b79",
   "generated": "2026-12-12",
+  "evidence_retention": {"raw_pruned": true, "raw_snapshot_commit": "fde058c59e9353e711b284625bae0aff57c58aae"},
   "rows": [
-    {"id": "qwen3-recipe", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.07/ctest.log", "reason": "T-M1-07.qwen3: the synthetic Qwen3 recipe (head_dim 16, Hq 8, Hkv 4, attention width 128 != hidden 64) parses, binds and lowers through the native MLX path"},
+    {"id": "qwen3-recipe", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.07/README.md", "reason": "T-M1-07.qwen3: the synthetic Qwen3 recipe (head_dim 16, Hq 8, Hkv 4, attention width 128 != hidden 64) parses, binds and lowers through the native MLX path"},
     {"id": "qk-norm-catch", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.07/README.md", "reason": "T-M1-07.qwen3 fails with 55 mismatches when the per-head pre-RoPE Q/K norm is removed; the nonidentity norms make a missing or misplaced norm observable"},
-    {"id": "benchmark-pair", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.07/ctest.log", "reason": "T-M1-07.baseline: the comparison helper meets only the 0.91 ratio at the 0.90 threshold and rejects a mismatched KV dtype or cache regime"},
+    {"id": "benchmark-pair", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.07/README.md", "reason": "T-M1-07.baseline: the comparison helper meets only the 0.91 ratio at the 0.90 threshold and rejects a mismatched KV dtype or cache regime"},
     {"id": "qwen2.5-token-parity", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.07/comparison-qwen2.5-batch1.json", "reason": "257 greedy token IDs match MLX-LM exactly across ten repetitions on the locked Qwen2.5-1.5B-Instruct checkpoint"},
     {"id": "qwen2.5-kv-dtype", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.07/comparison-qwen2.5-batch1.json", "reason": "native and reference KV dtype are both float16, read from the reference cache rather than assumed"},
     {"id": "load-kv-bounds", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.07/comparison-qwen2.5-batch1.json", "reason": "peak process bytes ~2.27 GB over warm prefill and 256-token decode at 2048 context"},

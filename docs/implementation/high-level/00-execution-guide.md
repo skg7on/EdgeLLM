@@ -39,7 +39,7 @@ feature_gate: dense_batch
 - `tests/unit`: no hardware, pure C++ invariants; `tests/property`: seeded randomized operations with replay; `tests/conformance`: same tests against each backend; `tests/golden`: exact input tokens and numeric reference; `tests/integration`: CLI/engine and real device; `tests/perf`: opt-in hardware; `tests/fault`: mock failure injection.
 - Each golden fixture stores model revision, configuration digest, tokenizer revision, dtype, quantization mode/group, input IDs, selected layer tensors and reference logits, tolerance and top-1 margin. Use small synthetic weights checked in; larger checkpoints and fixtures fetched locally using hashes and license-aware manifest. No model weights in release archives.
 - Proposed CMake presets: `macos-arm64-debug`, `macos-arm64-release`, `linux-arm64-debug`, `linux-arm64-release`, `linux-arm64-asan`, `linux-arm64-tsan`; ASan/UBSan and TSan separately, not conflated with GPU validation. CTest labels `unit`, `property`, `conformance`, `golden`, `mlx`, `perf`, `soak`. Actual presets delivered in M0/M2.
-- Evidence directory `artifacts/Mx/` contains config lock, environment JSON, test summary, raw CSV/JSONL, profiler trace reference, deviations.md, gate.json. Gate states `PASS`, `FAIL`, `NOT_RUN`, `N/A` (only optional capability, explanation required). Record git commit, seed, commands and timestamp. A mandatory gate cannot pass on `NOT_RUN`.
+- Evidence directory `artifacts/Mx/` contains config lock, environment JSON, test summary, structured result summaries, profiler trace reference, deviations.md, gate.json. Keep only the most important summary evidence; prune raw logs, verbose traces, inventories and environment dumps once summarized, recording the raw snapshot commit and reproduction commands so they remain retrievable from git history. Gate states `PASS`, `FAIL`, `NOT_RUN`, `N/A` (only optional capability, explanation required). Record git commit, seed, commands and timestamp. A mandatory gate cannot pass on `NOT_RUN`.
 - Store test budgets in `configs/test_profiles/*.json`; reject integer overflow/invalid context before allocation. Test small caps to reliably force pressure; avoid forcing OS-wide OOM. Never rely on swap to pass.
 
 ## Definition of Done (all milestones)
@@ -48,7 +48,7 @@ feature_gate: dense_batch
 2. Capability gating, error propagation, cancellation and buffer ownership tested for new paths.
 3. No undocumented changes in dtype, context, prompt handling or sampling semantics.
 4. Unit and integration tests pass, or report explicit unresolved mandatory failure; experimental capability default off.
-5. Performance changes have matched baseline, raw evidence, thermal/precision/cache controls, and rollback switch.
+5. Performance changes have matched baseline, summarized measurements (with the raw snapshot commit), thermal/precision/cache controls, and rollback switch.
 6. Architecture changes reflected in ADR and architecture document; update public interface comments and capability matrix.
 
 ## Benchmark contract

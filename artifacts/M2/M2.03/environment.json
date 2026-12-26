@@ -55,15 +55,8 @@
     "linux-arm64-tsan": "ThreadSanitizer"
   },
   "source_files": {
-    "environment_txt": "artifacts/M2/M2.03/raw/environment.txt",
-    "linux_environment_txt": "artifacts/M2/M2.03/raw/linux-arm64-environment.txt",
-    "ci_environment_txt": "artifacts/M2/M2.03/raw/linux-arm64-ci-environment.txt",
-    "linux_ci_m2.03_logs": [
-      "artifacts/M2/M2.03/raw/linux-arm64-ci-debug-m2.03.log",
-      "artifacts/M2/M2.03/raw/linux-arm64-ci-release-m2.03.log",
-      "artifacts/M2/M2.03/raw/linux-arm64-ci-asan-m2.03.log",
-      "artifacts/M2/M2.03/raw/linux-arm64-ci-tsan-m2.03.log"
-    ]
+    "pruned": true,
+    "note": "Raw environment dumps and CI logs were pruned; see gate-inputs.json raw[] digests and evidence_revision."
   },
   "ci": {
     "provider": "github-actions",

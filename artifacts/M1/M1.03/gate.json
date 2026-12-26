@@ -6,9 +6,10 @@
   "target": "apple-m5",
   "revision": "4a20f38894de3c3cf7f9fc35fe89014279cb79a5",
   "generated": "2026-12-05",
+  "evidence_retention": {"raw_pruned": true, "raw_snapshot_commit": "738284abebd7c5c74d0f8acd4f63a3c672ff2a5a"},
   "rows": [
-    {"id": "cpu-oracle-attention", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.03/ctest.log", "reason": "T-M1-03.attention passes the portable cpu_ref attention against the locked tiny-GQA oracle"},
-    {"id": "cpu-oracle-golden", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.03/ctest.log", "reason": "T-M1-03.golden passes; 42/42 stages within tolerance, max_abs 0, greedy top-1 12/12"},
+    {"id": "cpu-oracle-attention", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.03/README.md", "reason": "T-M1-03.attention passes the portable cpu_ref attention against the locked tiny-GQA oracle"},
+    {"id": "cpu-oracle-golden", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.03/README.md", "reason": "T-M1-03.golden passes; 42/42 stages within tolerance, max_abs 0, greedy top-1 12/12"},
     {"id": "cpu-oracle-compare", "target": "apple-m5", "status": "PASS", "required": true, "evidence": "artifacts/M1/M1.03/layer_report.json", "reason": "compare.py --check and layer_report.json PASS; the C++ --report and Python compare outputs are semantically identical"}
   ]
 }

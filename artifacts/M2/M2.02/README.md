@@ -4,6 +4,14 @@ Issue [#19](https://github.com/skg7on/EdgeLLM/issues/19). Owner A/B (runtime/bac
 Evidence for Task 7 of the
 [M2.02 implementation plan](../../../docs/superpowers/plans/2026-12-13-m2-02-backend-registry.md).
 
+> **Raw evidence pruned.** The raw logs, inventories and environment dumps that
+> were previously referenced below as `raw/...` are not kept in the working
+> tree. This directory retains the summary evidence: `gate.json`,
+> `gate-inputs.json` and `README.md` (with the `raw[]` digest manifest in
+> `gate-inputs.json`). The raw snapshot remains in git history at
+> `815ac829f75dcc7be74d8e6291ae45f2ca31c0e8` and is reproducible from the
+> recorded commands.
+
 ## Status
 
 **`PASS`** — the round-2 review fixes are merged; the macOS rows and all four
@@ -28,18 +36,18 @@ final-head Linux ARM64 presets pass.
   revision to reproduce the logs.
 - **Reproduction pair:** `revision` is the CI-tested tree, `code_revision` is
   the production code, and `evidence_revision` is the tree that produced the
-  logs ([gate-inputs.json](gate-inputs.json)). `raw/reproduce-evidence.txt` is
-  a metadata-commit file recorded in `metadata_files`, never in `raw[]`, so
-  every `raw[]` hash matches `evidence_revision`.
+  logs ([gate-inputs.json](gate-inputs.json)). The raw snapshot (including the
+  metadata-commit reproduction note) was pruned; `raw[]` in `gate-inputs.json`
+  retains the sha256 digest manifest and matches `evidence_revision`.
 - **Transfer state:** a terminal poll binds the raw result to its event until
   both handles are released; a result closed without a read and a no-result
   terminal error are reclaimed with their event. The 1024 live-record cap
   fails closed. The full cross-milestone transfer-record ownership horizon
   remains with M2.03/M3.
 - **Mac host:** Apple M5, macOS 27.2.1 (26B131), arm64, Apple clang 21.0.0,
-  CMake 4.2.3, Ninja 1.13.2, MLX 0.30.5. See [raw/environment.txt](raw/environment.txt).
+  CMake 4.2.3, Ninja 1.13.2, MLX 0.30.5. See `raw/environment.txt`.
 - **Linux host:** Ubuntu 24.04 ARM64 GitHub runner, GCC 13.3.0, CMake 3.31.6,
-  Ninja 1.13.2. See [raw/linux-arm64-environment.txt](raw/linux-arm64-environment.txt).
+  Ninja 1.13.2. See `raw/linux-arm64-environment.txt`.
 - **CMake flags:** macOS presets use `EDGELLM_MLX=ON`, `EDGELLM_TESTS=ON`,
   `EDGELLM_BUNDLE_MLX=ON`; the portable smoke build uses `EDGELLM_MLX=OFF`,
   `EDGELLM_TESTS=OFF`.
@@ -64,22 +72,22 @@ portable, the ninth is Apple-only.
 | 9 | `T-M2-02.mlx_registration` | apple-m5 only | yes on Apple |
 
 `T-M0-01.core_audit` remains registered and passes with its original checks
-([raw/core-audit-m0.log](raw/core-audit-m0.log)).
+(`raw/core-audit-m0.log`).
 
 ## Commands and results
 
 | Check | Command | Status | Evidence |
 |---|---|---|---|
-| Debug focused | `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-02[.]'` | `PASS` 9/9 | [raw/macos-arm64-debug-m2.02.log](raw/macos-arm64-debug-m2.02.log) |
-| Debug full suite | `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure` | `PASS` 64/64 | [raw/macos-arm64-debug-full-suite.log](raw/macos-arm64-debug-full-suite.log) |
-| Debug regression filter | `ctest … -R '^T-(M0-01[.]\|M0-06[.]\|M1-0[2346][.]\|M2-01[.])'` | `PASS` 25/25 | [raw/macos-arm64-debug-regression.log](raw/macos-arm64-debug-regression.log) |
-| Debug inventory | `ctest --preset macos-arm64-debug -N -R '^T-M2-02[.]'` | 9 cases | [raw/macos-arm64-debug-inventory.log](raw/macos-arm64-debug-inventory.log) |
-| Release focused | `ctest --preset macos-arm64-release --no-tests=error --output-on-failure -R '^T-M2-02[.]'` | `PASS` 9/9 | [raw/macos-arm64-release-m2.02.log](raw/macos-arm64-release-m2.02.log) |
-| Release inventory | `ctest --preset macos-arm64-release -N -R '^T-M2-02[.]'` | 9 cases | [raw/macos-arm64-release-inventory.log](raw/macos-arm64-release-inventory.log) |
-| MLX registration | `ctest … -V -R '^T-M2-02[.]mlx_registration$'` | `PASS` | [raw/macos-arm64-debug-mlx-registration.log](raw/macos-arm64-debug-mlx-registration.log) |
-| Portable build | `cmake -S . -B build/m202-portable -DEDGELLM_MLX=OFF -DEDGELLM_TESTS=OFF && cmake --build build/m202-portable` | `PASS` | [configure](raw/portable-mlx-off-tests-off-configure.log), [build](raw/portable-mlx-off-tests-off-build.log) |
-| Debug configure/build | `cmake --preset macos-arm64-debug … && cmake --build --preset macos-arm64-debug` | `PASS` | [configure](raw/configure-debug.log), [build](raw/build-debug.log) |
-| libstdc++ syntax | `g++-14 -std=c++20 -Iinclude -Ibackends -fsyntax-only tests/conformance/registry.cpp` | `PASS` exit 0 | [raw/gxx-syntax-registry.log](raw/gxx-syntax-registry.log) |
+| Debug focused | `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M2-02[.]'` | `PASS` 9/9 | `raw/macos-arm64-debug-m2.02.log` |
+| Debug full suite | `ctest --preset macos-arm64-debug --no-tests=error --output-on-failure` | `PASS` 64/64 | `raw/macos-arm64-debug-full-suite.log` |
+| Debug regression filter | `ctest … -R '^T-(M0-01[.]\|M0-06[.]\|M1-0[2346][.]\|M2-01[.])'` | `PASS` 25/25 | `raw/macos-arm64-debug-regression.log` |
+| Debug inventory | `ctest --preset macos-arm64-debug -N -R '^T-M2-02[.]'` | 9 cases | `raw/macos-arm64-debug-inventory.log` |
+| Release focused | `ctest --preset macos-arm64-release --no-tests=error --output-on-failure -R '^T-M2-02[.]'` | `PASS` 9/9 | `raw/macos-arm64-release-m2.02.log` |
+| Release inventory | `ctest --preset macos-arm64-release -N -R '^T-M2-02[.]'` | 9 cases | `raw/macos-arm64-release-inventory.log` |
+| MLX registration | `ctest … -V -R '^T-M2-02[.]mlx_registration$'` | `PASS` | `raw/macos-arm64-debug-mlx-registration.log` |
+| Portable build | `cmake -S . -B build/m202-portable -DEDGELLM_MLX=OFF -DEDGELLM_TESTS=OFF && cmake --build build/m202-portable` | `PASS` | `raw/portable-mlx-off-tests-off-configure.log`, `raw/portable-mlx-off-tests-off-build.log` |
+| Debug configure/build | `cmake --preset macos-arm64-debug … && cmake --build --preset macos-arm64-debug` | `PASS` | `raw/configure-debug.log`, `raw/build-debug.log` |
+| libstdc++ syntax | `g++-14 -std=c++20 -Iinclude -Ibackends -fsyntax-only tests/conformance/registry.cpp` | `PASS` exit 0 | `raw/gxx-syntax-registry.log` |
 | Linux ARM64 CI (4 presets) | `ctest --preset linux-arm64-{debug,release,asan,tsan} -R '^T-M2-02[.]'` | `PASS` 8/8 each | [Linux section](#linux-arm64-and-ci), CI run 49086639771 |
 
 ### C11 compile invocation
@@ -93,7 +101,7 @@ C11 with the M2 table define, while `T-M0-01.abi_c11` keeps the original smoke:
   tests/conformance/abi_c11.c
 ```
 
-Full invocations are in [raw/c11-compile-command.txt](raw/c11-compile-command.txt).
+Full invocations are in `raw/c11-compile-command.txt`.
 
 ## Negotiation matrix
 
@@ -138,7 +146,7 @@ same protocol and asserts at teardown that `live_sequences`,
 with exactly one live model and device before the reverse release. The MLX
 registration test asserts no live handles after releasing the model and device.
 The passing `T-M2-02.cpu_ref`, `T-M2-02.mock` and `T-M2-02.mlx_registration`
-runs are the evidence ([raw/macos-arm64-debug-verbose-cases.log](raw/macos-arm64-debug-verbose-cases.log)).
+runs are the evidence (`raw/macos-arm64-debug-verbose-cases.log`).
 
 ## Header and link audits
 
@@ -157,11 +165,11 @@ removing any check:
 - The portable CLI link is inspected with the same forbidden set (MLX, Metal,
   Accelerate, Python).
 - The raw tool output is retained:
-  [raw/dependency-audit-otool.txt](raw/dependency-audit-otool.txt) and
-  [raw/dependency-audit-nm.txt](raw/dependency-audit-nm.txt).
+  `raw/dependency-audit-otool.txt` and
+  `raw/dependency-audit-nm.txt`.
 
 Result: `PASS` over 115 compile units
-([raw/core-audit.log](raw/core-audit.log), [raw/macos-arm64-release-core-audit.log](raw/macos-arm64-release-core-audit.log)).
+(`raw/core-audit.log`, `raw/macos-arm64-release-core-audit.log`).
 
 ### Negative controls (expected failure)
 
@@ -171,12 +179,12 @@ dependency/undefined-symbol scanners the clean case uses.
 
 | Control | Synthetic input | Expected reason | Evidence |
 |---|---|---|---|
-| MLX include | core TU compiled with `-I/synthetic/mlx/include` | `core translation unit compiles against MLX` | [raw/audit-negative-mlx-include.log](raw/audit-negative-mlx-include.log) |
-| MLX link | core TU compiled with `-lmlx` | `core translation unit links MLX` | [raw/audit-negative-mlx-link.log](raw/audit-negative-mlx-link.log) |
-| Missing execution TU | `descriptors.cpp` omitted | `missing execution translation units` | [raw/audit-negative-missing-tu.log](raw/audit-negative-missing-tu.log) |
-| libmlx dependency | otool/readelf text naming `libmlx.dylib` | `links MLX` | inline, [raw/core-audit.log](raw/core-audit.log) |
-| Python dependency | otool/readelf text naming `libpython3.14.dylib` | `links a Python runtime` | inline, [raw/core-audit.log](raw/core-audit.log) |
-| Accelerator symbol | `nm -u` text with `_cblas_sgemm`/`_vDSP_vadd` | `undefined accelerator symbol` | inline, [raw/core-audit.log](raw/core-audit.log) |
+| MLX include | core TU compiled with `-I/synthetic/mlx/include` | `core translation unit compiles against MLX` | `raw/audit-negative-mlx-include.log` |
+| MLX link | core TU compiled with `-lmlx` | `core translation unit links MLX` | `raw/audit-negative-mlx-link.log` |
+| Missing execution TU | `descriptors.cpp` omitted | `missing execution translation units` | `raw/audit-negative-missing-tu.log` |
+| libmlx dependency | otool/readelf text naming `libmlx.dylib` | `links MLX` | inline, `raw/core-audit.log` |
+| Python dependency | otool/readelf text naming `libpython3.14.dylib` | `links a Python runtime` | inline, `raw/core-audit.log` |
+| Accelerator symbol | `nm -u` text with `_cblas_sgemm`/`_vDSP_vadd` | `undefined accelerator symbol` | inline, `raw/core-audit.log` |
 
 Each explicit run exits nonzero. The audit's inline self-test repeats all six
 controls on every invocation and only then runs the clean case; the six
@@ -192,12 +200,12 @@ portable filter. No MLX registration is added on Linux.
 
 | Preset | Status | Evidence |
 |---|---|---|
-| `linux-arm64-debug` | `PASS` 8/8 | [log](raw/linux-arm64-debug-m2.02.log), [inventory](raw/linux-arm64-debug-m2.02-inventory.log) |
-| `linux-arm64-release` | `PASS` 8/8 | [log](raw/linux-arm64-release-m2.02.log), [inventory](raw/linux-arm64-release-m2.02-inventory.log) |
-| `linux-arm64-asan` | `PASS` 8/8 | [log](raw/linux-arm64-asan-m2.02.log), [inventory](raw/linux-arm64-asan-m2.02-inventory.log) |
-| `linux-arm64-tsan` | `PASS` 8/8 | [log](raw/linux-arm64-tsan-m2.02.log), [inventory](raw/linux-arm64-tsan-m2.02-inventory.log) |
+| `linux-arm64-debug` | `PASS` 8/8 | `raw/linux-arm64-debug-m2.02.log`, `raw/linux-arm64-debug-m2.02-inventory.log` |
+| `linux-arm64-release` | `PASS` 8/8 | `raw/linux-arm64-release-m2.02.log`, `raw/linux-arm64-release-m2.02-inventory.log` |
+| `linux-arm64-asan` | `PASS` 8/8 | `raw/linux-arm64-asan-m2.02.log`, `raw/linux-arm64-asan-m2.02-inventory.log` |
+| `linux-arm64-tsan` | `PASS` 8/8 | `raw/linux-arm64-tsan-m2.02.log`, `raw/linux-arm64-tsan-m2.02-inventory.log` |
 
-Environment: [raw/linux-arm64-environment.txt](raw/linux-arm64-environment.txt).
+Environment: `raw/linux-arm64-environment.txt`.
 These rows close the gate: the package decision is `PASS`. MLX execution
 remains `N/A` for M2.02 and belongs to M2.03.
 

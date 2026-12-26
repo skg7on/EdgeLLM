@@ -110,6 +110,7 @@ Working discipline enforced by the docs:
 - Write the failing test or golden fixture first; a filter matching zero tests is an error.
 - Evidence states are `PASS`, `FAIL`, `NOT_RUN`, `N/A`. Missing hardware is `NOT_RUN`, never `PASS`. Performance claims use matched checkpoints, token IDs, KV precision, sampling, warm/cold state, repetitions, and raw data.
 - Optional/experimental capability is default-off and feature-gated. Architecture changes require an ADR and updates to the capability matrix and dependent plans.
+- Retain summary evidence under `artifacts/Mx/Mx.yy/`: `gate.json`, `gate-inputs.json`, `README.md` and structured result files. Raw logs, traces, inventories and environment dumps are pruned once summarized; record the raw snapshot commit and reproduction commands so pruned files stay retrievable from git history.
 - MLX headers and link dependencies stay private to the MLX target; the core and CPU/mock builds must work with MLX disabled on native ARM64 Linux.
 
 ## Commands

@@ -25,7 +25,7 @@
     {
       "work_package": "M0.03",
       "path": "artifacts/M0/M0.03/gate.json",
-      "sha256": "ab8b31726323143e42602378627916bc6c7c35254627536170d652abb4fcab7c",
+      "sha256": "767ec675cd1eb6e20a89054329254d8622af7852b4ff8cb748cfb1a9d02d5e58",
       "decision": "PASS"
     },
     {
@@ -43,7 +43,7 @@
     {
       "work_package": "M0.06",
       "path": "artifacts/M0/M0.06/gate.json",
-      "sha256": "0fc7476fd7c2273cb3de6f92cb0cbec44f6202b763aba07fc478efab92c8a3ac",
+      "sha256": "7f7e6970cb53ebc99162e92469de58c01a51ed373ab26b273af5c5ab63700f0b",
       "decision": "PASS"
     }
   ],
@@ -205,7 +205,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M0/M0.03/regeneration.log",
+      "evidence": "artifacts/M0/M0.03/fixture_digests.json",
       "source_gate": "artifacts/M0/M0.03/gate.json"
     },
     {
@@ -403,7 +403,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M0/M0.06/abi-c11.log",
+      "evidence": "artifacts/M0/M0.06/README.md",
       "source_gate": "artifacts/M0/M0.06/gate.json"
     },
     {
@@ -412,7 +412,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M0/M0.06/abi-cpp.log",
+      "evidence": "artifacts/M0/M0.06/README.md",
       "source_gate": "artifacts/M0/M0.06/gate.json"
     },
     {
@@ -421,7 +421,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M0/M0.06/mock-events.log",
+      "evidence": "artifacts/M0/M0.06/README.md",
       "source_gate": "artifacts/M0/M0.06/gate.json"
     },
     {
@@ -430,7 +430,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M0/M0.06/catalog.log",
+      "evidence": "artifacts/M0/M0.06/catalog-summary.json",
       "source_gate": "artifacts/M0/M0.06/gate.json"
     },
     {
@@ -439,7 +439,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M0/M0.06/fixtures.log",
+      "evidence": "artifacts/M0/M0.06/validator-report.txt",
       "source_gate": "artifacts/M0/M0.06/gate.json"
     },
     {
@@ -448,7 +448,7 @@
       "target": "apple-m5",
       "status": "PASS",
       "required": true,
-      "evidence": "artifacts/M0/M0.06/gate-contract.log",
+      "evidence": "artifacts/M0/M0.06/validator-report.txt",
       "source_gate": "artifacts/M0/M0.06/gate.json"
     },
     {

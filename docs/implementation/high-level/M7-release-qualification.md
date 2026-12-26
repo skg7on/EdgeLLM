@@ -30,7 +30,7 @@ Run unit/property/golden/integration/conformance and sanitizer suites from prior
 
 Run matched MLX-LM and same-host vLLM Metal comparisons where the profiles overlap. Keep M0 regression traces and apply the separate absolute SLO and offered-load sweep on the installed candidate. Report startup, p50/p95/p99 TTFT/ITL, goodput through drain, rejection, recovery, peak footprint, and versioned evidence. Cap simulations supplement physical RAM tier data.
 
-**T-M7-04:** raw data reproducible and schema valid, matched baseline and results with limitations, no unexplained regression vs candidate stable path. Report SLO definition and denominator. Independent reviewer reruns representative profile.
+**T-M7-04:** run data reproducible and schema valid (raw snapshot commit recorded), matched baseline and results with limitations, no unexplained regression vs candidate stable path. Report SLO definition and denominator. Independent reviewer reruns representative profile.
 
 ## M7.05 — Packaging, SDK integration and deployment docs (A/B, M2.06 and M7.02)
 
