@@ -136,8 +136,28 @@ inline bool is_terminal_phase(const std::string &phase) noexcept {
 //    identity.
 inline Verdict validate(std::span<const Record> records) {
   Verdict verdict;
-  std::vector<std::array<std::uint64_t, 4>> terminal_commands;
-  // The last produced observation of each command, used to prove that a
+  if (records.empty()) {
+    verdict.ok = false;
+    verdict.record_index = 0;
+    verdict.reason = "empty trace";
+    return verdict;
+  }
+  if (records.size() > kMaxRecords) {
+    verdict.ok = false;
+    verdict.record_index = kMaxRecords;
+    verdict.reason = "trace exceeds the record bound of " +
+                     std::to_string(kMaxRecords);
+    return verdict;
+  }
+  struct RequestOutcome {
+    std::array<std::uint64_t, 3> key{};
+    bool terminal_seen = false;
+  };
+  std::vector<RequestOutcome> requests;
+  // A dense step emits at most one token row; two token rows for the same
+  // request and epoch duplicate the same step's output.
+  std::vector<std::array<std::uint64_t, 4>> token_steps;
+  // The last produced observation of each request, used to prove that a
   // produced row carries the step that actually produced it: at most one epoch
   // per KV range, contiguous KV when the epoch advances, and a restart only
   // from the beginning of the history.
@@ -153,21 +173,45 @@ inline Verdict validate(std::span<const Record> records) {
     std::uint64_t submit_sequence = 0;
     std::uint64_t fence_sequence = 0;
     std::size_t index = 0;
+    std::uint64_t cursor_before = 0;
+    std::uint64_t cursor_after = 0;
+    std::uint32_t expected_k = 0;
+    std::uint32_t expected_v = 0;
+    std::uint32_t available_k = 0;
+    std::uint32_t available_v = 0;
   };
   struct MlxDecisionRow {
     std::array<std::uint64_t, 4> key{};
+    std::uint64_t submit_sequence = 0;
     std::uint64_t fence_sequence = 0;
     std::uint64_t decision_sequence = 0;
     std::size_t index = 0;
+    std::uint64_t cursor_before = 0;
+    std::uint64_t cursor_after = 0;
+    std::uint32_t expected_k = 0;
+    std::uint32_t expected_v = 0;
+    std::uint32_t available_k = 0;
+    std::uint32_t available_v = 0;
   };
   struct MlxRetirementRow {
     std::array<std::uint64_t, 4> key{};
+    std::uint64_t submit_sequence = 0;
+    std::uint64_t fence_sequence = 0;
     std::uint64_t retirement_sequence = 0;
     std::size_t index = 0;
+    std::uint64_t cursor_before = 0;
+    std::uint64_t cursor_after = 0;
+    std::uint32_t expected_k = 0;
+    std::uint32_t expected_v = 0;
+    std::uint32_t available_k = 0;
+    std::uint32_t available_v = 0;
   };
   std::vector<MlxFencedStep> mlx_fenced_steps;
   std::vector<MlxDecisionRow> mlx_decisions;
   std::vector<MlxRetirementRow> mlx_retirements;
+  // An aborted, unproduced client terminal before the fence permits only
+  // suppression of that live step.
+  std::vector<std::array<std::uint64_t, 4>> aborted_client_terminals;
   for (std::size_t index = 0; index < records.size(); ++index) {
     const Record &record = records[index];
     const auto fail = [&](std::string reason) {
@@ -186,6 +230,55 @@ inline Verdict validate(std::span<const Record> records) {
     const bool token_row = record.disposition == "token";
     if (token_row && record.produced == 0) {
       return fail("token row claims no producing step");
+    }
+    const std::array<std::uint64_t, 3> request_key{
+        record.instance, record.slot, record.generation};
+    auto request_outcome = [&]() -> RequestOutcome & {
+      for (RequestOutcome &seen : requests) {
+        if (seen.key == request_key) {
+          return seen;
+        }
+      }
+      requests.push_back(RequestOutcome{request_key, false});
+      return requests.back();
+    };
+    const std::array<std::uint64_t, 4> command_key{
+        record.instance, record.slot, record.generation, record.epoch};
+    if (token_row && request_outcome().terminal_seen) {
+      return fail("token after terminal: instance " +
+                  std::to_string(record.instance) + " slot " +
+                  std::to_string(record.slot) + " generation " +
+                  std::to_string(record.generation) +
+                  " emitted a token after its terminal");
+    }
+    if (token_row && record.produced != 0) {
+      for (const auto &seen : token_steps) {
+        if (seen == command_key) {
+          return fail("duplicate token: instance " +
+                      std::to_string(record.instance) + " slot " +
+                      std::to_string(record.slot) + " generation " +
+                      std::to_string(record.generation) + " epoch " +
+                      std::to_string(record.epoch) +
+                      " emitted a second token for the dense step");
+        }
+      }
+      token_steps.push_back(command_key);
+    }
+    const bool aborted_client_terminal =
+        record.path == "mlx" && record.disposition == "client_terminal" &&
+        record.phase == "aborted" && record.produced == 0;
+    if (aborted_client_terminal) {
+      aborted_client_terminals.push_back(command_key);
+    } else {
+      for (const auto &seen : aborted_client_terminals) {
+        if (seen == command_key &&
+            (record.disposition == "token" ||
+             record.disposition == "owner_committed")) {
+          return fail(record.disposition == "owner_committed"
+                          ? "commit after aborted client terminal"
+                          : "token after aborted client terminal");
+        }
+      }
     }
     if (record.produced != 0) {
       if (record.epoch < 2) {
@@ -207,7 +300,7 @@ inline Verdict validate(std::span<const Record> records) {
         }
       }
       if (previous == nullptr) {
-        // The first produced step of a command begins at the admitted prefix.
+        // The first produced step of a request begins at the admitted prefix.
         if (record.cursor_before != 0) {
           return fail("first produced step starts at KV " +
                       std::to_string(record.cursor_before) +
@@ -309,12 +402,19 @@ inline Verdict validate(std::span<const Record> records) {
         record.decision_sequence <= record.fence_sequence) {
       return fail("fence order: owner decided before the observed fence");
     }
-    const std::array<std::uint64_t, 4> command_key{
-        record.instance, record.slot, record.generation, record.epoch};
     if (record.path == "mlx" && record.produced != 0 &&
         record.phase == "fenced" && record.disposition == "fence_proven") {
       if (record.submit_sequence == 0 || record.fence_sequence == 0) {
         return fail("fenced record has no submission/fence proof");
+      }
+      if (record.expected_k == 0 || record.expected_v == 0 ||
+          record.expected_k != record.expected_v) {
+        return fail("fenced command has non-positive or unequal expected K/V "
+                    "layer counts");
+      }
+      if (record.available_k != record.expected_k ||
+          record.available_v != record.expected_v) {
+        return fail("fenced command withheld a root");
       }
       for (const auto &seen : mlx_fenced_steps) {
         if (seen.key == command_key) {
@@ -322,7 +422,16 @@ inline Verdict validate(std::span<const Record> records) {
         }
       }
       mlx_fenced_steps.push_back(MlxFencedStep{
-          command_key, record.submit_sequence, record.fence_sequence, index});
+          command_key,
+          record.submit_sequence,
+          record.fence_sequence,
+          index,
+          record.cursor_before,
+          record.cursor_after,
+          record.expected_k,
+          record.expected_v,
+          record.available_k,
+          record.available_v});
     }
     const bool mlx_owner_decision =
         record.path == "mlx" && (record.disposition == "owner_committed" ||
@@ -342,35 +451,52 @@ inline Verdict validate(std::span<const Record> records) {
           return fail("duplicate owner decision for one native command");
         }
       }
-      mlx_decisions.push_back(MlxDecisionRow{command_key, record.fence_sequence,
-                                             record.decision_sequence, index});
+      mlx_decisions.push_back(MlxDecisionRow{
+          command_key,
+          record.submit_sequence,
+          record.fence_sequence,
+          record.decision_sequence,
+          index,
+          record.cursor_before,
+          record.cursor_after,
+          record.expected_k,
+          record.expected_v,
+          record.available_k,
+          record.available_v});
     }
     if (record.path == "mlx" && record.phase == "aborted" &&
         record.disposition == "retired") {
       if (record.retirement_sequence == 0) {
         return fail("retired record has no retirement sequence");
       }
-      mlx_retirements.push_back(
-          MlxRetirementRow{command_key, record.retirement_sequence, index});
+      mlx_retirements.push_back(MlxRetirementRow{
+          command_key,
+          record.submit_sequence,
+          record.fence_sequence,
+          record.retirement_sequence,
+          index,
+          record.cursor_before,
+          record.cursor_after,
+          record.expected_k,
+          record.expected_v,
+          record.available_k,
+          record.available_v});
     }
     if (record.terminal_count > 1) {
       return fail("duplicate terminal: one record reports " +
                   std::to_string(record.terminal_count) + " terminals");
     }
-    if (record.terminal_count == 1 && detail::is_terminal_phase(record.phase)) {
-      const std::array<std::uint64_t, 4> command{
-          record.instance, record.slot, record.generation, record.epoch};
-      for (const auto &seen : terminal_commands) {
-        if (seen == command) {
-          return fail("duplicate terminal: instance " +
-                      std::to_string(record.instance) + " slot " +
-                      std::to_string(record.slot) + " generation " +
-                      std::to_string(record.generation) + " epoch " +
-                      std::to_string(record.epoch) +
-                      " reached a second terminal");
-        }
+    if (record.terminal_count == 1) {
+      RequestOutcome &outcome = request_outcome();
+      if (outcome.terminal_seen) {
+        return fail("duplicate terminal: instance " +
+                    std::to_string(record.instance) + " slot " +
+                    std::to_string(record.slot) + " generation " +
+                    std::to_string(record.generation) + " epoch " +
+                    std::to_string(record.epoch) +
+                    " reached a second terminal");
       }
-      terminal_commands.push_back(command);
+      outcome.terminal_seen = true;
     }
   }
   const auto fail_post = [&](std::size_t index, std::string reason) {
@@ -379,8 +505,44 @@ inline Verdict validate(std::span<const Record> records) {
     verdict.reason = std::move(reason);
     return verdict;
   };
-  // Every owner decision names a fenced produced command, and follows that
-  // command's fence by identity.
+  // Every owner decision names a fenced produced command, and matches its
+  // identity, submission, KV range and root counts. An engine-step retirement
+  // must name a fenced produced command too; epoch-zero direct-fence rows stay
+  // separate.
+  for (const MlxRetirementRow &retirement : mlx_retirements) {
+    if (retirement.key[3] == 0) {
+      continue; // direct-fence cleanup row
+    }
+    const MlxFencedStep *fenced = nullptr;
+    for (const MlxFencedStep &candidate : mlx_fenced_steps) {
+      if (candidate.key == retirement.key) {
+        fenced = &candidate;
+        break;
+      }
+    }
+    if (fenced == nullptr) {
+      return fail_post(retirement.index,
+                       "orphan retirement for an engine step");
+    }
+    if (retirement.submit_sequence != fenced->submit_sequence ||
+        retirement.fence_sequence != fenced->fence_sequence ||
+        retirement.submit_sequence == 0 || retirement.fence_sequence == 0) {
+      return fail_post(retirement.index,
+                       "retirement identity does not match its command");
+    }
+    if (retirement.cursor_before != fenced->cursor_before ||
+        retirement.cursor_after != fenced->cursor_after) {
+      return fail_post(retirement.index,
+                       "retirement KV range does not match its command");
+    }
+    if (retirement.expected_k != fenced->expected_k ||
+        retirement.expected_v != fenced->expected_v ||
+        retirement.available_k != fenced->available_k ||
+        retirement.available_v != fenced->available_v) {
+      return fail_post(retirement.index,
+                       "retirement root counts do not match its command");
+    }
+  }
   for (const MlxDecisionRow &decision : mlx_decisions) {
     const MlxFencedStep *fenced = nullptr;
     for (const MlxFencedStep &candidate : mlx_fenced_steps) {
@@ -392,13 +554,26 @@ inline Verdict validate(std::span<const Record> records) {
     if (fenced == nullptr) {
       return fail_post(decision.index, "owner decision has no fenced command");
     }
-    if (decision.fence_sequence != fenced->fence_sequence) {
+    if (decision.submit_sequence != fenced->submit_sequence ||
+        decision.fence_sequence != fenced->fence_sequence) {
       return fail_post(decision.index,
-                       "owner decision fence identity does not match command");
+                       "owner decision identity does not match command");
     }
     if (decision.decision_sequence <= fenced->fence_sequence) {
       return fail_post(decision.index,
                        "owner decision did not follow its command fence");
+    }
+    if (decision.cursor_before != fenced->cursor_before ||
+        decision.cursor_after != fenced->cursor_after) {
+      return fail_post(decision.index,
+                       "owner decision KV range does not match command");
+    }
+    if (decision.expected_k != fenced->expected_k ||
+        decision.expected_v != fenced->expected_v ||
+        decision.available_k != fenced->available_k ||
+        decision.available_v != fenced->available_v) {
+      return fail_post(decision.index,
+                       "owner decision root counts do not match command");
     }
   }
   // Every produced fenced command has exactly one owner decision and one
@@ -430,6 +605,10 @@ inline Verdict validate(std::span<const Record> records) {
     if (retirement_count > 1) {
       return fail_post(retirement->index,
                        "duplicate retirement for one native command");
+    }
+    if (retirement->retirement_sequence <= fenced.fence_sequence) {
+      return fail_post(retirement->index,
+                       "retirement order: roots retired before the fence");
     }
     if (retirement->retirement_sequence <= decision->decision_sequence) {
       return fail_post(retirement->index, "retirement before owner decision");
@@ -586,6 +765,10 @@ inline std::vector<Record> read_jsonl(const std::string &path, bool &ok) {
     }
     auto record = parse_line(line);
     if (!record) {
+      ok = false;
+      return records;
+    }
+    if (records.size() >= kMaxRecords) {
       ok = false;
       return records;
     }
