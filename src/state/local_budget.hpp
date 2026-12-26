@@ -57,6 +57,9 @@ public:
   [[nodiscard]] std::uint64_t reserved_peak_bytes() const noexcept {
     return reserved_peak_.load(std::memory_order_acquire);
   }
+  [[nodiscard]] std::uint64_t peak_charge_bytes() const noexcept {
+    return peak_charge_.load(std::memory_order_acquire);
+  }
 
   Status reserve(const MemoryEstimate &estimate) {
     const std::uint64_t charged =
@@ -85,9 +88,17 @@ public:
                               "limit"));
     }
     // The checked sum above proves both increments cannot wrap.
-    charged_resident_.store(charged + estimate.extra_resident_bytes,
-                            std::memory_order_release);
-    reserved_peak_.store(peak + held_peak(estimate), std::memory_order_release);
+    const std::uint64_t next_charged = charged + estimate.extra_resident_bytes;
+    const std::uint64_t next_peak = peak + held_peak(estimate);
+    charged_resident_.store(next_charged, std::memory_order_release);
+    reserved_peak_.store(next_peak, std::memory_order_release);
+    const std::uint64_t observed = next_charged + next_peak;
+    std::uint64_t seen = peak_charge_.load(std::memory_order_relaxed);
+    while (observed > seen &&
+           !peak_charge_.compare_exchange_weak(seen, observed,
+                                               std::memory_order_release,
+                                               std::memory_order_relaxed)) {
+    }
     return ok();
   }
 
@@ -134,6 +145,7 @@ private:
   std::uint64_t limit_;
   std::atomic<std::uint64_t> charged_resident_{0};
   std::atomic<std::uint64_t> reserved_peak_{0};
+  std::atomic<std::uint64_t> peak_charge_{0};
 };
 
 } // namespace edgellm

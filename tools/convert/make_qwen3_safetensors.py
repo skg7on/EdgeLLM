@@ -129,7 +129,8 @@ def main():
         sha_index = digest_bytes(handle.read())
 
     files = [
-        {"path": SHARD, "bytes": cursor, "sha256": sha_shard, "role": "shard"},
+        {"path": SHARD, "bytes": os.path.getsize(os.path.join(OUT, SHARD)),
+         "sha256": sha_shard, "role": "shard"},
         {"path": INDEX_NAME, "bytes": os.path.getsize(os.path.join(OUT, INDEX_NAME)),
          "sha256": sha_index, "role": "shard_index"},
     ]

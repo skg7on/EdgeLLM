@@ -71,6 +71,28 @@ target_link_libraries(edgellm_mlx_registration PUBLIC
   "-framework QuartzCore"
   "-framework Accelerate")
 
+# The direct Apple Qwen driver and its dense cache build with tests disabled
+# and reuse the decoder sources already owned by edgellm_mlx_registration.
+add_library(edgellm_mlx_driver STATIC
+  backends/mlx/app/qwen_generation.cpp
+  backends/mlx/cache/dense_cache.cpp)
+edgellm_configure_cxx(edgellm_mlx_driver PUBLIC)
+target_include_directories(edgellm_mlx_driver SYSTEM PRIVATE
+  "${EDGELLM_MLX_INCLUDE_DIR}"
+  "${EDGELLM_MLX_INCLUDE_DIR}/metal_cpp")
+target_include_directories(edgellm_mlx_driver PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends/mlx"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends/cpu_ref"
+  "${CMAKE_CURRENT_SOURCE_DIR}/apps/cli")
+edgellm_use_json(edgellm_mlx_driver)
+target_link_libraries(edgellm_mlx_driver PUBLIC
+  edgellm_mlx_registration
+  edgellm_cli_generation)
+
+# Select the direct route only on Apple with MLX enabled.
+target_compile_definitions(edgellm_cli PRIVATE EDGELLM_CLI_MLX=1)
+target_link_libraries(edgellm_cli PRIVATE edgellm_mlx_driver)
+
 # Apple composition: the portable calls plus mlx. Linking the portable
 # composition target itself would define register_builtins twice, so the Apple
 # target links the same registration libraries instead.
@@ -122,7 +144,14 @@ if(EDGELLM_TESTS)
 
   edgellm_add_mlx_decoder(edgellm_native_bench edgellm-native-bench
     backends/mlx/bench/native_bench.cpp)
-  edgellm_add_mlx_decoder(edgellm_native_generate edgellm-native-generate
-    backends/mlx/app/native_generate.cpp
-    backends/mlx/cache/dense_cache.cpp)
+  edgellm_add_mlx_executable(edgellm_native_generate edgellm-native-generate
+    backends/mlx/app/native_generate.cpp)
+  target_include_directories(edgellm_native_generate PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/apps/cli"
+    "${CMAKE_CURRENT_SOURCE_DIR}/backends/mlx"
+    "${CMAKE_CURRENT_SOURCE_DIR}/backends/cpu_ref")
+  edgellm_use_json(edgellm_native_generate)
+  target_compile_definitions(edgellm_native_generate PRIVATE
+    EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(edgellm_native_generate PRIVATE edgellm_mlx_driver)
 endif()

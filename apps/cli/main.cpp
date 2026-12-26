@@ -19,6 +19,7 @@
 
 #include "decoder.hpp"
 #include "generation.hpp"
+#include "qwen_generation.hpp"
 #include "load_tiny.hpp"
 #include "model/canonical_json.hpp"
 #include "model/json.hpp"
@@ -28,6 +29,7 @@
 #include "weights/loader.hpp"
 #include "sampling/reference.hpp"
 #include "tokenizer/adapter.hpp"
+#include "tokenizer/qwen.hpp"
 #include "tokenizer/stream_decoder.hpp"
 
 #include <cerrno>
@@ -401,12 +403,107 @@ int generate_main(int argc, char **argv) {
   const edgellm::ModelSpec &spec = local_recipe.spec;
 
   if (!local_recipe.tiny) {
-    // Qwen text generation is enabled on the Apple MLX driver in M1.09; any
-    // other verified identity remains unsupported at execution time.
+#ifdef EDGELLM_CLI_MLX
+    if (spec.architecture != edgellm::Architecture::qwen2) {
+      std::fprintf(stderr, "error: model: unsupported architecture\n");
+      return kExitUnsupported;
+    }
+    std::optional<edgellm::QwenTokenizer> qwen_tokenizer;
+    auto load_text_tokenizer = [&]() -> int {
+      if (qwen_tokenizer.has_value()) {
+        return 0;
+      }
+      auto loaded = edgellm::load_qwen_tokenizer(
+          edgellm::ModelRoot{model_dir}, local_recipe);
+      if (!loaded) {
+        std::fprintf(stderr, "error: %s\n",
+                     std::string(loaded.error().context()).c_str());
+        return exit_code(loaded.error().code());
+      }
+      qwen_tokenizer.emplace(std::move(loaded.value()));
+      return 0;
+    };
+    std::vector<edgellm::TokenId> prompt;
+    if (tokens_text.has_value()) {
+      auto tokens = parse_tokens(tokens_text.value(), spec);
+      if (!tokens) {
+        std::fprintf(stderr, "error: %s\n",
+                     std::string(tokens.error().context()).c_str());
+        return exit_code(tokens.error().code());
+      }
+      prompt = std::move(tokens.value());
+      if (prompt.empty()) {
+        if (!spec.special_tokens.bos) {
+          std::fprintf(stderr,
+                       "error: empty prompt without a model BOS policy\n");
+          return kExitInvalidArgument;
+        }
+        prompt.push_back(spec.special_tokens.bos.value());
+      }
+      if (text_output || !stop_strings.empty()) {
+        const int code = load_text_tokenizer();
+        if (code != 0) {
+          return code;
+        }
+      }
+    } else {
+      const int code = load_text_tokenizer();
+      if (code != 0) {
+        return code;
+      }
+      auto encoded = qwen_tokenizer->encode_user(prompt_text.value(), false);
+      if (!encoded) {
+        std::fprintf(stderr, "error: %s\n",
+                     std::string(encoded.error().context()).c_str());
+        return exit_code(encoded.error().code());
+      }
+      prompt = std::move(encoded.value());
+    }
+    edgellm::cli::GenerationOptions options{std::move(sampling), seed,
+                                            max_new_tokens, text_output,
+                                            std::move(stop_strings)};
+    options.prefill_chunk_size = 0;
+    options.budget_bytes = 8ull << 30;
+    const edgellm::QwenTokenizer *tokenizer_ptr =
+        qwen_tokenizer.has_value() ? &qwen_tokenizer.value() : nullptr;
+    const auto cancelled = [&signals]() { return signals.cancelled(); };
+    auto run = edgellm::cli::run_qwen_generation(
+        edgellm::ModelRoot{model_dir}, local_recipe, tokenizer_ptr, prompt,
+        options, std::cout, cancelled);
+    if (!run) {
+      std::fprintf(stderr, "error: %s\n",
+                   std::string(run.error().context()).c_str());
+      return exit_code(run.error().code());
+    }
+    const char *status = "max_tokens";
+    switch (run.value().reason) {
+    case edgellm::cli::FinishReason::eos:
+      status = "eos";
+      break;
+    case edgellm::cli::FinishReason::max_tokens:
+      status = "max_tokens";
+      break;
+    case edgellm::cli::FinishReason::stop:
+      status = "stop";
+      break;
+    case edgellm::cli::FinishReason::cancelled:
+      status = "cancelled";
+      break;
+    }
+    std::fprintf(stderr,
+                 "stats: prompt_tokens=%zu emitted=%zu forward_calls=%u "
+                 "status=%s\n",
+                 prompt.size(), run.value().generated_ids.size(),
+                 run.value().forward_calls, status);
+    return run.value().reason == edgellm::cli::FinishReason::cancelled
+               ? kExitCancelled
+               : 0;
+#else
     std::fprintf(stderr,
                  "error: model: native generation unavailable for this "
                  "verified recipe\n");
     return kExitUnsupported;
+#endif
   }
 
   // Build the prompt. The tokenizer is loaded only when text is involved.

@@ -231,6 +231,38 @@ std::vector<mlx::core::array> DenseCache::committed_v() const {
   return committed_slices(v_buffers_, config_, committed_);
 }
 
+std::vector<mlx::core::Dtype> DenseCache::k_buffer_dtypes() const {
+  std::vector<mlx::core::Dtype> dtypes;
+  dtypes.reserve(k_buffers_.size());
+  for (const mlx::core::array &buffer : k_buffers_) {
+    dtypes.push_back(buffer.dtype());
+  }
+  return dtypes;
+}
+
+std::vector<mlx::core::Dtype> DenseCache::v_buffer_dtypes() const {
+  std::vector<mlx::core::Dtype> dtypes;
+  dtypes.reserve(v_buffers_.size());
+  for (const mlx::core::array &buffer : v_buffers_) {
+    dtypes.push_back(buffer.dtype());
+  }
+  return dtypes;
+}
+
+bool DenseCache::all_buffers_available() const {
+  for (const mlx::core::array &buffer : k_buffers_) {
+    if (!buffer.is_available()) {
+      return false;
+    }
+  }
+  for (const mlx::core::array &buffer : v_buffers_) {
+    if (!buffer.is_available()) {
+      return false;
+    }
+  }
+  return true;
+}
+
 DenseAppend::DenseAppend(DenseCache *cache, std::uint32_t write_begin,
                          std::uint32_t write_end, std::uint32_t new_capacity,
                          MemoryEstimate estimate, LocalBudget *budget)

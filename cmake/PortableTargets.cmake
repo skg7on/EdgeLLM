@@ -116,8 +116,21 @@ target_link_libraries(edgellm_builtins_portable PUBLIC
   edgellm_mock
   edgellm_cpu_ref_registration)
 
-add_executable(edgellm_cli apps/cli/main.cpp apps/cli/generation.cpp)
+# Shared tiny/Qwen rendering and stop handling. The Apple driver links this
+# library so both routes publish IDs and text through one implementation.
+add_library(edgellm_cli_generation STATIC apps/cli/generation.cpp)
+edgellm_configure_cxx(edgellm_cli_generation PUBLIC)
+target_include_directories(edgellm_cli_generation PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/apps/cli")
+target_link_libraries(edgellm_cli_generation PUBLIC
+  edgellm_core
+  edgellm_cpu_ref)
+
+add_executable(edgellm_cli apps/cli/main.cpp)
 edgellm_configure_cxx(edgellm_cli PRIVATE)
 set_target_properties(edgellm_cli PROPERTIES OUTPUT_NAME edgellm)
-target_link_libraries(edgellm_cli PRIVATE edgellm_mock edgellm_cpu_ref)
+target_link_libraries(edgellm_cli PRIVATE
+  edgellm_mock
+  edgellm_cpu_ref
+  edgellm_cli_generation)
 edgellm_use_json(edgellm_cli)
