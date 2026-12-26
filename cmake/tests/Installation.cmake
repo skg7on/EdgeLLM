@@ -44,7 +44,8 @@ set(_edgellm_bundle_args
 edgellm_add_install_test(T-M0-01 installed_smoke.cmake integration
   "-DEDGELLM_MLX_ENABLED=${EDGELLM_MLX}" ${_edgellm_bundle_args})
 edgellm_add_install_test(T-M1-06 installed_generate.cmake integration
-  "-DEDGELLM_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}")
+  "-DEDGELLM_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+  "-DEDGELLM_MLX_ENABLED=${EDGELLM_MLX}")
 if(EDGELLM_MLX)
   edgellm_add_install_test(T-M0-02 mlx_installed.cmake "integration;mlx"
     ${_edgellm_bundle_args})
