@@ -53,5 +53,6 @@ if(EDGELLM_MLX)
     "-DQWEN25_MODEL_ROOT=$ENV{QWEN25_MODEL_ROOT}"
     "-DQWEN25_CASES=$ENV{QWEN25_CASES}"
     "-DQWEN25_LOCK=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/manifests/qwen2.5-1.5b-instruct.json"
+    "-DEDGELLM_STREAM_PROBE=$<TARGET_FILE:edgellm_installed_stream_probe>"
     ${_edgellm_bundle_args})
 endif()

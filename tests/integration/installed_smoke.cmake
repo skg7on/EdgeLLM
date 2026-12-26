@@ -140,8 +140,65 @@ function(_linkage name executable)
 endfunction()
 
 _linkage(cli "${_cli}")
-if(cli_LINKS MATCHES "libmlx")
-  message(FATAL_ERROR "portable CLI links libmlx:\n${cli_LINKS}")
+if(EDGELLM_MLX_ENABLED)
+  if(NOT cli_LINKS MATCHES "libmlx")
+    message(FATAL_ERROR
+      "MLX-enabled Apple CLI does not link libmlx:\n${cli_LINKS}")
+  endif()
+  if(EDGELLM_BUNDLE_MLX)
+    if(NOT cli_LINKS MATCHES "@rpath/libmlx\\.dylib")
+      message(FATAL_ERROR
+        "installed MLX CLI does not use @rpath/libmlx.dylib:\n${cli_LINKS}")
+    endif()
+    string(FIND "${cli_LINKS}" "${EDGELLM_BUILD_DIR}" _cli_build_pos)
+    if(NOT _cli_build_pos EQUAL -1)
+      message(FATAL_ERROR
+        "installed MLX CLI references the build tree:\n${cli_LINKS}")
+    endif()
+    if(APPLE)
+      execute_process(
+        COMMAND /usr/bin/otool -l "${_cli}"
+        RESULT_VARIABLE _rpath_rc
+        OUTPUT_VARIABLE _rpath_out
+        ERROR_VARIABLE _rpath_err)
+      if(NOT _rpath_rc EQUAL 0)
+        message(FATAL_ERROR "cannot inspect rpath of ${_cli}: ${_rpath_err}")
+      endif()
+      string(FIND "${_rpath_out}" "@loader_path/../lib" _cli_rpath_pos)
+      if(_cli_rpath_pos EQUAL -1)
+        message(FATAL_ERROR
+          "installed MLX CLI lacks relocated @loader_path/../lib rpath")
+      endif()
+      string(FIND "${_rpath_out}" "${EDGELLM_BUILD_DIR}" _cli_rpath_build)
+      if(NOT _cli_rpath_build EQUAL -1)
+        message(FATAL_ERROR
+          "installed MLX CLI rpath references the build tree")
+      endif()
+    endif()
+    execute_process(
+      COMMAND ${_env} DYLD_PRINT_LIBRARIES=1 "${_cli}" --version
+      WORKING_DIRECTORY "${EDGELLM_WORK_DIR}"
+      RESULT_VARIABLE _cli_mlx_rc
+      OUTPUT_VARIABLE _cli_mlx_out
+      ERROR_VARIABLE _cli_mlx_err)
+    if(NOT _cli_mlx_rc EQUAL 0)
+      message(FATAL_ERROR
+        "installed MLX CLI --version failed (${_cli_mlx_rc}): ${_cli_mlx_err}")
+    endif()
+    file(REAL_PATH "${_libdir}/libmlx.dylib" _real_mlx_library)
+    string(FIND "${_cli_mlx_err}" "${_libdir}/libmlx.dylib" _loaded_pos)
+    if(_loaded_pos EQUAL -1)
+      string(FIND "${_cli_mlx_err}" "${_real_mlx_library}" _loaded_pos)
+    endif()
+    if(_loaded_pos EQUAL -1)
+      message(FATAL_ERROR
+        "installed MLX CLI did not load ${_libdir}/libmlx.dylib")
+    endif()
+  endif()
+else()
+  if(cli_LINKS MATCHES "libmlx")
+    message(FATAL_ERROR "portable CLI links libmlx:\n${cli_LINKS}")
+  endif()
 endif()
 
 if(EDGELLM_MLX_ENABLED)

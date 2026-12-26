@@ -62,6 +62,33 @@ function(_edgellm_scan_dependencies links label)
   set(_DEP_REASON "ok" PARENT_SCOPE)
 endfunction()
 
+# Scan the dependency list of an MLX-enabled Apple CLI. A direct-route CLI may
+# link the locked MLX library and its Metal/Accelerate frameworks, but never a
+# Python runtime; when an expected MLX library is supplied it must be linked.
+function(_edgellm_scan_mlx_cli_dependencies links label expected_library)
+  set(_OK FALSE PARENT_SCOPE)
+  set(_REASON "not inspected" PARENT_SCOPE)
+  if("${links}" MATCHES "[Pp]ython")
+    set(_REASON "${label} links a Python runtime:\n${links}" PARENT_SCOPE)
+    return()
+  endif()
+  if(NOT "${links}" MATCHES "[Ll]ibmlx|/mlx")
+    set(_REASON "${label} does not link MLX:\n${links}" PARENT_SCOPE)
+    return()
+  endif()
+  if(NOT "${expected_library}" STREQUAL "")
+    string(FIND "${links}" "${expected_library}" _expected_pos)
+    if(_expected_pos EQUAL -1)
+      set(_REASON
+        "${label} does not link the expected MLX library ${expected_library}:\n${links}"
+        PARENT_SCOPE)
+      return()
+    endif()
+  endif()
+  set(_OK TRUE PARENT_SCOPE)
+  set(_REASON "ok" PARENT_SCOPE)
+endfunction()
+
 # Scan undefined-symbol text (the output of `nm -u`). Pure for the same reason.
 # Sets `_SYM_OK` and `_SYM_REASON` in the parent scope.
 function(_edgellm_scan_undefined undefined label)
@@ -189,7 +216,7 @@ endfunction()
 # the decoded reason in the parent scope; on success, `_AUDIT_OK` is TRUE.
 function(edgellm_core_audit_run)
   cmake_parse_arguments(A ""
-    "COMPILE_COMMANDS;EDGELLM_MLX;EDGELLM_MLX_INCLUDE_DIR;EDGELLM_CLI;PORTABLE_CONSUMER;PORTABLE_CORE;PORTABLE_CONSUMER_SOURCE;PORTABLE_INCLUDE_DIR"
+    "COMPILE_COMMANDS;EDGELLM_MLX;EDGELLM_MLX_INCLUDE_DIR;EDGELLM_CLI;EDGELLM_EXPECTED_MLX_LIBRARY;PORTABLE_CONSUMER;PORTABLE_CORE;PORTABLE_CONSUMER_SOURCE;PORTABLE_INCLUDE_DIR"
     "" ${ARGN})
 
   set(_AUDIT_OK FALSE PARENT_SCOPE)
@@ -365,9 +392,48 @@ function(edgellm_core_audit_run)
       "EDGELLM_MLX=OFF but compile_commands.json contains an MLX smoke entry")
   endif()
 
-  _edgellm_check_dependencies("${A_EDGELLM_CLI}" "portable CLI")
-  if(NOT _DEP_OK)
-    _edgellm_audit_fail("${_DEP_REASON}")
+  if(DEFINED A_EDGELLM_EXPECTED_MLX_LIBRARY
+      AND NOT "${A_EDGELLM_EXPECTED_MLX_LIBRARY}" STREQUAL "")
+    if(NOT EXISTS "${A_EDGELLM_CLI}")
+      _edgellm_audit_fail("MLX CLI is missing at ${A_EDGELLM_CLI}")
+    endif()
+    if(APPLE)
+      execute_process(
+        COMMAND /usr/bin/otool -L "${A_EDGELLM_CLI}"
+        RESULT_VARIABLE _cli_link_rc
+        OUTPUT_VARIABLE _cli_links
+        ERROR_VARIABLE _cli_link_err)
+    else()
+      execute_process(
+        COMMAND ldd "${A_EDGELLM_CLI}"
+        RESULT_VARIABLE _cli_link_rc
+        OUTPUT_VARIABLE _cli_links
+        ERROR_VARIABLE _cli_link_err)
+    endif()
+    if(NOT _cli_link_rc EQUAL 0)
+      _edgellm_audit_fail("cannot inspect MLX CLI: ${_cli_link_err}")
+    endif()
+    _edgellm_scan_mlx_cli_dependencies(
+      "${_cli_links}" "MLX CLI" "${A_EDGELLM_EXPECTED_MLX_LIBRARY}")
+    if(NOT _OK)
+      _edgellm_audit_fail("${_REASON}")
+    endif()
+    execute_process(
+      COMMAND nm -u "${A_EDGELLM_CLI}"
+      RESULT_VARIABLE _cli_nm_rc
+      OUTPUT_VARIABLE _cli_undefined
+      ERROR_VARIABLE _cli_nm_err)
+    if(NOT _cli_nm_rc EQUAL 0)
+      _edgellm_audit_fail("cannot inspect MLX CLI symbols: ${_cli_nm_err}")
+    endif()
+    if("${_cli_undefined}" MATCHES "[Pp]ython|_Py")
+      _edgellm_audit_fail("MLX CLI has an undefined Python symbol")
+    endif()
+  else()
+    _edgellm_check_dependencies("${A_EDGELLM_CLI}" "portable CLI")
+    if(NOT _DEP_OK)
+      _edgellm_audit_fail("${_DEP_REASON}")
+    endif()
   endif()
 
   if(DEFINED A_PORTABLE_CONSUMER AND NOT "${A_PORTABLE_CONSUMER}" STREQUAL "")
@@ -537,6 +603,31 @@ if(NOT _SYM_REASON MATCHES "accelerator")
 endif()
 message(STATUS "core audit self-test: synthetic accelerator symbol rejected")
 
+# Negative control 7: the MLX-enabled CLI scanner accepts the expected MLX
+# library, but rejects a Python dependency or a missing expected library.
+_edgellm_scan_mlx_cli_dependencies(
+  "  @rpath/libmlx.dylib (compatibility version 0.0.0)\n  /System/Library/Frameworks/Metal.framework/Metal"
+  "synthetic MLX CLI" "@rpath/libmlx.dylib")
+if(NOT _OK)
+  message(FATAL_ERROR
+    "core audit self-test: a valid MLX CLI dependency list was rejected:\n${_REASON}")
+endif()
+_edgellm_scan_mlx_cli_dependencies(
+  "  @rpath/libmlx.dylib (compatibility version 0.0.0)\n  /usr/lib/libpython3.14.dylib"
+  "synthetic MLX CLI" "@rpath/libmlx.dylib")
+if(_OK OR NOT _REASON MATCHES "Python")
+  message(FATAL_ERROR
+    "core audit self-test: an MLX CLI with Python was not rejected for Python")
+endif()
+_edgellm_scan_mlx_cli_dependencies(
+  "  /opt/other/libmlx.dylib (compatibility version 0.0.0)"
+  "synthetic MLX CLI" "@rpath/libmlx.dylib")
+if(_OK)
+  message(FATAL_ERROR
+    "core audit self-test: an MLX CLI missing the expected library was accepted")
+endif()
+message(STATUS "core audit self-test: MLX CLI positive and negative controls rejected invalid cases")
+
 # Clean case: only runs after every negative control failed as expected.
 set(_audit_args
   COMPILE_COMMANDS "${COMPILE_COMMANDS}"
@@ -546,6 +637,11 @@ if(DEFINED EDGELLM_MLX_INCLUDE_DIR AND NOT "${EDGELLM_MLX_INCLUDE_DIR}" STREQUAL
 endif()
 if(DEFINED EDGELLM_CLI AND NOT "${EDGELLM_CLI}" STREQUAL "")
   list(APPEND _audit_args EDGELLM_CLI "${EDGELLM_CLI}")
+endif()
+if(DEFINED EDGELLM_EXPECTED_MLX_LIBRARY
+    AND NOT "${EDGELLM_EXPECTED_MLX_LIBRARY}" STREQUAL "")
+  list(APPEND _audit_args EDGELLM_EXPECTED_MLX_LIBRARY
+    "${EDGELLM_EXPECTED_MLX_LIBRARY}")
 endif()
 if(DEFINED PORTABLE_CONSUMER AND NOT "${PORTABLE_CONSUMER}" STREQUAL "")
   list(APPEND _audit_args PORTABLE_CONSUMER "${PORTABLE_CONSUMER}")

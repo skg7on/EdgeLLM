@@ -151,3 +151,7 @@ add_test(NAME T-M1-09.native
 set_tests_properties(T-M1-09.native PROPERTIES
   LABELS "integration;mlx"
   TIMEOUT 600)
+
+add_executable(edgellm_installed_stream_probe
+  tests/integration/installed_stream_probe.cpp)
+edgellm_configure_cxx(edgellm_installed_stream_probe PRIVATE)

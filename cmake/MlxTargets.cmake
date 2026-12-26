@@ -92,6 +92,9 @@ target_link_libraries(edgellm_mlx_driver PUBLIC
 # Select the direct route only on Apple with MLX enabled.
 target_compile_definitions(edgellm_cli PRIVATE EDGELLM_CLI_MLX=1)
 target_link_libraries(edgellm_cli PRIVATE edgellm_mlx_driver)
+set_target_properties(edgellm_cli PROPERTIES
+  INSTALL_RPATH "@loader_path/../${CMAKE_INSTALL_LIBDIR}"
+  INSTALL_RPATH_USE_LINK_PATH FALSE)
 
 # Apple composition: the portable calls plus mlx. Linking the portable
 # composition target itself would define register_builtins twice, so the Apple

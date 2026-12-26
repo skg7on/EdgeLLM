@@ -322,7 +322,8 @@ set(_edgellm_audit_args
 if(EDGELLM_MLX)
   list(APPEND _edgellm_audit_args
     "-DEDGELLM_MLX_INCLUDE_DIR=${EDGELLM_MLX_INCLUDE_DIR}"
-    "-DEDGELLM_MLX_SMOKE=$<TARGET_FILE:edgellm_mlx>")
+    "-DEDGELLM_MLX_SMOKE=$<TARGET_FILE:edgellm_mlx>"
+    "-DEDGELLM_EXPECTED_MLX_LIBRARY=${EDGELLM_MLX_LIBRARY}")
 endif()
 add_test(NAME T-M0-01.core_audit
   COMMAND "${CMAKE_COMMAND}" ${_edgellm_audit_args}
