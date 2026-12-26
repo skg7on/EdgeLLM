@@ -58,6 +58,14 @@ struct StepIntent {
   EmitPolicy emit = EmitPolicy::none;
 };
 
+class ExecutionPlan;
+
+// Test-only observation invoked on the thread that destroys a nonempty plan,
+// immediately before its owned storage is released. A moved-from plan is
+// skipped. Production never installs one.
+using PlanReleaseHook = void (*)(const ExecutionPlan &plan) noexcept;
+void set_plan_release_hook_for_test(PlanReleaseHook hook) noexcept;
+
 // An immutable, plan-owned dense execution batch. The packed query tokens and
 // absolute positions live in the owned `CheckedBatch`; nothing points into the
 // caller's arrays after `from` returns. `view` builds the ABI descriptor from
@@ -81,7 +89,7 @@ public:
   ExecutionPlan &operator=(ExecutionPlan &&) noexcept = default;
   ExecutionPlan(const ExecutionPlan &) = delete;
   ExecutionPlan &operator=(const ExecutionPlan &) = delete;
-  ~ExecutionPlan() = default;
+  ~ExecutionPlan() noexcept;
 
   [[nodiscard]] const CheckedBatch &batch() const noexcept { return batch_; }
   [[nodiscard]] ellm_batch_desc view() const noexcept;

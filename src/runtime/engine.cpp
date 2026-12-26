@@ -586,6 +586,10 @@ struct EngineImpl {
   std::unique_ptr<execution::DeviceWorker> worker;
   std::unique_ptr<LocalBudget> budget;
   std::unique_ptr<execution::WriterSlot> writer;
+  // Declared after the budget and writer so the unresolved grant's
+  // dependencies outlive it on destruction. One command can be quarantined at
+  // a time; verified teardown rolls its grant back exactly once.
+  std::optional<execution::QuarantinedStep> quarantined_step;
   std::unique_ptr<execution::CommandStream> commands;
   std::uint32_t query_limit = 0;
   std::optional<TokenId> eos;
@@ -1132,6 +1136,25 @@ bool retry_worker_cleanup(EngineImpl &impl) {
   return false;
 }
 
+// Releases a staged but never-submitted batch on the worker. No possible
+// transfer has happened, so an abort is safe; a refused or unavailable
+// acknowledgment is retained for the owner's cleanup retry.
+bool abort_staged(EngineImpl &impl, std::uint64_t step_id) {
+  if (!impl.worker->post_abort(step_id)) {
+    impl.worker_cleanup_pending = true;
+    impl.cleanup_step_id = step_id;
+    return false;
+  }
+  auto reply = wait_worker(impl);
+  if (reply.kind == execution::WorkerReply::Kind::retired) {
+    impl.worker_cleanup_pending = false;
+    return true;
+  }
+  impl.worker_cleanup_pending = true;
+  impl.cleanup_step_id = step_id;
+  return false;
+}
+
 bool finish_worker_cleanup(EngineImpl &impl) {
   if (impl.worker_cleanup_pending) {
     return retry_worker_cleanup(impl);
@@ -1245,7 +1268,39 @@ void retire_draining(EngineImpl &impl) {
   }
 }
 
-// Keeps a checked resident charge charged until worker cleanup or physical
+// Moves the live grant and any owner-returned metadata or destination into the
+// single quarantine hold. Called from every unproven owner exit before
+// enter_quarantine; nothing is released or closed here.
+void hold_quarantine(EngineImpl &impl, std::size_t slot,
+                     execution::StepReservation &reservation,
+                     std::optional<execution::ExecutionPlan> plan,
+                     std::optional<SequenceHandle> candidate) {
+  execution::QuarantinedStep hold;
+  hold.slot = slot;
+  if (reservation.active()) {
+    hold.reservation = std::move(reservation);
+  }
+  hold.plan = std::move(plan);
+  hold.candidate = std::move(candidate);
+  std::lock_guard<std::mutex> lock(impl.charge_mutex);
+  if (!impl.quarantined_step) {
+    impl.quarantined_step = std::move(hold);
+    return;
+  }
+  // One physical command can be unresolved at a time while admission is
+  // closed; retain any additional returned owner rather than releasing it.
+  if (!impl.quarantined_step->reservation && hold.reservation) {
+    impl.quarantined_step->reservation = std::move(hold.reservation);
+  }
+  if (!impl.quarantined_step->plan && hold.plan) {
+    impl.quarantined_step->plan = std::move(hold.plan);
+  }
+  if (!impl.quarantined_step->candidate && hold.candidate) {
+    impl.quarantined_step->candidate = std::move(hold.candidate);
+  }
+}
+
+// Keeps one checked resident charge charged until worker cleanup or physical
 // close succeeds. The slot's quarantine_charge field is the generic retained
 // worker-pinned charge: it is released only when the worker has no pending
 // cleanup and no deferred close (or after verified teardown).
@@ -1502,6 +1557,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
       execution::StepReservation::acquire(*impl.budget, estimate, *impl.writer);
   if (!acquired) {
     fail_device_step(impl, slot, ticket, acquired.error().code());
+    (void)abort_staged(impl, step_id);
     return;
   }
   execution::StepReservation reservation = std::move(acquired).value();
@@ -1510,6 +1566,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   if (!claimed) {
     reservation.rollback();
     fail_device_step(impl, slot, ticket, claimed.error().code());
+    (void)abort_staged(impl, step_id);
     return;
   }
   execution::CommandLease lease = std::move(claimed).value();
@@ -1535,6 +1592,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
                                {}});
     reservation.rollback();
     fail_device_step(impl, slot, ticket, StatusCode::internal_invariant);
+    (void)abort_staged(impl, step_id);
     return;
   }
 
@@ -1564,6 +1622,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
                                {}});
     reservation.rollback();
     fail_device_step(impl, slot, ticket, StatusCode::resource_exhausted);
+    (void)abort_staged(impl, step_id);
     return;
   }
   execution::WorkerReply reply = wait_worker(impl);
@@ -1606,19 +1665,15 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   if (reply.kind != execution::WorkerReply::Kind::fenced) {
     // The worker failed without classifying the command (a typed local error or
     // an exception after possible transfer). Nothing proves the write did not
-    // happen, so fail closed: quarantine, keep both roots and both charges,
-    // and never retire or roll back. A lease destroyed here must not leave a
-    // reusable serial; the quarantine keeps admission closed.
+    // happen, so fail closed: quarantine, keep both roots, the full grant and
+    // the metadata, and never retire or roll back. A lease destroyed here must
+    // not leave a reusable serial; the quarantine keeps admission closed.
     (void)lease.observe(
         execution::Observation{execution::ObservationKind::Unproven,
                                lease.serial(),
                                ticket.epoch,
                                {}});
-    if (reservation.active()) {
-      std::optional<MemoryEstimate> charge = reservation.commit();
-      std::lock_guard<std::mutex> lock(impl.charge_mutex);
-      state.quarantine_charge = std::move(charge);
-    }
+    hold_quarantine(impl, slot, reservation, std::nullopt, std::nullopt);
     enter_quarantine(impl, reply.status == StatusCode::ok
                                ? StatusCode::internal_invariant
                                : reply.status);
@@ -1670,13 +1725,14 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     // Bind the accepted event first when the worker produced one; the lease
     // state machine requires a submitted command before it can name a device
     // loss. A bad or missing event still quarantines as unproven.
-    const bool accepted_event =
-        fenced.event.value != 0 &&
-        lease
-            .observe(execution::Observation{
-                execution::ObservationKind::Accepted, lease.serial(),
-                ticket.epoch, fenced.event})
-            .has_value();
+    bool accepted_event = false;
+    if (fenced.event.value != 0) {
+      auto accepted_phase = lease.observe(execution::Observation{
+          execution::ObservationKind::Accepted, lease.serial(), ticket.epoch,
+          fenced.event});
+      accepted_event = accepted_phase &&
+                       accepted_phase.value() == execution::Phase::Submitted;
+    }
     const execution::ObservationKind outcome =
         accepted_event &&
                 fenced.submission == execution::SubmissionKind::device_lost
@@ -1684,13 +1740,11 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
             : execution::ObservationKind::Unproven;
     (void)lease.observe(execution::Observation{outcome, lease.serial(),
                                                ticket.epoch, fenced.event});
-    // The physical write may exist. Keep the source charge and hold the
-    // candidate's reservation charge too; verified teardown releases both.
-    if (reservation.active()) {
-      std::optional<MemoryEstimate> charge = reservation.commit();
-      std::lock_guard<std::mutex> lock(impl.charge_mutex);
-      state.quarantine_charge = std::move(charge);
-    }
+    // The physical write may exist. Keep the source charge and hold the full
+    // grant (resident, peak, margin and writer) plus any returned owners;
+    // verified teardown releases everything once.
+    hold_quarantine(impl, slot, reservation, std::move(fenced.plan),
+                    std::move(fenced.candidate));
     enter_quarantine(impl, fenced.status == StatusCode::device_lost
                                ? StatusCode::device_lost
                                : StatusCode::internal_invariant);
@@ -1701,40 +1755,32 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   const execution::Observation accepted{execution::ObservationKind::Accepted,
                                         lease.serial(), ticket.epoch,
                                         fenced.event};
-  if (!lease.observe(accepted)) {
-    // A malformed or foreign event cannot prove the physical identity of a
-    // possible write. Quarantine instead of releasing anything.
+  auto accepted_phase = lease.observe(accepted);
+  if (!accepted_phase ||
+      accepted_phase.value() != execution::Phase::Submitted) {
+    // A malformed, foreign or missing event cannot prove the physical identity
+    // of a possible write. Quarantine instead of releasing anything; never
+    // close the returned candidate before teardown is proven.
     (void)lease.observe(
         execution::Observation{execution::ObservationKind::Unproven,
                                lease.serial(),
                                ticket.epoch,
                                {}});
-    if (reservation.active()) {
-      std::optional<MemoryEstimate> charge = reservation.commit();
-      std::lock_guard<std::mutex> lock(impl.charge_mutex);
-      state.quarantine_charge = std::move(charge);
-    }
-    if (fenced.candidate && *fenced.candidate) {
-      route_close(impl, slot, std::move(fenced.candidate));
-    }
+    hold_quarantine(impl, slot, reservation, std::move(fenced.plan),
+                    std::move(fenced.candidate));
     enter_quarantine(impl, StatusCode::internal_invariant);
     return;
   }
   const execution::Observation fence{execution::ObservationKind::Fence,
                                      lease.serial(), ticket.epoch,
                                      fenced.event};
-  if (!lease.observe(fence)) {
+  auto fence_phase = lease.observe(fence);
+  if (!fence_phase || fence_phase.value() != execution::Phase::Completed) {
     (void)lease.observe(
         execution::Observation{execution::ObservationKind::Unproven,
                                lease.serial(), ticket.epoch, fenced.event});
-    if (reservation.active()) {
-      std::optional<MemoryEstimate> charge = reservation.commit();
-      std::lock_guard<std::mutex> lock(impl.charge_mutex);
-      state.quarantine_charge = std::move(charge);
-    }
-    if (fenced.candidate && *fenced.candidate) {
-      route_close(impl, slot, std::move(fenced.candidate));
-    }
+    hold_quarantine(impl, slot, reservation, std::move(fenced.plan),
+                    std::move(fenced.candidate));
     enter_quarantine(impl, StatusCode::internal_invariant);
     return;
   }
@@ -2164,6 +2210,24 @@ void drain_shutdown_device(EngineImpl &impl) {
       }
       // Close every owner-held sequence and wait for physical acknowledgment.
       close_all_sequences(impl);
+      // A candidate returned by the worker before a failed identity check is
+      // owned by the quarantine hold; route it to the worker only now that
+      // destruction is proven.
+      std::optional<SequenceHandle> held_candidate;
+      std::size_t held_slot = 0;
+      {
+        std::lock_guard<std::mutex> lock(impl.charge_mutex);
+        if (impl.quarantined_step) {
+          held_slot = impl.quarantined_step->slot;
+          if (impl.quarantined_step->candidate) {
+            held_candidate = std::move(impl.quarantined_step->candidate);
+            impl.quarantined_step->candidate.reset();
+          }
+        }
+      }
+      if (held_candidate) {
+        route_close(impl, held_slot, std::move(held_candidate));
+      }
       bool owners_closed = true;
       for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
         auto control = control_at(impl, slot);
@@ -2178,13 +2242,32 @@ void drain_shutdown_device(EngineImpl &impl) {
           break;
         }
       }
+      if (owners_closed) {
+        std::lock_guard<std::mutex> lock(impl.charge_mutex);
+        if (impl.quarantined_step && impl.quarantined_step->candidate) {
+          owners_closed = false;
+        }
+      }
       if (!owners_closed) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
         continue;
       }
       // Verified destruction plus completed physical cleanup: retire draining
-      // requests, release leases and retained charges, then prove telemetry.
+      // requests, release leases and retained charges, then release the held
+      // grant once. Move the hold out under the leaf lock before destroying it.
       retire_draining(impl);
+      std::optional<execution::QuarantinedStep> hold;
+      {
+        std::lock_guard<std::mutex> lock(impl.charge_mutex);
+        hold = std::move(impl.quarantined_step);
+        impl.quarantined_step.reset();
+      }
+      if (hold) {
+        if (hold->reservation) {
+          hold->reservation->rollback();
+        }
+      }
+      hold.reset();
       for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
         close_if_terminal(impl, slot);
       }
@@ -2247,27 +2330,35 @@ void drain_shutdown_device(EngineImpl &impl) {
   }
 
   if (!impl.cleanup_verified) {
-    // Forced destruction after timeout: hand every owner-held handle to the
-    // worker stop command so their final release still runs on the worker
-    // thread and no backend handle is destroyed on the caller's thread.
-    std::vector<SequenceHandle> extra;
+    // Forced destruction after timeout: hand every owner-held handle, and the
+    // budget, writer and unresolved grant to the worker stop command so their
+    // final release still runs on the worker thread and no backend handle is
+    // destroyed on the caller's thread.
+    execution::AbandonPackage package;
     for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
       EngineImpl::RequestState &state = impl.states[slot];
       if (state.device) {
         if (auto owner = state.device->take_owner()) {
-          extra.push_back(std::move(*owner));
+          package.handles.push_back(std::move(*owner));
         }
       }
       for (auto &entry : state.deferred_closes) {
         if (entry.sequence) {
-          extra.push_back(std::move(entry.sequence));
+          package.handles.push_back(std::move(entry.sequence));
         }
       }
       state.deferred_closes.clear();
     }
-    // Without teardown proof, never release quarantined owners or borrowed
-    // storage: abandon the worker with its pinned handles and session intact.
-    impl.worker->abandon(std::move(extra));
+    package.budget = std::move(impl.budget);
+    package.writer = std::move(impl.writer);
+    {
+      std::lock_guard<std::mutex> lock(impl.charge_mutex);
+      package.hold = std::move(impl.quarantined_step);
+      impl.quarantined_step.reset();
+    }
+    // Without teardown proof, never release quarantined owners, borrowed
+    // storage or the unresolved grant: abandon the worker with them intact.
+    impl.worker->abandon(std::move(package));
     return;
   }
   impl.worker->shutdown();
@@ -2503,6 +2594,12 @@ EngineAccess::Residency EngineAccess::residency(Engine &engine) {
             state.quarantine_charge->extra_resident_bytes;
       }
     }
+    if (engine.impl_->quarantined_step &&
+        engine.impl_->quarantined_step->reservation) {
+      residency.retained_bytes += engine.impl_->quarantined_step->reservation
+                                      ->estimate()
+                                      .extra_resident_bytes;
+    }
   }
   return residency;
 }
@@ -2512,6 +2609,14 @@ std::uint64_t EngineAccess::budget_resident_bytes(Engine &engine) noexcept {
     return 0;
   }
   return engine.impl_->budget->charged_resident_bytes();
+}
+
+std::uint64_t
+EngineAccess::budget_reserved_peak_bytes(Engine &engine) noexcept {
+  if (!engine.impl_ || !engine.impl_->budget) {
+    return 0;
+  }
+  return engine.impl_->budget->reserved_peak_bytes();
 }
 
 EngineAccess::RequestTraceIdentity

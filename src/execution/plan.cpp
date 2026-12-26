@@ -14,6 +14,7 @@
 
 #include "execution/plan.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -23,6 +24,8 @@
 
 namespace edgellm::execution {
 namespace {
+
+std::atomic<PlanReleaseHook> g_plan_release_hook{nullptr};
 
 [[nodiscard]] Error invalid(std::string context) {
   return Error(StatusCode::invalid_argument, std::move(context));
@@ -47,6 +50,10 @@ namespace {
 }
 
 } // namespace
+
+void set_plan_release_hook_for_test(PlanReleaseHook hook) noexcept {
+  g_plan_release_hook.store(hook, std::memory_order_release);
+}
 
 Result<ExecutionPlan> ExecutionPlan::from(const BackendSession &session,
                                           StepIntent intent, Cursor cursor,
@@ -212,6 +219,14 @@ Result<ExecutionPlan> ExecutionPlan::from_scripted(
 ExecutionPlan::ExecutionPlan(StepIntent intent, Cursor cursor,
                              CheckedBatch batch) noexcept
     : intent_(intent), cursor_(cursor), batch_(std::move(batch)) {}
+
+ExecutionPlan::~ExecutionPlan() noexcept {
+  const PlanReleaseHook hook =
+      g_plan_release_hook.load(std::memory_order_acquire);
+  if (hook != nullptr && !batch_.tokens().empty()) {
+    hook(*this);
+  }
+}
 
 ellm_batch_desc ExecutionPlan::view() const noexcept { return batch_.view(); }
 
