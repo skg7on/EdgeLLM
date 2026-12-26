@@ -1023,8 +1023,10 @@ void test_trace_writer_bounds(const std::string &path) {
   TraceWriter default_bound(path + ".default");
   CHECK(default_bound.limit() == edgellm::test::trace::kMaxRecords);
 
-  // A persisted stream at the kMaxRecords bound parses and validates; one
-  // extra record is refused before insertion, leaving the bound records intact.
+  // A persisted stream at a parse bound keeps exactly the bounded records and
+  // refuses one extra record before insertion; the validator's own bound is
+  // the fixed kMaxRecords limit.
+  constexpr std::size_t kSmallBound = 4;
   const std::string bound_path = path + ".bound";
   {
     std::ofstream out(bound_path, std::ios::out | std::ios::trunc);
@@ -1037,20 +1039,30 @@ void test_trace_writer_bounds(const std::string &path) {
         "\"submit_sequence\":0,\"fence_sequence\":0,\"decision_sequence\":0,"
         "\"retirement_sequence\":0,\"expected_k\":0,\"expected_v\":0,"
         "\"available_k\":0,\"available_v\":0,\"terminal_count\":0}\n";
-    for (std::size_t index = 0; index < edgellm::test::trace::kMaxRecords + 1;
-         ++index) {
+    for (std::size_t index = 0; index < kSmallBound + 1; ++index) {
       out << "{\"serial\":" << (index + 1) << middle;
     }
     CHECK(out.good());
   }
   bool bound_ok = false;
   const std::vector<TraceRecord> bound_records =
-      edgellm::test::trace::read_jsonl(bound_path, bound_ok);
+      edgellm::test::trace::read_jsonl(bound_path, bound_ok, kSmallBound);
   CHECK(!bound_ok);
-  CHECK(bound_records.size() == edgellm::test::trace::kMaxRecords);
+  CHECK(bound_records.size() == kSmallBound);
   CHECK(accepts(bound_records));
+
+  std::vector<TraceRecord> at_bound(edgellm::test::trace::kMaxRecords);
+  for (std::size_t index = 0; index < at_bound.size(); ++index) {
+    at_bound[index].serial = index + 1;
+  }
+  CHECK(accepts(at_bound));
   std::vector<TraceRecord> oversized(edgellm::test::trace::kMaxRecords + 1);
+  for (std::size_t index = 0; index < oversized.size(); ++index) {
+    oversized[index].serial = index + 1;
+  }
   CHECK(!accepts(oversized));
+  CHECK(edgellm::test::trace::validate(oversized).reason.find("record bound") !=
+        std::string::npos);
 
   std::remove(written.c_str());
   std::remove((path + ".bounded").c_str());

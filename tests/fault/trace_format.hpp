@@ -872,7 +872,10 @@ inline std::optional<Record> parse_line(std::string_view line) {
 
 // Reads a whole JSONL file. `ok` is false on an unreadable file or any malformed
 // line, so a dropped or truncated observation cannot be silently ignored.
-inline std::vector<Record> read_jsonl(const std::string &path, bool &ok) {
+// At most `limit` records (kMaxRecords by default) are kept; an extra line
+// fails the read before insertion.
+inline std::vector<Record> read_jsonl(const std::string &path, bool &ok,
+                                      std::size_t limit = kMaxRecords) {
   std::vector<Record> records;
   std::ifstream input(path);
   ok = input.is_open();
@@ -892,7 +895,7 @@ inline std::vector<Record> read_jsonl(const std::string &path, bool &ok) {
       ok = false;
       return records;
     }
-    if (records.size() >= kMaxRecords) {
+    if (records.size() >= limit) {
       ok = false;
       return records;
     }
