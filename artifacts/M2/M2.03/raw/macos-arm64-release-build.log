@@ -1,7 +1,0 @@
-[1/6] Building CXX object CMakeFiles/edgellm_m2_completion_protocol.dir/tests/fault/completion_protocol.cpp.o
-[2/6] Linking CXX executable edgellm_m2_completion_protocol
-[3/6] Building CXX object CMakeFiles/edgellm_m2_engine_transaction.dir/tests/integration/engine_transaction.cpp.o
-[4/6] Linking CXX executable edgellm_m2_engine_transaction
-[5/6] Building CXX object CMakeFiles/edgellm_m2_mlx_fence.dir/tests/integration/mlx_fence.cpp.o
-[6/6] Linking CXX executable edgellm-m2-mlx-fence
-ld: warning: ignoring duplicate libraries: 'libedgellm_core.a', 'libedgellm_cpu_ref.a'
