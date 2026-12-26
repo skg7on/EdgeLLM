@@ -263,6 +263,14 @@ edgellm_add_fixture_test(edgellm_m1_tokenizer T-M1-06.tokenizer
   tests/golden/tokenizer.cpp edgellm_core "golden;unit" 60)
 edgellm_use_json(edgellm_m1_tokenizer)
 
+edgellm_add_fixture_test(edgellm_m1_09_resolve T-M1-09.resolve
+  tests/unit/local_recipe.cpp edgellm_core unit 300)
+edgellm_use_json(edgellm_m1_09_resolve)
+
+edgellm_add_fixture_test(edgellm_m1_09_tokenizer T-M1-09.tokenizer
+  tests/golden/qwen_tokenizer.cpp edgellm_core "golden;unit" 300)
+edgellm_use_json(edgellm_m1_09_tokenizer)
+
 edgellm_add_fixture_test(edgellm_m1_attention_ref T-M1-03.attention
   tests/unit/attention_reference.cpp edgellm_cpu_ref unit 60)
 
@@ -314,7 +322,8 @@ set(_edgellm_audit_args
 if(EDGELLM_MLX)
   list(APPEND _edgellm_audit_args
     "-DEDGELLM_MLX_INCLUDE_DIR=${EDGELLM_MLX_INCLUDE_DIR}"
-    "-DEDGELLM_MLX_SMOKE=$<TARGET_FILE:edgellm_mlx>")
+    "-DEDGELLM_MLX_SMOKE=$<TARGET_FILE:edgellm_mlx>"
+    "-DEDGELLM_EXPECTED_MLX_LIBRARY=${EDGELLM_MLX_LIBRARY}")
 endif()
 add_test(NAME T-M0-01.core_audit
   COMMAND "${CMAKE_COMMAND}" ${_edgellm_audit_args}

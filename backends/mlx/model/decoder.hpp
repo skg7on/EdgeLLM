@@ -14,8 +14,11 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 #include <mlx/mlx.h>
@@ -99,6 +102,14 @@ struct MlxModel {
 
   std::vector<Layer> layers;
   mlx::core::array final_norm_w; // [hidden]
+  // Packed tied embedding projection for real MLX-LM parity (quantized_matmul
+  // matches the reference lm_head exactly). Absent for synthetic float32
+  // fixtures that compare against dequantized oracles.
+  std::optional<mlx::core::array> lm_head_weight;
+  std::optional<mlx::core::array> lm_head_scales;
+  std::optional<mlx::core::array> lm_head_biases;
+  std::uint32_t lm_head_group_size = 0;
+  std::uint32_t lm_head_bits = 0;
 };
 
 // Dense per-sequence past: one K/V root per layer, [1, Hkv, prior_kv, head_dim].
@@ -161,7 +172,32 @@ Result<MlxStep> forward_dense_incremental(const MlxModel &model,
                                           const MlxPast &past,
                                           const StepInput &input);
 
-// Logits for the selected rows via the tied lm_head: final_hidden @ embedding^T.
+// Optional test-only instrumentation for parity checks. Production calls pass
+// no capture and pay no extra work.
+struct ForwardCapture {
+  std::function<void(std::string_view boundary,
+                     std::optional<std::size_t> layer,
+                     const mlx::core::array &value)>
+      on_array;
+};
+
+Result<MlxStep>
+forward_dense_incremental_capture(const MlxModel &model, const MlxPast &past,
+                                  const StepInput &input,
+                                  const ForwardCapture &capture);
+
+namespace detail {
+LayerForwardResult layer_forward_capture(
+    const MlxModel &model, const MlxModel::Layer &layer,
+    const mlx::core::array &x, const std::optional<mlx::core::array> &pk,
+    const std::optional<mlx::core::array> &pv, std::uint32_t prior_kv,
+    std::size_t layer_index, const ForwardCapture *capture);
+} // namespace detail
+
+// Logits for the selected rows via the tied lm_head: packed quantized_matmul
+// when the model binds real affine embedding tensors, else dequantized matmul.
+mlx::core::array selected_logits(const MlxModel &model,
+                                 const mlx::core::array &final_hidden);
 mlx::core::array selected_logits(const mlx::core::array &final_hidden,
                                  const mlx::core::array &embedding);
 

@@ -25,6 +25,7 @@
 #include "model/spec.hpp"
 #include "sampling/reference.hpp"
 #include "tokenizer/adapter.hpp"
+#include "tokenizer/stream_decoder.hpp"
 
 namespace edgellm::cli {
 
@@ -36,12 +37,60 @@ struct GenerationOptions {
   std::uint32_t max_new_tokens = 0;
   bool render_text = false;
   std::vector<std::string> stop_strings;
+  // Qwen native driver controls; ignored by the tiny CPU reference path.
+  std::uint32_t prefill_chunk_size = 0; // 0 = one full-prefill chunk
+  std::uint64_t budget_bytes = 8ull << 30;
 };
 
 struct GenerationRun {
   std::vector<TokenId> generated_ids;
   std::uint32_t forward_calls = 0;
   FinishReason reason = FinishReason::max_tokens;
+  // Native request ledger observations (tiny CPU path leaves these at zero).
+  std::uint32_t committed_kv = 0;
+  std::uint32_t cache_capacity = 0;
+  std::uint64_t peak_ledger_bytes = 0;
+  std::uint64_t final_ledger_resident_bytes = 0;
+};
+
+using PieceDecoder = std::function<Result<std::string>(TokenId)>;
+
+// Shared stop matching and output rendering for both the tiny CPU path and the
+// Apple Qwen driver. Every emit flushes its event: one decimal ID line or safe
+// rendered UTF-8 bytes.
+class OutputRenderer {
+public:
+  static Result<OutputRenderer> create(std::ostream &out, bool render_text,
+                                       std::vector<std::string> stop_strings,
+                                       PieceDecoder decode_piece);
+
+  OutputRenderer(OutputRenderer &&) noexcept = default;
+  OutputRenderer &operator=(OutputRenderer &&) noexcept = default;
+  OutputRenderer(const OutputRenderer &) = delete;
+  OutputRenderer &operator=(const OutputRenderer &) = delete;
+
+  // Publishes one retained token. Returns true when a stop string completed.
+  Result<bool> emit(TokenId token);
+
+  // Publishes a terminal EOS token: IDs still print in token mode, while its
+  // text bytes are hidden in rendered mode.
+  Result<void> emit_hidden_text(TokenId token);
+
+  Result<void> finish();
+
+  [[nodiscard]] bool matched_stop() const noexcept {
+    return decoder_.matched_stop();
+  }
+
+private:
+  OutputRenderer(std::ostream &out, bool render_text, StreamDecoder decoder,
+                 PieceDecoder decode_piece, bool has_stop_strings);
+
+  std::ostream *out_ = nullptr;
+  bool render_text_ = false;
+  StreamDecoder decoder_;
+  PieceDecoder decode_piece_;
+  bool has_stop_strings_ = false;
 };
 
 // Runs the portable CPU-reference single-request generation loop. `prompt` is

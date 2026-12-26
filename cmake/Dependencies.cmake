@@ -170,6 +170,33 @@ function(edgellm_verify_vendored_json)
   message(STATUS "Verified vendored nlohmann/json ${_version}")
 endfunction()
 
+
+function(edgellm_verify_vendored_unicode)
+  set(_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../third_party/unicode_nfc")
+  set(_tables "${_root}/unicode_nfc_tables.hpp")
+  set(_provenance "${_root}/PROVENANCE.json")
+  set(_license "${_root}/LICENSE.txt")
+  if(NOT EXISTS "${_tables}" OR NOT EXISTS "${_provenance}" OR
+      NOT EXISTS "${_license}")
+    message(FATAL_ERROR "vendored Unicode NFC files are missing under ${_root}")
+  endif()
+  file(SHA256 "${_tables}" _actual)
+  file(READ "${_provenance}" _provenance_json)
+  string(JSON _version GET "${_provenance_json}" "version")
+  string(JSON _license_id GET "${_provenance_json}" "license")
+  string(JSON _locked GET "${_provenance_json}" "generated_sha256")
+  if(NOT _version STREQUAL "16.0.0" OR NOT _license_id STREQUAL "Unicode-3.0")
+    message(FATAL_ERROR
+      "vendored Unicode NFC provenance is not Unicode 16.0.0 Unicode-3.0")
+  endif()
+  if(NOT _actual STREQUAL _locked)
+    message(FATAL_ERROR
+      "vendored Unicode NFC tables sha256 ${_actual} does not match the "
+      "pinned ${_locked}")
+  endif()
+  message(STATUS "Verified vendored Unicode NFC 16.0.0 tables")
+endfunction()
+
 function(edgellm_use_json target)
   target_include_directories(${target} SYSTEM PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/nlohmann_json")

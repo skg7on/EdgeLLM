@@ -14,22 +14,26 @@
 
 #include "weights.hpp"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <memory>
 #include <new>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include <mlx/allocator.h>
+
+#include "model/checked_arith.hpp"
+#include "model/sha256.hpp"
 
 namespace edgellm {
 namespace {
@@ -42,23 +46,34 @@ Error io_error(std::string context) {
   return Error(StatusCode::io_error, std::move(context));
 }
 
-std::uint64_t read_u64_le(std::string_view bytes) {
+std::uint64_t dtype_width(DType dtype) {
+  switch (dtype) {
+  case DType::float16:
+  case DType::bfloat16:
+    return 2;
+  case DType::float32:
+  case DType::uint32:
+    return 4;
+  }
+  return 0;
+}
+
+std::uint64_t read_u64_le(const std::uint8_t *bytes) {
   std::uint64_t value = 0;
-  for (std::size_t i = 0; i < sizeof(value); ++i) {
-    const auto byte = static_cast<unsigned char>(bytes[i]);
-    value |= static_cast<std::uint64_t>(byte) << (8 * i);
+  for (std::size_t index = 0; index < sizeof(value); ++index) {
+    value |= static_cast<std::uint64_t>(bytes[index]) << (8 * index);
   }
   return value;
 }
 
-std::string read_whole_file(const fs::path &path) {
-  std::ifstream input(path, std::ios::binary);
-  return std::string((std::istreambuf_iterator<char>(input)),
-                     std::istreambuf_iterator<char>());
-}
+struct AllocatedTensor {
+  mlx::core::allocator::Buffer buffer;
+  mlx::core::Shape shape;
+  mlx::core::Dtype dtype = mlx::core::uint32;
+  std::size_t bytes = 0;
+};
 
-Result<mlx::core::array> copy_tensor(std::string_view bytes,
-                                     const ValidatedRange &range) {
+Result<AllocatedTensor> allocate_tensor(const ValidatedRange &range) {
   auto dtype = mlx::core::uint32;
   switch (range.dtype) {
   case DType::float32:
@@ -73,8 +88,27 @@ Result<mlx::core::array> copy_tensor(std::string_view bytes,
   case DType::uint32:
     break;
   default:
-    return fail<mlx::core::array>(Error(StatusCode::unsupported_capability,
-                                        "unsupported dtype for " + range.name));
+    return fail<AllocatedTensor>(Error(StatusCode::unsupported_capability,
+                                       "unsupported dtype for " + range.name));
+  }
+
+  std::uint64_t elements = 1;
+  for (const std::uint64_t dim : range.shape) {
+    auto next = detail::checked_mul(elements, dim, range.name);
+    if (!next) {
+      return fail<AllocatedTensor>(next.error());
+    }
+    elements = next.value();
+  }
+  auto expected_bytes =
+      detail::checked_mul(elements, dtype_width(range.dtype), range.name);
+  if (!expected_bytes) {
+    return fail<AllocatedTensor>(expected_bytes.error());
+  }
+  if (expected_bytes.value() != range.length) {
+    return fail<AllocatedTensor>(
+        Error(StatusCode::invalid_argument,
+              "tensor " + range.name + ": stored byte length mismatch"));
   }
 
   mlx::core::Shape shape;
@@ -82,18 +116,31 @@ Result<mlx::core::array> copy_tensor(std::string_view bytes,
   for (const std::uint64_t dim : range.shape) {
     shape.push_back(static_cast<mlx::core::ShapeElem>(dim));
   }
-
   namespace allocator = mlx::core::allocator;
-  auto buffer = allocator::malloc(bytes.size());
-  const auto free_buffer = [buffer](void *) { allocator::free(buffer); };
-  std::unique_ptr<void, decltype(free_buffer)> owner(buffer.ptr(), free_buffer);
-  if (!bytes.empty()) {
-    std::memcpy(buffer.raw_ptr(), bytes.data(), bytes.size());
+  auto buffer = allocator::malloc(static_cast<std::size_t>(range.length));
+  return ok(AllocatedTensor{std::move(buffer), std::move(shape), dtype,
+                            static_cast<std::size_t>(range.length)});
+}
+
+// Reads exactly `bytes` from `input` into `destination`, hashing each chunk on
+// the bytes actually consumed. Returns io_error on a short or failed read.
+Status read_and_hash(std::ifstream &input, std::uint8_t *destination,
+                     std::uint64_t bytes, Sha256 &hasher,
+                     const std::string &shard) {
+  constexpr std::uint64_t kChunk = 1u << 20;
+  std::uint64_t offset = 0;
+  while (offset < bytes) {
+    const std::uint64_t take = std::min(kChunk, bytes - offset);
+    input.read(reinterpret_cast<char *>(destination + offset),
+               static_cast<std::streamsize>(take));
+    if (input.gcount() != static_cast<std::streamsize>(take)) {
+      return fail<void>(io_error("shard " + shard + " changed during loading"));
+    }
+    hasher.update(std::span<const std::uint8_t>(
+        destination + offset, static_cast<std::size_t>(take)));
+    offset += take;
   }
-  // The buffer constructor adopts this allocation without a second copy.
-  mlx::core::array array(buffer, std::move(shape), dtype);
-  owner.release();
-  return ok(std::move(array));
+  return ok();
 }
 
 } // namespace
@@ -161,49 +208,120 @@ Result<MlxWeights> load_weights(const ValidatedCheckpoint &checkpoint,
     }
     entry->second.push_back(&range);
   }
+  std::ranges::sort(shards);
+
+  std::unordered_map<std::string, const ValidatedCheckpoint::ShardExpectation *>
+      expectations;
+  for (const ValidatedCheckpoint::ShardExpectation &expectation :
+       checkpoint.shards) {
+    if (!expectations.emplace(expectation.name, &expectation).second) {
+      return fail<MlxWeights>(Error(
+          StatusCode::invalid_argument,
+          "load_weights: duplicate shard expectation " + expectation.name));
+    }
+  }
 
   std::unordered_map<std::string, mlx::core::array> arrays;
   arrays.reserve(checkpoint.ranges.size());
-  std::uint64_t charged = 0;
+  std::uint64_t published_resident = 0;
 
   auto cleanup = [&]() {
     arrays.clear();
     mlx::core::synchronize();
-    if (charged > 0) {
-      budget.release(MemoryEstimate{charged, 0, 0, 0});
+    if (published_resident > 0) {
+      budget.release(MemoryEstimate{published_resident, 0, 0, 0});
+      published_resident = 0;
     }
   };
 
   for (const std::string &shard : shards) {
     const fs::path shard_path = fs::path(checkpoint.root) / shard;
-    const std::string bytes = read_whole_file(shard_path);
-    constexpr std::size_t kHeaderLengthBytes = sizeof(std::uint64_t);
-    if (bytes.size() < kHeaderLengthBytes) {
-      cleanup();
-      return fail<MlxWeights>(io_error("cannot read shard header: " + shard));
+    auto &ranges = by_shard.at(shard);
+    std::ranges::sort(
+        ranges, [](const ValidatedRange *left, const ValidatedRange *right) {
+          return left->offset < right->offset;
+        });
+
+    const ValidatedCheckpoint::ShardExpectation *expectation = nullptr;
+    const auto expectation_it = expectations.find(shard);
+    if (expectation_it != expectations.end()) {
+      expectation = expectation_it->second;
     }
-    const std::uint64_t header_size = read_u64_le(bytes);
-    if (header_size > bytes.size() - kHeaderLengthBytes) {
+
+    std::error_code error;
+    const std::uint64_t actual_size = fs::file_size(shard_path, error);
+    if (error) {
+      cleanup();
+      return fail<MlxWeights>(io_error("cannot stat shard " + shard));
+    }
+    if (expectation != nullptr && actual_size != expectation->bytes) {
       cleanup();
       return fail<MlxWeights>(
-          io_error("invalid shard header length: " + shard));
+          io_error("shard " + shard + " size changed during loading"));
     }
-    const auto payload =
-        std::string_view(bytes).substr(kHeaderLengthBytes + header_size);
 
-    const auto &ranges = by_shard.at(shard);
-    std::uint64_t shard_resident = 0;
-    for (const ValidatedRange *range : ranges) {
-      if (range->offset > payload.size() ||
-          range->length > payload.size() - range->offset) {
+    // Determine where the payload starts. A validated checkpoint records it;
+    // a synthetic checkpoint used by unit tests has its header re-read here.
+    std::uint64_t data_start = 0;
+    if (expectation != nullptr) {
+      data_start = expectation->data_start;
+      if (data_start < 8 || data_start > expectation->bytes) {
         cleanup();
-        return fail<MlxWeights>(io_error(
-            "shard " + shard + " does not contain tensor " + range->name));
+        return fail<MlxWeights>(
+            Error(StatusCode::invalid_argument,
+                  "load_weights: invalid shard expectation " + shard));
       }
-      shard_resident += range->length;
+    } else {
+      std::ifstream probe(shard_path, std::ios::binary);
+      std::array<std::uint8_t, 8> prefix{};
+      probe.read(reinterpret_cast<char *>(prefix.data()),
+                 static_cast<std::streamsize>(prefix.size()));
+      if (probe.gcount() != static_cast<std::streamsize>(prefix.size())) {
+        cleanup();
+        return fail<MlxWeights>(io_error("cannot read shard header: " + shard));
+      }
+      data_start = prefix.size() + read_u64_le(prefix.data());
+      if (data_start > actual_size) {
+        cleanup();
+        return fail<MlxWeights>(
+            io_error("invalid shard header length: " + shard));
+      }
     }
 
-    const MemoryEstimate estimate{shard_resident, bytes.size(), 0, 0};
+    std::uint64_t shard_resident = 0;
+    std::uint64_t cursor = 0;
+    for (const ValidatedRange *range : ranges) {
+      if (range->offset != cursor) {
+        cleanup();
+        return fail<MlxWeights>(
+            Error(StatusCode::invalid_argument,
+                  "load_weights: noncontiguous tensor ranges in " + shard));
+      }
+      auto next = detail::checked_add(shard_resident, range->length,
+                                      "load_weights resident");
+      if (!next) {
+        cleanup();
+        return fail<MlxWeights>(next.error());
+      }
+      shard_resident = next.value();
+      auto cursor_next =
+          detail::checked_add(cursor, range->length, "load_weights offset");
+      if (!cursor_next) {
+        cleanup();
+        return fail<MlxWeights>(cursor_next.error());
+      }
+      cursor = cursor_next.value();
+    }
+    if (data_start + shard_resident != actual_size) {
+      cleanup();
+      return fail<MlxWeights>(
+          io_error("load_weights: shard payload length mismatch for " + shard));
+    }
+
+    // Admit the shard's resident arrays plus the bounded header frame. The
+    // payload is copied straight from the file into MLX buffers in chunks and
+    // hashed on the same bytes, so no whole-shard staging buffer exists.
+    const MemoryEstimate estimate{shard_resident, data_start, 0, 0};
     if (!budget.reserve(estimate)) {
       cleanup();
       return fail<MlxWeights>(
@@ -211,19 +329,60 @@ Result<MlxWeights> load_weights(const ValidatedCheckpoint &checkpoint,
                 "load_weights: budget reserve failed at shard " + shard));
     }
 
-    charged += shard_resident;
     const Status staged = [&]() -> Status {
       try {
+        std::ifstream input(shard_path, std::ios::binary);
+        if (!input) {
+          return fail<void>(io_error("cannot open shard " + shard));
+        }
+        Sha256 hasher;
+        std::array<std::uint8_t, 64 * 1024> header_window{};
+        std::uint64_t header_remaining = data_start;
+        while (header_remaining > 0) {
+          const std::uint64_t take =
+              std::min<std::uint64_t>(header_remaining, header_window.size());
+          input.read(reinterpret_cast<char *>(header_window.data()),
+                     static_cast<std::streamsize>(take));
+          if (input.gcount() != static_cast<std::streamsize>(take)) {
+            return fail<void>(
+                io_error("shard " + shard + " changed during loading"));
+          }
+          hasher.update(std::span<const std::uint8_t>(
+              header_window.data(), static_cast<std::size_t>(take)));
+          header_remaining -= take;
+        }
+
         std::vector<mlx::core::array> shard_arrays;
         shard_arrays.reserve(ranges.size());
         for (const ValidatedRange *range : ranges) {
-          auto array =
-              copy_tensor(payload.substr(range->offset, range->length), *range);
-          if (!array) {
-            return fail<void>(array.error());
+          auto allocated = allocate_tensor(*range);
+          if (!allocated) {
+            return fail<void>(allocated.error());
           }
-          shard_arrays.push_back(array.value());
-          arrays.emplace(range->name, std::move(array).value());
+          AllocatedTensor &tensor = allocated.value();
+          auto *destination =
+              reinterpret_cast<std::uint8_t *>(tensor.buffer.raw_ptr());
+          if (auto status = read_and_hash(input, destination, range->length,
+                                          hasher, shard);
+              !status) {
+            mlx::core::allocator::free(tensor.buffer);
+            return status;
+          }
+          mlx::core::array array(tensor.buffer, std::move(tensor.shape),
+                                 tensor.dtype);
+          shard_arrays.push_back(array);
+          arrays.emplace(range->name, std::move(array));
+        }
+
+        std::uint8_t extra = 0;
+        input.read(reinterpret_cast<char *>(&extra), 1);
+        if (input.gcount() != 0) {
+          return fail<void>(
+              io_error("shard " + shard + " grew during loading"));
+        }
+        const std::string digest = "sha256:" + hex_encode(hasher.finish());
+        if (expectation != nullptr && digest != expectation->sha256) {
+          return fail<void>(io_error("shard " + shard + " hash mismatch"));
         }
         mlx::core::eval(shard_arrays);
         mlx::core::synchronize();
@@ -237,15 +396,17 @@ Result<MlxWeights> load_weights(const ValidatedCheckpoint &checkpoint,
       }
     }();
 
-    budget.commit(estimate);
     if (!staged) {
+      budget.rollback(estimate);
       cleanup();
       return fail<MlxWeights>(staged.error());
     }
+    budget.commit(estimate);
+    published_resident += shard_resident;
   }
 
   MlxWeights result(budget, std::move(arrays), checkpoint.tied_aliases,
-                    charged);
+                    published_resident);
   return ok(std::move(result));
 }
 

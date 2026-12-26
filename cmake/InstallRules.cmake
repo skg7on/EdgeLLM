@@ -27,6 +27,7 @@ if(EDGELLM_MLX)
     install(FILES "${EDGELLM_MLX_LIBRARY}" "${EDGELLM_MLX_METALLIB}"
       DESTINATION "${CMAKE_INSTALL_LIBDIR}")
     foreach(_edgellm_mlx_executable IN ITEMS
+        edgellm
         edgellm-mlx-smoke
         edgellm-mlx-ops-probe)
       install(CODE "

@@ -66,7 +66,21 @@ Result<MlxModel> build_model(const ModelSpec &spec, const MlxWeights &weights,
                  std::move(embedding),
                  spec.architecture == Architecture::tiny_gqa,
                  {},
-                 std::move(final_norm.value())};
+                 std::move(final_norm.value()),
+                 std::nullopt,
+                 std::nullopt,
+                 std::nullopt,
+                 0,
+                 0};
+  if (spec.architecture != Architecture::tiny_gqa &&
+      (quant.scales_dtype() == DType::float16 ||
+       quant.scales_dtype() == DType::bfloat16)) {
+    model.lm_head_weight = emb_w.value();
+    model.lm_head_scales = emb_s.value();
+    model.lm_head_biases = emb_b.value();
+    model.lm_head_group_size = quant.group_size();
+    model.lm_head_bits = quant.bits();
+  }
   model.layers.reserve(spec.num_hidden_layers);
   for (std::uint32_t i = 0; i < spec.num_hidden_layers; ++i) {
     const std::string prefix = "model.layers." + std::to_string(i);
@@ -144,20 +158,31 @@ Result<MlxModel> bind_model(const ModelSpec &spec, const MlxWeights &weights) {
       });
 }
 
-LayerForwardResult layer_forward(const MlxModel &model,
-                                 const MlxModel::Layer &layer,
-                                 const mlx::core::array &x,
-                                 const std::optional<mlx::core::array> &pk,
-                                 const std::optional<mlx::core::array> &pv,
-                                 std::uint32_t prior_kv) {
+namespace detail {
+
+LayerForwardResult layer_forward_capture(
+    const MlxModel &model, const MlxModel::Layer &layer,
+    const mlx::core::array &x, const std::optional<mlx::core::array> &pk,
+    const std::optional<mlx::core::array> &pv, std::uint32_t prior_kv,
+    std::size_t layer_index, const ForwardCapture *capture) {
+  auto record = [&](std::string_view boundary, const mlx::core::array &value) {
+    if (capture != nullptr && capture->on_array) {
+      capture->on_array(boundary, layer_index, value);
+    }
+  };
   const ModelSpec &spec = model.spec;
   const std::uint32_t heads = spec.num_attention_heads;
   const std::uint32_t kv_heads = spec.num_key_value_heads;
   const std::uint32_t head_dim = spec.head_dim;
   const std::uint32_t q_len = static_cast<std::uint32_t>(x.shape(0));
   const float eps = static_cast<float>(spec.rms_norm_eps);
+  const int hidden = static_cast<int>(spec.hidden_size);
 
   mlx::core::array h = mlx::core::fast::rms_norm(x, layer.attn_norm_w, eps);
+  if (capture != nullptr && capture->on_array) {
+    record("attn_norm",
+           mlx::core::reshape(h, {1, static_cast<int>(q_len), hidden}));
+  }
   mlx::core::array q = layer.q_proj.apply(h);
   mlx::core::array k = layer.k_proj.apply(h);
   mlx::core::array v = layer.v_proj.apply(h);
@@ -188,11 +213,19 @@ LayerForwardResult layer_forward(const MlxModel &model,
   q = mlx::core::reshape(q, {1, hq, ql, hd});
   k = mlx::core::reshape(k, {1, hkv, ql, hd});
   v = mlx::core::reshape(v, {1, hkv, ql, hd});
+  if (capture != nullptr && capture->on_array) {
+    record("q_before_rope", q);
+    record("k_before_rope", k);
+  }
 
   q = apply_rope(q, head_dim, model.rope_traditional, spec.rope_theta,
                  prior_kv);
   k = apply_rope(k, head_dim, model.rope_traditional, spec.rope_theta,
                  prior_kv);
+  if (capture != nullptr && capture->on_array) {
+    record("q_after_rope", q);
+    record("k_after_rope", k);
+  }
 
   const mlx::core::array k_new = k; // [1, Hkv, Q, D] this step only
   const mlx::core::array v_new = v;
@@ -201,6 +234,10 @@ LayerForwardResult layer_forward(const MlxModel &model,
       pk.has_value() ? mlx::core::concatenate({*pk, k}, 2) : k;
   mlx::core::array v_full =
       pv.has_value() ? mlx::core::concatenate({*pv, v}, 2) : v;
+  if (capture != nullptr && capture->on_array) {
+    record("k_cache", k_full);
+    record("v_cache", v_full);
+  }
 
   mlx::core::array mask = causal_mask(q_len, prior_kv);
   mlx::core::array attn = gqa_attention(q, k_full, v_full, mask, head_dim);
@@ -208,17 +245,47 @@ LayerForwardResult layer_forward(const MlxModel &model,
   attn = mlx::core::reshape(attn, {hq, ql, hd});
   attn = mlx::core::transpose(attn, {1, 0, 2});
   attn = mlx::core::reshape(attn, {ql, hq * hd});
-  mlx::core::array out = mlx::core::add(x, layer.o_proj.apply(attn));
+  const int attention_width = hq * hd;
+  if (capture != nullptr && capture->on_array) {
+    record("attn_before_o_proj",
+           mlx::core::reshape(attn, {1, ql, attention_width}));
+  }
+  mlx::core::array attn_out = layer.o_proj.apply(attn);
+  mlx::core::array out = mlx::core::add(x, attn_out);
+  if (capture != nullptr && capture->on_array) {
+    record("attn_out", mlx::core::reshape(attn_out, {1, ql, hidden}));
+    record("residual1", mlx::core::reshape(out, {1, ql, hidden}));
+  }
 
   mlx::core::array z = mlx::core::fast::rms_norm(out, layer.ffn_norm_w, eps);
+  if (capture != nullptr && capture->on_array) {
+    record("ffn_norm", mlx::core::reshape(z, {1, ql, hidden}));
+  }
   mlx::core::array gate = layer.gate_proj.apply(z);
   mlx::core::array up = layer.up_proj.apply(z);
   mlx::core::array act = mlx::core::multiply(mlx_silu(gate), up);
-  out = mlx::core::add(out, layer.down_proj.apply(act));
+  mlx::core::array ffn_out = layer.down_proj.apply(act);
+  out = mlx::core::add(out, ffn_out);
+  if (capture != nullptr && capture->on_array) {
+    record("ffn_out", mlx::core::reshape(ffn_out, {1, ql, hidden}));
+    record("residual2", mlx::core::reshape(out, {1, ql, hidden}));
+  }
 
   return LayerForwardResult{std::move(out), std::move(k_full),
                             std::move(v_full), std::move(k_new),
                             std::move(v_new)};
+}
+
+} // namespace detail
+
+LayerForwardResult layer_forward(const MlxModel &model,
+                                 const MlxModel::Layer &layer,
+                                 const mlx::core::array &x,
+                                 const std::optional<mlx::core::array> &pk,
+                                 const std::optional<mlx::core::array> &pv,
+                                 std::uint32_t prior_kv) {
+  return detail::layer_forward_capture(model, layer, x, pk, pv, prior_kv, 0,
+                                       nullptr);
 }
 
 } // namespace edgellm::mlx_backend

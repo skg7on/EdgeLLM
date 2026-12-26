@@ -1,0 +1,8 @@
+      Start 14: T-M1-09.native
+ 8/30 Test #14: T-M1-09.native ...................   Passed   92.20 sec
+      Start 53: T-M1-09.resolve
+18/30 Test #53: T-M1-09.resolve ..................   Passed    7.53 sec
+      Start 54: T-M1-09.tokenizer
+19/30 Test #54: T-M1-09.tokenizer ................   Passed    6.47 sec
+      Start 65: T-M1-09.installed
+28/30 Test #65: T-M1-09.installed ................   Passed   53.72 sec

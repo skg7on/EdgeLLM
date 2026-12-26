@@ -1,0 +1,81 @@
+{
+  "commands": {
+    "configure_build_debug": "cmake --preset macos-arm64-debug -DPython3_EXECUTABLE=$PWD/.venv/bin/python && cmake --build --preset macos-arm64-debug",
+    "inventory": "ctest --preset macos-arm64-debug -N -R '^T-M1-09[.]'",
+    "linux_arm64": "cmake --preset linux-arm64-debug && cmake --build --preset linux-arm64-debug && ctest --preset linux-arm64-debug --no-tests=error --output-on-failure",
+    "m109_cases": "ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-09[.]'",
+    "mac_regressions": "ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-(M0-01[.](core_audit|installed)|M1-(0[1-7]|09)[.]|M2-02[.]core_audit)'",
+    "oracle_anchor": "python -m tools.oracle.qualify_fixtures verify --reference $QWEN25_EVIDENCE/calibration/r01 --candidate $QWEN25_EVIDENCE/holdout/r04 --tolerances artifacts/M0/M0.03/tolerances/qwen2.5-1.5b-instruct.json --out $QWEN25_CASES/oracle-check.json",
+    "oracle_export_cli": "python -B -m tools.oracle.export_qwen_cli --lock fixtures/manifests/qwen2.5-1.5b-instruct.json --model-root \"$QWEN25_MODEL_ROOT\" --prompt \"explain how kv cache works\" --max-new-tokens 256 --out \"$QWEN25_CASES/acceptance\"",
+    "oracle_export_short": "python -B -m tools.oracle.export_mlx_lm --lock fixtures/manifests/qwen2.5-1.5b-instruct.json --model-root \"$QWEN25_MODEL_ROOT\" --cases fixtures/oracle-cases.json --out \"$QWEN25_CASES/short\"",
+    "release_installed": "cmake --preset macos-arm64-release -DPython3_EXECUTABLE=$PWD/.venv/bin/python && cmake --build --preset macos-arm64-release && ctest --preset macos-arm64-release --no-tests=error --output-on-failure -R '^T-M1-09[.]installed$'",
+    "tests_disabled_release": "cmake --preset macos-arm64-release -B \"$scratch/build\" -DEDGELLM_TESTS=OFF && cmake --build \"$scratch/build\" && cmake --install \"$scratch/build\" --prefix \"$scratch/stage\" && mv \"$scratch/stage\" \"$scratch/moved\" && (cd \"$scratch/empty\" && env -i PATH=\"$scratch/moved/bin\" HOME=\"$scratch/empty\" edgellm generate --model \"$QWEN25_MODEL_ROOT\" --prompt \"explain how kv cache works\" --max-new-tokens 256 --text)"
+  },
+  "environment": {
+    "linux_arm64": "Ubuntu 26.04 LTS aarch64, GCC 15.2.0, CMake 4.2.3, MLX disabled",
+    "macos": "macOS 27.2.1 (26B131), Apple M5, arm64, Apple clang 21.0.0, CMake 4.2.3, MLX 0.30.5, Python 3.14.8/MLX-LM 0.30.6 offline tooling only"
+  },
+  "inputs": {
+    "dependencies_lock_note": "cmake/dependencies.lock.json remains byte-identical to the M0-bound lock; Unicode 16.0.0 NFC tables are vendored with third_party/unicode_nfc/PROVENANCE.json and verified at configure time (following the M1.01 vendored pin precedent).",
+    "frozen_receipt_cli_json_sha256": "a4f54dafee38fd49a9e433fe2a08d1162bca39afb8aa059bb326e33fd055fb18",
+    "frozen_receipt_prompt_ids_sha256": "20f4165b7d2d8c80f61f3f6b890383bd2392495de12165b1c223a10d4fa03353",
+    "frozen_short_fixture_sha256": "bef658ee59d4e90ec85fecc20b34089f9d6e62cead870019f879de9347ee0a1f",
+    "lock": {
+      "config_file_sha256": "sha256:636d3e2a15e8914b8cf82b05cc2288a811f9bd93c3bf1afc00cab701a70b47c0",
+      "config_sha256": "sha256:f4c47af769de46ac59942d5b1dfb5b080faced0392aebd57985d78dcaf5af9ef",
+      "id": "qwen2.5-1.5b-instruct-4bit",
+      "manifest_sha256": "sha256:e46683ccad6d88e29d9c8ebab164f9c16590d511b5412b0dc6cd3a1521d31c90",
+      "merges_sha256": "sha256:df8a8d91b3b66c8bcdce7e8fa94e7c0382e87115bc024283429f64c9274e53a2",
+      "model_safetensors_bytes": 868628559,
+      "path": "fixtures/manifests/qwen2.5-1.5b-instruct.json",
+      "revision": "8b403126fc14f14cfc99bb4cfa72ecbc129ea677",
+      "sha256": "9a7a65ec20d168508ba0ea267b2a7acbea95dcfa20b95bb7e513000a6aa027ef",
+      "six_tokenizer_files": [
+        {
+          "bytes": 605,
+          "path": "added_tokens.json",
+          "sha256": "sha256:58b54bbe36fc752f79a24a271ef66a0a0830054b4dfad94bde757d851968060b"
+        },
+        {
+          "bytes": 1671853,
+          "path": "merges.txt",
+          "sha256": "sha256:8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"
+        },
+        {
+          "bytes": 613,
+          "path": "special_tokens_map.json",
+          "sha256": "sha256:76862e765266b85aa9459767e33cbaf13970f327a0e88d1c65846c2ddd3a1ecd"
+        },
+        {
+          "bytes": 7031673,
+          "path": "tokenizer.json",
+          "sha256": "sha256:a8506e7111b80c6d8635951a02eab0f4e1a8e4e5772da83846579e97b16f61bf"
+        },
+        {
+          "bytes": 7308,
+          "path": "tokenizer_config.json",
+          "sha256": "sha256:f7c61e32b7a17d19bf8e7037dcb74079a833e53ea9801f24008cac68458f03b7"
+        },
+        {
+          "bytes": 2776833,
+          "path": "vocab.json",
+          "sha256": "sha256:ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+        }
+      ],
+      "template_sha256": "sha256:d5495a1e5db0611132a97e46a65dbb64a642a499421228b9c8b93229097fa9a4",
+      "tokenizer_sha256": "sha256:825aedf00e24538d1b3fe379c260ddbd4f670035250270c28625c49ff3917a70",
+      "vocab_sha256": "sha256:ad4d31eeecee643f77d4c22e75e48220ced27b0661e74755b22f3060532a8f44"
+    },
+    "oracle_cases_sha256": "c80fb1a91ee86de3479f073f9a707c58bb226b97a7c552488e90c388b0a177e2",
+    "tokenizer_vectors_sha256": "b83f0a5096ae96826939a7b481c91d1e06123bb6f177c50ef19f82c4f0dfda50",
+    "unicode_nfc_provenance": "third_party/unicode_nfc/PROVENANCE.json"
+  },
+  "schema": 1,
+  "structured_results": [
+    "memory.json",
+    "parity.json",
+    "gate.json"
+  ],
+  "tested_revision": "d3daa131b006d013dca9c3a054644bd7034b74ed",
+  "work_package": "M1.09"
+}

@@ -44,6 +44,13 @@ struct ValidatedCheckpoint {
   std::string root;
   std::vector<ValidatedRange> ranges;
   std::vector<TiedAlias> tied_aliases;
+  struct ShardExpectation {
+    std::string name;
+    std::uint64_t bytes = 0;
+    std::string sha256;
+    std::uint64_t data_start = 0;
+  };
+  std::vector<ShardExpectation> shards;
 };
 
 // Reconciles parsed physical tensors against the validated manifest: exact

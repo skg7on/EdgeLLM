@@ -1,0 +1,65 @@
+{
+  "code_revision": "d3daa131b006d013dca9c3a054644bd7034b74ed",
+  "decision": "PASS",
+  "evidence_retention": {
+    "note": "Raw logs, checkpoint files and full reference arrays were never committed; redacted transcripts and structured summaries are retained in artifacts/M1/M1.09.",
+    "raw_pruned": false
+  },
+  "generated": "2026-12-26",
+  "revision": "d3daa131b006d013dca9c3a054644bd7034b74ed",
+  "revision_state": "Tested worktree revision d3daa131b006d013dca9c3a054644bd7034b74ed; evidence commit follows separately. Summary evidence only; raw logs, model snapshot and full arrays remain outside Git under ignored local stores.",
+  "rows": [
+    {
+      "evidence": "artifacts/M1/M1.09/README.md",
+      "id": "resolve",
+      "reason": "T-M1-09.resolve: content-based resolution, renamed/read-only view, duplicate/conflict and corruption rejection, root unchanged",
+      "required": true,
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "evidence": "artifacts/M1/M1.09/README.md",
+      "id": "tokenizer",
+      "reason": "T-M1-09.tokenizer: Qwen2.5 NFC/byte-BPE/chat vectors, streaming stops/split UTF-8, digest and corrupted-file rejection",
+      "required": true,
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "evidence": "artifacts/M1/M1.09/parity.json",
+      "id": "native-direct-control",
+      "reason": "T-M1-09.native: one real MLX load, native forwards, float16 cache at every commit, exact greedy IDs and 336 frozen slice comparisons",
+      "required": true,
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "evidence": "artifacts/M1/M1.09/memory.json",
+      "id": "memory-bounds",
+      "reason": "one request ledger across load/cache/append/candidates/scratch; B succeeds and B-1 rejects; abort and load/unload release charges",
+      "required": true,
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "evidence": "artifacts/M1/M1.09/README.md",
+      "id": "installed",
+      "reason": "T-M1-09.installed: relocated offline CLI streams exact 256-ID receipt bytes; Debug, Release and tests-disabled Release; negative resource controls",
+      "required": true,
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "evidence": "artifacts/M1/M1.09/README.md",
+      "id": "linux-arm64-portable",
+      "reason": "linux-arm64-debug: 50 passed, 1 expected skipped MLX-only check; tiny CLI and portability audits pass",
+      "required": true,
+      "status": "PASS",
+      "target": "linux-arm64"
+    }
+  ],
+  "schema": 1,
+  "status": "complete",
+  "target": "apple-m5",
+  "work_package": "M1.09"
+}

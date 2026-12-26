@@ -59,4 +59,12 @@ Result<SafetensorsHeader> parse_safetensors(std::span<const std::uint8_t> bytes,
                                             std::string_view shard,
                                             const ReaderLimits &limits);
 
+// Parses only the safetensors JSON header against a separately known data
+// section size. The loader uses this with a bounded header read instead of
+// materializing a whole shard in memory.
+Result<SafetensorsHeader>
+parse_safetensors_header(std::span<const std::uint8_t> header_json,
+                         std::uint64_t data_size, std::string_view shard,
+                         const ReaderLimits &limits);
+
 } // namespace edgellm

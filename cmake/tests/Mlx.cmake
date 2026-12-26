@@ -131,3 +131,27 @@ endfunction()
 
 edgellm_add_trace_test(T-M0-02.trace edgellm_mlx_async_probe m0.02-trace.gputrace)
 edgellm_add_trace_test(T-M1-08.trace edgellm_m1_mlx_decoder m1.08-trace.gputrace)
+
+edgellm_add_mlx_executable(edgellm_m1_09_native edgellm-m1-09-native
+  tests/integration/qwen_generation.cpp)
+target_include_directories(edgellm_m1_09_native PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/apps/cli"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends/mlx"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends/cpu_ref"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+edgellm_use_json(edgellm_m1_09_native)
+target_link_libraries(edgellm_m1_09_native PRIVATE
+  edgellm_mlx_driver)
+target_compile_definitions(edgellm_m1_09_native PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME T-M1-09.native
+  COMMAND edgellm_m1_09_native
+    $<TARGET_FILE:edgellm_cli>
+    $<TARGET_FILE:edgellm_native_generate>)
+set_tests_properties(T-M1-09.native PROPERTIES
+  LABELS "integration;mlx"
+  TIMEOUT 600)
+
+add_executable(edgellm_installed_stream_probe
+  tests/integration/installed_stream_probe.cpp)
+edgellm_configure_cxx(edgellm_installed_stream_probe PRIVATE)
