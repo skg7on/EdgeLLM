@@ -18,8 +18,10 @@
   "paths": [
     {
       "available_k": 2,
+      "available_outputs": 1,
       "available_v": 2,
       "expected_k": 2,
+      "expected_outputs": 1,
       "expected_v": 2,
       "fence_proven": true,
       "greedy_match": true,
@@ -324,8 +326,10 @@
     },
     {
       "available_k": 2,
+      "available_outputs": 1,
       "available_v": 2,
       "expected_k": 2,
+      "expected_outputs": 1,
       "expected_v": 2,
       "fence_proven": true,
       "greedy_match": true,
@@ -608,8 +612,10 @@
     },
     {
       "available_k": 2,
+      "available_outputs": 1,
       "available_v": 2,
       "expected_k": 2,
+      "expected_outputs": 1,
       "expected_v": 2,
       "fence_proven": true,
       "greedy_match": true,
@@ -892,8 +898,10 @@
     },
     {
       "available_k": 2,
+      "available_outputs": 0,
       "available_v": 2,
       "expected_k": 2,
+      "expected_outputs": 0,
       "expected_v": 2,
       "fence_proven": true,
       "greedy_match": true,
@@ -914,8 +922,10 @@
     },
     {
       "available_k": 2,
+      "available_outputs": 0,
       "available_v": 2,
       "expected_k": 2,
+      "expected_outputs": 0,
       "expected_v": 2,
       "fence_proven": true,
       "greedy_match": true,
@@ -936,8 +946,10 @@
     },
     {
       "available_k": 2,
+      "available_outputs": 1,
       "available_v": 2,
       "expected_k": 2,
+      "expected_outputs": 1,
       "expected_v": 2,
       "fence_proven": true,
       "greedy_match": true,
@@ -1220,8 +1232,10 @@
     },
     {
       "available_k": 2,
+      "available_outputs": 1,
       "available_v": 2,
       "expected_k": 2,
+      "expected_outputs": 1,
       "expected_v": 2,
       "fence_proven": true,
       "greedy_match": true,
@@ -1503,7 +1517,9 @@
       "retired": true
     },
     {
+      "available_outputs": 1,
       "early_releases": 0,
+      "expected_outputs": 1,
       "fence_proven": true,
       "id": "cancellation_after_enqueue",
       "max_kv_abs_error": null,
