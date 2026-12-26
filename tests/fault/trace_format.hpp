@@ -924,6 +924,7 @@ public:
 
   [[nodiscard]] bool ok() const noexcept { return ok_; }
   [[nodiscard]] std::size_t count() const noexcept { return count_; }
+  [[nodiscard]] std::size_t limit() const noexcept { return limit_; }
   [[nodiscard]] const std::string &path() const noexcept { return path_; }
 
   void observe(Record record) {

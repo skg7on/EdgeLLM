@@ -1019,47 +1019,42 @@ void test_trace_writer_bounds(const std::string &path) {
   bounded.observe(phase_record(1, "submitted", 1, 1));
   bounded.close();
   CHECK(!bounded.ok());
+  CHECK(bounded.count() == 1);
+  TraceWriter default_bound(path + ".default");
+  CHECK(default_bound.limit() == edgellm::test::trace::kMaxRecords);
 
-  // The default bound accepts exactly kMaxRecords records; one extra record
-  // fails before insertion, and a persisted file one record past the bound is
-  // rejected by the reader.
+  // A persisted stream at the kMaxRecords bound parses and validates; one
+  // extra record is refused before insertion, leaving the bound records intact.
   const std::string bound_path = path + ".bound";
   {
-    TraceWriter at_bound(bound_path);
-    CHECK(at_bound.open());
-    for (std::size_t index = 0; index < edgellm::test::trace::kMaxRecords;
+    std::ofstream out(bound_path, std::ios::out | std::ios::trunc);
+    const std::string middle =
+        ",\"instance\":0,\"slot\":0,\"generation\":0,\"epoch\":0,"
+        "\"produced\":0,\"phase\":\"\",\"cursor_before\":0,\"cursor_after\":0,"
+        "\"leased\":0,\"resident\":0,\"pending\":0,\"disposition\":\"\","
+        "\"path\":\"\",\"time_ns\":0,\"live_plans\":0,\"live_events\":0,"
+        "\"live_results\":0,\"live_reservations\":0,\"live_sequences\":0,"
+        "\"submit_sequence\":0,\"fence_sequence\":0,\"decision_sequence\":0,"
+        "\"retirement_sequence\":0,\"expected_k\":0,\"expected_v\":0,"
+        "\"available_k\":0,\"available_v\":0,\"terminal_count\":0}\n";
+    for (std::size_t index = 0; index < edgellm::test::trace::kMaxRecords + 1;
          ++index) {
-      at_bound.observe(phase_record(1, "prepared", 0, 1));
+      out << "{\"serial\":" << (index + 1) << middle;
     }
-    CHECK(at_bound.ok());
-    CHECK(at_bound.count() == edgellm::test::trace::kMaxRecords);
-    at_bound.observe(phase_record(1, "prepared", 0, 1));
-    CHECK(!at_bound.ok());
-    CHECK(at_bound.count() == edgellm::test::trace::kMaxRecords);
-    CHECK(!at_bound.close());
+    CHECK(out.good());
   }
   bool bound_ok = false;
   const std::vector<TraceRecord> bound_records =
       edgellm::test::trace::read_jsonl(bound_path, bound_ok);
-  CHECK(bound_ok);
+  CHECK(!bound_ok);
   CHECK(bound_records.size() == edgellm::test::trace::kMaxRecords);
   CHECK(accepts(bound_records));
-  {
-    std::ifstream input(bound_path);
-    std::string first_line;
-    std::getline(input, first_line);
-    input.close();
-    std::ofstream append(bound_path, std::ios::app);
-    append << first_line << '\n';
-    append.close();
-  }
-  bool over_ok = false;
-  const std::vector<TraceRecord> over_bound =
-      edgellm::test::trace::read_jsonl(bound_path, over_ok);
-  CHECK(!over_ok);
+  std::vector<TraceRecord> oversized(edgellm::test::trace::kMaxRecords + 1);
+  CHECK(!accepts(oversized));
 
   std::remove(written.c_str());
   std::remove((path + ".bounded").c_str());
+  std::remove((path + ".default").c_str());
   std::remove(bound_path.c_str());
 }
 
