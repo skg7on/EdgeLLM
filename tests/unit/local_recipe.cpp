@@ -427,6 +427,7 @@ void verify_root_unchanged(const fs::path &root, const fs::path &lock_path) {
 void test_real_snapshot() {
   const char *root_env = std::getenv("QWEN25_MODEL_ROOT");
   const char *cases_env = std::getenv("QWEN25_CASES");
+  (void)cases_env;
   std::error_code error;
   const bool root_present =
       root_env != nullptr && *root_env != '\0' &&

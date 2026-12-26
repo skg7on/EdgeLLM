@@ -533,6 +533,7 @@ void check_ids_against(const std::vector<TokenId> &actual, const json &expected,
 void test_real_vectors() {
   const char *root_env = std::getenv("QWEN25_MODEL_ROOT");
   const char *cases_env = std::getenv("QWEN25_CASES");
+  (void)cases_env;
   std::error_code error;
   const bool root_present =
       root_env != nullptr && *root_env != '\0' &&
