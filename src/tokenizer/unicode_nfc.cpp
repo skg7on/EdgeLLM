@@ -37,11 +37,11 @@ using unicode_data::Decomposition;
 const Decomposition *find_decomposition(std::uint32_t code_point) {
   const auto *begin = unicode_data::kDecompositions;
   const auto *end = begin + unicode_data::kDecompositionCount;
-  const auto it = std::lower_bound(
-      begin, end, code_point,
-      [](const Decomposition &entry, std::uint32_t value) {
-        return entry.code_point < value;
-      });
+  const auto it =
+      std::lower_bound(begin, end, code_point,
+                       [](const Decomposition &entry, std::uint32_t value) {
+                         return entry.code_point < value;
+                       });
   if (it == end || it->code_point != code_point) {
     return nullptr;
   }
@@ -51,11 +51,11 @@ const Decomposition *find_decomposition(std::uint32_t code_point) {
 std::uint8_t combining_class(std::uint32_t code_point) {
   const auto *begin = unicode_data::kCombiningClasses;
   const auto *end = begin + unicode_data::kCombiningClassCount;
-  const auto it = std::lower_bound(
-      begin, end, code_point,
-      [](const CombiningClass &entry, std::uint32_t value) {
-        return entry.code_point < value;
-      });
+  const auto it =
+      std::lower_bound(begin, end, code_point,
+                       [](const CombiningClass &entry, std::uint32_t value) {
+                         return entry.code_point < value;
+                       });
   if (it == end || it->code_point != code_point) {
     return 0;
   }
@@ -71,21 +71,21 @@ std::optional<std::uint32_t> compose_pair(std::uint32_t first,
     const std::uint32_t v = second - 0x1161;
     return 0xAC00 + (l * 21 + v) * 28;
   }
-  if (first >= 0xAC00 && first <= 0xD7A3 &&
-      (first - 0xAC00) % 28 == 0 && second >= 0x11A8 && second <= 0x11C2) {
+  if (first >= 0xAC00 && first <= 0xD7A3 && (first - 0xAC00) % 28 == 0 &&
+      second >= 0x11A8 && second <= 0x11C2) {
     return first + (second - 0x11A7);
   }
   const auto *begin = unicode_data::kCompositions;
   const auto *end = begin + unicode_data::kCompositionCount;
-  const auto it = std::lower_bound(
-      begin, end, std::pair{first, second},
-      [](const Composition &entry, const std::pair<std::uint32_t, std::uint32_t>
-                                       &key) {
-        if (entry.first != key.first) {
-          return entry.first < key.first;
-        }
-        return entry.second < key.second;
-      });
+  const auto it =
+      std::lower_bound(begin, end, std::pair{first, second},
+                       [](const Composition &entry,
+                          const std::pair<std::uint32_t, std::uint32_t> &key) {
+                         if (entry.first != key.first) {
+                           return entry.first < key.first;
+                         }
+                         return entry.second < key.second;
+                       });
   if (it == end || it->first != first || it->second != second) {
     return std::nullopt;
   }
@@ -152,8 +152,7 @@ Result<std::vector<std::uint32_t>> decode_utf8(std::string_view text) {
           invalid("tokenizer: invalid UTF-8"));
     }
     for (std::size_t index = 1; index <= extra; ++index) {
-      const auto continuation =
-          static_cast<std::uint8_t>(text[offset + index]);
+      const auto continuation = static_cast<std::uint8_t>(text[offset + index]);
       if ((continuation & 0xC0) != 0x80) {
         return fail<std::vector<std::uint32_t>>(
             invalid("tokenizer: invalid UTF-8"));
@@ -219,7 +218,8 @@ Result<std::string> normalize_nfc(std::string_view utf8) {
            combining_class(decomposed[index]) != 0) {
       ++index;
     }
-    std::stable_sort(decomposed.begin() + static_cast<std::ptrdiff_t>(run_start),
+    std::stable_sort(decomposed.begin() +
+                         static_cast<std::ptrdiff_t>(run_start),
                      decomposed.begin() + static_cast<std::ptrdiff_t>(index),
                      [](std::uint32_t left, std::uint32_t right) {
                        return combining_class(left) < combining_class(right);

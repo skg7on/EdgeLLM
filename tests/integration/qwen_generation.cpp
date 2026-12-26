@@ -60,12 +60,11 @@
 namespace {
 
 namespace fs = std::filesystem;
-using nlohmann::json;
 using edgellm::LocalBudget;
 using edgellm::LocalRecipe;
+using edgellm::MlxWeights;
 using edgellm::ModelRoot;
 using edgellm::ModelSpec;
-using edgellm::MlxWeights;
 using edgellm::QwenTokenizer;
 using edgellm::StatusCode;
 using edgellm::TokenId;
@@ -82,6 +81,7 @@ using edgellm::mlx_backend::MlxModel;
 using edgellm::mlx_backend::MlxPast;
 using edgellm::mlx_backend::MlxStep;
 using edgellm::mlx_backend::StepInput;
+using nlohmann::json;
 
 struct TempDir {
   fs::path path;
@@ -244,9 +244,7 @@ void test_observer_route(const ModelRoot &root, const LocalRecipe &recipe) {
     layer_count = layers;
   };
   observer.on_budget = [&](std::uint64_t, std::uint64_t, std::uint64_t peak,
-                           std::uint64_t) {
-    budget_peaks.push_back(peak);
-  };
+                           std::uint64_t) { budget_peaks.push_back(peak); };
   observer.on_terminal = [&](FinishReason reason,
                              std::span<const TokenId> ids) {
     ++terminals;
@@ -256,16 +254,16 @@ void test_observer_route(const ModelRoot &root, const LocalRecipe &recipe) {
 
   std::ostringstream out;
   auto options = greedy_options(3);
-  auto run = run_qwen_generation(root, recipe, nullptr, prompt, options, out,
-                                 []() { return false; }, &observer);
+  auto run = run_qwen_generation(
+      root, recipe, nullptr, prompt, options, out, []() { return false; },
+      &observer);
   CHECK(run.has_value());
   if (!run) {
     std::fprintf(stderr, "observer run failed: %s\n",
                  std::string(run.error().context()).c_str());
     return;
   }
-  CHECK(run.value().generated_ids ==
-        std::vector<TokenId>({12095, 13, 12095}));
+  CHECK(run.value().generated_ids == std::vector<TokenId>({12095, 13, 12095}));
   CHECK(run.value().forward_calls == 3);
   CHECK(run.value().reason == FinishReason::max_tokens);
   CHECK(run.value().committed_kv == 7);
@@ -291,8 +289,7 @@ void test_observer_route(const ModelRoot &root, const LocalRecipe &recipe) {
   CHECK(MlxWeights::live_models() == 0);
 }
 
-void test_profile_rejections(const ModelRoot &root,
-                             const LocalRecipe &recipe) {
+void test_profile_rejections(const ModelRoot &root, const LocalRecipe &recipe) {
   QwenGenerationObserver observer;
   int callbacks = 0;
   observer.on_input_ids = [&](std::span<const TokenId>) { ++callbacks; };
@@ -306,33 +303,37 @@ void test_profile_rejections(const ModelRoot &root,
   std::ostringstream out;
   std::vector<TokenId> bad_ids{-1};
   auto options = greedy_options(1);
-  auto result = run_qwen_generation(root, recipe, nullptr, bad_ids, options,
-                                    out, []() { return false; }, &observer);
+  auto result = run_qwen_generation(
+      root, recipe, nullptr, bad_ids, options, out, []() { return false; },
+      &observer);
   CHECK(!result && result.error().code() == StatusCode::invalid_argument);
   CHECK(callbacks == 0);
 
   bad_ids = {static_cast<TokenId>(recipe.spec.vocab_size)};
-  result = run_qwen_generation(root, recipe, nullptr, bad_ids, options, out,
-                               []() { return false; }, &observer);
+  result = run_qwen_generation(
+      root, recipe, nullptr, bad_ids, options, out, []() { return false; },
+      &observer);
   CHECK(!result && result.error().code() == StatusCode::invalid_argument);
 
-  std::vector<TokenId> over_cap(edgellm::cli::kQwen25QualificationCap + 1,
-                                100);
-  result = run_qwen_generation(root, recipe, nullptr, over_cap, options, out,
-                               []() { return false; }, &observer);
+  std::vector<TokenId> over_cap(edgellm::cli::kQwen25QualificationCap + 1, 100);
+  result = run_qwen_generation(
+      root, recipe, nullptr, over_cap, options, out, []() { return false; },
+      &observer);
   CHECK(!result && result.error().code() == StatusCode::invalid_argument);
 
   std::vector<TokenId> at_cap(edgellm::cli::kQwen25QualificationCap, 100);
   auto two = greedy_options(2);
-  result = run_qwen_generation(root, recipe, nullptr, at_cap, two, out,
-                               []() { return false; }, &observer);
+  result = run_qwen_generation(
+      root, recipe, nullptr, at_cap, two, out, []() { return false; },
+      &observer);
   CHECK(!result && result.error().code() == StatusCode::invalid_argument);
 
   LocalRecipe other = recipe;
   other.spec.architecture = edgellm::Architecture::qwen3;
   std::vector<TokenId> prompt{100};
-  result = run_qwen_generation(root, other, nullptr, prompt, options, out,
-                               []() { return false; }, &observer);
+  result = run_qwen_generation(
+      root, other, nullptr, prompt, options, out, []() { return false; },
+      &observer);
   CHECK(!result && result.error().code() == StatusCode::unsupported_capability);
 
   auto tiny = edgellm::resolve_local_recipe(
@@ -340,8 +341,9 @@ void test_profile_rejections(const ModelRoot &root,
       edgellm::Limits{});
   CHECK(tiny.has_value());
   if (tiny) {
-    result = run_qwen_generation(root, tiny.value(), nullptr, prompt, options,
-                                 out, []() { return false; }, &observer);
+    result = run_qwen_generation(
+        root, tiny.value(), nullptr, prompt, options, out,
+        []() { return false; }, &observer);
     CHECK(!result &&
           result.error().code() == StatusCode::unsupported_capability);
   }
@@ -352,13 +354,13 @@ void test_tokenizer_free_ids(const ModelRoot &root, const LocalRecipe &recipe,
                              const QwenTokenizer &tokenizer) {
   // Replacement 128-token prompt with split 32/32/32/32 and full prefill.
   std::vector<TokenId> repeated(128, 100);
-  const std::vector<TokenId> expected{
-      235,  76565, 198,   13874, 19324, 33975, 20030, 2142,
-      374,  264,   943,   315,   3590,  7203,  429,   21538};
+  const std::vector<TokenId> expected{235,   76565, 198, 13874, 19324, 33975,
+                                      20030, 2142,  374, 264,   943,   315,
+                                      3590,  7203,  429, 21538};
   std::ostringstream full_out;
-  auto full = run_qwen_generation(root, recipe, nullptr, repeated,
-                                  greedy_options(16), full_out,
-                                  []() { return false; });
+  auto full =
+      run_qwen_generation(root, recipe, nullptr, repeated, greedy_options(16),
+                          full_out, []() { return false; });
   CHECK(full.has_value());
   if (full) {
     CHECK(full.value().generated_ids == expected);
@@ -368,9 +370,9 @@ void test_tokenizer_free_ids(const ModelRoot &root, const LocalRecipe &recipe,
   std::ostringstream split_out;
   auto split_options = greedy_options(16);
   split_options.prefill_chunk_size = 32;
-  auto split = run_qwen_generation(root, recipe, nullptr, repeated,
-                                   split_options, split_out,
-                                   []() { return false; });
+  auto split =
+      run_qwen_generation(root, recipe, nullptr, repeated, split_options,
+                          split_out, []() { return false; });
   CHECK(split.has_value());
   if (split) {
     CHECK(split.value().generated_ids == expected);
@@ -395,9 +397,9 @@ void test_tokenizer_free_ids(const ModelRoot &root, const LocalRecipe &recipe,
     observer.on_forward = [&](std::uint32_t, std::uint32_t, bool) {
       ++callbacks;
     };
-    auto rejected = run_qwen_generation(root, recipe, nullptr, repeated,
-                                        options, out,
-                                        []() { return false; }, &observer);
+    auto rejected = run_qwen_generation(
+        root, recipe, nullptr, repeated, options, out, []() { return false; },
+        &observer);
     CHECK(!rejected &&
           rejected.error().code() == StatusCode::unsupported_capability);
     CHECK(callbacks == 0);
@@ -408,9 +410,9 @@ void test_tokenizer_free_ids(const ModelRoot &root, const LocalRecipe &recipe,
   const std::vector<TokenId> capital{785, 6722, 315, 9625, 374};
   const std::vector<TokenId> capital_expected{12095, 13, 12095};
   std::ostringstream capital_full_out;
-  auto capital_full = run_qwen_generation(
-      root, recipe, nullptr, capital, greedy_options(3), capital_full_out,
-      []() { return false; });
+  auto capital_full =
+      run_qwen_generation(root, recipe, nullptr, capital, greedy_options(3),
+                          capital_full_out, []() { return false; });
   CHECK(capital_full.has_value());
   if (capital_full) {
     CHECK(capital_full.value().generated_ids == capital_expected);
@@ -418,9 +420,9 @@ void test_tokenizer_free_ids(const ModelRoot &root, const LocalRecipe &recipe,
   std::ostringstream capital_split_out;
   auto split_capital_options = greedy_options(3);
   split_capital_options.prefill_chunk_size = 2;
-  auto capital_split = run_qwen_generation(
-      root, recipe, nullptr, capital, split_capital_options,
-      capital_split_out, []() { return false; });
+  auto capital_split =
+      run_qwen_generation(root, recipe, nullptr, capital, split_capital_options,
+                          capital_split_out, []() { return false; });
   CHECK(capital_split.has_value());
   if (capital_split) {
     CHECK(capital_split.value().generated_ids == capital_expected);
@@ -428,24 +430,22 @@ void test_tokenizer_free_ids(const ModelRoot &root, const LocalRecipe &recipe,
   }
 
   // Text route: rendered chat prompt matches the frozen receipt IDs/bytes.
-  const json receipt = json::parse(
-      read_text(fs::path(std::getenv("QWEN25_CASES")) / "acceptance" /
-                "cli.json"));
+  const json receipt = json::parse(read_text(
+      fs::path(std::getenv("QWEN25_CASES")) / "acceptance" / "cli.json"));
   const std::string prompt_text = "explain how kv cache works";
   auto prompt_ids = tokenizer.encode_user(prompt_text);
   CHECK(prompt_ids.has_value());
   if (prompt_ids) {
     std::ostringstream text_out;
-    auto text_run = run_qwen_generation(
-        root, recipe, &tokenizer, prompt_ids.value(),
-        greedy_options(4, /*render_text=*/true), text_out,
-        []() { return false; });
+    auto text_run =
+        run_qwen_generation(root, recipe, &tokenizer, prompt_ids.value(),
+                            greedy_options(4, /*render_text=*/true), text_out,
+                            []() { return false; });
     CHECK(text_run.has_value());
     if (text_run) {
       std::vector<TokenId> reference_ids;
       for (std::size_t index = 0; index < 4; ++index) {
-        reference_ids.push_back(
-            receipt["generated_ids"][index].get<TokenId>());
+        reference_ids.push_back(receipt["generated_ids"][index].get<TokenId>());
       }
       CHECK(text_run.value().generated_ids == reference_ids);
       auto decoder = edgellm::StreamDecoder::create({});
@@ -467,15 +467,14 @@ void test_tokenizer_free_ids(const ModelRoot &root, const LocalRecipe &recipe,
 void test_terminal_controls(const ModelRoot &root, const LocalRecipe &recipe,
                             const QwenTokenizer &tokenizer) {
   // EOS is retained once in IDs and hidden from rendered text.
-  auto chat_prompt = tokenizer.encode_user(
-      "What is 2 plus 2? Reply with a number.");
+  auto chat_prompt =
+      tokenizer.encode_user("What is 2 plus 2? Reply with a number.");
   CHECK(chat_prompt.has_value());
   if (chat_prompt) {
     std::ostringstream out;
     auto run = run_qwen_generation(
         root, recipe, &tokenizer, chat_prompt.value(),
-        greedy_options(16, /*render_text=*/true), out,
-        []() { return false; });
+        greedy_options(16, /*render_text=*/true), out, []() { return false; });
     CHECK(run.has_value());
     if (run) {
       CHECK(run.value().reason == FinishReason::eos);
@@ -484,14 +483,13 @@ void test_terminal_controls(const ModelRoot &root, const LocalRecipe &recipe,
       const std::string rendered = out.str();
       CHECK(rendered.find("<|im_end|>") == std::string::npos);
       CHECK(rendered == "4");
-      CHECK(run.value().committed_kv ==
-            chat_prompt.value().size() + 1);
+      CHECK(run.value().committed_kv == chat_prompt.value().size() + 1);
     }
     std::ostringstream ids_out;
-    auto ids_run = run_qwen_generation(
-        root, recipe, &tokenizer, chat_prompt.value(),
-        greedy_options(16, /*render_text=*/false), ids_out,
-        []() { return false; });
+    auto ids_run =
+        run_qwen_generation(root, recipe, &tokenizer, chat_prompt.value(),
+                            greedy_options(16, /*render_text=*/false), ids_out,
+                            []() { return false; });
     CHECK(ids_run.has_value());
     if (ids_run) {
       CHECK(ids_run.value().generated_ids.back() == 151645);
@@ -503,10 +501,10 @@ void test_terminal_controls(const ModelRoot &root, const LocalRecipe &recipe,
   const std::vector<TokenId> capital{785, 6722, 315, 9625, 374};
   {
     std::ostringstream out;
-    auto run = run_qwen_generation(
-        root, recipe, &tokenizer, capital,
-        greedy_options(1, /*render_text=*/true, {"Paris"}), out,
-        []() { return false; });
+    auto run =
+        run_qwen_generation(root, recipe, &tokenizer, capital,
+                            greedy_options(1, /*render_text=*/true, {"Paris"}),
+                            out, []() { return false; });
     CHECK(run.has_value());
     if (run) {
       CHECK(run.value().reason == FinishReason::stop);
@@ -525,9 +523,9 @@ void test_terminal_controls(const ModelRoot &root, const LocalRecipe &recipe,
       RecordingBuffer buffer;
       std::ostream out(&buffer);
       auto options = greedy_options(4, /*render_text=*/true, {stop});
-      auto run = run_qwen_generation(
-          root, recipe, &tokenizer, capital, options, out,
-          [&buffer]() { return buffer.flushes > 0; });
+      auto run =
+          run_qwen_generation(root, recipe, &tokenizer, capital, options, out,
+                              [&buffer]() { return buffer.flushes > 0; });
       CHECK(run.has_value());
       if (run) {
         CHECK(run.value().reason == FinishReason::cancelled);
@@ -542,9 +540,9 @@ void test_terminal_controls(const ModelRoot &root, const LocalRecipe &recipe,
   // publication and one terminal result.
   {
     std::ostringstream out;
-    auto run = run_qwen_generation(root, recipe, &tokenizer, capital,
-                                   greedy_options(4), out,
-                                   []() { return true; });
+    auto run =
+        run_qwen_generation(root, recipe, &tokenizer, capital,
+                            greedy_options(4), out, []() { return true; });
     CHECK(run.has_value());
     if (run) {
       CHECK(run.value().reason == FinishReason::cancelled);
@@ -600,9 +598,9 @@ void test_terminal_controls(const ModelRoot &root, const LocalRecipe &recipe,
   {
     FailingBuffer buffer(6);
     std::ostream out(&buffer);
-    auto run = run_qwen_generation(root, recipe, nullptr, capital,
-                                   greedy_options(2), out,
-                                   []() { return false; });
+    auto run =
+        run_qwen_generation(root, recipe, nullptr, capital, greedy_options(2),
+                            out, []() { return false; });
     CHECK(!run && run.error().code() == StatusCode::io_error);
     CHECK(buffer.content == "12095\n");
   }
@@ -628,9 +626,12 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
   geometry.head_dim = 128;
   geometry.kv_dtype = edgellm::DType::float16;
   geometry.growth_factor = 2.0;
-  const std::uint64_t b128 = edgellm::mlx_backend::dense_buffer_bytes(geometry, 128);
-  const std::uint64_t b256 = edgellm::mlx_backend::dense_buffer_bytes(geometry, 256);
-  const std::uint64_t b1 = edgellm::mlx_backend::dense_buffer_bytes(geometry, 1);
+  const std::uint64_t b128 =
+      edgellm::mlx_backend::dense_buffer_bytes(geometry, 128);
+  const std::uint64_t b256 =
+      edgellm::mlx_backend::dense_buffer_bytes(geometry, 256);
+  const std::uint64_t b1 =
+      edgellm::mlx_backend::dense_buffer_bytes(geometry, 1);
   const std::uint64_t scratch =
       static_cast<std::uint64_t>(recipe.spec.vocab_size) * 10;
   CHECK(b128 == 3670016);
@@ -665,8 +666,9 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
     std::ostringstream out;
     auto options = greedy_options(0);
     options.budget_bytes = load_peak;
-    auto run = run_qwen_generation(root, recipe, nullptr, repeated, options,
-                                   out, []() { return false; }, &observer);
+    auto run = run_qwen_generation(
+        root, recipe, nullptr, repeated, options, out, []() { return false; },
+        &observer);
     CHECK(!run && run.error().code() == StatusCode::resource_exhausted);
     CHECK(model_loads == 1);
     CHECK(forwards == 0);
@@ -696,14 +698,13 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
       }
       return text;
     }() + "]";
-    std::string command = "/usr/bin/env -i " + quote_shell("PATH=" + empty.string()) +
-                          " " + quote_shell("HOME=" + empty.string()) + " " +
-                          quote_shell(helper_path) + " --model-root " +
-                          quote_shell(root.path) + " --tokens " +
-                          quote_shell(tokens) + " --max-new-tokens 0 " +
-                          "--budget-bytes " + std::to_string(load_peak) +
-                          " > " + quote_shell(out_path.string()) + " 2> " +
-                          quote_shell(err_path.string());
+    std::string command =
+        "/usr/bin/env -i " + quote_shell("PATH=" + empty.string()) + " " +
+        quote_shell("HOME=" + empty.string()) + " " + quote_shell(helper_path) +
+        " --model-root " + quote_shell(root.path) + " --tokens " +
+        quote_shell(tokens) + " --max-new-tokens 0 " + "--budget-bytes " +
+        std::to_string(load_peak) + " > " + quote_shell(out_path.string()) +
+        " 2> " + quote_shell(err_path.string());
     const int status = std::system(command.c_str());
     const int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     CHECK(code == 8);
@@ -728,8 +729,7 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
     if (!run) {
       return;
     }
-    CHECK(run.value().generated_ids ==
-          std::vector<TokenId>({235, 76565}));
+    CHECK(run.value().generated_ids == std::vector<TokenId>({235, 76565}));
     CHECK(run.value().committed_kv == 129);
     CHECK(run.value().cache_capacity == 256);
     measured_peak = run.value().peak_ledger_bytes;
@@ -737,13 +737,12 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
         weights_payload + b256 + b128 + b1 + scratch;
     CHECK(measured_peak == expected_peak);
     const std::size_t mlx_peak = mlx::core::get_peak_memory();
-    struct rusage usage {};
+    struct rusage usage{};
     CHECK(getrusage(RUSAGE_SELF, &usage) == 0);
-    std::printf(
-        "memory: sample=after_run ledger_peak_bytes=%llu "
-        "mlx_allocator_peak_bytes=%zu process_maxrss_bytes=%ld\n",
-        static_cast<unsigned long long>(measured_peak), mlx_peak,
-        static_cast<long>(usage.ru_maxrss));
+    std::printf("memory: sample=after_run ledger_peak_bytes=%llu "
+                "mlx_allocator_peak_bytes=%zu process_maxrss_bytes=%ld\n",
+                static_cast<unsigned long long>(measured_peak), mlx_peak,
+                static_cast<long>(usage.ru_maxrss));
   }
   CHECK(MlxWeights::live_models() == 0);
 
@@ -759,8 +758,7 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
                                    out, []() { return false; });
     CHECK(run.has_value());
     if (run) {
-      CHECK(run.value().generated_ids ==
-            std::vector<TokenId>({235, 76565}));
+      CHECK(run.value().generated_ids == std::vector<TokenId>({235, 76565}));
       CHECK(run.value().peak_ledger_bytes == measured_peak);
       CHECK(out.str() == "235\n76565\n");
     }
@@ -793,8 +791,9 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
     std::ostringstream out;
     auto options = greedy_options(2);
     options.budget_bytes = measured_peak - 1;
-    auto run = run_qwen_generation(root, recipe, nullptr, repeated, options,
-                                   out, []() { return false; }, &observer);
+    auto run = run_qwen_generation(
+        root, recipe, nullptr, repeated, options, out, []() { return false; },
+        &observer);
     CHECK(!run && run.error().code() == StatusCode::resource_exhausted);
     CHECK(forwards == 1);
     CHECK(commits == 1);
@@ -825,9 +824,8 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
     observer.on_commit = [&](std::uint32_t, std::uint32_t, edgellm::DType,
                              std::size_t) { ++commits; };
     observer.on_budget = [&](std::uint64_t, std::uint64_t reserved,
-                             std::uint64_t, std::uint64_t) {
-      last_reserved = reserved;
-    };
+                             std::uint64_t,
+                             std::uint64_t) { last_reserved = reserved; };
     observer.on_terminal = [&](FinishReason reason,
                                std::span<const TokenId> ids) {
       ++terminals;
@@ -845,8 +843,7 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
       CHECK(run.value().forward_calls == 1);
       CHECK(run.value().generated_ids.empty());
       CHECK(run.value().committed_kv == 0);
-      CHECK(run.value().final_ledger_resident_bytes ==
-            weights_payload + b128);
+      CHECK(run.value().final_ledger_resident_bytes == weights_payload + b128);
       CHECK(run.value().peak_ledger_bytes ==
             weights_payload + 3 * b128 + scratch);
     }
@@ -864,9 +861,8 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
     std::vector<TokenId> at_cap(edgellm::cli::kQwen25QualificationCap, 100);
     std::ostringstream out;
     auto zero_options = greedy_options(0);
-    auto zero = run_qwen_generation(root, recipe, nullptr, at_cap,
-                                    zero_options, out,
-                                    []() { return false; });
+    auto zero = run_qwen_generation(root, recipe, nullptr, at_cap, zero_options,
+                                    out, []() { return false; });
     CHECK(zero.has_value());
     if (zero) {
       CHECK(zero.value().forward_calls == 0);
@@ -878,31 +874,30 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
     CHECK(MlxWeights::live_models() == 0);
 
     std::ostringstream one_out;
-    auto one = run_qwen_generation(root, recipe, nullptr, at_cap,
-                                   greedy_options(1), one_out,
-                                   []() { return false; });
+    auto one =
+        run_qwen_generation(root, recipe, nullptr, at_cap, greedy_options(1),
+                            one_out, []() { return false; });
     CHECK(one.has_value());
     if (one) {
       CHECK(one.value().forward_calls == 1);
       CHECK(one.value().generated_ids.size() == 1);
-      CHECK(one.value().committed_kv ==
-            edgellm::cli::kQwen25QualificationCap);
+      CHECK(one.value().committed_kv == edgellm::cli::kQwen25QualificationCap);
       CHECK(one_out.str().size() > 0);
     }
     CHECK(MlxWeights::live_models() == 0);
 
     std::ostringstream reject_out;
-    auto reject_two = run_qwen_generation(root, recipe, nullptr, at_cap,
-                                          greedy_options(2), reject_out,
-                                          []() { return false; });
+    auto reject_two =
+        run_qwen_generation(root, recipe, nullptr, at_cap, greedy_options(2),
+                            reject_out, []() { return false; });
     CHECK(!reject_two &&
           reject_two.error().code() == StatusCode::invalid_argument);
     CHECK(reject_out.str().empty());
     std::vector<TokenId> over_cap(at_cap);
     over_cap.push_back(100);
-    auto reject_over = run_qwen_generation(root, recipe, nullptr, over_cap,
-                                           greedy_options(0), reject_out,
-                                           []() { return false; });
+    auto reject_over =
+        run_qwen_generation(root, recipe, nullptr, over_cap, greedy_options(0),
+                            reject_out, []() { return false; });
     CHECK(!reject_over &&
           reject_over.error().code() == StatusCode::invalid_argument);
     CHECK(reject_out.str().empty());
@@ -923,13 +918,14 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
   }
 }
 
-void test_cli_tokenizer_view(const std::string &cli_path, const ModelRoot &root) {
+void test_cli_tokenizer_view(const std::string &cli_path,
+                             const ModelRoot &root) {
   TempDir temp;
   const fs::path view = temp.path / "view";
   fs::create_directory(view);
   const fs::path real_root(root.path);
-  for (const char *name : {"config.json", "model.safetensors",
-                           "model.safetensors.index.json"}) {
+  for (const char *name :
+       {"config.json", "model.safetensors", "model.safetensors.index.json"}) {
     fs::create_symlink(real_root / name, view / name);
   }
   const fs::path empty = temp.path / "empty";
@@ -938,10 +934,9 @@ void test_cli_tokenizer_view(const std::string &cli_path, const ModelRoot &root)
                            std::string &stdout_text, std::string &stderr_text) {
     const fs::path out_path = temp.path / "out.txt";
     const fs::path err_path = temp.path / "err.txt";
-    std::string command = "/usr/bin/env -i " +
-                          quote_shell("PATH=" + empty.string()) + " " +
-                          quote_shell("HOME=" + empty.string()) + " " +
-                          quote_shell(cli_path);
+    std::string command =
+        "/usr/bin/env -i " + quote_shell("PATH=" + empty.string()) + " " +
+        quote_shell("HOME=" + empty.string()) + " " + quote_shell(cli_path);
     for (const std::string &arg : args) {
       command += " " + quote_shell(arg);
     }
@@ -956,25 +951,25 @@ void test_cli_tokenizer_view(const std::string &cli_path, const ModelRoot &root)
 
   std::string out;
   std::string err;
-  const std::vector<std::string> base{"generate", "--model", view.string(),
-                                      "--tokens", "[100,100]",
-                                      "--max-new-tokens", "0", "--greedy"};
+  const std::vector<std::string> base{
+      "generate",  "--model",          view.string(), "--tokens",
+      "[100,100]", "--max-new-tokens", "0",           "--greedy"};
   int code = run_cli(base, out, err);
   CHECK(code == 0);
   CHECK(out.empty());
   CHECK(err.find("stats: prompt_tokens=2 emitted=0 forward_calls=0") !=
         std::string::npos);
 
-  for (const std::vector<std::string> &args : {
-           std::vector<std::string>{"generate", "--model", view.string(),
-                                    "--tokens", "[100,100]", "--max-new-tokens",
-                                    "1", "--text", "--greedy"},
-           std::vector<std::string>{"generate", "--model", view.string(),
-                                    "--tokens", "[100,100]", "--max-new-tokens",
-                                    "1", "--stop", "x", "--greedy"},
-           std::vector<std::string>{"generate", "--model", view.string(),
-                                    "--prompt", "hi", "--max-new-tokens", "1",
-                                    "--greedy"}}) {
+  for (const std::vector<std::string> &args :
+       {std::vector<std::string>{"generate", "--model", view.string(),
+                                 "--tokens", "[100,100]", "--max-new-tokens",
+                                 "1", "--text", "--greedy"},
+        std::vector<std::string>{"generate", "--model", view.string(),
+                                 "--tokens", "[100,100]", "--max-new-tokens",
+                                 "1", "--stop", "x", "--greedy"},
+        std::vector<std::string>{"generate", "--model", view.string(),
+                                 "--prompt", "hi", "--max-new-tokens", "1",
+                                 "--greedy"}}) {
     code = run_cli(args, out, err);
     CHECK(code != 0);
     CHECK(out.empty());
@@ -982,9 +977,8 @@ void test_cli_tokenizer_view(const std::string &cli_path, const ModelRoot &root)
   }
 
   // The CLI subprocess route matches the accepted prompt receipt prefix.
-  const json receipt = json::parse(
-      read_text(fs::path(std::getenv("QWEN25_CASES")) / "acceptance" /
-                "cli.json"));
+  const json receipt = json::parse(read_text(
+      fs::path(std::getenv("QWEN25_CASES")) / "acceptance" / "cli.json"));
   code = run_cli({"generate", "--model", root.path, "--prompt",
                   "explain how kv cache works", "--max-new-tokens", "4",
                   "--greedy", "--text"},
@@ -993,9 +987,8 @@ void test_cli_tokenizer_view(const std::string &cli_path, const ModelRoot &root)
   CHECK(out == "KV Cache, or");
   CHECK(err.find("stats: prompt_tokens=34 emitted=4 forward_calls=4 "
                  "status=max_tokens") != std::string::npos);
-  const std::string decoded =
-      read_text(fs::path(std::getenv("QWEN25_CASES")) / "acceptance" /
-                "prompt-ids.json");
+  const std::string decoded = read_text(fs::path(std::getenv("QWEN25_CASES")) /
+                                        "acceptance" / "prompt-ids.json");
   CHECK(!decoded.empty());
   for (std::size_t index = 0; index < 4; ++index) {
     CHECK(receipt["generated_ids"][index].get<TokenId>() > 0);
@@ -1017,8 +1010,7 @@ bool load_parity_model(const LocalRecipe &recipe, ParityLoader &loaded) {
     return false;
   }
   loaded.weights.emplace(std::move(weights.value()));
-  auto model =
-      edgellm::mlx_backend::bind_model(recipe.spec, *loaded.weights);
+  auto model = edgellm::mlx_backend::bind_model(recipe.spec, *loaded.weights);
   CHECK(model.has_value());
   if (!model) {
     return false;
@@ -1056,14 +1048,12 @@ mlx::core::array select_fixture_slice(const mlx::core::array &value,
     }
     mlx::core::array index_array(picks.data(), {static_cast<int>(picks.size())},
                                  mlx::core::int32);
-    selected = mlx::core::take(selected, index_array,
-                               static_cast<int>(axis));
+    selected = mlx::core::take(selected, index_array, static_cast<int>(axis));
   }
   return mlx::core::astype(selected, mlx::core::float32);
 }
 
-void compare_values(const std::string &label,
-                    const std::vector<float> &actual,
+void compare_values(const std::string &label, const std::vector<float> &actual,
                     const std::vector<float> &expected, double atol,
                     double rtol) {
   if (actual.size() != expected.size()) {
@@ -1088,8 +1078,7 @@ void compare_values(const std::string &label,
 
 void test_parity_slices(const LocalRecipe &recipe,
                         const fs::path &fixture_dir) {
-  const json fixture =
-      json::parse(read_text(fixture_dir / "fixture.json"));
+  const json fixture = json::parse(read_text(fixture_dir / "fixture.json"));
   const json tolerances = json::parse(edgellm::test::read_file(
       "artifacts/M0/M0.03/tolerances/qwen2.5-1.5b-instruct.json"));
   ParityLoader loaded;
@@ -1111,9 +1100,8 @@ void test_parity_slices(const LocalRecipe &recipe,
       if (entry["case"] != case_id) {
         continue;
       }
-      const int layer = entry["layer"].is_null()
-                            ? -1
-                            : entry["layer"].get<int>();
+      const int layer =
+          entry["layer"].is_null() ? -1 : entry["layer"].get<int>();
       const std::string step = entry["step"].get<std::string>();
       metadata[{layer, step + "/" + entry["boundary"].get<std::string>()}] =
           &entry;
@@ -1142,8 +1130,8 @@ void test_parity_slices(const LocalRecipe &recipe,
       const std::string step_name = step_record["step"].get<std::string>();
       const std::vector<TokenId> ids =
           step_record["input_ids"].get<std::vector<TokenId>>();
-      const std::uint32_t near_prior =
-          static_cast<std::uint32_t>(step_record["query_positions"][0].get<int>());
+      const std::uint32_t near_prior = static_cast<std::uint32_t>(
+          step_record["query_positions"][0].get<int>());
       CHECK(cache.committed_kv() == near_prior);
       auto append = edgellm::mlx_backend::reserve_append(
           cache, near_prior, static_cast<std::uint32_t>(ids.size()),
@@ -1182,15 +1170,14 @@ void test_parity_slices(const LocalRecipe &recipe,
             (fixture_dir / entry["payload"].get<std::string>()).string();
         const json &bound = tolerances["boundaries"]["float16"][boundary];
         pending.push_back(PendingCheck{
-            label,
-            read_f32_payload(payload),
-            bound["atol"].get<double>(),
+            label, read_f32_payload(payload), bound["atol"].get<double>(),
             bound["rtol"].get<double>(),
             select_fixture_slice(value, entry, label)});
       };
 
-      auto step_result = edgellm::mlx_backend::forward_dense_incremental_capture(
-          *loaded.model, past, input, capture);
+      auto step_result =
+          edgellm::mlx_backend::forward_dense_incremental_capture(
+              *loaded.model, past, input, capture);
       CHECK(step_result.has_value());
       if (!step_result) {
         append.value().abort();
@@ -1207,8 +1194,7 @@ void test_parity_slices(const LocalRecipe &recipe,
         if (source_shape.size() == 1) {
           logits = mlx::core::reshape(logits, {source_shape[0]});
         }
-        const std::string label =
-            case_id + "/" + step_name + "/logits";
+        const std::string label = case_id + "/" + step_name + "/logits";
         const std::string payload =
             (fixture_dir / entry["payload"].get<std::string>()).string();
         const json &bound = tolerances["boundaries"]["float16"]["logits"];
@@ -1252,8 +1238,7 @@ void test_parity_slices(const LocalRecipe &recipe,
 
 int main(int argc, char **argv) {
   if (argc < 3) {
-    std::fprintf(stderr,
-                 "usage: %s <edgellm-cli-path> <native-helper-path>\n",
+    std::fprintf(stderr, "usage: %s <edgellm-cli-path> <native-helper-path>\n",
                  argv[0]);
     return 2;
   }
@@ -1276,8 +1261,7 @@ int main(int argc, char **argv) {
                  std::string(recipe.error().context()).c_str());
     return 1;
   }
-  auto tokenizer =
-      edgellm::load_qwen_tokenizer(root, recipe.value());
+  auto tokenizer = edgellm::load_qwen_tokenizer(root, recipe.value());
   CHECK(tokenizer.has_value());
   if (!tokenizer) {
     std::fprintf(stderr, "tokenizer failed: %s\n",

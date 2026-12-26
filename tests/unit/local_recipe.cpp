@@ -98,8 +98,7 @@ json recompute_manifest_digest(json lock) {
   return lock;
 }
 
-const std::string kRevision =
-    "4dcb3d101c2a062e5c1d4bb173588c54ea6c4d25";
+const std::string kRevision = "4dcb3d101c2a062e5c1d4bb173588c54ea6c4d25";
 
 json build_injected_lock(const std::string &config_bytes) {
   const json base = json::parse(
@@ -118,8 +117,7 @@ json build_injected_lock(const std::string &config_bytes) {
     }
     if (entry["quantized"].get<bool>()) {
       const auto shape = entry["shape"].get<std::vector<std::uint64_t>>();
-      entry["logical_shape"] = json::array(
-          {shape[0], shape[1] * 32u / bits});
+      entry["logical_shape"] = json::array({shape[0], shape[1] * 32u / bits});
     } else {
       entry["logical_shape"] = entry["shape"];
     }
@@ -130,9 +128,9 @@ json build_injected_lock(const std::string &config_bytes) {
                       {"status", "PASS"}};
   lock["digests"] = base["digests"];
   lock["digests"].erase("manifest_sha256");
-  lock["digests"]["inventory_sha256"] = digest_json(
-      json{{"tensor_inventory", lock["tensor_inventory"]},
-           {"tied_aliases", lock["tied_aliases"]}});
+  lock["digests"]["inventory_sha256"] =
+      digest_json(json{{"tensor_inventory", lock["tensor_inventory"]},
+                       {"tied_aliases", lock["tied_aliases"]}});
   json bindings = json::array();
   for (const json &entry : lock["tensor_inventory"]) {
     if (entry["role"].get<std::string>() == "norm_weight") {
@@ -144,50 +142,50 @@ json build_injected_lock(const std::string &config_bytes) {
                             {"shape", entry["shape"]},
                             {"logical_shape", entry["logical_shape"]}});
   }
-  lock["digests"]["quantization_sha256"] = digest_json(
-      json{{"quantization", lock["quantization"]},
-           {"bindings", bindings},
-           {"tied_aliases", lock["tied_aliases"]}});
+  lock["digests"]["quantization_sha256"] =
+      digest_json(json{{"quantization", lock["quantization"]},
+                       {"bindings", bindings},
+                       {"tied_aliases", lock["tied_aliases"]}});
 
   constexpr std::array<std::string_view, 6> kTokenizerFiles = {
-      "added_tokens.json",    "merges.txt",         "special_tokens_map.json",
-      "tokenizer.json",       "tokenizer_config.json", "vocab.json"};
+      "added_tokens.json",       "merges.txt",
+      "special_tokens_map.json", "tokenizer.json",
+      "tokenizer_config.json",   "vocab.json"};
   const std::string dummy_sha = "sha256:" + std::string(64, '0');
   json tokenizer_files = json::array();
   json lock_files = json::array();
   for (const std::string_view name : kTokenizerFiles) {
-    tokenizer_files.push_back(
-        {{"path", name}, {"bytes", 1}, {"sha256", dummy_sha},
-         {"role", "tokenizer"}});
-    lock_files.push_back(
-        {{"path", name}, {"bytes", 1}, {"sha256", dummy_sha},
-         {"role", "tokenizer"}});
+    tokenizer_files.push_back({{"path", name},
+                               {"bytes", 1},
+                               {"sha256", dummy_sha},
+                               {"role", "tokenizer"}});
+    lock_files.push_back({{"path", name},
+                          {"bytes", 1},
+                          {"sha256", dummy_sha},
+                          {"role", "tokenizer"}});
   }
-  lock_files.push_back(
-      {{"path", "config.json"},
-       {"bytes", config_bytes.size()},
-       {"sha256", digest_text(config_bytes)},
-       {"role", "config"}});
+  lock_files.push_back({{"path", "config.json"},
+                        {"bytes", config_bytes.size()},
+                        {"sha256", digest_text(config_bytes)},
+                        {"role", "config"}});
   const fs::path source =
       fs::path(EDGELLM_SOURCE_DIR) / "fixtures" / "qwen3-safetensors";
-  const std::string shard_bytes =
-      read_file(source / "model.safetensors");
+  const std::string shard_bytes = read_file(source / "model.safetensors");
   const std::string index_bytes =
       read_file(source / "model.safetensors.index.json");
   lock_files.push_back({{"path", "model.safetensors"},
                         {"bytes", shard_bytes.size()},
                         {"sha256", digest_text(shard_bytes)},
                         {"role", "shard"}});
-  lock_files.push_back(
-      {{"path", "model.safetensors.index.json"},
-       {"bytes", index_bytes.size()},
-       {"sha256", digest_text(index_bytes)},
-       {"role", "shard_index"}});
+  lock_files.push_back({{"path", "model.safetensors.index.json"},
+                        {"bytes", index_bytes.size()},
+                        {"sha256", digest_text(index_bytes)},
+                        {"role", "shard_index"}});
   lock["files"] = std::move(lock_files);
-  lock["digests"]["weight_sha256"] = digest_json(json::array(
-      {json{{"path", "model.safetensors"},
-            {"bytes", shard_bytes.size()},
-            {"sha256", digest_text(shard_bytes)}}}));
+  lock["digests"]["weight_sha256"] =
+      digest_json(json::array({json{{"path", "model.safetensors"},
+                                    {"bytes", shard_bytes.size()},
+                                    {"sha256", digest_text(shard_bytes)}}}));
 
   json tokenizer;
   tokenizer["kind"] = "hf-byte-level-bpe";
@@ -197,8 +195,8 @@ json build_injected_lock(const std::string &config_bytes) {
   tokenizer["revision"] = kRevision;
   tokenizer["template"] = {{"name", "qwen-chatml"},
                            {"sha256", "sha256:" + std::string(64, '4')}};
-  tokenizer["ordered_stop_ids"] = json::array(
-      {base["tokenizer"]["special_tokens"]["eos"]["id"]});
+  tokenizer["ordered_stop_ids"] =
+      json::array({base["tokenizer"]["special_tokens"]["eos"]["id"]});
   tokenizer["files"] = std::move(tokenizer_files);
   tokenizer["special_tokens"] = base["tokenizer"]["special_tokens"];
   lock["tokenizer"] = std::move(tokenizer);
@@ -222,8 +220,7 @@ struct InjectedRoot {
     write_file(root / "config.json", config_bytes);
     const fs::path source =
         fs::path(EDGELLM_SOURCE_DIR) / "fixtures" / "qwen3-safetensors";
-    fs::copy_file(source / "model.safetensors",
-                  root / "model.safetensors");
+    fs::copy_file(source / "model.safetensors", root / "model.safetensors");
     fs::copy_file(source / "model.safetensors.index.json",
                   root / "model.safetensors.index.json");
   }
@@ -241,9 +238,8 @@ void expect_rejected(const char *label, Mutation mutate,
                      StatusCode expected_code = StatusCode::invalid_argument) {
   InjectedRoot context;
   mutate(context);
-  const auto result =
-      edgellm::resolve_local_recipe(ModelRoot{context.root.string()}, Limits{},
-                                    context.registry);
+  const auto result = edgellm::resolve_local_recipe(
+      ModelRoot{context.root.string()}, Limits{}, context.registry);
   if (result) {
     std::fprintf(stderr, "FAIL: %s unexpectedly resolved\n", label);
     ++edgellm::test::failures;
@@ -259,10 +255,9 @@ void expect_rejected(const char *label, Mutation mutate,
 }
 
 void test_tiny_fixture() {
-  const fs::path root =
-      fs::path(EDGELLM_SOURCE_DIR) / "fixtures" / "tiny-gqa";
-  auto recipe = edgellm::resolve_local_recipe(ModelRoot{root.string()},
-                                              Limits{});
+  const fs::path root = fs::path(EDGELLM_SOURCE_DIR) / "fixtures" / "tiny-gqa";
+  auto recipe =
+      edgellm::resolve_local_recipe(ModelRoot{root.string()}, Limits{});
   CHECK(recipe.has_value());
   if (!recipe) {
     std::fprintf(stderr, "tiny failure: %s\n",
@@ -270,49 +265,46 @@ void test_tiny_fixture() {
     return;
   }
   CHECK(recipe.value().tiny);
-  CHECK(recipe.value().spec.architecture ==
-        edgellm::Architecture::tiny_gqa);
+  CHECK(recipe.value().spec.architecture == edgellm::Architecture::tiny_gqa);
   CHECK(recipe.value().lock_id == "tiny-gqa");
   CHECK(recipe.value().tokenizer_digest ==
-        "sha256:ac34141bac924f27db46e36089073d4152617ccd18e7ef131ea87d7c88b6c1ad");
+        "sha256:"
+        "ac34141bac924f27db46e36089073d4152617ccd18e7ef131ea87d7c88b6c1ad");
 }
 
 void test_injected_positive() {
   InjectedRoot context;
-  auto recipe = edgellm::resolve_local_recipe(
-      ModelRoot{context.root.string()}, Limits{}, context.registry);
+  auto recipe = edgellm::resolve_local_recipe(ModelRoot{context.root.string()},
+                                              Limits{}, context.registry);
   CHECK(recipe.has_value());
   if (!recipe) {
     std::fprintf(stderr, "injected positive failure: %s\n",
                  std::string(recipe.error().context()).c_str());
     return;
   }
-  CHECK(recipe.value().spec.architecture ==
-        edgellm::Architecture::qwen3);
+  CHECK(recipe.value().spec.architecture == edgellm::Architecture::qwen3);
   CHECK(recipe.value().lock_id == "injected-qwen3");
   CHECK(recipe.value().revision == kRevision);
-  CHECK(recipe.value().config_file_sha256 ==
-        digest_text(context.config_bytes));
+  CHECK(recipe.value().config_file_sha256 == digest_text(context.config_bytes));
   CHECK(recipe.value().tokenizer_files.size() == 6);
-  CHECK(recipe.value().ordered_stop_ids ==
-        std::vector<edgellm::TokenId>{257});
+  CHECK(recipe.value().ordered_stop_ids == std::vector<edgellm::TokenId>{257});
   CHECK(recipe.value().checkpoint.ranges.size() ==
         context.lock["tensor_inventory"].size());
   CHECK(recipe.value().checkpoint.shards.size() == 1);
   CHECK(recipe.value().checkpoint.shards[0].name == "model.safetensors");
   CHECK(recipe.value().checkpoint.shards[0].bytes ==
         read_file(fs::path(EDGELLM_SOURCE_DIR) / "fixtures" /
-                  "qwen3-safetensors" / "model.safetensors").size());
+                  "qwen3-safetensors" / "model.safetensors")
+            .size());
 }
 
 void test_injected_negative_mutations() {
   expect_rejected("missing shard", [](InjectedRoot &context) {
     fs::remove(context.root / "model.safetensors");
   });
-  expect_rejected("extra shard",
-                  [](InjectedRoot &context) {
-                    write_file(context.root / "extra.safetensors", "");
-                  });
+  expect_rejected("extra shard", [](InjectedRoot &context) {
+    write_file(context.root / "extra.safetensors", "");
+  });
   expect_rejected("truncated shard", [](InjectedRoot &context) {
     fs::resize_file(context.root / "model.safetensors", 100);
   });
@@ -322,11 +314,12 @@ void test_injected_negative_mutations() {
     bytes[bytes.size() - 1] ^= 0x01;
     write_file(path, bytes);
   });
-  expect_rejected("swapped config",
-                  [](InjectedRoot &context) {
-                    write_file(context.root / "config.json", "{\"other\":1}");
-                  },
-                  StatusCode::unsupported_capability);
+  expect_rejected(
+      "swapped config",
+      [](InjectedRoot &context) {
+        write_file(context.root / "config.json", "{\"other\":1}");
+      },
+      StatusCode::unsupported_capability);
   expect_rejected("wrong index", [](InjectedRoot &context) {
     const auto path = context.root / "model.safetensors.index.json";
     std::string bytes = read_file(path);
@@ -341,9 +334,9 @@ void test_injected_negative_mutations() {
   expect_rejected("wrong tensor shape", [](InjectedRoot &context) {
     auto &inventory = context.lock["tensor_inventory"];
     inventory[0]["shape"] = json::array({999});
-    context.lock["digests"]["inventory_sha256"] = digest_json(
-        json{{"tensor_inventory", inventory},
-             {"tied_aliases", context.lock["tied_aliases"]}});
+    context.lock["digests"]["inventory_sha256"] =
+        digest_json(json{{"tensor_inventory", inventory},
+                         {"tied_aliases", context.lock["tied_aliases"]}});
     context.lock = recompute_manifest_digest(std::move(context.lock));
     context.rebuild_lock();
   });
@@ -356,40 +349,43 @@ void test_injected_negative_mutations() {
     manifest["config"]["hidden_size"] = 32;
     write_file(context.root / "manifest.json", manifest.dump());
   });
-  expect_rejected("oversized input", [](InjectedRoot &context) {
-    write_file(context.root / "config.json",
-               std::string((2u << 20) + 1, ' '));
-  }, StatusCode::resource_exhausted);
+  expect_rejected(
+      "oversized input",
+      [](InjectedRoot &context) {
+        write_file(context.root / "config.json",
+                   std::string((2u << 20) + 1, ' '));
+      },
+      StatusCode::resource_exhausted);
   expect_rejected("ambiguous match", [](InjectedRoot &context) {
     context.registry.push_back(context.registry.front());
   });
-  expect_rejected("missing locked config file identity",
-                  [](InjectedRoot &context) {
-                    context.lock["files"].erase(6);
-                    context.lock =
-                        recompute_manifest_digest(std::move(context.lock));
-                    context.rebuild_lock();
-                  });
+  expect_rejected(
+      "missing locked config file identity", [](InjectedRoot &context) {
+        context.lock["files"].erase(6);
+        context.lock = recompute_manifest_digest(std::move(context.lock));
+        context.rebuild_lock();
+      });
   expect_rejected("changed lock digest", [](InjectedRoot &context) {
-    context.lock["digests"]["config_sha256"] =
-        "sha256:" + std::string(64, 'e');
+    context.lock["digests"]["config_sha256"] = "sha256:" + std::string(64, 'e');
     context.lock = recompute_manifest_digest(std::move(context.lock));
     context.rebuild_lock();
   });
-  expect_rejected("missing manifest and config",
-                  [](InjectedRoot &context) {
-                    fs::remove(context.root / "config.json");
-                  },
-                  StatusCode::io_error);
-  expect_rejected("manifest-only qwen lock", [](InjectedRoot &context) {
-    fs::remove(context.root / "config.json");
-    write_file(context.root / "manifest.json", context.lock_text);
-  }, StatusCode::unsupported_capability);
+  expect_rejected(
+      "missing manifest and config",
+      [](InjectedRoot &context) { fs::remove(context.root / "config.json"); },
+      StatusCode::io_error);
+  expect_rejected(
+      "manifest-only qwen lock",
+      [](InjectedRoot &context) {
+        fs::remove(context.root / "config.json");
+        write_file(context.root / "manifest.json", context.lock_text);
+      },
+      StatusCode::unsupported_capability);
 }
 
 void verify_root_unchanged(const fs::path &root, const fs::path &lock_path) {
-  auto lock_bytes = edgellm::detail::read_bounded_file(
-      lock_path, 1u << 20, "lock");
+  auto lock_bytes =
+      edgellm::detail::read_bounded_file(lock_path, 1u << 20, "lock");
   CHECK(lock_bytes.has_value());
   if (!lock_bytes) {
     return;
@@ -429,9 +425,8 @@ void test_real_snapshot() {
   const char *cases_env = std::getenv("QWEN25_CASES");
   (void)cases_env;
   std::error_code error;
-  const bool root_present =
-      root_env != nullptr && *root_env != '\0' &&
-      fs::is_directory(fs::path(root_env), error);
+  const bool root_present = root_env != nullptr && *root_env != '\0' &&
+                            fs::is_directory(fs::path(root_env), error);
 #ifdef __APPLE__
   CHECK(root_env != nullptr && *root_env != '\0');
   CHECK(root_present);
@@ -451,13 +446,15 @@ void test_real_snapshot() {
 
 #ifdef __APPLE__
   const fs::path cases(cases_env);
-  for (const auto &[relative, expected] : {
-           std::pair{"acceptance/cli.json",
-                     "a4f54dafee38fd49a9e433fe2a08d1162bca39afb8aa059bb326e33fd055fb18"},
-           std::pair{"acceptance/prompt-ids.json",
-                     "20f4165b7d2d8c80f61f3f6b890383bd2392495de12165b1c223a10d4fa03353"},
-           std::pair{"short/fixture.json",
-                     "bef658ee59d4e90ec85fecc20b34089f9d6e62cead870019f879de9347ee0a1f"}}) {
+  for (const auto &[relative, expected] :
+       {std::pair{
+            "acceptance/cli.json",
+            "a4f54dafee38fd49a9e433fe2a08d1162bca39afb8aa059bb326e33fd055fb18"},
+        std::pair{
+            "acceptance/prompt-ids.json",
+            "20f4165b7d2d8c80f61f3f6b890383bd2392495de12165b1c223a10d4fa03353"},
+        std::pair{"short/fixture.json", "bef658ee59d4e90ec85fecc20b34089f9d6e62"
+                                        "cead870019f879de9347ee0a1f"}}) {
     const fs::path path = cases / relative;
     CHECK(fs::is_regular_file(path));
     if (fs::is_regular_file(path)) {
@@ -496,19 +493,22 @@ void test_real_snapshot() {
   CHECK(recipe.spec.quantization.scales_dtype == edgellm::DType::float16);
   CHECK(recipe.spec.quantization.biases_dtype == edgellm::DType::float16);
   CHECK(recipe.config_file_sha256 ==
-        "sha256:636d3e2a15e8914b8cf82b05cc2288a811f9bd93c3bf1afc00cab701a70b47c0");
+        "sha256:"
+        "636d3e2a15e8914b8cf82b05cc2288a811f9bd93c3bf1afc00cab701a70b47c0");
   CHECK(recipe.config_semantic_digest ==
-        "sha256:f4c47af769de46ac59942d5b1dfb5b080faced0392aebd57985d78dcaf5af9ef");
+        "sha256:"
+        "f4c47af769de46ac59942d5b1dfb5b080faced0392aebd57985d78dcaf5af9ef");
   CHECK(recipe.checkpoint.ranges.size() == 732);
   CHECK(recipe.checkpoint.shards.size() == 1);
   CHECK(recipe.checkpoint.shards[0].bytes == 868628559);
   CHECK(recipe.tokenizer_files.size() == 6);
-  CHECK(recipe.ordered_stop_ids ==
-        std::vector<edgellm::TokenId>{151645});
+  CHECK(recipe.ordered_stop_ids == std::vector<edgellm::TokenId>{151645});
   CHECK(recipe.tokenizer_digest ==
-        "sha256:825aedf00e24538d1b3fe379c260ddbd4f670035250270c28625c49ff3917a70");
+        "sha256:"
+        "825aedf00e24538d1b3fe379c260ddbd4f670035250270c28625c49ff3917a70");
   CHECK(recipe.template_sha256 ==
-        "sha256:d5495a1e5db0611132a97e46a65dbb64a642a499421228b9c8b93229097fa9a4");
+        "sha256:"
+        "d5495a1e5db0611132a97e46a65dbb64a642a499421228b9c8b93229097fa9a4");
 
   // A renamed, read-only view with a trailing slash resolves to the same
   // identity. A symlink view avoids copying or touching the snapshot.
@@ -517,8 +517,7 @@ void test_real_snapshot() {
   fs::create_directory_symlink(real_root, link);
   std::string renamed = link.string();
   renamed.push_back('/');
-  auto from_view =
-      edgellm::resolve_local_recipe(ModelRoot{renamed}, Limits{});
+  auto from_view = edgellm::resolve_local_recipe(ModelRoot{renamed}, Limits{});
   CHECK(from_view.has_value());
   if (from_view) {
     CHECK(from_view.value().lock_id == recipe.lock_id);
@@ -527,9 +526,8 @@ void test_real_snapshot() {
     CHECK(from_view.value().config_file_sha256 == recipe.config_file_sha256);
   }
 
-  const fs::path lock_file =
-      fs::path(EDGELLM_SOURCE_DIR) / "fixtures" / "manifests" /
-      "qwen2.5-1.5b-instruct.json";
+  const fs::path lock_file = fs::path(EDGELLM_SOURCE_DIR) / "fixtures" /
+                             "manifests" / "qwen2.5-1.5b-instruct.json";
   verify_root_unchanged(real_root, lock_file);
 }
 

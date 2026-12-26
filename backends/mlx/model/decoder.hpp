@@ -175,15 +175,16 @@ Result<MlxStep> forward_dense_incremental(const MlxModel &model,
 // Optional test-only instrumentation for parity checks. Production calls pass
 // no capture and pay no extra work.
 struct ForwardCapture {
-  std::function<void(std::string_view boundary, std::optional<std::size_t> layer,
+  std::function<void(std::string_view boundary,
+                     std::optional<std::size_t> layer,
                      const mlx::core::array &value)>
       on_array;
 };
 
-Result<MlxStep> forward_dense_incremental_capture(const MlxModel &model,
-                                                  const MlxPast &past,
-                                                  const StepInput &input,
-                                                  const ForwardCapture &capture);
+Result<MlxStep>
+forward_dense_incremental_capture(const MlxModel &model, const MlxPast &past,
+                                  const StepInput &input,
+                                  const ForwardCapture &capture);
 
 namespace detail {
 LayerForwardResult layer_forward_capture(

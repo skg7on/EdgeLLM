@@ -134,11 +134,10 @@ Status read_and_hash(std::ifstream &input, std::uint8_t *destination,
     input.read(reinterpret_cast<char *>(destination + offset),
                static_cast<std::streamsize>(take));
     if (input.gcount() != static_cast<std::streamsize>(take)) {
-      return fail<void>(
-          io_error("shard " + shard + " changed during loading"));
+      return fail<void>(io_error("shard " + shard + " changed during loading"));
     }
-    hasher.update(std::span<const std::uint8_t>(destination + offset,
-                                               static_cast<std::size_t>(take)));
+    hasher.update(std::span<const std::uint8_t>(
+        destination + offset, static_cast<std::size_t>(take)));
     offset += take;
   }
   return ok();
@@ -201,8 +200,7 @@ const mlx::core::array *MlxWeights::find(std::string_view name) const {
 Result<MlxWeights> load_weights(const ValidatedCheckpoint &checkpoint,
                                 LocalBudget &budget) {
   std::vector<std::string> shards;
-  std::unordered_map<std::string, std::vector<const ValidatedRange *>>
-      by_shard;
+  std::unordered_map<std::string, std::vector<const ValidatedRange *>> by_shard;
   for (const ValidatedRange &range : checkpoint.ranges) {
     const auto [entry, inserted] = by_shard.try_emplace(range.shard);
     if (inserted) {
@@ -217,10 +215,9 @@ Result<MlxWeights> load_weights(const ValidatedCheckpoint &checkpoint,
   for (const ValidatedCheckpoint::ShardExpectation &expectation :
        checkpoint.shards) {
     if (!expectations.emplace(expectation.name, &expectation).second) {
-      return fail<MlxWeights>(
-          Error(StatusCode::invalid_argument,
-                "load_weights: duplicate shard expectation " +
-                    expectation.name));
+      return fail<MlxWeights>(Error(
+          StatusCode::invalid_argument,
+          "load_weights: duplicate shard expectation " + expectation.name));
     }
   }
 
@@ -240,10 +237,10 @@ Result<MlxWeights> load_weights(const ValidatedCheckpoint &checkpoint,
   for (const std::string &shard : shards) {
     const fs::path shard_path = fs::path(checkpoint.root) / shard;
     auto &ranges = by_shard.at(shard);
-    std::ranges::sort(ranges, [](const ValidatedRange *left,
-                                 const ValidatedRange *right) {
-      return left->offset < right->offset;
-    });
+    std::ranges::sort(
+        ranges, [](const ValidatedRange *left, const ValidatedRange *right) {
+          return left->offset < right->offset;
+        });
 
     const ValidatedCheckpoint::ShardExpectation *expectation = nullptr;
     const auto expectation_it = expectations.find(shard);
@@ -255,8 +252,7 @@ Result<MlxWeights> load_weights(const ValidatedCheckpoint &checkpoint,
     const std::uint64_t actual_size = fs::file_size(shard_path, error);
     if (error) {
       cleanup();
-      return fail<MlxWeights>(
-          io_error("cannot stat shard " + shard));
+      return fail<MlxWeights>(io_error("cannot stat shard " + shard));
     }
     if (expectation != nullptr && actual_size != expectation->bytes) {
       cleanup();
@@ -386,8 +382,7 @@ Result<MlxWeights> load_weights(const ValidatedCheckpoint &checkpoint,
         }
         const std::string digest = "sha256:" + hex_encode(hasher.finish());
         if (expectation != nullptr && digest != expectation->sha256) {
-          return fail<void>(
-              io_error("shard " + shard + " hash mismatch"));
+          return fail<void>(io_error("shard " + shard + " hash mismatch"));
         }
         mlx::core::eval(shard_arrays);
         mlx::core::synchronize();

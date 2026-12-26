@@ -489,8 +489,8 @@ Result<DenseAppend> reserve_append(DenseCache &cache, std::uint32_t prior_kv,
   if (!candidate) {
     return fail<DenseAppend>(candidate.error());
   }
-  auto peak_temp = detail::checked_add(
-      old_resident.value(), candidate.value(), "dense cache append");
+  auto peak_temp = detail::checked_add(old_resident.value(), candidate.value(),
+                                       "dense cache append");
   if (!peak_temp) {
     return fail<DenseAppend>(peak_temp.error());
   }

@@ -19,18 +19,18 @@
 
 #include "decoder.hpp"
 #include "generation.hpp"
-#include "qwen_generation.hpp"
 #include "load_tiny.hpp"
 #include "model/canonical_json.hpp"
 #include "model/json.hpp"
 #include "model/local_recipe.hpp"
 #include "model/sha256.hpp"
 #include "model/spec.hpp"
-#include "weights/loader.hpp"
+#include "qwen_generation.hpp"
 #include "sampling/reference.hpp"
 #include "tokenizer/adapter.hpp"
 #include "tokenizer/qwen.hpp"
 #include "tokenizer/stream_decoder.hpp"
+#include "weights/loader.hpp"
 
 #include <cerrno>
 #include <csignal>
@@ -391,9 +391,8 @@ int generate_main(int argc, char **argv) {
 
   // Resolve one local recipe by verified contents before any request
   // validation or text file access.
-  auto resolved =
-      edgellm::resolve_local_recipe(edgellm::ModelRoot{model_dir},
-                                    edgellm::Limits{});
+  auto resolved = edgellm::resolve_local_recipe(edgellm::ModelRoot{model_dir},
+                                                edgellm::Limits{});
   if (!resolved) {
     std::fprintf(stderr, "error: %s\n",
                  std::string(resolved.error().context()).c_str());
@@ -413,8 +412,8 @@ int generate_main(int argc, char **argv) {
       if (qwen_tokenizer.has_value()) {
         return 0;
       }
-      auto loaded = edgellm::load_qwen_tokenizer(
-          edgellm::ModelRoot{model_dir}, local_recipe);
+      auto loaded = edgellm::load_qwen_tokenizer(edgellm::ModelRoot{model_dir},
+                                                 local_recipe);
       if (!loaded) {
         std::fprintf(stderr, "error: %s\n",
                      std::string(loaded.error().context()).c_str());
@@ -499,9 +498,8 @@ int generate_main(int argc, char **argv) {
                ? kExitCancelled
                : 0;
 #else
-    std::fprintf(stderr,
-                 "error: model: native generation unavailable for this "
-                 "verified recipe\n");
+    std::fprintf(stderr, "error: model: native generation unavailable for this "
+                         "verified recipe\n");
     return kExitUnsupported;
 #endif
   }

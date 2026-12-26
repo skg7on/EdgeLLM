@@ -53,9 +53,8 @@ Result<MlxStep> forward_dense_impl(const MlxModel &model, const MlxPast &past,
   if (capture != nullptr && capture->on_array) {
     capture->on_array(
         "embedding", std::nullopt,
-        mlx::core::reshape(
-            x, {1, static_cast<int>(q_len),
-                static_cast<int>(model.spec.hidden_size)}));
+        mlx::core::reshape(x, {1, static_cast<int>(q_len),
+                               static_cast<int>(model.spec.hidden_size)}));
   }
 
   MlxStep step;
@@ -79,14 +78,12 @@ Result<MlxStep> forward_dense_impl(const MlxModel &model, const MlxPast &past,
 
   if (capture != nullptr && capture->on_array) {
     const mlx::core::array full_final = mlx::core::fast::rms_norm(
-        x, model.final_norm_w,
-        static_cast<float>(model.spec.rms_norm_eps));
+        x, model.final_norm_w, static_cast<float>(model.spec.rms_norm_eps));
     capture->on_array(
         "final_norm", std::nullopt,
-        mlx::core::reshape(
-            full_final,
-            {1, static_cast<int>(q_len),
-             static_cast<int>(model.spec.hidden_size)}));
+        mlx::core::reshape(full_final,
+                           {1, static_cast<int>(q_len),
+                            static_cast<int>(model.spec.hidden_size)}));
   }
   if (!input.selected_rows.empty()) {
     std::vector<std::int32_t> rows(input.selected_rows.begin(),
@@ -115,11 +112,11 @@ Result<MlxStep> forward_dense_incremental(const MlxModel &model,
   return forward_dense_impl(model, past, input, /*incremental=*/true, nullptr);
 }
 
-Result<MlxStep> forward_dense_incremental_capture(
-    const MlxModel &model, const MlxPast &past, const StepInput &input,
-    const ForwardCapture &capture) {
-  return forward_dense_impl(model, past, input, /*incremental=*/true,
-                            &capture);
+Result<MlxStep>
+forward_dense_incremental_capture(const MlxModel &model, const MlxPast &past,
+                                  const StepInput &input,
+                                  const ForwardCapture &capture) {
+  return forward_dense_impl(model, past, input, /*incremental=*/true, &capture);
 }
 
 mlx::core::array selected_logits(const MlxModel &model,

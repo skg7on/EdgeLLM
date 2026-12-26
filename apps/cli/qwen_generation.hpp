@@ -39,7 +39,8 @@ inline constexpr std::uint32_t kQwen25QualificationCap = 2048;
 // forwards, committed lengths, actual cache dtype and one terminal event.
 struct QwenGenerationObserver {
   std::function<void(std::span<const TokenId>)> on_input_ids;
-  std::function<void(const ModelSpec &, std::string_view backend)> on_model_loaded;
+  std::function<void(const ModelSpec &, std::string_view backend)>
+      on_model_loaded;
   std::function<void(std::uint32_t prior_kv, std::uint32_t query_count,
                      bool frontier)>
       on_forward;

@@ -44,12 +44,9 @@ constexpr std::string_view kTinyTokenizerDigest =
     "sha256:ac34141bac924f27db46e36089073d4152617ccd18e7ef131ea87d7c88b6c1ad";
 
 constexpr std::array<std::string_view, 6> kRequiredTokenizerFiles = {
-    "added_tokens.json",
-    "merges.txt",
-    "special_tokens_map.json",
-    "tokenizer.json",
-    "tokenizer_config.json",
-    "vocab.json",
+    "added_tokens.json",       "merges.txt",
+    "special_tokens_map.json", "tokenizer.json",
+    "tokenizer_config.json",   "vocab.json",
 };
 
 struct ConfigFileIdentity {
@@ -61,8 +58,7 @@ Result<ConfigFileIdentity> read_config_file_identity(const Json &root,
                                                      const Limits &limits) {
   const Json *files = member(root, "files");
   if (files == nullptr || !files->is_array()) {
-    return fail<ConfigFileIdentity>(
-        invalid("lock.files: expected an array"));
+    return fail<ConfigFileIdentity>(invalid("lock.files: expected an array"));
   }
   bool found = false;
   ConfigFileIdentity identity;
@@ -181,15 +177,13 @@ Result<void> add_optional_digest_check(const Json &root,
     return fail<void>(invalid("lock.digests: expected an object"));
   }
   auto actual = read_required_string(
-      *digests, digest_field,
-      "lock.digests." + std::string(digest_field));
+      *digests, digest_field, "lock.digests." + std::string(digest_field));
   if (!actual) {
     return fail<void>(actual.error());
   }
   if (actual.value() != expected) {
-    return fail<void>(
-        invalid("lock.digests." + std::string(digest_field) +
-                ": disagrees with the parsed recipe"));
+    return fail<void>(invalid("lock.digests." + std::string(digest_field) +
+                              ": disagrees with the parsed recipe"));
   }
   return ok();
 }
@@ -202,8 +196,7 @@ Result<void> validate_lock_quantization_digest(const Json &lock) {
     return fail<void>(invalid("lock.quantization: expected an object"));
   }
   if (inventory == nullptr || !inventory->is_array()) {
-    return fail<void>(
-        invalid("lock.tensor_inventory: expected an array"));
+    return fail<void>(invalid("lock.tensor_inventory: expected an array"));
   }
   if (tied == nullptr || !tied->is_array()) {
     return fail<void>(invalid("lock.tied_aliases: expected an array"));
@@ -211,11 +204,10 @@ Result<void> validate_lock_quantization_digest(const Json &lock) {
   Json bindings = Json::array();
   for (const Json &entry : *inventory) {
     if (!entry.is_object()) {
-      return fail<void>(
-          invalid("lock.tensor_inventory[]: expected an object"));
+      return fail<void>(invalid("lock.tensor_inventory[]: expected an object"));
     }
-    auto role = read_required_string(entry, "role",
-                                     "lock.tensor_inventory[].role");
+    auto role =
+        read_required_string(entry, "role", "lock.tensor_inventory[].role");
     if (!role) {
       return fail<void>(role.error());
     }
@@ -227,9 +219,8 @@ Result<void> validate_lock_quantization_digest(const Json &lock) {
          {"name", "role", "dtype", "shape", "logical_shape"}) {
       const Json *value = member(entry, field);
       if (value == nullptr) {
-        return fail<void>(invalid(
-            "lock.tensor_inventory[]: missing field " +
-            std::string(field)));
+        return fail<void>(invalid("lock.tensor_inventory[]: missing field " +
+                                  std::string(field)));
       }
       binding[std::string(field)] = *value;
     }
@@ -239,20 +230,20 @@ Result<void> validate_lock_quantization_digest(const Json &lock) {
   material["quantization"] = *quantization;
   material["bindings"] = std::move(bindings);
   material["tied_aliases"] = *tied;
-  const std::string computed =
-      "sha256:" + sha256_hex(canonical_json(material));
-  auto expected = add_optional_digest_check(lock, "quantization_sha256",
-                                            computed);
+  const std::string computed = "sha256:" + sha256_hex(canonical_json(material));
+  auto expected =
+      add_optional_digest_check(lock, "quantization_sha256", computed);
   if (!expected) {
     return expected;
   }
   return ok();
 }
 
-Result<LocalRecipe>
-parse_qwen_lock(const EmbeddedLockView &entry, const std::string &config_sha,
-                std::uint64_t config_bytes, const ModelRoot &root,
-                const Limits &limits, bool manifest_present) {
+Result<LocalRecipe> parse_qwen_lock(const EmbeddedLockView &entry,
+                                    const std::string &config_sha,
+                                    std::uint64_t config_bytes,
+                                    const ModelRoot &root, const Limits &limits,
+                                    bool manifest_present) {
   if (entry.json.empty()) {
     return fail<LocalRecipe>(invalid("model: empty embedded recipe lock"));
   }
@@ -291,8 +282,7 @@ parse_qwen_lock(const EmbeddedLockView &entry, const std::string &config_sha,
 
   const Json *revision = member(lock, "revision");
   if (revision == nullptr || !revision->is_object()) {
-    return fail<LocalRecipe>(
-        invalid("lock.revision: expected an object"));
+    return fail<LocalRecipe>(invalid("lock.revision: expected an object"));
   }
   auto commit = read_required_string(*revision, "resolved_commit",
                                      "lock.revision.resolved_commit");
@@ -316,8 +306,8 @@ parse_qwen_lock(const EmbeddedLockView &entry, const std::string &config_sha,
   recipe.config_file_sha256 = config_sha;
   recipe.config_semantic_digest = recipe.spec.config_digest;
 
-  auto config_digest = add_optional_digest_check(
-      lock, "config_sha256", recipe.spec.config_digest);
+  auto config_digest = add_optional_digest_check(lock, "config_sha256",
+                                                 recipe.spec.config_digest);
   if (!config_digest) {
     return fail<LocalRecipe>(config_digest.error());
   }
@@ -352,8 +342,7 @@ parse_qwen_lock(const EmbeddedLockView &entry, const std::string &config_sha,
 
   const Json *tokenizer = member(lock, "tokenizer");
   if (tokenizer == nullptr || !tokenizer->is_object()) {
-    return fail<LocalRecipe>(
-        invalid("lock.tokenizer: expected an object"));
+    return fail<LocalRecipe>(invalid("lock.tokenizer: expected an object"));
   }
   auto kind = read_required_string(*tokenizer, "kind", "lock.tokenizer.kind");
   if (!kind) {
@@ -363,8 +352,8 @@ parse_qwen_lock(const EmbeddedLockView &entry, const std::string &config_sha,
     return fail<LocalRecipe>(unsupported(
         "lock.tokenizer.kind: unsupported tokenizer '" + kind.value() + "'"));
   }
-  auto tokenizer_digest = read_required_string(*tokenizer, "digest",
-                                               "lock.tokenizer.digest");
+  auto tokenizer_digest =
+      read_required_string(*tokenizer, "digest", "lock.tokenizer.digest");
   if (!tokenizer_digest) {
     return fail<LocalRecipe>(tokenizer_digest.error());
   }
@@ -381,8 +370,8 @@ parse_qwen_lock(const EmbeddedLockView &entry, const std::string &config_sha,
     return fail<LocalRecipe>(merges_sha.error());
   }
   recipe.merges_sha256 = std::move(merges_sha.value());
-  auto tokenizer_revision = read_required_string(
-      *tokenizer, "revision", "lock.tokenizer.revision");
+  auto tokenizer_revision =
+      read_required_string(*tokenizer, "revision", "lock.tokenizer.revision");
   if (!tokenizer_revision) {
     return fail<LocalRecipe>(tokenizer_revision.error());
   }
@@ -397,8 +386,8 @@ parse_qwen_lock(const EmbeddedLockView &entry, const std::string &config_sha,
     return fail<LocalRecipe>(
         invalid("lock.tokenizer.template: expected an object"));
   }
-  auto template_sha = read_required_string(
-      *template_object, "sha256", "lock.tokenizer.template.sha256");
+  auto template_sha = read_required_string(*template_object, "sha256",
+                                           "lock.tokenizer.template.sha256");
   if (!template_sha) {
     return fail<LocalRecipe>(template_sha.error());
   }
@@ -448,8 +437,8 @@ parse_qwen_lock(const EmbeddedLockView &entry, const std::string &config_sha,
           invalid("lock.tokenizer.files[]: expected an object"));
     }
     ManifestFile file;
-    auto path = read_required_string(entry_json, "path",
-                                     "lock.tokenizer.files[].path");
+    auto path =
+        read_required_string(entry_json, "path", "lock.tokenizer.files[].path");
     if (!path) {
       return fail<LocalRecipe>(path.error());
     }
@@ -479,8 +468,8 @@ parse_qwen_lock(const EmbeddedLockView &entry, const std::string &config_sha,
           "lock.tokenizer.files[].bytes: expected a non-negative integer"));
     }
     file.bytes = static_cast<std::uint64_t>(signed_bytes);
-    auto role = read_required_string(entry_json, "role",
-                                     "lock.tokenizer.files[].role");
+    auto role =
+        read_required_string(entry_json, "role", "lock.tokenizer.files[].role");
     if (!role) {
       return fail<LocalRecipe>(role.error());
     }
@@ -492,16 +481,14 @@ parse_qwen_lock(const EmbeddedLockView &entry, const std::string &config_sha,
                   file.path));
     }
     const Json &lock_file = *lock_it->second;
-    auto lock_sha = read_required_string(lock_file, "sha256",
-                                         "lock.files[].sha256");
+    auto lock_sha =
+        read_required_string(lock_file, "sha256", "lock.files[].sha256");
     const Json *lock_bytes = member(lock_file, "bytes");
-    if (!lock_sha || lock_sha.value() != file.sha256 ||
-        lock_bytes == nullptr ||
+    if (!lock_sha || lock_sha.value() != file.sha256 || lock_bytes == nullptr ||
         !(lock_bytes->is_number_unsigned() ||
           lock_bytes->is_number_integer())) {
-      return fail<LocalRecipe>(
-          invalid("lock.tokenizer.files: disagrees with lock.files for " +
-                  file.path));
+      return fail<LocalRecipe>(invalid(
+          "lock.tokenizer.files: disagrees with lock.files for " + file.path));
     }
     const std::uint64_t locked_bytes =
         lock_bytes->is_number_unsigned()
@@ -510,7 +497,8 @@ parse_qwen_lock(const EmbeddedLockView &entry, const std::string &config_sha,
     if (locked_bytes != file.bytes) {
       return fail<LocalRecipe>(
           invalid("lock.tokenizer.files: length disagrees with lock.files "
-                  "for " + file.path));
+                  "for " +
+                  file.path));
     }
     recipe.tokenizer_files.push_back(std::move(file));
   }
@@ -539,30 +527,27 @@ parse_qwen_lock(const EmbeddedLockView &entry, const std::string &config_sha,
     }
     auto local_spec = parse_model_spec(manifest_text.value(), limits);
     if (!local_spec) {
-      return fail<LocalRecipe>(invalid(
-          "model: conflicting local manifest: " +
-          std::string(local_spec.error().context())));
+      return fail<LocalRecipe>(
+          invalid("model: conflicting local manifest: " +
+                  std::string(local_spec.error().context())));
     }
     if (local_spec.value().architecture != recipe.spec.architecture ||
         local_spec.value().config_digest != recipe.spec.config_digest ||
         local_spec.value().quantization_digest !=
             recipe.spec.quantization_digest) {
-      return fail<LocalRecipe>(
-          invalid("model: conflicting local manifest"));
+      return fail<LocalRecipe>(invalid("model: conflicting local manifest"));
     }
     auto local_index = parse_tensor_index(manifest_text.value(), limits);
     if (!local_index) {
-      return fail<LocalRecipe>(invalid(
-          "model: conflicting local manifest: " +
-          std::string(local_index.error().context())));
+      return fail<LocalRecipe>(
+          invalid("model: conflicting local manifest: " +
+                  std::string(local_index.error().context())));
     }
     auto local_manifest =
         validate_inventory(local_spec.value(), local_index.value());
-    if (!local_manifest ||
-        local_manifest.value().semantic_digest !=
-            recipe.manifest.semantic_digest) {
-      return fail<LocalRecipe>(
-          invalid("model: conflicting local manifest"));
+    if (!local_manifest || local_manifest.value().semantic_digest !=
+                               recipe.manifest.semantic_digest) {
+      return fail<LocalRecipe>(invalid("model: conflicting local manifest"));
     }
   }
 
@@ -621,8 +606,8 @@ resolve_local_recipe(const ModelRoot &root, const Limits &limits,
   const fs::path root_path(root.path);
   std::error_code error;
   if (!fs::is_directory(root_path, error) || error) {
-    return fail<LocalRecipe>(io_error("model root is not a directory: " +
-                                      root.path));
+    return fail<LocalRecipe>(
+        io_error("model root is not a directory: " + root.path));
   }
   const fs::path config_path = root_path / "config.json";
   const fs::path manifest_path = root_path / "manifest.json";
@@ -641,8 +626,7 @@ resolve_local_recipe(const ModelRoot &root, const Limits &limits,
     if (!config_bytes) {
       return fail<LocalRecipe>(config_bytes.error());
     }
-    const std::string config_sha =
-        "sha256:" + sha256_hex(config_bytes.value());
+    const std::string config_sha = "sha256:" + sha256_hex(config_bytes.value());
     std::vector<const EmbeddedLockView *> matches;
     for (const EmbeddedLockView &entry : registry) {
       auto document = parse_bounded_json(entry.json, limits);
@@ -653,8 +637,7 @@ resolve_local_recipe(const ModelRoot &root, const Limits &limits,
         return fail<LocalRecipe>(
             invalid("model: embedded recipe lock must be an object"));
       }
-      auto identity =
-          read_config_file_identity(document.value(), limits);
+      auto identity = read_config_file_identity(document.value(), limits);
       if (!identity) {
         return fail<LocalRecipe>(identity.error());
       }
@@ -671,8 +654,7 @@ resolve_local_recipe(const ModelRoot &root, const Limits &limits,
                                      "model: unverified config"));
     }
     if (matches.size() > 1) {
-      return fail<LocalRecipe>(
-          invalid("model: ambiguous recipe match"));
+      return fail<LocalRecipe>(invalid("model: ambiguous recipe match"));
     }
     return parse_qwen_lock(*matches.front(), config_sha,
                            config_bytes.value().size(), root, limits,
@@ -680,8 +662,7 @@ resolve_local_recipe(const ModelRoot &root, const Limits &limits,
   }
 
   if (!manifest_exists) {
-    return fail<LocalRecipe>(
-        io_error("cannot open " + manifest_path.string()));
+    return fail<LocalRecipe>(io_error("cannot open " + manifest_path.string()));
   }
   auto manifest_text = read_bounded_file(
       manifest_path, limits.max_manifest_bytes, "manifest.json");

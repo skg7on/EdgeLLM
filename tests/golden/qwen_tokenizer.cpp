@@ -42,12 +42,12 @@
 namespace {
 
 namespace fs = std::filesystem;
-using nlohmann::json;
 using edgellm::LocalRecipe;
 using edgellm::ModelRoot;
 using edgellm::QwenTokenizer;
 using edgellm::StreamDecoder;
 using edgellm::TokenId;
+using nlohmann::json;
 
 struct TempDir {
   fs::path path;
@@ -119,10 +119,9 @@ std::string glyph_for_byte(std::uint32_t byte) {
   } else {
     std::uint32_t next = 256;
     for (std::uint32_t candidate = 0; candidate < 256; ++candidate) {
-      const bool identity =
-          (candidate >= 33 && candidate <= 126) ||
-          (candidate >= 161 && candidate <= 172) ||
-          (candidate >= 174 && candidate <= 255);
+      const bool identity = (candidate >= 33 && candidate <= 126) ||
+                            (candidate >= 161 && candidate <= 172) ||
+                            (candidate >= 174 && candidate <= 255);
       if (!identity && candidate == byte) {
         code_point = next;
         break;
@@ -170,15 +169,14 @@ struct SyntheticRoot {
         {"pre_tokenizer",
          {{"type", "Sequence"},
           {"pretokenizers",
-           json::array(
-               {{{"type", "Split"},
-                 {"pattern", {{"Regex", std::string(kRegex)}}},
-                 {"behavior", "Isolated"},
-                 {"invert", false}},
-                {{"type", "ByteLevel"},
-                 {"add_prefix_space", false},
-                 {"trim_offsets", false},
-                 {"use_regex", false}}})}}},
+           json::array({{{"type", "Split"},
+                         {"pattern", {{"Regex", std::string(kRegex)}}},
+                         {"behavior", "Isolated"},
+                         {"invert", false}},
+                        {{"type", "ByteLevel"},
+                         {"add_prefix_space", false},
+                         {"trim_offsets", false},
+                         {"use_regex", false}}})}}},
         {"post_processor",
          {{"type", "ByteLevel"},
           {"add_prefix_space", false},
@@ -189,29 +187,27 @@ struct SyntheticRoot {
           {"add_prefix_space", false},
           {"trim_offsets", false},
           {"use_regex", false}}},
-        {"added_tokens",
-         json::array(
-             {{{"id", 256},
-               {"content", "<|im_start|>"},
-               {"single_word", false},
-               {"lstrip", false},
-               {"rstrip", false},
-               {"normalized", false},
-               {"special", true}},
-              {{"id", 257},
-               {"content", "<|im_end|>"},
-               {"single_word", false},
-               {"lstrip", false},
-               {"rstrip", false},
-               {"normalized", false},
-               {"special", true}},
-              {{"id", 258},
-               {"content", "<|endoftext|>"},
-               {"single_word", false},
-               {"lstrip", false},
-               {"rstrip", false},
-               {"normalized", false},
-               {"special", true}}})},
+        {"added_tokens", json::array({{{"id", 256},
+                                       {"content", "<|im_start|>"},
+                                       {"single_word", false},
+                                       {"lstrip", false},
+                                       {"rstrip", false},
+                                       {"normalized", false},
+                                       {"special", true}},
+                                      {{"id", 257},
+                                       {"content", "<|im_end|>"},
+                                       {"single_word", false},
+                                       {"lstrip", false},
+                                       {"rstrip", false},
+                                       {"normalized", false},
+                                       {"special", true}},
+                                      {{"id", 258},
+                                       {"content", "<|endoftext|>"},
+                                       {"single_word", false},
+                                       {"lstrip", false},
+                                       {"rstrip", false},
+                                       {"normalized", false},
+                                       {"special", true}}})},
         {"model",
          {{"type", "BPE"},
           {"dropout", nullptr},
@@ -241,7 +237,8 @@ struct SyntheticRoot {
     recipe.spec.special_tokens.eos = 257;
     recipe.spec.special_tokens.pad = 258;
     recipe.tiny = false;
-    recipe.template_sha256 = digest_text(config_json["chat_template"].get<std::string>());
+    recipe.template_sha256 =
+        digest_text(config_json["chat_template"].get<std::string>());
     recipe.vocab_sha256 = digest_json(vocab);
     recipe.merges_sha256 = digest_json(json::array({"Ġ t"}));
     recipe.ordered_stop_ids = {257};
@@ -254,12 +251,13 @@ struct SyntheticRoot {
     }
     // Keep the required file order explicit; the map above sorts by name.
     recipe.tokenizer_files.clear();
-    for (const std::string_view name : {
-             "added_tokens.json", "merges.txt", "special_tokens_map.json",
-             "tokenizer.json", "tokenizer_config.json", "vocab.json"}) {
+    for (const std::string_view name :
+         {"added_tokens.json", "merges.txt", "special_tokens_map.json",
+          "tokenizer.json", "tokenizer_config.json", "vocab.json"}) {
       const std::string &content = files.at(std::string(name));
-      recipe.tokenizer_files.push_back(edgellm::ManifestFile{
-          std::string(name), content.size(), digest_text(content), "tokenizer"});
+      recipe.tokenizer_files.push_back(
+          edgellm::ManifestFile{std::string(name), content.size(),
+                                digest_text(content), "tokenizer"});
     }
   }
 
@@ -319,9 +317,8 @@ void test_nfc() {
 
 void test_synthetic_tokenizer() {
   SyntheticRoot context;
-  auto loaded =
-      edgellm::load_qwen_tokenizer(ModelRoot{context.root.string()},
-                                   context.recipe);
+  auto loaded = edgellm::load_qwen_tokenizer(ModelRoot{context.root.string()},
+                                             context.recipe);
   CHECK(loaded.has_value());
   if (!loaded) {
     std::fprintf(stderr, "synthetic load failed: %s\n",
@@ -338,8 +335,7 @@ void test_synthetic_tokenizer() {
   CHECK(ids.has_value() && ids.value() == (std::vector<TokenId>{259}));
 
   ids = tokenizer.encode("e\xCC\x81");
-  CHECK(ids.has_value() &&
-        ids.value() == (std::vector<TokenId>{195, 169}));
+  CHECK(ids.has_value() && ids.value() == (std::vector<TokenId>{195, 169}));
 
   ids = tokenizer.encode("<|im_start|>ok<|im_end|>");
   CHECK(ids.has_value() &&
@@ -349,8 +345,7 @@ void test_synthetic_tokenizer() {
   CHECK(ids.has_value());
   if (ids) {
     // Pretokenizer splits "a", "  ", " b" -> byte BPE without space merge.
-    CHECK(ids.value() ==
-          (std::vector<TokenId>{97, 32, 32, 32, 98}));
+    CHECK(ids.value() == (std::vector<TokenId>{97, 32, 32, 32, 98}));
   }
 
   auto rendered = tokenizer.render_user("hi");
@@ -457,8 +452,8 @@ void test_synthetic_tokenizer() {
 void test_synthetic_corruption() {
   {
     SyntheticRoot context;
-    context.replace_file("tokenizer.json", context.files["tokenizer.json"] + " ",
-                         false);
+    context.replace_file("tokenizer.json",
+                         context.files["tokenizer.json"] + " ", false);
     CHECK(!edgellm::load_qwen_tokenizer(ModelRoot{context.root.string()},
                                         context.recipe)
                .has_value());
@@ -469,14 +464,14 @@ void test_synthetic_corruption() {
     document["model"]["vocab"]["o"] = 107;
     document["model"]["vocab"]["k"] = 111;
     context.replace_file("tokenizer.json", document.dump());
-    auto failed =
-        edgellm::load_qwen_tokenizer(ModelRoot{context.root.string()},
-                                     context.recipe);
+    auto failed = edgellm::load_qwen_tokenizer(ModelRoot{context.root.string()},
+                                               context.recipe);
     CHECK(!failed.has_value());
     if (failed) {
       CHECK(false);
     } else {
-      CHECK(failed.error().code() == edgellm::StatusCode::unsupported_capability);
+      CHECK(failed.error().code() ==
+            edgellm::StatusCode::unsupported_capability);
     }
   }
   {
@@ -484,12 +479,12 @@ void test_synthetic_corruption() {
     json document = json::parse(context.files["tokenizer.json"]);
     document["model"]["merges"] = json::array({"Ġ o"});
     context.replace_file("tokenizer.json", document.dump());
-    auto failed =
-        edgellm::load_qwen_tokenizer(ModelRoot{context.root.string()},
-                                     context.recipe);
+    auto failed = edgellm::load_qwen_tokenizer(ModelRoot{context.root.string()},
+                                               context.recipe);
     CHECK(!failed.has_value());
     if (failed) {
-      CHECK(failed.error().code() == edgellm::StatusCode::unsupported_capability);
+      CHECK(failed.error().code() ==
+            edgellm::StatusCode::unsupported_capability);
     }
   }
   {
@@ -497,20 +492,19 @@ void test_synthetic_corruption() {
     json document = json::parse(context.files["tokenizer_config.json"]);
     document["chat_template"] = "changed-template";
     context.replace_file("tokenizer_config.json", document.dump());
-    auto failed =
-        edgellm::load_qwen_tokenizer(ModelRoot{context.root.string()},
-                                     context.recipe);
+    auto failed = edgellm::load_qwen_tokenizer(ModelRoot{context.root.string()},
+                                               context.recipe);
     CHECK(!failed.has_value());
     if (failed) {
-      CHECK(failed.error().code() == edgellm::StatusCode::unsupported_capability);
+      CHECK(failed.error().code() ==
+            edgellm::StatusCode::unsupported_capability);
     }
   }
   {
     SyntheticRoot context;
     fs::remove(context.root / "vocab.json");
-    auto failed =
-        edgellm::load_qwen_tokenizer(ModelRoot{context.root.string()},
-                                     context.recipe);
+    auto failed = edgellm::load_qwen_tokenizer(ModelRoot{context.root.string()},
+                                               context.recipe);
     CHECK(!failed.has_value());
     if (failed) {
       CHECK(failed.error().code() == edgellm::StatusCode::io_error);
@@ -535,9 +529,8 @@ void test_real_vectors() {
   const char *cases_env = std::getenv("QWEN25_CASES");
   (void)cases_env;
   std::error_code error;
-  const bool root_present =
-      root_env != nullptr && *root_env != '\0' &&
-      fs::is_directory(fs::path(root_env), error);
+  const bool root_present = root_env != nullptr && *root_env != '\0' &&
+                            fs::is_directory(fs::path(root_env), error);
 #ifdef __APPLE__
   CHECK(root_env != nullptr && *root_env != '\0');
   CHECK(root_present);
@@ -563,8 +556,8 @@ void test_real_vectors() {
                  std::string(resolved.error().context()).c_str());
     return;
   }
-  auto loaded = edgellm::load_qwen_tokenizer(ModelRoot{root_env},
-                                             resolved.value());
+  auto loaded =
+      edgellm::load_qwen_tokenizer(ModelRoot{root_env}, resolved.value());
   CHECK(loaded.has_value());
   if (!loaded) {
     std::fprintf(stderr, "real tokenizer load failed: %s\n",
@@ -575,12 +568,13 @@ void test_real_vectors() {
   const json vectors = json::parse(
       edgellm::test::read_file("fixtures/qwen2.5/tokenizer-vectors.json"));
   CHECK(vectors["lock_sha256"].get<std::string>() ==
-        edgellm::sha256_hex(
-            edgellm::test::read_file("fixtures/manifests/qwen2.5-1.5b-instruct.json")));
+        edgellm::sha256_hex(edgellm::test::read_file(
+            "fixtures/manifests/qwen2.5-1.5b-instruct.json")));
 
   for (const json &entry : vectors["raw_cases"]) {
     const std::string id = entry["id"].get<std::string>();
-    const std::string text = from_hex(entry["text_utf8_hex"].get<std::string>());
+    const std::string text =
+        from_hex(entry["text_utf8_hex"].get<std::string>());
     auto ids = tokenizer.encode(text);
     CHECK(ids.has_value());
     if (!ids) {
@@ -598,8 +592,7 @@ void test_real_vectors() {
       const std::string expected_piece =
           from_hex(entry["decode_pieces_hex"][index].get<std::string>());
       if (piece.value() != expected_piece) {
-        std::fprintf(stderr, "FAIL: %s piece %zu differs\n", id.c_str(),
-                     index);
+        std::fprintf(stderr, "FAIL: %s piece %zu differs\n", id.c_str(), index);
         ++edgellm::test::failures;
       }
       decoded += decoder.feed(piece.value());
@@ -613,7 +606,8 @@ void test_real_vectors() {
 
   for (const json &entry : vectors["templated_cases"]) {
     const std::string id = entry["id"].get<std::string>();
-    const std::string user = from_hex(entry["user_utf8_hex"].get<std::string>());
+    const std::string user =
+        from_hex(entry["user_utf8_hex"].get<std::string>());
     auto rendered = tokenizer.render_user(user);
     CHECK(rendered.has_value());
     if (!rendered) {
@@ -641,8 +635,7 @@ void test_real_vectors() {
       const std::string expected_piece =
           from_hex(entry["decode_pieces_hex"][index].get<std::string>());
       if (piece.value() != expected_piece) {
-        std::fprintf(stderr, "FAIL: %s piece %zu differs\n", id.c_str(),
-                     index);
+        std::fprintf(stderr, "FAIL: %s piece %zu differs\n", id.c_str(), index);
         ++edgellm::test::failures;
       }
       decoded += decoder.feed(piece.value());
@@ -722,8 +715,7 @@ void test_real_vectors() {
       }
       combined += emitted;
     }
-    CHECK(decoder.value().matched_stop() ==
-          entry["matched_stop"].get<bool>());
+    CHECK(decoder.value().matched_stop() == entry["matched_stop"].get<bool>());
     const std::string finish = decoder.value().finish();
     if (to_hex(finish) != entry["finish_utf8_hex"].get<std::string>()) {
       std::fprintf(stderr, "FAIL: stream %s finish differs\n", id.c_str());
@@ -739,12 +731,10 @@ void test_real_vectors() {
   // Isolated real-file corruption tests: keep the file hash consistent when
   // exercising component/template digest checks.
   const fs::path source(root_env);
-  auto make_view = [&](const std::string &file_name,
-                       const std::string &content,
+  auto make_view = [&](const std::string &file_name, const std::string &content,
                        bool update_recipe = true) {
     auto view = std::make_unique<TempDir>();
-    for (const edgellm::ManifestFile &file :
-         resolved.value().tokenizer_files) {
+    for (const edgellm::ManifestFile &file : resolved.value().tokenizer_files) {
       if (file.path == file_name) {
         write_file(view->path / file.path, content);
       } else {
@@ -771,8 +761,8 @@ void test_real_vectors() {
     vocab["o"] = vocab["k"];
     vocab["k"] = old_o;
     auto [view, recipe] = make_view("tokenizer.json", document.dump());
-    auto failed = edgellm::load_qwen_tokenizer(ModelRoot{view->path.string()},
-                                               recipe);
+    auto failed =
+        edgellm::load_qwen_tokenizer(ModelRoot{view->path.string()}, recipe);
     CHECK(!failed.has_value());
   }
   {
@@ -780,26 +770,25 @@ void test_real_vectors() {
     json document = json::parse(original);
     document["model"]["merges"][0] = "Ġ o";
     auto [view, recipe] = make_view("tokenizer.json", document.dump());
-    auto failed = edgellm::load_qwen_tokenizer(ModelRoot{view->path.string()},
-                                               recipe);
+    auto failed =
+        edgellm::load_qwen_tokenizer(ModelRoot{view->path.string()}, recipe);
     CHECK(!failed.has_value());
   }
   {
     const std::string original = read_file(source / "tokenizer_config.json");
     json document = json::parse(original);
-    document["chat_template"] = document["chat_template"].get<std::string>() +
-                                " ";
-    auto [view, recipe] =
-        make_view("tokenizer_config.json", document.dump());
-    auto failed = edgellm::load_qwen_tokenizer(ModelRoot{view->path.string()},
-                                               recipe);
+    document["chat_template"] =
+        document["chat_template"].get<std::string>() + " ";
+    auto [view, recipe] = make_view("tokenizer_config.json", document.dump());
+    auto failed =
+        edgellm::load_qwen_tokenizer(ModelRoot{view->path.string()}, recipe);
     CHECK(!failed.has_value());
   }
   {
     const std::string original = read_file(source / "vocab.json");
     auto [view, recipe] = make_view("vocab.json", original + " ", false);
-    auto failed = edgellm::load_qwen_tokenizer(ModelRoot{view->path.string()},
-                                               recipe);
+    auto failed =
+        edgellm::load_qwen_tokenizer(ModelRoot{view->path.string()}, recipe);
     CHECK(!failed.has_value());
   }
 }

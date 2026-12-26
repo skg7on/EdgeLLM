@@ -102,33 +102,34 @@ int main(int argc, char **argv) {
   }
 
   const edgellm::ModelRoot root{args.model_root};
-  auto recipe =
-      edgellm::resolve_local_recipe(root, edgellm::Limits{});
+  auto recipe = edgellm::resolve_local_recipe(root, edgellm::Limits{});
   if (!recipe) {
     std::fprintf(stderr, "FAIL: %s\n",
                  std::string(recipe.error().context()).c_str());
     return exit_code(recipe.error().code());
   }
   edgellm::cli::GenerationOptions options{edgellm::SamplingOptions::greedy(),
-                                          0, args.max_new_tokens,
-                                          /*render_text=*/false, {}};
+                                          0,
+                                          args.max_new_tokens,
+                                          /*render_text=*/false,
+                                          {}};
   options.prefill_chunk_size = args.chunk_size;
   options.budget_bytes = args.budget_bytes;
-  auto run = edgellm::cli::run_qwen_generation(
-      root, recipe.value(), nullptr, prompt, options, std::cout,
-      []() { return false; });
+  auto run = edgellm::cli::run_qwen_generation(root, recipe.value(), nullptr,
+                                               prompt, options, std::cout,
+                                               []() { return false; });
   if (!run) {
     std::fprintf(stderr, "FAIL: %s\n",
                  std::string(run.error().context()).c_str());
     return exit_code(run.error().code());
   }
-  std::fprintf(stderr,
-               "stats: prompt_tokens=%zu emitted=%zu committed_kv=%u "
-               "capacity=%u charged_resident=%llu forward_calls=%u\n",
-               prompt.size(), run.value().generated_ids.size(),
-               run.value().committed_kv, run.value().cache_capacity,
-               static_cast<unsigned long long>(
-                   run.value().final_ledger_resident_bytes),
-               run.value().forward_calls);
+  std::fprintf(
+      stderr,
+      "stats: prompt_tokens=%zu emitted=%zu committed_kv=%u "
+      "capacity=%u charged_resident=%llu forward_calls=%u\n",
+      prompt.size(), run.value().generated_ids.size(), run.value().committed_kv,
+      run.value().cache_capacity,
+      static_cast<unsigned long long>(run.value().final_ledger_resident_bytes),
+      run.value().forward_calls);
   return 0;
 }

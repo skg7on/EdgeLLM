@@ -94,10 +94,9 @@ public:
     reserved_peak_.store(next_peak, std::memory_order_release);
     const std::uint64_t observed = next_charged + next_peak;
     std::uint64_t seen = peak_charge_.load(std::memory_order_relaxed);
-    while (observed > seen &&
-           !peak_charge_.compare_exchange_weak(seen, observed,
-                                               std::memory_order_release,
-                                               std::memory_order_relaxed)) {
+    while (observed > seen && !peak_charge_.compare_exchange_weak(
+                                  seen, observed, std::memory_order_release,
+                                  std::memory_order_relaxed)) {
     }
     return ok();
   }

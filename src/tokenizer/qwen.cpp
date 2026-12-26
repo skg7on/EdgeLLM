@@ -44,12 +44,9 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr std::array<std::string_view, 6> kRequiredTokenizerFiles = {
-    "added_tokens.json",
-    "merges.txt",
-    "special_tokens_map.json",
-    "tokenizer.json",
-    "tokenizer_config.json",
-    "vocab.json",
+    "added_tokens.json",       "merges.txt",
+    "special_tokens_map.json", "tokenizer.json",
+    "tokenizer_config.json",   "vocab.json",
 };
 
 constexpr std::string_view kQwenRegex =
@@ -94,9 +91,8 @@ bool is_whitespace(std::uint32_t code_point) {
   if (code_point >= 0x2000 && code_point <= 0x200A) {
     return true;
   }
-  return code_point == 0x2028 || code_point == 0x2029 ||
-         code_point == 0x202F || code_point == 0x205F ||
-         code_point == 0x3000;
+  return code_point == 0x2028 || code_point == 0x2029 || code_point == 0x202F ||
+         code_point == 0x205F || code_point == 0x3000;
 }
 
 struct CodePointSpan {
@@ -162,8 +158,8 @@ bool decode_next_code_point(std::string_view text, std::size_t offset,
     return false;
   }
   for (std::size_t index = 1; index < length; ++index) {
-    value = (value << 6) |
-            (static_cast<std::uint8_t>(text[offset + index]) & 0x3F);
+    value =
+        (value << 6) | (static_cast<std::uint8_t>(text[offset + index]) & 0x3F);
   }
   return true;
 }
@@ -174,8 +170,7 @@ bool code_point_before(std::string_view text, std::size_t offset,
     return false;
   }
   std::size_t begin = offset - 1;
-  while (begin > 0 &&
-         (static_cast<std::uint8_t>(text[begin]) & 0xC0) == 0x80) {
+  while (begin > 0 && (static_cast<std::uint8_t>(text[begin]) & 0xC0) == 0x80) {
     --begin;
   }
   std::size_t length = 0;
@@ -254,9 +249,9 @@ bool is_byte_level(const Json &object) {
          require_bool(object, "use_regex", "byte_level", false);
 }
 
-void build_byte_maps(std::array<std::string, 256> &byte_to_glyph,
-                     std::unordered_map<std::uint32_t, std::uint8_t>
-                         &glyph_to_byte) {
+void build_byte_maps(
+    std::array<std::string, 256> &byte_to_glyph,
+    std::unordered_map<std::uint32_t, std::uint8_t> &glyph_to_byte) {
   std::array<std::uint32_t, 256> byte_to_cp{};
   std::uint32_t next = 256;
   for (std::uint32_t byte = 0; byte < 256; ++byte) {
@@ -403,8 +398,7 @@ std::size_t match_qwen_piece(const std::vector<CodePointSpan> &spans,
 Result<QwenTokenizer> QwenTokenizer::load(const ModelRoot &root,
                                           const LocalRecipe &recipe) {
   if (recipe.tiny) {
-    return fail<QwenTokenizer>(
-        unsupported("tokenizer: Qwen recipe required"));
+    return fail<QwenTokenizer>(unsupported("tokenizer: Qwen recipe required"));
   }
   if (recipe.spec.architecture != Architecture::qwen2) {
     return fail<QwenTokenizer>(
@@ -437,14 +431,12 @@ Result<QwenTokenizer> QwenTokenizer::load(const ModelRoot &root,
     max_file_bytes = std::max(max_file_bytes, file.bytes);
   }
   Limits tokenizer_limits;
-  tokenizer_limits.max_manifest_bytes =
-      std::max<std::uint64_t>(tokenizer_limits.max_manifest_bytes,
-                              max_file_bytes);
+  tokenizer_limits.max_manifest_bytes = std::max<std::uint64_t>(
+      tokenizer_limits.max_manifest_bytes, max_file_bytes);
   tokenizer_limits.max_json_nodes =
       std::max<std::uint64_t>(tokenizer_limits.max_json_nodes, max_file_bytes);
-  tokenizer_limits.max_json_string_bytes =
-      std::max<std::uint64_t>(tokenizer_limits.max_json_string_bytes,
-                              max_file_bytes);
+  tokenizer_limits.max_json_string_bytes = std::max<std::uint64_t>(
+      tokenizer_limits.max_json_string_bytes, max_file_bytes);
 
   const fs::path root_path(root.path);
   std::string tokenizer_json_text;
@@ -456,11 +448,10 @@ Result<QwenTokenizer> QwenTokenizer::load(const ModelRoot &root,
       return fail<QwenTokenizer>(bytes.error());
     }
     if (bytes.value().size() != file.bytes) {
-      return fail<QwenTokenizer>(invalid(
-          "tokenizer: locked file length mismatch for " + file.path));
+      return fail<QwenTokenizer>(
+          invalid("tokenizer: locked file length mismatch for " + file.path));
     }
-    const std::string digest =
-        "sha256:" + sha256_hex(bytes.value());
+    const std::string digest = "sha256:" + sha256_hex(bytes.value());
     if (digest != file.sha256) {
       return fail<QwenTokenizer>(unsupported(
           "tokenizer: locked file digest mismatch for " + file.path));
@@ -496,8 +487,7 @@ Result<QwenTokenizer> QwenTokenizer::load(const ModelRoot &root,
   }
   const Json &json = tokenizer_document.value();
   if (!json.is_object()) {
-    return fail<QwenTokenizer>(
-        invalid("tokenizer.json: expected an object"));
+    return fail<QwenTokenizer>(invalid("tokenizer.json: expected an object"));
   }
   const Json *normalizer = member(json, "normalizer");
   if (normalizer == nullptr || !normalizer->is_object() ||
@@ -525,9 +515,8 @@ Result<QwenTokenizer> QwenTokenizer::load(const ModelRoot &root,
   const Json *split_type = member(split, "type");
   const Json *split_behavior = member(split, "behavior");
   const Json *split_pattern = member(split, "pattern");
-  const Json *regex = split_pattern == nullptr
-                          ? nullptr
-                          : member(*split_pattern, "Regex");
+  const Json *regex =
+      split_pattern == nullptr ? nullptr : member(*split_pattern, "Regex");
   if (split_type == nullptr || !split_type->is_string() ||
       split_type->get<std::string>() != "Split" || split_behavior == nullptr ||
       !split_behavior->is_string() ||
@@ -547,8 +536,7 @@ Result<QwenTokenizer> QwenTokenizer::load(const ModelRoot &root,
 
   const Json *model = member(json, "model");
   if (model == nullptr || !model->is_object()) {
-    return fail<QwenTokenizer>(
-        invalid("tokenizer.json: missing model object"));
+    return fail<QwenTokenizer>(invalid("tokenizer.json: missing model object"));
   }
   const Json *model_type = member(*model, "type");
   if (model_type == nullptr || !model_type->is_string() ||
@@ -582,13 +570,11 @@ Result<QwenTokenizer> QwenTokenizer::load(const ModelRoot &root,
     return fail<QwenTokenizer>(
         invalid("tokenizer.json: missing vocab or merges"));
   }
-  if ("sha256:" + sha256_hex(canonical_json(*vocab)) !=
-      recipe.vocab_sha256) {
+  if ("sha256:" + sha256_hex(canonical_json(*vocab)) != recipe.vocab_sha256) {
     return fail<QwenTokenizer>(
         unsupported("tokenizer: unverified vocab digest"));
   }
-  if ("sha256:" + sha256_hex(canonical_json(*merges)) !=
-      recipe.merges_sha256) {
+  if ("sha256:" + sha256_hex(canonical_json(*merges)) != recipe.merges_sha256) {
     return fail<QwenTokenizer>(
         unsupported("tokenizer: unverified merges digest"));
   }
@@ -618,15 +604,13 @@ Result<QwenTokenizer> QwenTokenizer::load(const ModelRoot &root,
       return fail<QwenTokenizer>(
           invalid("tokenizer: vocabulary id is not an integer"));
     }
-    if (raw < 0 ||
-        static_cast<std::uint64_t>(raw) >= recipe.spec.vocab_size) {
+    if (raw < 0 || static_cast<std::uint64_t>(raw) >= recipe.spec.vocab_size) {
       return fail<QwenTokenizer>(
           invalid("tokenizer: vocabulary id out of range"));
     }
     const TokenId id = static_cast<TokenId>(raw);
     if (!seen_ids.emplace(id, true).second) {
-      return fail<QwenTokenizer>(
-          invalid("tokenizer: duplicate vocabulary id"));
+      return fail<QwenTokenizer>(invalid("tokenizer: duplicate vocabulary id"));
     }
     if (!tokenizer.token_to_id_.emplace(token, id).second) {
       return fail<QwenTokenizer>(
@@ -634,10 +618,8 @@ Result<QwenTokenizer> QwenTokenizer::load(const ModelRoot &root,
     }
     max_base_id = std::max(max_base_id, id);
   }
-  tokenizer.id_to_token_.resize(
-      static_cast<std::size_t>(max_base_id) + 1);
-  tokenizer.has_token_.assign(static_cast<std::size_t>(max_base_id) + 1,
-                              false);
+  tokenizer.id_to_token_.resize(static_cast<std::size_t>(max_base_id) + 1);
+  tokenizer.has_token_.assign(static_cast<std::size_t>(max_base_id) + 1, false);
   for (const auto &[token, id] : tokenizer.token_to_id_) {
     tokenizer.id_to_token_[static_cast<std::size_t>(id)] = token;
     tokenizer.has_token_[static_cast<std::size_t>(id)] = true;
@@ -651,26 +633,21 @@ Result<QwenTokenizer> QwenTokenizer::load(const ModelRoot &root,
     }
     const std::string text = merge.get<std::string>();
     const std::size_t space = text.find(' ');
-    if (space == std::string::npos || space == 0 ||
-        space + 1 >= text.size() ||
+    if (space == std::string::npos || space == 0 || space + 1 >= text.size() ||
         text.find(' ', space + 1) != std::string::npos) {
-      return fail<QwenTokenizer>(
-          invalid("tokenizer: malformed merge entry"));
+      return fail<QwenTokenizer>(invalid("tokenizer: malformed merge entry"));
     }
-    const std::string key =
-        merge_key(std::string_view(text).substr(0, space),
-                  std::string_view(text).substr(space + 1));
+    const std::string key = merge_key(std::string_view(text).substr(0, space),
+                                      std::string_view(text).substr(space + 1));
     if (!tokenizer.merge_ranks_.emplace(key, rank).second) {
-      return fail<QwenTokenizer>(
-          invalid("tokenizer: duplicate merge pair"));
+      return fail<QwenTokenizer>(invalid("tokenizer: duplicate merge pair"));
     }
     ++rank;
   }
 
   const Json *added = member(json, "added_tokens");
   if (added == nullptr || !added->is_array()) {
-    return fail<QwenTokenizer>(
-        invalid("tokenizer.json: missing added_tokens"));
+    return fail<QwenTokenizer>(invalid("tokenizer.json: missing added_tokens"));
   }
   for (const Json &entry : *added) {
     if (!entry.is_object()) {
@@ -691,8 +668,8 @@ Result<QwenTokenizer> QwenTokenizer::load(const ModelRoot &root,
     }
     if (id_value->is_number_unsigned()) {
       const std::uint64_t raw = id_value->get<std::uint64_t>();
-      if (raw > static_cast<std::uint64_t>(
-                    std::numeric_limits<TokenId>::max())) {
+      if (raw >
+          static_cast<std::uint64_t>(std::numeric_limits<TokenId>::max())) {
         return fail<QwenTokenizer>(
             invalid("tokenizer.json: added token id out of range"));
       }
@@ -706,8 +683,7 @@ Result<QwenTokenizer> QwenTokenizer::load(const ModelRoot &root,
           invalid("tokenizer.json: added token id out of range"));
     }
     if (!seen_ids.emplace(token.id, true).second) {
-      return fail<QwenTokenizer>(
-          invalid("tokenizer.json: duplicate token id"));
+      return fail<QwenTokenizer>(invalid("tokenizer.json: duplicate token id"));
     }
     token.special = read_bool_field(entry, "special", "", false);
     token.normalized = read_bool_field(entry, "normalized", "", false);
@@ -720,18 +696,17 @@ Result<QwenTokenizer> QwenTokenizer::load(const ModelRoot &root,
     }
     tokenizer.added_tokens_.push_back(std::move(token));
   }
-  std::stable_sort(
-      tokenizer.added_tokens_.begin(), tokenizer.added_tokens_.end(),
-      [](const AddedToken &left, const AddedToken &right) {
-        return left.content.size() > right.content.size();
-      });
+  std::stable_sort(tokenizer.added_tokens_.begin(),
+                   tokenizer.added_tokens_.end(),
+                   [](const AddedToken &left, const AddedToken &right) {
+                     return left.content.size() > right.content.size();
+                   });
 
   if (recipe.spec.special_tokens.eos.has_value() &&
       !tokenizer.added_token_text_.contains(
           recipe.spec.special_tokens.eos.value()) &&
-      !tokenizer.has_token_
-           .at(static_cast<std::size_t>(
-               recipe.spec.special_tokens.eos.value()))) {
+      !tokenizer.has_token_.at(
+          static_cast<std::size_t>(recipe.spec.special_tokens.eos.value()))) {
     return fail<QwenTokenizer>(
         invalid("tokenizer: configured EOS id is not in the vocabulary"));
   }
@@ -762,8 +737,7 @@ Result<void> QwenTokenizer::encode_piece(std::string_view piece,
   std::vector<std::string> symbols;
   symbols.reserve(piece.size());
   for (const char character : piece) {
-    symbols.push_back(
-        byte_to_glyph_[static_cast<std::uint8_t>(character)]);
+    symbols.push_back(byte_to_glyph_[static_cast<std::uint8_t>(character)]);
   }
   while (symbols.size() > 1) {
     std::size_t best_position = std::string::npos;
@@ -794,8 +768,8 @@ Result<void> QwenTokenizer::encode_piece(std::string_view piece,
   return ok();
 }
 
-std::vector<std::string> QwenTokenizer::pretokenize(
-    std::string_view text) const {
+std::vector<std::string>
+QwenTokenizer::pretokenize(std::string_view text) const {
   const std::vector<CodePointSpan> spans = decode_spans(text);
   std::vector<std::string> pieces;
   std::size_t position = 0;
@@ -813,8 +787,9 @@ std::vector<std::string> QwenTokenizer::pretokenize(
   return pieces;
 }
 
-Result<void> QwenTokenizer::encode_text_segment(
-    std::string_view text, std::vector<TokenId> &ids) const {
+Result<void>
+QwenTokenizer::encode_text_segment(std::string_view text,
+                                   std::vector<TokenId> &ids) const {
   if (text.empty()) {
     return ok();
   }
@@ -828,8 +803,7 @@ Result<void> QwenTokenizer::encode_text_segment(
   while (offset < value.size()) {
     const AddedToken *match = nullptr;
     for (const AddedToken &token : added_tokens_) {
-      if (!token.normalized ||
-          token.content.size() > value.size() - offset ||
+      if (!token.normalized || token.content.size() > value.size() - offset ||
           value.compare(offset, token.content.size(), token.content) != 0) {
         continue;
       }
@@ -849,8 +823,8 @@ Result<void> QwenTokenizer::encode_text_segment(
       break;
     }
     if (match != nullptr) {
-      std::string_view chunk = std::string_view(value).substr(
-          pending, offset - pending);
+      std::string_view chunk =
+          std::string_view(value).substr(pending, offset - pending);
       if (match->lstrip) {
         chunk = trim_right_whitespace(chunk);
       }
@@ -884,8 +858,8 @@ Result<void> QwenTokenizer::encode_text_segment(
   return ok();
 }
 
-Result<std::vector<TokenId>> QwenTokenizer::encode(
-    std::string_view text) const {
+Result<std::vector<TokenId>>
+QwenTokenizer::encode(std::string_view text) const {
   auto validated = decode_utf8(text);
   if (!validated) {
     return fail<std::vector<TokenId>>(validated.error());
@@ -916,8 +890,7 @@ Result<std::vector<TokenId>> QwenTokenizer::encode(
       break;
     }
     if (match != nullptr) {
-      std::string_view chunk =
-          text.substr(pending, offset - pending);
+      std::string_view chunk = text.substr(pending, offset - pending);
       if (match->lstrip) {
         chunk = trim_right_whitespace(chunk);
       }
@@ -969,8 +942,8 @@ Result<std::string> QwenTokenizer::render_user(std::string_view user_text,
   return ok(std::move(rendered));
 }
 
-Result<std::vector<TokenId>> QwenTokenizer::encode_user(
-    std::string_view user_text, bool thinking) const {
+Result<std::vector<TokenId>>
+QwenTokenizer::encode_user(std::string_view user_text, bool thinking) const {
   auto rendered = render_user(user_text, thinking);
   if (!rendered) {
     return fail<std::vector<TokenId>>(rendered.error());

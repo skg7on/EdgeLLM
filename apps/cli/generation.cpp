@@ -48,8 +48,9 @@ OutputRenderer::create(std::ostream &out, bool render_text,
 Result<bool> OutputRenderer::emit(TokenId token) {
   if (render_text_) {
     if (!decode_piece_) {
-      return fail<bool>(Error(StatusCode::invalid_argument,
-                              "generation: tokenizer required for text output"));
+      return fail<bool>(
+          Error(StatusCode::invalid_argument,
+                "generation: tokenizer required for text output"));
     }
     auto piece = decode_piece_(token);
     if (!piece) {

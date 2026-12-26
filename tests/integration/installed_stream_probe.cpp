@@ -16,8 +16,8 @@
 // cleared environment, confirms the first stdout byte arrives while the child
 // is still running, then collects the exact bytes and exit status.
 
-#include <sys/types.h>
 #include <fcntl.h>
+#include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 

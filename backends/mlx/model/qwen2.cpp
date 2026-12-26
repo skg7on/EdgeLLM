@@ -165,8 +165,7 @@ LayerForwardResult layer_forward_capture(
     const mlx::core::array &x, const std::optional<mlx::core::array> &pk,
     const std::optional<mlx::core::array> &pv, std::uint32_t prior_kv,
     std::size_t layer_index, const ForwardCapture *capture) {
-  auto record = [&](std::string_view boundary,
-                    const mlx::core::array &value) {
+  auto record = [&](std::string_view boundary, const mlx::core::array &value) {
     if (capture != nullptr && capture->on_array) {
       capture->on_array(boundary, layer_index, value);
     }
@@ -254,8 +253,7 @@ LayerForwardResult layer_forward_capture(
   mlx::core::array attn_out = layer.o_proj.apply(attn);
   mlx::core::array out = mlx::core::add(x, attn_out);
   if (capture != nullptr && capture->on_array) {
-    record("attn_out",
-           mlx::core::reshape(attn_out, {1, ql, hidden}));
+    record("attn_out", mlx::core::reshape(attn_out, {1, ql, hidden}));
     record("residual1", mlx::core::reshape(out, {1, ql, hidden}));
   }
 

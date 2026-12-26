@@ -63,9 +63,8 @@ Result<ValidatedCheckpoint> open_checkpoint(const ModelRoot &root,
   std::vector<std::string> locked_shards;
   for (const ManifestFile &file : manifest.files) {
     if (!safe_relative_file_name(file.path)) {
-      return fail<ValidatedCheckpoint>(
-          invalid("manifest file path is not a safe relative name: " +
-                  file.path));
+      return fail<ValidatedCheckpoint>(invalid(
+          "manifest file path is not a safe relative name: " + file.path));
     }
     if (!files_by_path.emplace(file.path, &file).second) {
       return fail<ValidatedCheckpoint>(
@@ -86,16 +85,15 @@ Result<ValidatedCheckpoint> open_checkpoint(const ModelRoot &root,
   std::ranges::sort(locked_shards);
 
   std::vector<std::string> disk_shards;
-  for (fs::directory_iterator it(root_path, error), end;
-       !error && it != end; it.increment(error)) {
+  for (fs::directory_iterator it(root_path, error), end; !error && it != end;
+       it.increment(error)) {
     const fs::path &path = it->path();
     if (path.extension() != ".safetensors") {
       continue;
     }
     if (!it->is_regular_file(error) || error) {
-      return fail<ValidatedCheckpoint>(
-          invalid("shard " + path.filename().string() +
-                  " is not a regular file"));
+      return fail<ValidatedCheckpoint>(invalid(
+          "shard " + path.filename().string() + " is not a regular file"));
     }
     disk_shards.push_back(path.filename().string());
   }
@@ -132,8 +130,7 @@ Result<ValidatedCheckpoint> open_checkpoint(const ModelRoot &root,
     const fs::path shard_path = root_path / shard;
     const std::uint64_t actual_size = fs::file_size(shard_path, error);
     if (error) {
-      return fail<ValidatedCheckpoint>(
-          io_error("cannot stat shard " + shard));
+      return fail<ValidatedCheckpoint>(io_error("cannot stat shard " + shard));
     }
     if (actual_size != file.bytes) {
       return fail<ValidatedCheckpoint>(
@@ -142,8 +139,7 @@ Result<ValidatedCheckpoint> open_checkpoint(const ModelRoot &root,
 
     std::ifstream input(shard_path, std::ios::binary);
     if (!input) {
-      return fail<ValidatedCheckpoint>(
-          io_error("cannot open shard " + shard));
+      return fail<ValidatedCheckpoint>(io_error("cannot open shard " + shard));
     }
     std::array<std::uint8_t, 8> prefix{};
     input.read(reinterpret_cast<char *>(prefix.data()),
@@ -222,9 +218,9 @@ Result<ValidatedCheckpoint> open_checkpoint(const ModelRoot &root,
         invalid("missing locked file model.safetensors.index.json"));
   }
   if (index_entry != nullptr) {
-    auto index_json = read_bounded_file(
-        index_path, limits.json_limits.max_manifest_bytes,
-        "model.safetensors.index.json");
+    auto index_json =
+        read_bounded_file(index_path, limits.json_limits.max_manifest_bytes,
+                          "model.safetensors.index.json");
     if (!index_json) {
       return fail<ValidatedCheckpoint>(index_json.error());
     }
@@ -233,13 +229,13 @@ Result<ValidatedCheckpoint> open_checkpoint(const ModelRoot &root,
       return fail<ValidatedCheckpoint>(
           invalid("model.safetensors.index.json size mismatch"));
     }
-    const std::string computed =
-        "sha256:" + sha256_hex(index_json.value());
+    const std::string computed = "sha256:" + sha256_hex(index_json.value());
     if (computed != index_entry->sha256) {
       return fail<ValidatedCheckpoint>(
           invalid("model.safetensors.index.json hash mismatch"));
     }
-    auto reconciled = reconcile_shard_index(index_json.value(), tensors, limits);
+    auto reconciled =
+        reconcile_shard_index(index_json.value(), tensors, limits);
     if (!reconciled) {
       return fail<ValidatedCheckpoint>(reconciled.error());
     }

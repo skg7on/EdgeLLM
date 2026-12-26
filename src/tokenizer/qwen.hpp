@@ -34,8 +34,8 @@ namespace edgellm {
 // before text encoding; plain token IDs never need to construct one.
 class QwenTokenizer {
 public:
-  static Result<QwenTokenizer>
-  load(const ModelRoot &root, const LocalRecipe &recipe);
+  static Result<QwenTokenizer> load(const ModelRoot &root,
+                                    const LocalRecipe &recipe);
 
   // Encodes raw UTF-8 text without adding BOS/EOS. Added tokens are matched
   // according to their locked normalization/spacing flags; remaining text is

@@ -60,9 +60,9 @@ using PieceDecoder = std::function<Result<std::string>(TokenId)>;
 // rendered UTF-8 bytes.
 class OutputRenderer {
 public:
-  static Result<OutputRenderer>
-  create(std::ostream &out, bool render_text,
-         std::vector<std::string> stop_strings, PieceDecoder decode_piece);
+  static Result<OutputRenderer> create(std::ostream &out, bool render_text,
+                                       std::vector<std::string> stop_strings,
+                                       PieceDecoder decode_piece);
 
   OutputRenderer(OutputRenderer &&) noexcept = default;
   OutputRenderer &operator=(OutputRenderer &&) noexcept = default;

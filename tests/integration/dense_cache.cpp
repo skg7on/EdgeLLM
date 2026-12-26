@@ -446,10 +446,10 @@ std::vector<mlx::core::array> zero_layer_kv(std::uint32_t layers,
   std::vector<mlx::core::array> result;
   result.reserve(layers);
   for (std::uint32_t layer = 0; layer < layers; ++layer) {
-    result.push_back(mlx::core::zeros(
-        {1, static_cast<int>(heads), static_cast<int>(queries),
-         static_cast<int>(dim)},
-        mlx::core::float16));
+    result.push_back(
+        mlx::core::zeros({1, static_cast<int>(heads), static_cast<int>(queries),
+                          static_cast<int>(dim)},
+                         mlx::core::float16));
   }
   return result;
 }

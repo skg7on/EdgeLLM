@@ -47,9 +47,9 @@ inline bool safe_relative_file_name(std::string_view name) {
 
 // Reads a regular file after checking its length against `max_bytes`; never
 // materializes a larger file than the configured limit.
-inline Result<std::string>
-read_bounded_file(const std::filesystem::path &path, std::uint64_t max_bytes,
-                  std::string_view label) {
+inline Result<std::string> read_bounded_file(const std::filesystem::path &path,
+                                             std::uint64_t max_bytes,
+                                             std::string_view label) {
   std::error_code error;
   const auto status = std::filesystem::status(path, error);
   if (error || !std::filesystem::exists(status)) {
@@ -72,13 +72,13 @@ read_bounded_file(const std::filesystem::path &path, std::uint64_t max_bytes,
       }
       if (static_cast<std::uint64_t>(got) >
           max_bytes - std::min<std::uint64_t>(max_bytes, bytes.size())) {
-        return fail<std::string>(exhausted(std::string(label) +
-                                           " exceeds the configured read limit"));
+        return fail<std::string>(exhausted(
+            std::string(label) + " exceeds the configured read limit"));
       }
       bytes.append(window.data(), static_cast<std::size_t>(got));
       if (bytes.size() > max_bytes) {
-        return fail<std::string>(exhausted(std::string(label) +
-                                           " exceeds the configured read limit"));
+        return fail<std::string>(exhausted(
+            std::string(label) + " exceeds the configured read limit"));
       }
     }
     if (!input.eof()) {

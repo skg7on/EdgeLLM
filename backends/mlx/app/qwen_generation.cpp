@@ -79,8 +79,7 @@ Status validate_profile(const LocalRecipe &recipe,
                         std::uint32_t max_new_tokens,
                         std::uint32_t prefill_chunk_size) {
   if (recipe.tiny) {
-    return fail<void>(
-        unsupported("generation: verified Qwen recipe required"));
+    return fail<void>(unsupported("generation: verified Qwen recipe required"));
   }
   const ModelSpec &spec = recipe.spec;
   if (spec.architecture != Architecture::qwen2) {
@@ -89,8 +88,8 @@ Status validate_profile(const LocalRecipe &recipe,
   if (spec.vocab_size != 151936 || spec.hidden_size != 1536 ||
       spec.num_hidden_layers != 28 || spec.num_attention_heads != 12 ||
       spec.num_key_value_heads != 2 || spec.head_dim != 128 ||
-      spec.intermediate_size != 8960 || !spec.attention_bias ||
-      spec.qk_norm || !spec.tie_word_embeddings ||
+      spec.intermediate_size != 8960 || !spec.attention_bias || spec.qk_norm ||
+      !spec.tie_word_embeddings ||
       spec.max_position_embeddings < kQwen25QualificationCap) {
     return fail<void>(
         unsupported("model: unsupported Qwen2.5 execution profile"));
@@ -106,20 +105,18 @@ Status validate_profile(const LocalRecipe &recipe,
   }
   for (const TokenId token : prompt) {
     if (token < 0 || static_cast<std::uint64_t>(token) >= spec.vocab_size) {
-      return fail<void>(
-          invalid("generation: token id out of vocabulary"));
+      return fail<void>(invalid("generation: token id out of vocabulary"));
     }
   }
   if (prompt.empty()) {
     return fail<void>(invalid("generation: prompt must not be empty"));
   }
   if (prompt.size() > kQwen25QualificationCap) {
-    return fail<void>(invalid(
-        "generation: prompt exceeds the qualification context limit"));
+    return fail<void>(
+        invalid("generation: prompt exceeds the qualification context limit"));
   }
-  if (max_new_tokens > 0 &&
-      static_cast<std::uint64_t>(max_new_tokens) - 1 >
-          kQwen25QualificationCap - prompt.size()) {
+  if (max_new_tokens > 0 && static_cast<std::uint64_t>(max_new_tokens) - 1 >
+                                kQwen25QualificationCap - prompt.size()) {
     return fail<void>(invalid(
         "generation: prompt plus output exceeds the qualification context "
         "limit"));
@@ -129,17 +126,14 @@ Status validate_profile(const LocalRecipe &recipe,
   // cliff; reject them explicitly instead of silently using full prefill.
   if (prefill_chunk_size != 0 && prefill_chunk_size < prompt.size()) {
     const std::size_t chunk = prefill_chunk_size;
-    const std::size_t chunks =
-        (prompt.size() + chunk - 1) / chunk;
-    const std::size_t last = prompt.size() % chunk == 0
-                                 ? chunk
-                                 : prompt.size() % chunk;
+    const std::size_t chunks = (prompt.size() + chunk - 1) / chunk;
+    const std::size_t last =
+        prompt.size() % chunk == 0 ? chunk : prompt.size() % chunk;
     const bool small_prompt = prompt.size() <= 8 && chunks <= 4;
-    const bool advertised =
-        chunks <= 4 && chunk >= 32 && last >= 32;
+    const bool advertised = chunks <= 4 && chunk >= 32 && last >= 32;
     if (!small_prompt && !advertised) {
-      return fail<void>(unsupported(
-          "generation: unsupported prefill chunk schedule"));
+      return fail<void>(
+          unsupported("generation: unsupported prefill chunk schedule"));
     }
   }
   return ok();
@@ -153,8 +147,7 @@ Status check_array(const mlx::core::array &array, mlx::core::Dtype dtype,
   }
   const mlx::core::Shape &actual = array.shape();
   if (actual.size() != shape.size()) {
-    return fail<void>(
-        internal("model: " + label + ": unexpected tensor rank"));
+    return fail<void>(internal("model: " + label + ": unexpected tensor rank"));
   }
   std::size_t index = 0;
   for (const int dimension : shape) {
@@ -172,10 +165,10 @@ Status validate_model(const MlxModel &model, const MlxWeights &weights) {
   const int hidden = static_cast<int>(spec.hidden_size);
   const int kv_width =
       static_cast<int>(spec.num_key_value_heads * spec.head_dim);
-  const int packed_hidden = static_cast<int>(
-      spec.hidden_size * spec.quantization.bits / 32);
-  const int packed_intermediate = static_cast<int>(
-      spec.intermediate_size * spec.quantization.bits / 32);
+  const int packed_hidden =
+      static_cast<int>(spec.hidden_size * spec.quantization.bits / 32);
+  const int packed_intermediate =
+      static_cast<int>(spec.intermediate_size * spec.quantization.bits / 32);
   const int hidden_groups =
       static_cast<int>(spec.hidden_size / spec.quantization.group_size);
   const int intermediate_groups =
@@ -198,30 +191,26 @@ Status validate_model(const MlxModel &model, const MlxWeights &weights) {
     return fail<void>(
         internal("model: tied lm_head.weight does not resolve to embedding"));
   }
-  if (!model.lm_head_weight.has_value() ||
-      !model.lm_head_scales.has_value() ||
+  if (!model.lm_head_weight.has_value() || !model.lm_head_scales.has_value() ||
       !model.lm_head_biases.has_value()) {
     return fail<void>(
         internal("model: tied packed embedding projection is missing"));
   }
-  if (auto status = check_array(*model.lm_head_weight, mlx::core::uint32,
-                                {static_cast<int>(spec.vocab_size),
-                                 packed_hidden},
-                                "lm_head.weight");
+  if (auto status = check_array(
+          *model.lm_head_weight, mlx::core::uint32,
+          {static_cast<int>(spec.vocab_size), packed_hidden}, "lm_head.weight");
       !status) {
     return status;
   }
-  if (auto status = check_array(*model.lm_head_scales, mlx::core::float16,
-                                {static_cast<int>(spec.vocab_size),
-                                 hidden_groups},
-                                "lm_head.scales");
+  if (auto status = check_array(
+          *model.lm_head_scales, mlx::core::float16,
+          {static_cast<int>(spec.vocab_size), hidden_groups}, "lm_head.scales");
       !status) {
     return status;
   }
-  if (auto status = check_array(*model.lm_head_biases, mlx::core::float16,
-                                {static_cast<int>(spec.vocab_size),
-                                 hidden_groups},
-                                "lm_head.biases");
+  if (auto status = check_array(
+          *model.lm_head_biases, mlx::core::float16,
+          {static_cast<int>(spec.vocab_size), hidden_groups}, "lm_head.biases");
       !status) {
     return status;
   }
@@ -236,14 +225,13 @@ Status validate_model(const MlxModel &model, const MlxWeights &weights) {
                             const mlx_backend::QuantizedLinear &linear,
                             int rows, int packed_cols, int groups) -> Status {
       if (auto status =
-              check_array(linear.weight, mlx::core::uint32,
-                          {rows, packed_cols}, prefix + name + ".weight");
+              check_array(linear.weight, mlx::core::uint32, {rows, packed_cols},
+                          prefix + name + ".weight");
           !status) {
         return status;
       }
-      if (auto status =
-              check_array(linear.scales, mlx::core::float16, {rows, groups},
-                          prefix + name + ".scales");
+      if (auto status = check_array(linear.scales, mlx::core::float16,
+                                    {rows, groups}, prefix + name + ".scales");
           !status) {
         return status;
       }
@@ -261,25 +249,24 @@ Status validate_model(const MlxModel &model, const MlxWeights &weights) {
       return status;
     }
     if (layer.q_norm_w.has_value() || layer.k_norm_w.has_value()) {
-      return fail<void>(
-          internal("model: Qwen2.5 must not bind Q/K norms"));
+      return fail<void>(internal("model: Qwen2.5 must not bind Q/K norms"));
     }
     if (!layer.q_bias.has_value() || !layer.k_bias.has_value() ||
         !layer.v_bias.has_value()) {
       return fail<void>(internal("model: Q/K/V biases are required"));
     }
-    if (auto status = check_array(*layer.q_bias, mlx::core::float16,
-                                  {hidden}, prefix + "q_bias");
+    if (auto status = check_array(*layer.q_bias, mlx::core::float16, {hidden},
+                                  prefix + "q_bias");
         !status) {
       return status;
     }
-    if (auto status = check_array(*layer.k_bias, mlx::core::float16,
-                                  {kv_width}, prefix + "k_bias");
+    if (auto status = check_array(*layer.k_bias, mlx::core::float16, {kv_width},
+                                  prefix + "k_bias");
         !status) {
       return status;
     }
-    if (auto status = check_array(*layer.v_bias, mlx::core::float16,
-                                  {kv_width}, prefix + "v_bias");
+    if (auto status = check_array(*layer.v_bias, mlx::core::float16, {kv_width},
+                                  prefix + "v_bias");
         !status) {
       return status;
     }
@@ -323,7 +310,8 @@ Status validate_model(const MlxModel &model, const MlxWeights &weights) {
 
 Result<TokenId> sample_logits(const mlx::core::array &logits,
                               std::uint32_t vocab_size,
-                              const SamplingOptions &sampling, RequestRng &rng) {
+                              const SamplingOptions &sampling,
+                              RequestRng &rng) {
   if (logits.shape().size() != 2 || logits.shape()[0] != 1 ||
       static_cast<std::uint32_t>(logits.shape()[1]) != vocab_size) {
     return fail<TokenId>(
@@ -381,10 +369,9 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
   LocalBudget budget(options.budget_bytes);
   auto notify_budget = [&]() {
     if (observer != nullptr && observer->on_budget) {
-      observer->on_budget(budget.charged_resident_bytes(),
-                          budget.reserved_peak_bytes(),
-                          budget.peak_charge_bytes(),
-                          budget.application_limit());
+      observer->on_budget(
+          budget.charged_resident_bytes(), budget.reserved_peak_bytes(),
+          budget.peak_charge_bytes(), budget.application_limit());
     }
   };
   auto fail_run = [&](Error error) -> Result<GenerationRun> {
@@ -453,8 +440,7 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
     if (is_cancelled()) {
       return ok(StepOutcome{/*cancelled=*/true, false, 0});
     }
-    const std::uint32_t query_count =
-        static_cast<std::uint32_t>(ids.size());
+    const std::uint32_t query_count = static_cast<std::uint32_t>(ids.size());
     const std::uint32_t prior_kv = cache.committed_kv();
     auto append_result =
         mlx_backend::reserve_append(cache, prior_kv, query_count, budget);
@@ -468,8 +454,9 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
     // transient scratch counted while the append reservation is still held.
     MemoryEstimate scratch;
     if (frontier) {
-      auto scratch_bytes = checked_mul(static_cast<std::uint64_t>(spec.vocab_size),
-                                       10ull, "generation logits scratch");
+      auto scratch_bytes =
+          checked_mul(static_cast<std::uint64_t>(spec.vocab_size), 10ull,
+                      "generation logits scratch");
       if (!scratch_bytes) {
         append.abort();
         return fail<StepOutcome>(scratch_bytes.error());
@@ -539,8 +526,8 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
     }
     StepOutcome outcome;
     if (frontier) {
-      auto sampled = sample_logits(*step.logits, spec.vocab_size,
-                                   options.sampling, rng);
+      auto sampled =
+          sample_logits(*step.logits, spec.vocab_size, options.sampling, rng);
       if (!sampled) {
         append.abort();
         return fail<StepOutcome>(sampled.error());
@@ -598,15 +585,13 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
   if (options.max_new_tokens == 0) {
     finished = true;
   } else {
-    const std::size_t configured_chunk =
-        options.prefill_chunk_size == 0 ? prompt.size()
-                                        : options.prefill_chunk_size;
-    const std::size_t chunk_size =
-        std::max<std::size_t>(1, configured_chunk);
+    const std::size_t configured_chunk = options.prefill_chunk_size == 0
+                                             ? prompt.size()
+                                             : options.prefill_chunk_size;
+    const std::size_t chunk_size = std::max<std::size_t>(1, configured_chunk);
     std::size_t offset = 0;
     while (offset < prompt.size() && !finished) {
-      const std::size_t take =
-          std::min(chunk_size, prompt.size() - offset);
+      const std::size_t take = std::min(chunk_size, prompt.size() - offset);
       const bool frontier = offset + take == prompt.size();
       auto outcome = process_step(prompt.subspan(offset, take), frontier);
       if (!outcome) {
@@ -622,9 +607,8 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
       }
       const TokenId token = outcome.value().token;
       run.generated_ids.push_back(token);
-      const bool is_eos =
-          spec.special_tokens.eos.has_value() &&
-          token == spec.special_tokens.eos.value();
+      const bool is_eos = spec.special_tokens.eos.has_value() &&
+                          token == spec.special_tokens.eos.value();
       if (is_eos) {
         if (auto hidden = renderer.emit_hidden_text(token); !hidden) {
           return fail_run(hidden.error());
@@ -663,9 +647,8 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
       }
       const TokenId token = outcome.value().token;
       run.generated_ids.push_back(token);
-      const bool is_eos =
-          spec.special_tokens.eos.has_value() &&
-          token == spec.special_tokens.eos.value();
+      const bool is_eos = spec.special_tokens.eos.has_value() &&
+                          token == spec.special_tokens.eos.value();
       if (is_eos) {
         if (auto hidden = renderer.emit_hidden_text(token); !hidden) {
           return fail_run(hidden.error());
