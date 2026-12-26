@@ -45,7 +45,9 @@ add_library(edgellm_core STATIC
   src/weights/loader.cpp
   src/sampling/reference.cpp
   src/tokenizer/adapter.cpp
-  src/tokenizer/stream_decoder.cpp)
+  src/tokenizer/stream_decoder.cpp
+  src/tokenizer/unicode_nfc.cpp
+  src/tokenizer/qwen.cpp)
 edgellm_configure_cxx(edgellm_core PUBLIC)
 target_include_directories(edgellm_core PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
@@ -54,7 +56,8 @@ target_include_directories(edgellm_core PUBLIC
 # Private: the core guards backend thunks through the shared ABI helper.
 # Handle-table headers stay backend-only.
 target_include_directories(edgellm_core PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends"
+  "${CMAKE_CURRENT_SOURCE_DIR}/third_party/unicode_nfc")
 edgellm_use_json(edgellm_core)
 target_link_libraries(edgellm_core PUBLIC Threads::Threads)
 

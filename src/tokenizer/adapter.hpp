@@ -76,6 +76,10 @@ public:
   // carry no text and return nullopt.
   std::optional<std::uint8_t> byte_token(TokenId id) const noexcept;
 
+  // Whole-piece decode for the shared CLI renderer: byte tokens yield their
+  // single byte, special/added tokens carry no text, unknown IDs fail.
+  Result<std::string> decode_piece(TokenId id) const;
+
 private:
   explicit Tokenizer(TokenizerConfig config) noexcept;
   TokenizerConfig config_;

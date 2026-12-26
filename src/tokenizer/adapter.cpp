@@ -281,4 +281,25 @@ std::optional<std::uint8_t> Tokenizer::byte_token(TokenId id) const noexcept {
   return static_cast<std::uint8_t>(id);
 }
 
+Result<std::string> Tokenizer::decode_piece(TokenId id) const {
+  if (id < 0) {
+    return fail<std::string>(invalid("tokenizer: invalid token id"));
+  }
+  if (id <= 255) {
+    return ok(std::string(1, static_cast<char>(id)));
+  }
+  for (const AddedToken &added : config_.added_tokens) {
+    if (added.id == id) {
+      return ok(std::string());
+    }
+  }
+  for (const std::optional<TokenId> &special :
+       {config_.bos, config_.eos, config_.pad}) {
+    if (special.has_value() && special.value() == id) {
+      return ok(std::string());
+    }
+  }
+  return fail<std::string>(invalid("tokenizer: invalid token id"));
+}
+
 } // namespace edgellm

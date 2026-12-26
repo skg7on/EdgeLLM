@@ -39,6 +39,7 @@ endforeach()
 include(GNUInstallDirs)
 include(Dependencies)
 edgellm_verify_vendored_json()
+edgellm_verify_vendored_unicode()
 
 set(EDGELLM_QWEN_LOCK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/manifests"
   CACHE PATH "Checked-in Qwen acquisition locks embedded into the runtime")
