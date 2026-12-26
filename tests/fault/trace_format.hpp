@@ -145,8 +145,8 @@ inline Verdict validate(std::span<const Record> records) {
   if (records.size() > kMaxRecords) {
     verdict.ok = false;
     verdict.record_index = kMaxRecords;
-    verdict.reason = "trace exceeds the record bound of " +
-                     std::to_string(kMaxRecords);
+    verdict.reason =
+        "trace exceeds the record bound of " + std::to_string(kMaxRecords);
     return verdict;
   }
   struct RequestOutcome {
@@ -231,8 +231,8 @@ inline Verdict validate(std::span<const Record> records) {
     if (token_row && record.produced == 0) {
       return fail("token row claims no producing step");
     }
-    const std::array<std::uint64_t, 3> request_key{
-        record.instance, record.slot, record.generation};
+    const std::array<std::uint64_t, 3> request_key{record.instance, record.slot,
+                                                   record.generation};
     auto request_outcome = [&]() -> RequestOutcome & {
       for (RequestOutcome &seen : requests) {
         if (seen.key == request_key) {
@@ -271,9 +271,8 @@ inline Verdict validate(std::span<const Record> records) {
       aborted_client_terminals.push_back(command_key);
     } else {
       for (const auto &seen : aborted_client_terminals) {
-        if (seen == command_key &&
-            (record.disposition == "token" ||
-             record.disposition == "owner_committed")) {
+        if (seen == command_key && (record.disposition == "token" ||
+                                    record.disposition == "owner_committed")) {
           return fail(record.disposition == "owner_committed"
                           ? "commit after aborted client terminal"
                           : "token after aborted client terminal");
@@ -422,16 +421,9 @@ inline Verdict validate(std::span<const Record> records) {
         }
       }
       mlx_fenced_steps.push_back(MlxFencedStep{
-          command_key,
-          record.submit_sequence,
-          record.fence_sequence,
-          index,
-          record.cursor_before,
-          record.cursor_after,
-          record.expected_k,
-          record.expected_v,
-          record.available_k,
-          record.available_v});
+          command_key, record.submit_sequence, record.fence_sequence, index,
+          record.cursor_before, record.cursor_after, record.expected_k,
+          record.expected_v, record.available_k, record.available_v});
     }
     const bool mlx_owner_decision =
         record.path == "mlx" && (record.disposition == "owner_committed" ||
@@ -452,17 +444,10 @@ inline Verdict validate(std::span<const Record> records) {
         }
       }
       mlx_decisions.push_back(MlxDecisionRow{
-          command_key,
-          record.submit_sequence,
-          record.fence_sequence,
-          record.decision_sequence,
-          index,
-          record.cursor_before,
-          record.cursor_after,
-          record.expected_k,
-          record.expected_v,
-          record.available_k,
-          record.available_v});
+          command_key, record.submit_sequence, record.fence_sequence,
+          record.decision_sequence, index, record.cursor_before,
+          record.cursor_after, record.expected_k, record.expected_v,
+          record.available_k, record.available_v});
     }
     if (record.path == "mlx" && record.phase == "aborted" &&
         record.disposition == "retired") {
@@ -470,17 +455,10 @@ inline Verdict validate(std::span<const Record> records) {
         return fail("retired record has no retirement sequence");
       }
       mlx_retirements.push_back(MlxRetirementRow{
-          command_key,
-          record.submit_sequence,
-          record.fence_sequence,
-          record.retirement_sequence,
-          index,
-          record.cursor_before,
-          record.cursor_after,
-          record.expected_k,
-          record.expected_v,
-          record.available_k,
-          record.available_v});
+          command_key, record.submit_sequence, record.fence_sequence,
+          record.retirement_sequence, index, record.cursor_before,
+          record.cursor_after, record.expected_k, record.expected_v,
+          record.available_k, record.available_v});
     }
     if (record.terminal_count > 1) {
       return fail("duplicate terminal: one record reports " +
@@ -489,12 +467,11 @@ inline Verdict validate(std::span<const Record> records) {
     if (record.terminal_count == 1) {
       RequestOutcome &outcome = request_outcome();
       if (outcome.terminal_seen) {
-        return fail("duplicate terminal: instance " +
-                    std::to_string(record.instance) + " slot " +
-                    std::to_string(record.slot) + " generation " +
-                    std::to_string(record.generation) + " epoch " +
-                    std::to_string(record.epoch) +
-                    " reached a second terminal");
+        return fail(
+            "duplicate terminal: instance " + std::to_string(record.instance) +
+            " slot " + std::to_string(record.slot) + " generation " +
+            std::to_string(record.generation) + " epoch " +
+            std::to_string(record.epoch) + " reached a second terminal");
       }
       outcome.terminal_seen = true;
     }

@@ -871,8 +871,9 @@ void test_native_command_identity() {
     record.available_v = 0;
   }
   CHECK(!accepts(zero_roots));
-  CHECK(edgellm::test::trace::validate(zero_roots)
-            .reason.find("expected K/V") != std::string::npos);
+  CHECK(
+      edgellm::test::trace::validate(zero_roots).reason.find("expected K/V") !=
+      std::string::npos);
 
   std::vector<TraceRecord> orphan_retirement = native_command;
   TraceRecord orphan = orphan_retirement.back();

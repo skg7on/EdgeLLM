@@ -387,10 +387,9 @@ struct PlanReleaseTracker {
     id.emit_policy = item.emit_policy;
     std::lock_guard<std::mutex> lock(mutex);
     for (const Identity &existing : identities) {
-      if (existing.tokens == id.tokens &&
-          existing.positions == id.positions && existing.slot == id.slot &&
-          existing.generation == id.generation && existing.epoch == id.epoch &&
-          existing.prior_kv == id.prior_kv &&
+      if (existing.tokens == id.tokens && existing.positions == id.positions &&
+          existing.slot == id.slot && existing.generation == id.generation &&
+          existing.epoch == id.epoch && existing.prior_kv == id.prior_kv &&
           existing.query_count == id.query_count &&
           existing.emit_policy == id.emit_policy) {
         return;
@@ -410,8 +409,7 @@ struct PlanReleaseTracker {
     {
       std::lock_guard<std::mutex> lock(mutex);
       for (const Identity &id : identities) {
-        if (id.tokens == tokens.data() &&
-            id.token_count == tokens.size() &&
+        if (id.tokens == tokens.data() && id.token_count == tokens.size() &&
             id.positions == positions.data() &&
             id.position_count == positions.size() &&
             id.slot == intent.key.slot &&
@@ -434,8 +432,7 @@ struct PlanReleaseTracker {
 
 std::atomic<PlanReleaseTracker *> g_plan_tracker{nullptr};
 
-void plan_release_hook(
-    const edgellm::execution::ExecutionPlan &plan) noexcept {
+void plan_release_hook(const edgellm::execution::ExecutionPlan &plan) noexcept {
   if (PlanReleaseTracker *tracker =
           g_plan_tracker.load(std::memory_order_acquire)) {
     tracker->on_release(plan);
@@ -689,9 +686,8 @@ ellm_status wrap_poll(const ellm_poll_desc *desc) noexcept {
   barrier_pause(MockBarrier::poll);
   if (fault_is(MockBarrier::poll_device_lost)) {
     const std::uint32_t threshold =
-        g_barrier != nullptr
-            ? g_barrier->poll_device_lost_after_submits.load()
-            : 0;
+        g_barrier != nullptr ? g_barrier->poll_device_lost_after_submits.load()
+                             : 0;
     const std::uint32_t submits =
         g_barrier != nullptr ? g_barrier->submit_calls.load() : 0;
     if ((threshold == 0 || submits >= threshold) &&
@@ -838,11 +834,10 @@ ellm_status wrap_release(const ellm_release_desc *desc) noexcept {
     if (ellm_handle_kind(desc->handle) == ELLM_HANDLE_SEQUENCE) {
       g_barrier->sequence_release_attempts.fetch_add(1,
                                                      std::memory_order_relaxed);
-      const ellm_handle tracked =
-          g_barrier->tracked_candidate_handle.load();
+      const ellm_handle tracked = g_barrier->tracked_candidate_handle.load();
       if (tracked != ELLM_HANDLE_INVALID && desc->handle == tracked) {
-        g_barrier->candidate_close_attempts.fetch_add(1,
-                                                      std::memory_order_relaxed);
+        g_barrier->candidate_close_attempts.fetch_add(
+            1, std::memory_order_relaxed);
       }
     }
   }
@@ -2750,8 +2745,7 @@ void test_quarantine_preserves_peak() {
   const auto check_held = [&] {
     CHECK(EngineAccess::budget_resident_bytes(eng) ==
           kDefaultHostAllowance + kCandidate);
-    CHECK(EngineAccess::budget_reserved_peak_bytes(eng) ==
-          kScratch + kMargin);
+    CHECK(EngineAccess::budget_reserved_peak_bytes(eng) == kScratch + kMargin);
     CHECK(EngineAccess::residency(eng).outstanding_leases == 1);
   };
   check_held();
@@ -2805,8 +2799,7 @@ void test_quarantine_after_first_token() {
   (void)EngineAccess::wait_owner_idle(eng, 5s);
   CHECK(EngineAccess::diagnostics(eng).successful_restarts == 0);
   CHECK(EngineAccess::diagnostics(eng).duplicate_terminals == 0);
-  const std::uint32_t submits_at_quarantine =
-      rig.barrier->submit_calls.load();
+  const std::uint32_t submits_at_quarantine = rig.barrier->submit_calls.load();
   CHECK(submits_at_quarantine == 2);
   auto rejected = eng.submit(make_spec({4}, 1));
   CHECK(!rejected.has_value());
@@ -2845,12 +2838,13 @@ void test_returned_candidate_without_event() {
   Rig rig = make_wrapped_engine(clock);
   Engine &eng = *rig.engine;
   rig.barrier->fault.store(MockBarrier::none);
-  const auto clear_reply_event = [](edgellm::execution::FencedReply &reply) noexcept {
-    reply.event = edgellm::execution::EventHandle{};
-    if (reply.candidate && *reply.candidate && g_barrier != nullptr) {
-      g_barrier->tracked_candidate_handle.store(reply.candidate->get());
-    }
-  };
+  const auto clear_reply_event =
+      [](edgellm::execution::FencedReply &reply) noexcept {
+        reply.event = edgellm::execution::EventHandle{};
+        if (reply.candidate && *reply.candidate && g_barrier != nullptr) {
+          g_barrier->tracked_candidate_handle.store(reply.candidate->get());
+        }
+      };
   edgellm::execution::set_reply_hook_for_test(clear_reply_event);
   auto live = eng.submit(make_spec({1, 2}, 1));
   CHECK(live.has_value());
@@ -3287,8 +3281,7 @@ void run_quarantine_matrix() {
   run("test_sample_failure_no_publication",
       &test_sample_failure_no_publication);
   run("test_quarantine_preserves_peak", &test_quarantine_preserves_peak);
-  run("test_quarantine_after_first_token",
-      &test_quarantine_after_first_token);
+  run("test_quarantine_after_first_token", &test_quarantine_after_first_token);
   run("test_returned_candidate_without_event",
       &test_returned_candidate_without_event);
 }

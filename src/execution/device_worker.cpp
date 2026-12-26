@@ -1132,11 +1132,14 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
     // and the private destination to the owner. Vector move preserves the
     // heap storage the backend observed at prepare; verify it before trusting
     // the reply.
-    const ellm_batch_item *const items_before = staged_->plan.batch().items().data();
-    const std::int32_t *const tokens_before = staged_->plan.batch().tokens().data();
+    const ellm_batch_item *const items_before =
+        staged_->plan.batch().items().data();
+    const std::int32_t *const tokens_before =
+        staged_->plan.batch().tokens().data();
     const std::uint32_t *const positions_before =
         staged_->plan.batch().positions().data();
-    const std::size_t token_count_before = staged_->plan.batch().tokens().size();
+    const std::size_t token_count_before =
+        staged_->plan.batch().tokens().size();
     const std::size_t position_count_before =
         staged_->plan.batch().positions().size();
     reply.fenced.plan = std::move(staged_->plan);

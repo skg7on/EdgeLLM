@@ -1727,9 +1727,9 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     // loss. A bad or missing event still quarantines as unproven.
     bool accepted_event = false;
     if (fenced.event.value != 0) {
-      auto accepted_phase = lease.observe(execution::Observation{
-          execution::ObservationKind::Accepted, lease.serial(), ticket.epoch,
-          fenced.event});
+      auto accepted_phase = lease.observe(
+          execution::Observation{execution::ObservationKind::Accepted,
+                                 lease.serial(), ticket.epoch, fenced.event});
       accepted_event = accepted_phase &&
                        accepted_phase.value() == execution::Phase::Submitted;
     }
@@ -2596,9 +2596,9 @@ EngineAccess::Residency EngineAccess::residency(Engine &engine) {
     }
     if (engine.impl_->quarantined_step &&
         engine.impl_->quarantined_step->reservation) {
-      residency.retained_bytes += engine.impl_->quarantined_step->reservation
-                                      ->estimate()
-                                      .extra_resident_bytes;
+      residency.retained_bytes +=
+          engine.impl_->quarantined_step->reservation->estimate()
+              .extra_resident_bytes;
     }
   }
   return residency;
