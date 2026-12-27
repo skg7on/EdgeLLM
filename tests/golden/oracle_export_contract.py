@@ -109,16 +109,52 @@ class OracleExportTests(unittest.TestCase):
             run_case([1, 2, 3], [1, 1], 1, 16, [], lambda *_: self.fail("unexpected forward"))
 
 
+class FakeDetokenizer:
+    """Locked-detokenizer interface stand-in for portable exporter contracts."""
+
+    def __init__(self, pieces, final=""):
+        self._pieces = dict(pieces)
+        self._final = final
+        self._last = ""
+        self.added = []
+        self.finalized = False
+
+    def add_token(self, token_id):
+        if token_id not in self._pieces:
+            raise ValueError(f"missing token ID {token_id}")
+        self.added.append(token_id)
+        self._last = self._pieces[token_id]
+
+    @property
+    def last_segment(self):
+        return self._last
+
+    def finalize(self):
+        self.finalized = True
+        self._last = self._final
+
+
 class QwenCliExporterTests(unittest.TestCase):
     def _pieces(self):
         return {
-            50: b"hello ",
-            51: b"ST",
-            52: b"OP world",
-            53: b" A",
-            54: b"B",
-            99: b"<|im_end|>",
+            50: "hello ",
+            51: "ST",
+            52: "OP world",
+            53: " A",
+            54: "B",
+            99: "<|im_end|>",
         }
+
+    def _detokenizer(self, pieces=None, final=""):
+        source = self._pieces() if pieces is None else pieces
+        made = []
+
+        def create():
+            instance = FakeDetokenizer(source, final=final)
+            made.append(instance)
+            return instance
+
+        return create, made
 
     def _forward(self, sequence, calls):
         iterator = iter(sequence)
@@ -154,8 +190,8 @@ class QwenCliExporterTests(unittest.TestCase):
         def forbidden(*_):
             self.fail("a zero-output request forwarded tokens")
 
-        result = render_cli_output(
-            [1, 2], 0, 16, [99], forbidden, lambda token: self._pieces()[token])
+        create, made = self._detokenizer()
+        result = render_cli_output([1, 2], 0, 16, [99], forbidden, create)
         self.assertEqual([], result["generated_ids"])
         self.assertEqual([1, 2], result["history"])
         self.assertEqual(b"", result["output_bytes"])
@@ -163,6 +199,8 @@ class QwenCliExporterTests(unittest.TestCase):
         self.assertEqual(0, result["output_byte_count"])
         self.assertEqual("max_tokens", result["finish_reason"])
         self.assertEqual(0, result["forward_calls"])
+        self.assertEqual(1, len(made))
+        self.assertEqual([], made[0].added)
         receipt = self._receipt(result, max_new_tokens=0)
         self.assertEqual("max_tokens", receipt["finish_reason"])
         self.assertEqual([], receipt["generated_ids"])
@@ -172,14 +210,9 @@ class QwenCliExporterTests(unittest.TestCase):
         from tools.oracle.export_qwen_cli import render_cli_output
 
         calls = []
-        decoded = []
-
-        def piece(token):
-            decoded.append(token)
-            return self._pieces()[token]
-
+        create, made = self._detokenizer()
         result = render_cli_output(
-            [1, 2], 4, 16, [99], self._forward([99, 50], calls), piece)
+            [1, 2], 4, 16, [99], self._forward([99, 50], calls), create)
         self.assertEqual(1, len(calls))
         self.assertEqual([99], result["generated_ids"])
         self.assertEqual([1, 2, 99], result["history"])
@@ -188,7 +221,7 @@ class QwenCliExporterTests(unittest.TestCase):
         self.assertEqual(1, result["output_count"])
         self.assertEqual(0, result["output_byte_count"])
         self.assertEqual(1, result["forward_calls"])
-        self.assertNotIn(99, decoded)
+        self.assertNotIn(99, made[0].added)
         receipt = self._receipt(result)
         self.assertEqual("eos", receipt["finish_reason"])
         self.assertEqual(99, receipt["terminal_token_id"])
@@ -199,9 +232,9 @@ class QwenCliExporterTests(unittest.TestCase):
         from tools.oracle.export_qwen_cli import render_cli_output
 
         calls = []
+        create, made = self._detokenizer()
         result = render_cli_output(
-            [1, 2], 2, 16, [99], self._forward([50, 53, 54], calls),
-            lambda token: self._pieces()[token])
+            [1, 2], 2, 16, [99], self._forward([50, 53, 54], calls), create)
         self.assertEqual(2, len(calls))
         self.assertEqual([50, 53], result["generated_ids"])
         self.assertEqual([1, 2, 50, 53], result["history"])
@@ -211,6 +244,8 @@ class QwenCliExporterTests(unittest.TestCase):
         self.assertEqual(2, result["output_count"])
         self.assertEqual(8, result["output_byte_count"])
         self.assertEqual(2, result["forward_calls"])
+        self.assertEqual([50, 53], made[0].added)
+        self.assertTrue(made[0].finalized)
         receipt = self._receipt(result, max_new_tokens=2)
         self.assertEqual("max_tokens", receipt["finish_reason"])
 
@@ -218,9 +253,10 @@ class QwenCliExporterTests(unittest.TestCase):
         from tools.oracle.export_qwen_cli import render_cli_output
 
         calls = []
+        create, made = self._detokenizer()
         result = render_cli_output(
-            [1, 2], 4, 16, [99], self._forward([50, 51, 52], calls),
-            lambda token: self._pieces()[token], stop_strings=["STOP"])
+            [1, 2], 4, 16, [99], self._forward([50, 51, 52], calls), create,
+            stop_strings=["STOP"])
         self.assertEqual(3, len(calls))
         self.assertEqual([50, 51, 52], result["generated_ids"])
         self.assertEqual([1, 2, 50, 51, 52], result["history"])
@@ -229,45 +265,60 @@ class QwenCliExporterTests(unittest.TestCase):
         self.assertEqual(3, result["output_count"])
         self.assertEqual(6, result["output_byte_count"])
         self.assertEqual(3, result["forward_calls"])
+        self.assertFalse(made[0].finalized)
 
         calls = []
+        create, _ = self._detokenizer()
         result = render_cli_output(
-            [1, 2], 4, 16, [99], self._forward([51, 52], calls),
-            lambda token: self._pieces()[token], stop_strings=["ST"])
+            [1, 2], 4, 16, [99], self._forward([51, 52], calls), create,
+            stop_strings=["ST"])
         self.assertEqual(1, len(calls))
         self.assertEqual([51], result["generated_ids"])
         self.assertEqual(b"", result["output_bytes"])
         self.assertEqual("stop", result["finish_reason"])
 
         calls = []
+        create, _ = self._detokenizer({52: "abSTOPcd"})
         result = render_cli_output(
-            [1, 2], 4, 16, [99], self._forward([52], calls),
-            lambda token: {52: b"abSTOPcd"}[token], stop_strings=["STOP"])
+            [1, 2], 4, 16, [99], self._forward([52], calls), create,
+            stop_strings=["STOP"])
         self.assertEqual(1, len(calls))
         self.assertEqual([52], result["generated_ids"])
         self.assertEqual(b"ab", result["output_bytes"])
         self.assertEqual("stop", result["finish_reason"])
 
+    def test_finalize_replacement_and_locked_piece_flow(self):
+        from tools.oracle.export_qwen_cli import render_cli_output
+
+        calls = []
+        create, made = self._detokenizer({50: ""}, final="\ufffd")
+        result = render_cli_output(
+            [1, 2], 1, 16, [99], self._forward([50], calls), create)
+        self.assertEqual([50], result["generated_ids"])
+        self.assertEqual("\ufffd".encode(), result["output_bytes"])
+        self.assertEqual("max_tokens", result["finish_reason"])
+        self.assertTrue(made[0].finalized)
+
+        calls = []
+        create, _ = self._detokenizer({50: ""}, final="🙂")
+        result = render_cli_output(
+            [1, 2], 1, 16, [99], self._forward([50], calls), create)
+        self.assertEqual("🙂".encode(), result["output_bytes"])
+
     def test_missing_token_id_is_rejected(self):
         from tools.oracle.export_qwen_cli import render_cli_output
 
         calls = []
+        create, _ = self._detokenizer({50: "ok"})
         with self.assertRaisesRegex(ValueError, "missing token ID 77"):
             render_cli_output(
-                [1, 2], 2, 16, [99], self._forward([77], calls),
-                lambda token: (_ for _ in ()).throw(
-                    ValueError(f"missing token ID {token}")))
+                [1, 2], 2, 16, [99], self._forward([77], calls), create)
         self.assertEqual(1, len(calls))
 
-    def test_stream_decoder_reference_cases(self):
-        from tools.oracle.export_qwen_cli import ReferenceStreamDecoder
+    def test_stop_matcher_reference_cases(self):
+        from tools.oracle.export_qwen_cli import StopMatcher
 
-        decoder = ReferenceStreamDecoder()
-        self.assertEqual(b"", decoder.feed(b"\xf0\x9f"))
-        self.assertEqual("🙂".encode(), decoder.feed(b"\x99\x82"))
-        self.assertEqual(b"", decoder.finish())
-
-        decoder = ReferenceStreamDecoder(["###"])
+        decoder = StopMatcher(["###"])
         self.assertEqual(b"ok", decoder.feed(b"ok#"))
         self.assertEqual(b"", decoder.feed(b"#"))
         self.assertEqual(b"", decoder.feed(b"#"))
@@ -275,36 +326,21 @@ class QwenCliExporterTests(unittest.TestCase):
         self.assertEqual(b"", decoder.feed(b"tail"))
         self.assertEqual(b"", decoder.finish())
 
-        decoder = ReferenceStreamDecoder(["###"])
+        decoder = StopMatcher(["###"])
         self.assertEqual(b"ok", decoder.feed(b"ok##"))
         self.assertEqual(b"##", decoder.finish())
 
-        decoder = ReferenceStreamDecoder(["ab", "bc"])
+        decoder = StopMatcher(["ab", "bc"])
         self.assertEqual(b"", decoder.feed(b"a"))
         self.assertEqual(b"", decoder.feed(b"b"))
         self.assertTrue(decoder.matched_stop)
 
-        decoder = ReferenceStreamDecoder()
-        self.assertEqual(b"a", decoder.feed(b"a\xc3"))
-        self.assertEqual(b"", decoder.finish())
-
-        decoder = ReferenceStreamDecoder()
-        self.assertEqual(b"", decoder.feed(b"\x9c"))
-        self.assertEqual(b"a", decoder.feed(b"a\x9c"))
-        self.assertEqual("é".encode(), decoder.feed(b"\xc3\xa9\x9c"))
-        self.assertEqual(b"", decoder.finish())
-
-        decoder = ReferenceStreamDecoder()
-        self.assertEqual(b"", decoder.feed(b"\xff"))
-        self.assertEqual(b"", decoder.finish())
-
-        decoder = ReferenceStreamDecoder()
-        self.assertEqual(b"", decoder.feed(b"\xe2\x82"))
-        self.assertEqual("€".encode(), decoder.feed(b"\xac"))
+        decoder = StopMatcher()
+        self.assertEqual("🙂".encode(), decoder.feed("🙂".encode()))
         self.assertEqual(b"", decoder.finish())
 
         with self.assertRaisesRegex(ValueError, "stop"):
-            ReferenceStreamDecoder([""])
+            StopMatcher([""])
 
     def test_finish_reason_normalization_is_explicit(self):
         from tools.oracle.export_qwen_cli import normalize_finish_reason
@@ -320,9 +356,9 @@ class QwenCliExporterTests(unittest.TestCase):
         from tools.oracle.export_qwen_cli import render_cli_output, validate_cli_receipt
 
         calls = []
+        create, _ = self._detokenizer()
         result = render_cli_output(
-            [1, 2], 2, 16, [99], self._forward([50, 53], calls),
-            lambda token: self._pieces()[token])
+            [1, 2], 2, 16, [99], self._forward([50, 53], calls), create)
         receipt = self._receipt(result, max_new_tokens=2)
         self.assertEqual(
             hashlib.sha256(struct.pack("<II", 1, 2)).hexdigest(),
@@ -384,9 +420,9 @@ class QwenCliExporterTests(unittest.TestCase):
             receipts = []
             for out in (first, second):
                 calls = []
+                create, _ = self._detokenizer()
                 result = render_cli_output(
-                    [1, 2], 2, 16, [99], self._forward([50, 53], calls),
-                    lambda token: self._pieces()[token])
+                    [1, 2], 2, 16, [99], self._forward([50, 53], calls), create)
                 receipt = self._receipt(
                     result, model_revision="abc", identities=identities,
                     max_new_tokens=2)

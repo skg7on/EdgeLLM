@@ -44,6 +44,7 @@ namespace {
 namespace fs = std::filesystem;
 using edgellm::LocalRecipe;
 using edgellm::ModelRoot;
+using edgellm::QwenStreamingDetokenizer;
 using edgellm::QwenTokenizer;
 using edgellm::StreamDecoder;
 using edgellm::TokenId;
@@ -447,6 +448,24 @@ void test_synthetic_tokenizer() {
     CHECK(decoder.feed(piece.value()).empty());
     CHECK(decoder.finish().empty());
   }
+  // Locked MLX-LM detokenizer semantics: hold incomplete UTF-8 and a single
+  // space token, trim one leading first space, and finalize incomplete bytes
+  // as U+FFFD.
+  {
+    QwenStreamingDetokenizer detok;
+    CHECK(detok.add_piece(std::string_view("\xF0\x9F", 2)).empty());
+    CHECK(detok.add_piece(std::string_view("\x99\x82", 2)) == "🙂");
+    CHECK(detok.finalize().empty());
+    CHECK(detok.add_piece(std::string_view("\x8D", 1)).empty());
+    CHECK(detok.finalize() == std::string_view("\xEF\xBF\xBD", 3));
+    detok.reset();
+    CHECK(detok.add_piece(" ").empty());
+    CHECK(detok.add_piece(" ").empty());
+    CHECK(detok.finalize() == " ");
+    detok.reset();
+    CHECK(detok.add_piece(" ").empty());
+    CHECK(detok.add_piece("A") == "A");
+  }
 }
 
 void test_synthetic_corruption() {
@@ -581,7 +600,7 @@ void test_real_vectors() {
       continue;
     }
     check_ids_against(ids.value(), entry["token_ids"], id.c_str());
-    auto decoder = StreamDecoder::create({}).value();
+    QwenStreamingDetokenizer detokenizer;
     std::string decoded;
     for (std::size_t index = 0; index < ids.value().size(); ++index) {
       auto piece = tokenizer.decode_piece(ids.value()[index]);
@@ -595,9 +614,9 @@ void test_real_vectors() {
         std::fprintf(stderr, "FAIL: %s piece %zu differs\n", id.c_str(), index);
         ++edgellm::test::failures;
       }
-      decoded += decoder.feed(piece.value());
+      decoded += detokenizer.add_piece(piece.value());
     }
-    decoded += decoder.finish();
+    decoded += detokenizer.finalize();
     if (to_hex(decoded) != entry["decoded_utf8_hex"].get<std::string>()) {
       std::fprintf(stderr, "FAIL: %s decoded bytes differ\n", id.c_str());
       ++edgellm::test::failures;
@@ -624,7 +643,7 @@ void test_real_vectors() {
       continue;
     }
     check_ids_against(ids.value(), entry["token_ids"], id.c_str());
-    auto decoder = StreamDecoder::create({}).value();
+    QwenStreamingDetokenizer detokenizer;
     std::string decoded;
     for (std::size_t index = 0; index < ids.value().size(); ++index) {
       auto piece = tokenizer.decode_piece(ids.value()[index]);
@@ -638,9 +657,9 @@ void test_real_vectors() {
         std::fprintf(stderr, "FAIL: %s piece %zu differs\n", id.c_str(), index);
         ++edgellm::test::failures;
       }
-      decoded += decoder.feed(piece.value());
+      decoded += detokenizer.add_piece(piece.value());
     }
-    decoded += decoder.finish();
+    decoded += detokenizer.finalize();
     if (to_hex(decoded) != entry["decoded_utf8_hex"].get<std::string>()) {
       std::fprintf(stderr, "FAIL: %s decoded bytes differ\n", id.c_str());
       ++edgellm::test::failures;
@@ -692,6 +711,7 @@ void test_real_vectors() {
     if (!decoder) {
       continue;
     }
+    QwenStreamingDetokenizer detokenizer;
     const auto &token_ids = entry["token_ids"];
     const auto &pieces = entry["decode_pieces_hex"];
     const auto &expected_outputs = entry["feed_outputs_hex"];
@@ -707,7 +727,8 @@ void test_real_vectors() {
                      index);
         ++edgellm::test::failures;
       }
-      const std::string emitted = decoder.value().feed(piece.value());
+      const std::string text_piece = detokenizer.add_piece(piece.value());
+      const std::string emitted = decoder.value().feed(text_piece);
       if (to_hex(emitted) != expected_outputs[index].get<std::string>()) {
         std::fprintf(stderr, "FAIL: stream %s feed %zu differs\n", id.c_str(),
                      index);
@@ -716,7 +737,13 @@ void test_real_vectors() {
       combined += emitted;
     }
     CHECK(decoder.value().matched_stop() == entry["matched_stop"].get<bool>());
-    const std::string finish = decoder.value().finish();
+    std::string finish;
+    if (!decoder.value().matched_stop()) {
+      finish += decoder.value().feed(detokenizer.finalize());
+      if (!decoder.value().matched_stop()) {
+        finish += decoder.value().finish();
+      }
+    }
     if (to_hex(finish) != entry["finish_utf8_hex"].get<std::string>()) {
       std::fprintf(stderr, "FAIL: stream %s finish differs\n", id.c_str());
       ++edgellm::test::failures;

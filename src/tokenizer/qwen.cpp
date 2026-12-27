@@ -951,6 +951,158 @@ QwenTokenizer::encode_user(std::string_view user_text, bool thinking) const {
   return encode(rendered.value());
 }
 
+namespace {
+
+bool ends_with_replacement(std::string_view text) {
+  return text.size() >= 3 &&
+         static_cast<std::uint8_t>(text[text.size() - 3]) == 0xEF &&
+         static_cast<std::uint8_t>(text[text.size() - 2]) == 0xBF &&
+         static_cast<std::uint8_t>(text[text.size() - 1]) == 0xBD;
+}
+
+void append_replacement(std::string &out) { out += "\xEF\xBF\xBD"; }
+
+void append_code_point(std::string &out, std::uint32_t code_point) {
+  if (code_point < 0x80) {
+    out.push_back(static_cast<char>(code_point));
+  } else if (code_point < 0x800) {
+    out.push_back(static_cast<char>(0xC0 | (code_point >> 6)));
+    out.push_back(static_cast<char>(0x80 | (code_point & 0x3F)));
+  } else if (code_point < 0x10000) {
+    out.push_back(static_cast<char>(0xE0 | (code_point >> 12)));
+    out.push_back(static_cast<char>(0x80 | ((code_point >> 6) & 0x3F)));
+    out.push_back(static_cast<char>(0x80 | (code_point & 0x3F)));
+  } else {
+    out.push_back(static_cast<char>(0xF0 | (code_point >> 18)));
+    out.push_back(static_cast<char>(0x80 | ((code_point >> 12) & 0x3F)));
+    out.push_back(static_cast<char>(0x80 | ((code_point >> 6) & 0x3F)));
+    out.push_back(static_cast<char>(0x80 | (code_point & 0x3F)));
+  }
+}
+
+// Equivalent to bytes.decode("utf-8", "replace") using maximal-subpart
+// replacement, matching the locked Python detokenizer finalization.
+std::string decode_utf8_replacing(std::string_view bytes) {
+  std::string out;
+  out.reserve(bytes.size());
+  std::size_t index = 0;
+  while (index < bytes.size()) {
+    const auto b0 = static_cast<std::uint8_t>(bytes[index]);
+    if (b0 < 0x80) {
+      out.push_back(static_cast<char>(b0));
+      ++index;
+      continue;
+    }
+    std::size_t length = 0;
+    std::uint8_t second_min = 0x80;
+    std::uint8_t second_max = 0xBF;
+    if (b0 >= 0xC2 && b0 <= 0xDF) {
+      length = 2;
+    } else if (b0 >= 0xE0 && b0 <= 0xEF) {
+      length = 3;
+      if (b0 == 0xE0) {
+        second_min = 0xA0;
+      } else if (b0 == 0xED) {
+        second_max = 0x9F;
+      }
+    } else if (b0 >= 0xF0 && b0 <= 0xF4) {
+      length = 4;
+      if (b0 == 0xF0) {
+        second_min = 0x90;
+      } else if (b0 == 0xF4) {
+        second_max = 0x8F;
+      }
+    } else {
+      append_replacement(out);
+      ++index;
+      continue;
+    }
+    if (index + 1 >= bytes.size()) {
+      append_replacement(out);
+      ++index;
+      continue;
+    }
+    const auto b1 = static_cast<std::uint8_t>(bytes[index + 1]);
+    if (b1 < second_min || b1 > second_max) {
+      append_replacement(out);
+      ++index;
+      continue;
+    }
+    if (length == 2) {
+      append_code_point(out, ((b0 & 0x1F) << 6) | (b1 & 0x3F));
+      index += 2;
+      continue;
+    }
+    if (index + 2 >= bytes.size()) {
+      append_replacement(out);
+      index += 2;
+      continue;
+    }
+    const auto b2 = static_cast<std::uint8_t>(bytes[index + 2]);
+    if ((b2 & 0xC0) != 0x80) {
+      append_replacement(out);
+      index += 2;
+      continue;
+    }
+    if (length == 3) {
+      append_code_point(out,
+                        ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F));
+      index += 3;
+      continue;
+    }
+    if (index + 3 >= bytes.size()) {
+      append_replacement(out);
+      index += 3;
+      continue;
+    }
+    const auto b3 = static_cast<std::uint8_t>(bytes[index + 3]);
+    if ((b3 & 0xC0) != 0x80) {
+      append_replacement(out);
+      index += 3;
+      continue;
+    }
+    append_code_point(out, ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) |
+                               ((b2 & 0x3F) << 6) | (b3 & 0x3F));
+    index += 4;
+  }
+  return out;
+}
+
+} // namespace
+
+std::string QwenStreamingDetokenizer::trim_and_record(std::string text) {
+  if (text.empty()) {
+    return {};
+  }
+  if (!emitted_nonempty_ && text.front() == ' ') {
+    text.erase(text.begin());
+  }
+  if (!text.empty()) {
+    emitted_nonempty_ = true;
+  }
+  return text;
+}
+
+std::string QwenStreamingDetokenizer::add_piece(std::string_view raw_bytes) {
+  pending_.append(raw_bytes);
+  std::string decoded = decode_utf8_replacing(pending_);
+  const bool single_space = raw_bytes.size() == 1 && raw_bytes.front() == ' ';
+  if (ends_with_replacement(decoded) || single_space) {
+    return {};
+  }
+  pending_.clear();
+  return trim_and_record(std::move(decoded));
+}
+
+std::string QwenStreamingDetokenizer::finalize() {
+  if (pending_.empty()) {
+    return {};
+  }
+  std::string decoded = decode_utf8_replacing(pending_);
+  pending_.clear();
+  return trim_and_record(std::move(decoded));
+}
+
 Result<std::string> QwenTokenizer::decode_piece(TokenId token_id) const {
   if (token_id < 0) {
     return fail<std::string>(invalid("tokenizer: invalid token id"));

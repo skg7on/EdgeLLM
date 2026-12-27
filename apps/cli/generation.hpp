@@ -25,6 +25,7 @@
 #include "model/spec.hpp"
 #include "sampling/reference.hpp"
 #include "tokenizer/adapter.hpp"
+#include "tokenizer/qwen.hpp"
 #include "tokenizer/stream_decoder.hpp"
 
 namespace edgellm::cli {
@@ -55,14 +56,20 @@ struct GenerationRun {
 
 using PieceDecoder = std::function<Result<std::string>(TokenId)>;
 
+enum class RenderPolicy {
+  raw_token_bytes,         // tiny CPU byte-token path
+  qwen_locked_detokenizer, // pinned MLX-LM BPEStreamingDetokenizer semantics
+};
+
 // Shared stop matching and output rendering for both the tiny CPU path and the
 // Apple Qwen driver. Every emit flushes its event: one decimal ID line or safe
 // rendered UTF-8 bytes.
 class OutputRenderer {
 public:
-  static Result<OutputRenderer> create(std::ostream &out, bool render_text,
-                                       std::vector<std::string> stop_strings,
-                                       PieceDecoder decode_piece);
+  static Result<OutputRenderer>
+  create(std::ostream &out, bool render_text,
+         std::vector<std::string> stop_strings, PieceDecoder decode_piece,
+         RenderPolicy policy = RenderPolicy::raw_token_bytes);
 
   OutputRenderer(OutputRenderer &&) noexcept = default;
   OutputRenderer &operator=(OutputRenderer &&) noexcept = default;
@@ -84,13 +91,16 @@ public:
 
 private:
   OutputRenderer(std::ostream &out, bool render_text, StreamDecoder decoder,
-                 PieceDecoder decode_piece, bool has_stop_strings);
+                 PieceDecoder decode_piece, bool has_stop_strings,
+                 RenderPolicy policy);
 
   std::ostream *out_ = nullptr;
   bool render_text_ = false;
   StreamDecoder decoder_;
   PieceDecoder decode_piece_;
   bool has_stop_strings_ = false;
+  RenderPolicy policy_ = RenderPolicy::raw_token_bytes;
+  QwenStreamingDetokenizer qwen_detokenizer_;
 };
 
 // Runs the portable CPU-reference single-request generation loop. `prompt` is

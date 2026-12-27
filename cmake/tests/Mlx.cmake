@@ -137,6 +137,7 @@ edgellm_add_mlx_executable(edgellm_m1_09_native edgellm-m1-09-native
 target_include_directories(edgellm_m1_09_native PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/apps/cli"
   "${CMAKE_CURRENT_SOURCE_DIR}/backends/mlx"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends/mlx/app"
   "${CMAKE_CURRENT_SOURCE_DIR}/backends/cpu_ref"
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
 edgellm_use_json(edgellm_m1_09_native)

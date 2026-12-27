@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "qwen_generation.hpp"
+#include "qwen_validation.hpp"
 
 #include <algorithm>
 #include <array>
@@ -30,6 +31,7 @@
 #include "cache/dense_cache.hpp"
 #include "model/decoder.hpp"
 #include "model/manifest_parse.hpp"
+#include "model/sha256.hpp"
 #include "model/spec.hpp"
 #include "model/weights.hpp"
 #include "runtime/context.hpp"
@@ -63,9 +65,11 @@ public:
       : budget_(&budget), estimate_(estimate) {}
   ReservedPeakGuard(const ReservedPeakGuard &) = delete;
   ReservedPeakGuard &operator=(const ReservedPeakGuard &) = delete;
-  ~ReservedPeakGuard() {
+  ~ReservedPeakGuard() { release(); }
+  void release() noexcept {
     if (budget_ != nullptr) {
       budget_->commit(estimate_);
+      budget_ = nullptr;
     }
   }
 
@@ -73,6 +77,79 @@ private:
   LocalBudget *budget_;
   MemoryEstimate estimate_;
 };
+
+class RetainedResidentCharge {
+public:
+  RetainedResidentCharge() = default;
+  RetainedResidentCharge(LocalBudget &budget, MemoryEstimate estimate)
+      : budget_(&budget), estimate_(estimate) {}
+  RetainedResidentCharge(const RetainedResidentCharge &) = delete;
+  RetainedResidentCharge &operator=(const RetainedResidentCharge &) = delete;
+  RetainedResidentCharge(RetainedResidentCharge &&other) noexcept
+      : budget_(std::exchange(other.budget_, nullptr)),
+        estimate_(other.estimate_) {}
+  RetainedResidentCharge &operator=(RetainedResidentCharge &&other) noexcept {
+    if (this != &other) {
+      release_now();
+      budget_ = std::exchange(other.budget_, nullptr);
+      estimate_ = other.estimate_;
+    }
+    return *this;
+  }
+  ~RetainedResidentCharge() { release_now(); }
+
+  void release_now() noexcept {
+    if (budget_ != nullptr) {
+      budget_->release(estimate_);
+      budget_ = nullptr;
+    }
+  }
+
+private:
+  LocalBudget *budget_ = nullptr;
+  MemoryEstimate estimate_{};
+};
+
+std::pair<std::string, std::string> cache_kv_digests(const DenseCache &cache,
+                                                     std::size_t layers) {
+  if (cache.committed_kv() == 0) {
+    Sha256 empty;
+    const std::string digest = hex_encode(empty.finish());
+    return {digest, digest};
+  }
+  const std::vector<mlx::core::array> k_slices = cache.committed_k();
+  const std::vector<mlx::core::array> v_slices = cache.committed_v();
+  if (k_slices.size() != layers || v_slices.size() != layers) {
+    return {"invalid-k-layers", "invalid-v-layers"};
+  }
+  try {
+    std::vector<mlx::core::array> roots;
+    roots.reserve(layers * 2);
+    for (std::size_t layer = 0; layer < layers; ++layer) {
+      roots.push_back(mlx::core::astype(k_slices[layer], mlx::core::float32));
+      roots.push_back(mlx::core::astype(v_slices[layer], mlx::core::float32));
+    }
+    mlx::core::eval(roots);
+    mlx::core::synchronize();
+    Sha256 k_hasher;
+    Sha256 v_hasher;
+    for (std::size_t layer = 0; layer < layers; ++layer) {
+      const mlx::core::array &k = roots[layer * 2];
+      const mlx::core::array &v = roots[layer * 2 + 1];
+      const float *k_data = k.data<float>();
+      const float *v_data = v.data<float>();
+      k_hasher.update(std::span<const std::uint8_t>(
+          reinterpret_cast<const std::uint8_t *>(k_data),
+          k.size() * sizeof(float)));
+      v_hasher.update(std::span<const std::uint8_t>(
+          reinterpret_cast<const std::uint8_t *>(v_data),
+          v.size() * sizeof(float)));
+    }
+    return {hex_encode(k_hasher.finish()), hex_encode(v_hasher.finish())};
+  } catch (const std::exception &) {
+    return {"cache-digest-error", "cache-digest-error"};
+  }
+}
 
 Status validate_profile(const LocalRecipe &recipe,
                         std::span<const TokenId> prompt,
@@ -302,8 +379,11 @@ Status validate_model(const MlxModel &model, const MlxWeights &weights) {
         !status) {
       return status;
     }
-    return check_linear("down_proj", layer.down_proj, hidden,
-                        packed_intermediate, intermediate_groups);
+    if (auto status = check_linear("down_proj", layer.down_proj, hidden,
+                                   packed_intermediate, intermediate_groups);
+        !status) {
+      return status;
+    }
   }
   return ok();
 }
@@ -330,6 +410,11 @@ Result<TokenId> sample_logits(const mlx::core::array &logits,
 }
 
 } // namespace
+
+Status validate_qwen25_model(const mlx_backend::MlxModel &model,
+                             const MlxWeights &weights) {
+  return validate_model(model, weights);
+}
 
 Result<GenerationRun>
 run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
@@ -360,7 +445,8 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
     };
   }
   auto renderer_result = OutputRenderer::create(
-      out, options.render_text, options.stop_strings, std::move(decode));
+      out, options.render_text, options.stop_strings, std::move(decode),
+      RenderPolicy::qwen_locked_detokenizer);
   if (!renderer_result) {
     return fail<GenerationRun>(renderer_result.error());
   }
@@ -379,6 +465,7 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
     return fail<GenerationRun>(error);
   };
 
+  std::optional<RetainedResidentCharge> embedding_charge;
   auto weights_result = load_weights(recipe.checkpoint, budget);
   if (!weights_result) {
     return fail_run(weights_result.error());
@@ -392,6 +479,38 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
   MlxModel model = std::move(model_result.value());
   if (auto status = validate_model(model, weights); !status) {
     return fail_run(status.error());
+  }
+  auto embedding_bytes =
+      checked_mul(static_cast<std::uint64_t>(model.spec.vocab_size),
+                  static_cast<std::uint64_t>(model.spec.hidden_size),
+                  "generation embedding table");
+  if (embedding_bytes) {
+    embedding_bytes =
+        checked_mul(embedding_bytes.value(),
+                    dtype_size(model.spec.quantization.scales_dtype),
+                    "generation embedding table");
+  }
+  if (!embedding_bytes) {
+    return fail_run(embedding_bytes.error());
+  }
+  const MemoryEstimate embedding_estimate{embedding_bytes.value(), 0, 0, 0};
+  if (auto reserved = budget.reserve(embedding_estimate); !reserved) {
+    return fail_run(reserved.error());
+  }
+  budget.commit(embedding_estimate);
+  embedding_charge.emplace(budget, embedding_estimate);
+  notify_budget();
+  try {
+    mlx::core::eval(model.embedding);
+    mlx::core::synchronize();
+  } catch (const std::bad_alloc &) {
+    return fail_run(Error(StatusCode::resource_exhausted,
+                          "generation: cannot materialize embedding table"));
+  } catch (const std::runtime_error &error) {
+    return fail_run(Error(StatusCode::internal_invariant,
+                          std::string("generation: embedding "
+                                      "materialization failed: ") +
+                              error.what()));
   }
   if (observer != nullptr && observer->on_model_loaded) {
     observer->on_model_loaded(model.spec, "apple-mlx");
@@ -412,6 +531,16 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
   }
   DenseCache cache = std::move(cache_result.value());
   notify_budget();
+  auto notify_cache_snapshot = [&]() {
+    if (observer == nullptr || !observer->on_cache_snapshot) {
+      return;
+    }
+    const auto digests = cache_kv_digests(cache, model.layers.size());
+    observer->on_cache_snapshot(
+        cache.committed_kv(), cache.capacity(), budget.charged_resident_bytes(),
+        budget.reserved_peak_bytes(), budget.peak_charge_bytes(), digests.first,
+        digests.second);
+  };
 
   const ModelSpec &spec = model.spec;
   std::vector<TokenId> prompt_tokens(prompt.begin(), prompt.end());
@@ -534,6 +663,7 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
       }
       outcome.has_token = true;
       outcome.token = sampled.value();
+      scratch_guard.release();
       sequence.append_generated(sampled.value());
       if (auto committed = mlx_backend::commit_step(
               sequence, std::move(append),
@@ -543,6 +673,7 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
         return fail<StepOutcome>(committed.error());
       }
     } else {
+      scratch_guard.release();
       if (auto committed = mlx_backend::commit_step(
               sequence, std::move(append),
               CompletedStep{query_count, /*emitted_token=*/false,
@@ -576,6 +707,7 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
                           DType::float16, model.layers.size());
     }
     notify_budget();
+    notify_cache_snapshot();
     return ok(outcome);
   };
 
@@ -595,6 +727,7 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
       const bool frontier = offset + take == prompt.size();
       auto outcome = process_step(prompt.subspan(offset, take), frontier);
       if (!outcome) {
+        notify_cache_snapshot();
         return fail_run(outcome.error());
       }
       if (outcome.value().cancelled) {
@@ -611,6 +744,7 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
                           token == spec.special_tokens.eos.value();
       if (is_eos) {
         if (auto hidden = renderer.emit_hidden_text(token); !hidden) {
+          notify_cache_snapshot();
           return fail_run(hidden.error());
         }
         reason = FinishReason::eos;
@@ -619,6 +753,7 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
       }
       auto emitted = renderer.emit(token);
       if (!emitted) {
+        notify_cache_snapshot();
         return fail_run(emitted.error());
       }
       if (emitted.value()) {
@@ -639,6 +774,7 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
       const std::array<TokenId, 1> step_ids{previous};
       auto outcome = process_step(step_ids, /*frontier=*/true);
       if (!outcome) {
+        notify_cache_snapshot();
         return fail_run(outcome.error());
       }
       if (outcome.value().cancelled) {
@@ -651,6 +787,7 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
                           token == spec.special_tokens.eos.value();
       if (is_eos) {
         if (auto hidden = renderer.emit_hidden_text(token); !hidden) {
+          notify_cache_snapshot();
           return fail_run(hidden.error());
         }
         reason = FinishReason::eos;
@@ -659,6 +796,7 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
       }
       auto emitted = renderer.emit(token);
       if (!emitted) {
+        notify_cache_snapshot();
         return fail_run(emitted.error());
       }
       if (emitted.value()) {
@@ -675,6 +813,7 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
   }
 
   if (auto rendered_tail = renderer.finish(); !rendered_tail) {
+    notify_cache_snapshot();
     return fail_run(rendered_tail.error());
   }
   run.reason = reason;
@@ -682,6 +821,7 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
   run.cache_capacity = cache.capacity();
   run.peak_ledger_bytes = budget.peak_charge_bytes();
   run.final_ledger_resident_bytes = budget.charged_resident_bytes();
+  notify_cache_snapshot();
   if (observer != nullptr && observer->on_terminal) {
     observer->on_terminal(run.reason, run.generated_ids);
   }

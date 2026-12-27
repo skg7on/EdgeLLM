@@ -117,6 +117,16 @@ if(NOT "${EDGELLM_MLX_METALLIB_SHA256}" STREQUAL "")
   endif()
 endif()
 
+set(_unicode_notice "${_moved}/share/licenses/edgellm/LICENSE.UNICODE-3.0.txt")
+if(NOT EXISTS "${_unicode_notice}")
+  message(FATAL_ERROR "installed Unicode license notice missing: ${_unicode_notice}")
+endif()
+file(READ "${_unicode_notice}" _unicode_notice_text)
+string(FIND "${_unicode_notice_text}" "UNICODE LICENSE V3" _unicode_notice_pos)
+if(_unicode_notice_pos EQUAL -1)
+  message(FATAL_ERROR "installed Unicode license notice is incomplete")
+endif()
+
 # The installed package must not contain the test-only native helper.
 file(GLOB _installed_bins "${_moved}/bin/*")
 foreach(_entry IN LISTS _installed_bins)
@@ -335,6 +345,26 @@ endif()
 _edgellm_verify_text("installed explicit greedy"
   "${_greedy_out}" "${_greedy_err}"
   "${_decoded_sha}" "${_output_bytes}" "${_expected_stats}")
+
+# Original --prompt without --text must emit the exact 256-ID sequence.
+set(_prompt_ids_out "${EDGELLM_WORK_DIR}/prompt-ids-mode.out")
+set(_prompt_ids_err "${EDGELLM_WORK_DIR}/prompt-ids-mode.err")
+execute_process(
+  COMMAND ${_env} "${_cli}" generate
+    --model "${QWEN25_MODEL_ROOT}"
+    --prompt "explain how kv cache works"
+    --max-new-tokens 256
+  WORKING_DIRECTORY "${_empty}"
+  RESULT_VARIABLE _prompt_ids_rc
+  OUTPUT_FILE "${_prompt_ids_out}"
+  ERROR_FILE "${_prompt_ids_err}")
+if(NOT _prompt_ids_rc EQUAL 0)
+  message(FATAL_ERROR
+    "installed Qwen --prompt without --text failed (${_prompt_ids_rc})")
+endif()
+_edgellm_verify_ids("installed prompt without text"
+  "${_prompt_ids_out}" "${_prompt_ids_err}" "${_expected_id_text}"
+  "${_expected_stats}")
 
 # Token-ID replay from prompt-ids.json, without and with --text.
 set(_ids_out "${EDGELLM_WORK_DIR}/ids.out")

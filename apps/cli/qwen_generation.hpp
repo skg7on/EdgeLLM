@@ -53,6 +53,11 @@ struct QwenGenerationObserver {
                      std::uint64_t reserved_peak, std::uint64_t peak_charge,
                      std::uint64_t limit)>
       on_budget;
+  std::function<void(std::uint32_t committed_kv, std::uint32_t capacity,
+                     std::uint64_t charged_resident,
+                     std::uint64_t reserved_peak, std::uint64_t peak_charge,
+                     std::string_view k_sha256, std::string_view v_sha256)>
+      on_cache_snapshot;
   std::function<void(FinishReason, std::span<const TokenId>)> on_terminal;
 };
 

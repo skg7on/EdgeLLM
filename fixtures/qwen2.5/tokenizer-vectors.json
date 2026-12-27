@@ -181,7 +181,7 @@
         "0d0a",
         "20"
       ],
-      "decoded_utf8_hex": "2009410d0a20",
+      "decoded_utf8_hex": "09410d0a20",
       "id": "whitespace-crlf",
       "text_utf8_hex": "2009410d0a20",
       "token_ids": [
@@ -226,7 +226,7 @@
         "2020",
         "2068656c6c6f"
       ],
-      "decoded_utf8_hex": "20202068656c6c6f",
+      "decoded_utf8_hex": "202068656c6c6f",
       "id": "leading-spaces",
       "text_utf8_hex": "20202068656c6c6f",
       "token_ids": [
@@ -278,7 +278,7 @@
         "3c7c656e646f66746578747c3e",
         "20"
       ],
-      "decoded_utf8_hex": "203c7c696d5f73746172747c3e3c7c696d5f656e647c3e3c7c656e646f66746578747c3e20",
+      "decoded_utf8_hex": "3c7c696d5f73746172747c3e3c7c696d5f656e647c3e3c7c656e646f66746578747c3e20",
       "id": "adjacent-special",
       "text_utf8_hex": "203c7c696d5f73746172747c3e3c7c696d5f656e647c3e3c7c656e646f66746578747c3e20",
       "token_ids": [
@@ -346,6 +346,7 @@
       ]
     }
   ],
+  "reference": "locked MLX-LM streaming detokenizer add_token/finalize",
   "rendered_anchor": {
     "input_ids_sha256": "b49d40b9af0b289f8fc84532e0869e02dc5d0555807aec0eda1589598e2560cc",
     "prompt": "explain how kv cache works",
@@ -452,13 +453,29 @@
       "feed_outputs_hex": [
         ""
       ],
-      "finish_utf8_hex": "",
+      "finish_utf8_hex": "efbfbd",
       "id": "incomplete-utf8-eof",
       "matched_stop": false,
-      "output_utf8_hex": "",
+      "output_utf8_hex": "efbfbd",
       "stop_strings": [],
       "token_ids": [
         9284
+      ]
+    },
+    {
+      "decode_pieces_hex": [
+        "8d"
+      ],
+      "feed_outputs_hex": [
+        ""
+      ],
+      "finish_utf8_hex": "efbfbd",
+      "id": "incomplete-single-byte-235",
+      "matched_stop": false,
+      "output_utf8_hex": "efbfbd",
+      "stop_strings": [],
+      "token_ids": [
+        235
       ]
     },
     {
@@ -542,6 +559,31 @@
       "token_ids": [
         562,
         145080
+      ]
+    },
+    {
+      "decode_pieces_hex": [
+        "20",
+        "0941",
+        "0d0a",
+        "20"
+      ],
+      "feed_outputs_hex": [
+        "",
+        "0941",
+        "0d0a",
+        ""
+      ],
+      "finish_utf8_hex": "20",
+      "id": "leading-space-trim",
+      "matched_stop": false,
+      "output_utf8_hex": "09410d0a20",
+      "stop_strings": [],
+      "token_ids": [
+        220,
+        22985,
+        319,
+        220
       ]
     }
   ],

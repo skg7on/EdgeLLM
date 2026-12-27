@@ -70,146 +70,47 @@ REQUIRED_FIELDS = (
 )
 
 
-def gpt2_byte_decoder():
-    """Inverse of the GPT-2 bytes-to-unicode map used by byte-level BPE."""
-    char_to_bytes = {}
-    limits = [
-        0,
-        ord("!"),
-        ord("~") + 1,
-        ord("¡"),
-        ord("¬") + 1,
-        ord("®"),
-        ord("ÿ") + 1,
-    ]
-    n = 0
-    for index, (start, stop) in enumerate(zip(limits, limits[1:])):
-        if index % 2 == 0:
-            for byte in range(start, stop):
-                char_to_bytes[chr(2**8 + n)] = byte
-                n += 1
-        else:
-            for byte in range(start, stop):
-                char_to_bytes[chr(byte)] = byte
-    return char_to_bytes
+# --- Locked detokenizer and stop matcher -----------------------------------
 
 
-_BYTE_DECODER = gpt2_byte_decoder()
+class LockedDetokenizer:
+    """Thin validation wrapper around the locked MLX-LM streaming detokenizer.
 
-
-def decode_piece(tokenizer, token_id):
-    """Decode one locked token ID to its whole raw byte sequence.
-
-    Unlike a streaming detokenizer this returns all bytes of the token,
-    including the leading half of a multi-token UTF-8 character, so the
-    caller's StreamDecoder can hold and complete split code points exactly like
-    the C++ implementation.
+    All rendered UTF-8 bytes, including leading-space trimming and U+FFFD
+    finalization of incomplete trailing bytes, come from the locked reference
+    detokenizer's ``add_token`` and ``finalize`` methods.
     """
-    if type(token_id) is not int or token_id < 0:
-        raise ValueError(f"invalid token ID {token_id!r}")
-    token = tokenizer.convert_ids_to_tokens(token_id)
-    if token is None or not isinstance(token, str) or token == "":
-        raise ValueError(f"missing token ID {token_id}")
-    out = bytearray()
-    for character in token:
-        mapped = _BYTE_DECODER.get(character)
-        if mapped is None:
-            raise ValueError(f"token ID {token_id}: undecodable character {character!r}")
-        out.append(mapped)
-    return bytes(out)
+
+    def __init__(self, tokenizer):
+        self._tokenizer = tokenizer
+        self._detokenizer = tokenizer.detokenizer
+        self._detokenizer.reset()
+
+    def add_token(self, token_id):
+        if type(token_id) is not int or token_id < 0:
+            raise ValueError(f"invalid token ID {token_id!r}")
+        token = self._tokenizer.convert_ids_to_tokens(token_id)
+        if token is None or not isinstance(token, str) or token == "":
+            raise ValueError(f"missing token ID {token_id}")
+        self._detokenizer.add_token(token_id)
+
+    @property
+    def last_segment(self):
+        return self._detokenizer.last_segment
+
+    def finalize(self):
+        self._detokenizer.finalize()
 
 
-# --- StreamDecoder reference port -----------------------------------------
-
-
-def _incomplete_utf8_suffix_len(data):
-    size = len(data)
-    if size == 0:
-        return 0
-    continuations = 0
-    while continuations < size:
-        byte = data[size - 1 - continuations]
-        if (byte & 0xC0) != 0x80:
-            break
-        continuations += 1
-    if continuations == 0:
-        lead = data[size - 1]
-        return 0 if lead < 0x80 else 1
-    if continuations >= size:
-        return 0
-    lead = data[size - 1 - continuations]
-    if (lead & 0xE0) == 0xC0:
-        expected = 2
-    elif (lead & 0xF0) == 0xE0:
-        expected = 3
-    elif (lead & 0xF8) == 0xF0:
-        expected = 4
-    else:
-        return 0
-    have = continuations + 1
-    return have if have < expected else 0
-
-
-def _longest_stop_prefix_suffix_len(data, stop_strings):
-    best = 0
-    for stop in stop_strings:
-        max_len = min(len(data), len(stop))
-        for length in range(max_len, best, -1):
-            if data[len(data) - length:] == stop[:length]:
-                best = length
-                break
-    return best
-
-
-def _sanitize_complete(data):
-    out = bytearray()
-    size = len(data)
-    offset = 0
-    while offset < size:
-        lead = data[offset]
-        if lead < 0x80:
-            length = 1
-        elif (lead & 0xE0) == 0xC0:
-            length = 2
-        elif (lead & 0xF0) == 0xE0:
-            length = 3
-        elif (lead & 0xF8) == 0xF0:
-            length = 4
-        else:
-            offset += 1
-            continue
-        if offset + length > size:
-            break
-        complete = all((data[offset + index] & 0xC0) == 0x80
-                       for index in range(1, length))
-        if not complete:
-            offset += 1
-            continue
-        out.extend(data[offset:offset + length])
-        offset += length
-    return bytes(out)
-
-
-def _valid_utf8(data):
-    try:
-        bytes(data).decode("utf-8", "strict")
-    except UnicodeDecodeError:
-        return False
-    return True
-
-
-class ReferenceStreamDecoder:
-    """Line-for-line reference behavior of ``tokenizer::StreamDecoder``."""
+class StopMatcher:
+    """Holds the longest suffix that could begin a stop string."""
 
     def __init__(self, stop_strings=()):
         stops = []
         for stop in stop_strings:
             if not isinstance(stop, str) or stop == "":
                 raise ValueError("stream: empty stop string")
-            encoded = stop.encode("utf-8")
-            if not _valid_utf8(encoded):
-                raise ValueError("stream: stop string is not UTF-8")
-            stops.append(encoded)
+            stops.append(stop.encode("utf-8"))
         self._stops = stops
         self._buffer = b""
         self._matched_stop = False
@@ -229,18 +130,23 @@ class ReferenceStreamDecoder:
                 match_start = position
         if match_start is not None:
             self._matched_stop = True
-            emitted = _sanitize_complete(self._buffer[:match_start])
+            emitted = self._buffer[:match_start]
             self._buffer = b""
             return emitted
-        keep = max(_incomplete_utf8_suffix_len(self._buffer),
-                   _longest_stop_prefix_suffix_len(self._buffer, self._stops))
+        keep = 0
+        for stop in self._stops:
+            max_len = min(len(self._buffer), len(stop))
+            for length in range(max_len, keep, -1):
+                if self._buffer[len(self._buffer) - length:] == stop[:length]:
+                    keep = length
+                    break
         emit_length = len(self._buffer) - keep
-        emitted = _sanitize_complete(self._buffer[:emit_length])
+        emitted = self._buffer[:emit_length]
         self._buffer = self._buffer[emit_length:]
         return emitted
 
     def finish(self):
-        emitted = _sanitize_complete(self._buffer)
+        emitted = self._buffer
         self._buffer = b""
         return emitted
 
@@ -270,6 +176,14 @@ def _sha256_bytes(data):
     return hashlib.sha256(bytes(data)).hexdigest()
 
 
+def _valid_utf8(data):
+    try:
+        bytes(data).decode("utf-8", "strict")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
 def prompt_ids_json_text(input_ids):
     return json.dumps(list(input_ids), separators=(",", ":")) + "\n"
 
@@ -279,14 +193,15 @@ def receipt_json_text(receipt):
 
 
 def render_cli_output(prompt_ids, max_new_tokens, cap, stop_ids, forward,
-                      decode_piece_fn, stop_strings=()):
+                      detokenizer_factory, stop_strings=()):
     """Generate one greedy reference stream and render it like the CLI.
 
-    ``forward`` follows ``export_mlx_lm.run_case``.  ``decode_piece_fn`` maps a
-    generated token ID to its whole raw byte sequence.  The terminal EOS token
+    ``forward`` follows ``export_mlx_lm.run_case``. ``detokenizer_factory``
+    returns a fresh object with the locked MLX-LM detokenizer interface
+    (``add_token``, ``last_segment`` and ``finalize``). The terminal EOS token
     is retained in ``generated_ids`` exactly once but its bytes are hidden; a
-    token that completes a stop string is retained and only the bytes before
-    the stop are emitted.
+    token completing a stop string is retained with only bytes before the stop
+    emitted.
     """
     if not prompt_ids:
         raise ValueError("prompt must not be empty")
@@ -295,16 +210,22 @@ def render_cli_output(prompt_ids, max_new_tokens, cap, stop_ids, forward,
     if len(prompt_ids) + max(0, max_new_tokens - 1) > cap:
         raise ValueError("request exceeds the declared context or output limit")
     stop_ids = set(stop_ids)
-    decoder = ReferenceStreamDecoder(stop_strings)
+    detokenizer = detokenizer_factory()
+    decoder = StopMatcher(stop_strings)
     output = bytearray()
+
+    def emit_segment():
+        piece = detokenizer.last_segment
+        if not isinstance(piece, str):
+            raise ValueError("detokenizer last_segment must be a string")
+        if piece:
+            output.extend(decoder.feed(piece.encode("utf-8")))
 
     def on_emit(token):
         if token in stop_ids:
             return "eos"
-        piece = decode_piece_fn(token)
-        if not isinstance(piece, (bytes, bytearray)):
-            raise ValueError("decode_piece must return bytes")
-        output.extend(decoder.feed(piece))
+        detokenizer.add_token(token)
+        emit_segment()
         if decoder.matched_stop:
             return "stop"
         return None
@@ -317,7 +238,10 @@ def render_cli_output(prompt_ids, max_new_tokens, cap, stop_ids, forward,
     reference_stop_reason = steps[-1]["stop_reason"] if steps else None
     finish_reason = normalize_finish_reason(reference_stop_reason)
     if not decoder.matched_stop:
-        output.extend(decoder.finish())
+        detokenizer.finalize()
+        emit_segment()
+        if not decoder.matched_stop:
+            output.extend(decoder.finish())
 
     return {
         "history": list(prompt_ids) + generated_ids,
@@ -641,7 +565,7 @@ def export(args):
 
     result = render_cli_output(
         input_ids, args.max_new_tokens, cap, effective_stops, forward,
-        lambda token: decode_piece(tokenizer, token))
+        lambda: LockedDetokenizer(tokenizer))
 
     verify_checkpoint(lock, root)
     for name, path in inputs.items():

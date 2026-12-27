@@ -296,6 +296,17 @@ void test_injected_positive() {
         read_file(fs::path(EDGELLM_SOURCE_DIR) / "fixtures" /
                   "qwen3-safetensors" / "model.safetensors")
             .size());
+
+  // An identical local manifest beside config.json remains compatible.
+  write_file(context.root / "manifest.json", context.lock_text);
+  auto with_manifest = edgellm::resolve_local_recipe(
+      ModelRoot{context.root.string()}, Limits{}, context.registry);
+  CHECK(with_manifest.has_value());
+  if (with_manifest) {
+    CHECK(with_manifest.value().lock_id == recipe.value().lock_id);
+    CHECK(with_manifest.value().checkpoint.ranges.size() ==
+          recipe.value().checkpoint.ranges.size());
+  }
 }
 
 void test_injected_negative_mutations() {
@@ -349,6 +360,59 @@ void test_injected_negative_mutations() {
     manifest["config"]["hidden_size"] = 32;
     write_file(context.root / "manifest.json", manifest.dump());
   });
+  expect_rejected("conflicting local template lock", [](InjectedRoot &context) {
+    json manifest = context.lock;
+    manifest["tokenizer"]["template"]["sha256"] =
+        "sha256:" + std::string(64, '0');
+    write_file(context.root / "manifest.json", manifest.dump());
+  });
+  expect_rejected(
+      "conflicting local tokenizer lock", [](InjectedRoot &context) {
+        json manifest = context.lock;
+        manifest["tokenizer"]["digest"] = "sha256:" + std::string(64, '0');
+        write_file(context.root / "manifest.json", manifest.dump());
+      });
+  expect_rejected("conflicting local vocab lock", [](InjectedRoot &context) {
+    json manifest = context.lock;
+    manifest["tokenizer"]["vocab_sha256"] = "sha256:" + std::string(64, '0');
+    write_file(context.root / "manifest.json", manifest.dump());
+  });
+  expect_rejected("conflicting local merges lock", [](InjectedRoot &context) {
+    json manifest = context.lock;
+    manifest["tokenizer"]["merges_sha256"] = "sha256:" + std::string(64, '0');
+    write_file(context.root / "manifest.json", manifest.dump());
+  });
+  expect_rejected("conflicting local shard lock", [](InjectedRoot &context) {
+    json manifest = context.lock;
+    for (json &entry : manifest["files"]) {
+      if (entry["role"] == "shard") {
+        entry["sha256"] = "sha256:" + std::string(64, '0');
+      }
+    }
+    write_file(context.root / "manifest.json", manifest.dump());
+  });
+  expect_rejected("conflicting local index lock", [](InjectedRoot &context) {
+    json manifest = context.lock;
+    for (json &entry : manifest["files"]) {
+      if (entry["role"] == "shard_index") {
+        entry["sha256"] = "sha256:" + std::string(64, '0');
+      }
+    }
+    write_file(context.root / "manifest.json", manifest.dump());
+  });
+  expect_rejected("conflicting local tokenizer digest summary",
+                  [](InjectedRoot &context) {
+                    json manifest = context.lock;
+                    manifest["digests"]["tokenizer_sha256"] =
+                        "sha256:" + std::string(64, '0');
+                    write_file(context.root / "manifest.json", manifest.dump());
+                  });
+  expect_rejected(
+      "conflicting local weight digest summary", [](InjectedRoot &context) {
+        json manifest = context.lock;
+        manifest["digests"]["weight_sha256"] = "sha256:" + std::string(64, '0');
+        write_file(context.root / "manifest.json", manifest.dump());
+      });
   expect_rejected(
       "oversized input",
       [](InjectedRoot &context) {
@@ -449,7 +513,7 @@ void test_real_snapshot() {
   for (const auto &[relative, expected] :
        {std::pair{
             "acceptance/cli.json",
-            "a4f54dafee38fd49a9e433fe2a08d1162bca39afb8aa059bb326e33fd055fb18"},
+            "a2cfe42427de673703514ee395455dd82e6decfb16be6a78a43cae3051209fb8"},
         std::pair{
             "acceptance/prompt-ids.json",
             "20f4165b7d2d8c80f61f3f6b890383bd2392495de12165b1c223a10d4fa03353"},

@@ -93,6 +93,29 @@ private:
   std::unordered_map<std::uint32_t, std::uint8_t> glyph_to_byte_;
 };
 
+// Streaming text state matching the locked MLX-LM BPEStreamingDetokenizer
+// (Qwen clean_up_tokenization_spaces=false): holds trailing incomplete UTF-8
+// and a single space token, trims one leading space of the first emitted text,
+// and finalizes a trailing incomplete sequence as U+FFFD.
+class QwenStreamingDetokenizer {
+public:
+  void reset() noexcept {
+    pending_.clear();
+    emitted_nonempty_ = false;
+  }
+
+  // Consumes one token's whole raw bytes and returns newly emitted UTF-8.
+  std::string add_piece(std::string_view raw_bytes);
+
+  // Finalizes pending bytes as Python bytes.decode("utf-8", "replace") does.
+  std::string finalize();
+
+private:
+  std::string trim_and_record(std::string text);
+  std::string pending_;
+  bool emitted_nonempty_ = false;
+};
+
 Result<QwenTokenizer> load_qwen_tokenizer(const ModelRoot &root,
                                           const LocalRecipe &recipe);
 

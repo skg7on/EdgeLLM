@@ -50,6 +50,7 @@
 #include "model/spec.hpp"
 #include "model/weights.hpp"
 #include "qwen_generation.hpp"
+#include "qwen_validation.hpp"
 #include "runtime/context.hpp"
 #include "state/local_budget.hpp"
 #include "test_support.hpp"
@@ -102,6 +103,11 @@ struct TempDir {
     fs::remove_all(path, error);
   }
 };
+
+void write_file_missing(const fs::path &path, std::string_view bytes) {
+  std::ofstream output(path, std::ios::binary | std::ios::trunc);
+  output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
 
 std::string read_text(const fs::path &path) {
   std::ifstream input(path, std::ios::binary);
@@ -497,6 +503,29 @@ void test_terminal_controls(const ModelRoot &root, const LocalRecipe &recipe,
     }
   }
 
+  // Locked detokenizer finalizes an incomplete trailing token as U+FFFD.
+  {
+    const std::vector<TokenId> five_hundred(5, 100);
+    std::ostringstream out;
+    auto run = run_qwen_generation(root, recipe, &tokenizer, five_hundred,
+                                   greedy_options(1, /*render_text=*/true), out,
+                                   []() { return false; });
+    CHECK(run.has_value());
+    if (run) {
+      CHECK(run.value().generated_ids == std::vector<TokenId>({235}));
+      CHECK(out.str() == std::string_view("\xEF\xBF\xBD", 3));
+    }
+    std::ostringstream ids_out;
+    auto ids_run = run_qwen_generation(root, recipe, &tokenizer, five_hundred,
+                                       greedy_options(1, /*render_text=*/false),
+                                       ids_out, []() { return false; });
+    CHECK(ids_run.has_value());
+    if (ids_run) {
+      CHECK(ids_run.value().generated_ids == std::vector<TokenId>({235}));
+      CHECK(ids_out.str() == "235\n");
+    }
+  }
+
   // Stop completed on the last allowed token beats the output cap.
   const std::vector<TokenId> capital{785, 6722, 315, 9625, 374};
   {
@@ -509,7 +538,8 @@ void test_terminal_controls(const ModelRoot &root, const LocalRecipe &recipe,
     if (run) {
       CHECK(run.value().reason == FinishReason::stop);
       CHECK(run.value().generated_ids == std::vector<TokenId>({12095}));
-      CHECK(out.str() == " ");
+      // Locked MLX-LM detokenization trims the first leading space.
+      CHECK(out.str().empty());
     }
   }
 
@@ -518,7 +548,12 @@ void test_terminal_controls(const ModelRoot &root, const LocalRecipe &recipe,
     auto piece = tokenizer.decode_piece(12095);
     CHECK(piece.has_value());
     if (piece) {
-      std::string stop = piece.value();
+      // Locked detokenizer trims the leading space of the first token.
+      std::string rendered = piece.value();
+      if (!rendered.empty() && rendered.front() == ' ') {
+        rendered.erase(rendered.begin());
+      }
+      std::string stop = rendered;
       stop += "ZZZ";
       RecordingBuffer buffer;
       std::ostream out(&buffer);
@@ -531,7 +566,7 @@ void test_terminal_controls(const ModelRoot &root, const LocalRecipe &recipe,
         CHECK(run.value().reason == FinishReason::cancelled);
         CHECK(run.value().generated_ids == std::vector<TokenId>({12095}));
         CHECK(run.value().forward_calls == 1);
-        CHECK(buffer.content == piece.value());
+        CHECK(buffer.content == rendered);
       }
     }
   }
@@ -607,6 +642,75 @@ void test_terminal_controls(const ModelRoot &root, const LocalRecipe &recipe,
   CHECK(MlxWeights::live_models() == 0);
 }
 
+void test_cli_conflicting_manifest(const std::string &cli_path,
+                                   const ModelRoot &root) {
+  const fs::path lock_path = fs::path(EDGELLM_SOURCE_DIR) / "fixtures" /
+                             "manifests" / "qwen2.5-1.5b-instruct.json";
+  const json original_lock = json::parse(read_text(lock_path));
+  TempDir temp;
+  const fs::path view = temp.path / "view";
+  fs::create_directory(view);
+  const fs::path real_root(root.path);
+  for (const char *name :
+       {"config.json", "model.safetensors", "model.safetensors.index.json",
+        "added_tokens.json", "merges.txt", "special_tokens_map.json",
+        "tokenizer.json", "tokenizer_config.json", "vocab.json"}) {
+    fs::create_symlink(real_root / name, view / name);
+  }
+  const fs::path empty = temp.path / "empty";
+  fs::create_directory(empty);
+  const auto run_cli = [&](std::string &stdout_text, std::string &stderr_text) {
+    const fs::path out_path = temp.path / "out.txt";
+    const fs::path err_path = temp.path / "err.txt";
+    std::string command =
+        "/usr/bin/env -i " + quote_shell("PATH=" + empty.string()) + " " +
+        quote_shell("HOME=" + empty.string()) + " " + quote_shell(cli_path) +
+        " generate --model " + quote_shell(view.string()) +
+        " --prompt hi --max-new-tokens 1 --greedy --text > " +
+        quote_shell(out_path.string()) + " 2> " +
+        quote_shell(err_path.string());
+    const int status = std::system(command.c_str());
+    const int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    stdout_text = read_text(out_path);
+    stderr_text = read_text(err_path);
+    return code;
+  };
+  for (const std::string mutation :
+       {"template", "tokenizer", "vocab", "merges", "shard", "index"}) {
+    json manifest = original_lock;
+    if (mutation == "template") {
+      manifest["tokenizer"]["template"]["sha256"] =
+          "sha256:" + std::string(64, '0');
+    } else if (mutation == "tokenizer") {
+      manifest["tokenizer"]["digest"] = "sha256:" + std::string(64, '0');
+    } else if (mutation == "vocab") {
+      manifest["tokenizer"]["vocab_sha256"] = "sha256:" + std::string(64, '0');
+    } else if (mutation == "merges") {
+      manifest["tokenizer"]["merges_sha256"] = "sha256:" + std::string(64, '0');
+    } else if (mutation == "shard") {
+      for (json &entry : manifest["files"]) {
+        if (entry["role"] == "shard") {
+          entry["sha256"] = "sha256:" + std::string(64, '0');
+        }
+      }
+    } else {
+      for (json &entry : manifest["files"]) {
+        if (entry["role"] == "shard_index") {
+          entry["sha256"] = "sha256:" + std::string(64, '0');
+        }
+      }
+    }
+    write_file_missing(view / "manifest.json", manifest.dump());
+    std::string out;
+    std::string err;
+    const int code = run_cli(out, err);
+    CHECK(code == 3);
+    CHECK(out.empty());
+    CHECK(err.find("conflicting local manifest") != std::string::npos);
+    CHECK(err.find("stats:") == std::string::npos);
+  }
+}
+
 void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
                         const std::string &helper_path) {
   std::uint64_t weights_payload = 0;
@@ -634,14 +738,20 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
       edgellm::mlx_backend::dense_buffer_bytes(geometry, 1);
   const std::uint64_t scratch =
       static_cast<std::uint64_t>(recipe.spec.vocab_size) * 10;
+  const std::uint64_t embedding_bytes =
+      static_cast<std::uint64_t>(recipe.spec.vocab_size) *
+      recipe.spec.hidden_size * 2;
+  CHECK(embedding_bytes == 466747392);
   CHECK(b128 == 3670016);
   CHECK(b256 == 7340032);
   CHECK(b1 == 28672);
 
   const std::vector<TokenId> repeated(128, 100);
+  // The old peak that omitted the materialized embedding table must now fail.
+  const std::uint64_t old_peak = weights_payload + b256 + b128 + b1 + scratch;
 
-  // A cap that fits weights and the cache separately but fails their combined
-  // peak must reject cleanly before any forward.
+  // A cap that fits packed weights and the cache separately but omits the
+  // materialized embedding table must reject cleanly before any forward.
   {
     int model_loads = 0;
     int forwards = 0;
@@ -665,7 +775,47 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
     };
     std::ostringstream out;
     auto options = greedy_options(0);
-    options.budget_bytes = load_peak;
+    options.budget_bytes = old_peak;
+    auto run = run_qwen_generation(
+        root, recipe, nullptr, repeated, options, out, []() { return false; },
+        &observer);
+    CHECK(!run && run.error().code() == StatusCode::resource_exhausted);
+    CHECK(model_loads == 0);
+    CHECK(forwards == 0);
+    CHECK(terminals == 0);
+    CHECK(out.str().empty());
+    CHECK(last_charged == weights_payload);
+    CHECK(last_reserved == 0);
+    CHECK(old_peak > b128);
+    CHECK(old_peak < weights_payload + embedding_bytes);
+    CHECK(MlxWeights::live_models() == 0);
+  }
+  {
+    int model_loads = 0;
+    int forwards = 0;
+    int terminals = 0;
+    std::uint64_t last_charged = 0;
+    std::uint64_t last_reserved = 1;
+    QwenGenerationObserver observer;
+    observer.on_model_loaded = [&](const ModelSpec &, std::string_view) {
+      ++model_loads;
+    };
+    observer.on_forward = [&](std::uint32_t, std::uint32_t, bool) {
+      ++forwards;
+    };
+    observer.on_budget = [&](std::uint64_t charged, std::uint64_t reserved,
+                             std::uint64_t, std::uint64_t) {
+      last_charged = charged;
+      last_reserved = reserved;
+    };
+    observer.on_terminal = [&](FinishReason, std::span<const TokenId>) {
+      ++terminals;
+    };
+    std::ostringstream out;
+    auto options = greedy_options(0);
+    // Fits packed weights plus materialized embedding, and fits the cache
+    // alone, but rejects their combined request peak.
+    options.budget_bytes = weights_payload + embedding_bytes;
     auto run = run_qwen_generation(
         root, recipe, nullptr, repeated, options, out, []() { return false; },
         &observer);
@@ -674,9 +824,8 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
     CHECK(forwards == 0);
     CHECK(terminals == 0);
     CHECK(out.str().empty());
-    CHECK(last_charged == weights_payload);
+    CHECK(last_charged == weights_payload + embedding_bytes);
     CHECK(last_reserved == 0);
-    CHECK(load_peak > b128);
     CHECK(MlxWeights::live_models() == 0);
   }
 
@@ -734,8 +883,10 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
     CHECK(run.value().cache_capacity == 256);
     measured_peak = run.value().peak_ledger_bytes;
     const std::uint64_t expected_peak =
-        weights_payload + b256 + b128 + b1 + scratch;
+        weights_payload + embedding_bytes + b256 + b128 + b1 + scratch;
     CHECK(measured_peak == expected_peak);
+    CHECK(run.value().final_ledger_resident_bytes ==
+          weights_payload + embedding_bytes + b256);
     const std::size_t mlx_peak = mlx::core::get_peak_memory();
     struct rusage usage{};
     CHECK(getrusage(RUSAGE_SELF, &usage) == 0);
@@ -765,12 +916,21 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
   }
   CHECK(MlxWeights::live_models() == 0);
   {
+    struct Snapshot {
+      std::uint32_t committed = 0;
+      std::uint32_t capacity = 0;
+      std::uint64_t charged = 0;
+      std::uint64_t reserved = 0;
+      std::string k_sha256;
+      std::string v_sha256;
+    };
     int forwards = 0;
     int commits = 0;
     int terminals = 0;
     std::uint32_t last_committed = 0;
     std::uint64_t last_charged = 0;
     std::uint64_t last_reserved = 1;
+    std::vector<Snapshot> snapshots;
     QwenGenerationObserver observer;
     observer.on_forward = [&](std::uint32_t, std::uint32_t, bool) {
       ++forwards;
@@ -785,6 +945,14 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
       last_charged = charged;
       last_reserved = reserved;
     };
+    observer.on_cache_snapshot =
+        [&](std::uint32_t committed, std::uint32_t capacity,
+            std::uint64_t charged, std::uint64_t reserved, std::uint64_t,
+            std::string_view k_sha256, std::string_view v_sha256) {
+          snapshots.push_back(Snapshot{committed, capacity, charged, reserved,
+                                       std::string(k_sha256),
+                                       std::string(v_sha256)});
+        };
     observer.on_terminal = [&](FinishReason, std::span<const TokenId>) {
       ++terminals;
     };
@@ -800,8 +968,26 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
     CHECK(last_committed == 128);
     CHECK(terminals == 0);
     CHECK(out.str() == "235\n");
-    CHECK(last_charged == weights_payload + b128);
+    CHECK(last_charged == weights_payload + embedding_bytes + b128);
     CHECK(last_reserved == 0);
+    CHECK(snapshots.size() >= 2);
+    if (snapshots.size() >= 2) {
+      const Snapshot &before_growth = snapshots.front();
+      const Snapshot &after_rejection = snapshots.back();
+      CHECK(before_growth.committed == 128);
+      CHECK(before_growth.capacity == 128);
+      CHECK(before_growth.charged == weights_payload + embedding_bytes + b128);
+      CHECK(before_growth.reserved == 0);
+      CHECK(after_rejection.committed == before_growth.committed);
+      CHECK(after_rejection.capacity == before_growth.capacity);
+      CHECK(after_rejection.charged == before_growth.charged);
+      CHECK(after_rejection.reserved == 0);
+      CHECK(after_rejection.k_sha256 == before_growth.k_sha256);
+      CHECK(after_rejection.v_sha256 == before_growth.v_sha256);
+      CHECK(!before_growth.k_sha256.empty());
+      CHECK(!before_growth.v_sha256.empty());
+      CHECK(before_growth.k_sha256 != before_growth.v_sha256);
+    }
     CHECK(MlxWeights::live_models() == 0);
   }
   CHECK(root_file_digest(root, shard_name) == shard_before);
@@ -843,15 +1029,101 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
       CHECK(run.value().forward_calls == 1);
       CHECK(run.value().generated_ids.empty());
       CHECK(run.value().committed_kv == 0);
-      CHECK(run.value().final_ledger_resident_bytes == weights_payload + b128);
+      CHECK(run.value().final_ledger_resident_bytes ==
+            weights_payload + embedding_bytes + b128);
       CHECK(run.value().peak_ledger_bytes ==
-            weights_payload + 3 * b128 + scratch);
+            weights_payload + embedding_bytes + 3 * b128 + scratch);
     }
     CHECK(forwards == 1);
     CHECK(commits == 0);
     CHECK(terminals == 1);
     CHECK(out.str().empty());
     CHECK(last_reserved == 0);
+    CHECK(MlxWeights::live_models() == 0);
+  }
+
+  // Cancellation during a growth append aborts after submission and restores
+  // the prior committed K/V, cursor, capacity, output and charges.
+  {
+    struct Snapshot {
+      std::uint32_t committed = 0;
+      std::uint32_t capacity = 0;
+      std::uint64_t charged = 0;
+      std::uint64_t reserved = 0;
+      std::string k_sha256;
+      std::string v_sha256;
+    };
+    bool abort = false;
+    std::uint32_t decode_prior = 999;
+    int commits = 0;
+    int forwards = 0;
+    int terminals = 0;
+    std::vector<Snapshot> snapshots;
+    QwenGenerationObserver observer;
+    observer.on_forward = [&](std::uint32_t prior, std::uint32_t, bool) {
+      ++forwards;
+      if (forwards == 2) {
+        decode_prior = prior;
+      }
+    };
+    observer.on_before_publish = [&](std::uint32_t prior,
+                                     std::uint32_t query_count) {
+      if (prior == 128 && query_count == 1) {
+        abort = true;
+      }
+    };
+    observer.on_commit = [&](std::uint32_t, std::uint32_t, edgellm::DType,
+                             std::size_t) { ++commits; };
+    observer.on_budget = [&](std::uint64_t, std::uint64_t, std::uint64_t,
+                             std::uint64_t) {};
+    observer.on_cache_snapshot =
+        [&](std::uint32_t committed, std::uint32_t capacity,
+            std::uint64_t charged, std::uint64_t reserved, std::uint64_t,
+            std::string_view k_sha256, std::string_view v_sha256) {
+          snapshots.push_back(Snapshot{committed, capacity, charged, reserved,
+                                       std::string(k_sha256),
+                                       std::string(v_sha256)});
+        };
+    observer.on_terminal = [&](FinishReason reason,
+                               std::span<const TokenId> ids) {
+      ++terminals;
+      CHECK(reason == FinishReason::cancelled);
+      CHECK(ids.size() == 1 && !ids.empty() && ids[0] == 235);
+    };
+    std::ostringstream out;
+    auto run = run_qwen_generation(
+        root, recipe, nullptr, repeated, greedy_options(2), out,
+        [&abort]() { return abort; }, &observer);
+    CHECK(run.has_value());
+    if (run) {
+      CHECK(run.value().reason == FinishReason::cancelled);
+      CHECK(run.value().forward_calls == 2);
+      CHECK(run.value().generated_ids == std::vector<TokenId>({235}));
+      CHECK(run.value().committed_kv == 128);
+      CHECK(run.value().cache_capacity == 128);
+      CHECK(run.value().final_ledger_resident_bytes ==
+            weights_payload + embedding_bytes + b128);
+      CHECK(out.str() == "235\n");
+    }
+    CHECK(forwards == 2);
+    CHECK(decode_prior == 128);
+    CHECK(commits == 1);
+    CHECK(terminals == 1);
+    CHECK(snapshots.size() >= 2);
+    if (snapshots.size() >= 2) {
+      const Snapshot &before_growth = snapshots.front();
+      const Snapshot &after_abort = snapshots.back();
+      CHECK(before_growth.committed == 128);
+      CHECK(before_growth.capacity == 128);
+      CHECK(before_growth.reserved == 0);
+      CHECK(after_abort.committed == 128);
+      CHECK(after_abort.capacity == 128);
+      CHECK(after_abort.charged == before_growth.charged);
+      CHECK(after_abort.charged == weights_payload + embedding_bytes + b128);
+      CHECK(after_abort.reserved == 0);
+      CHECK(after_abort.k_sha256 == before_growth.k_sha256);
+      CHECK(after_abort.v_sha256 == before_growth.v_sha256);
+    }
     CHECK(MlxWeights::live_models() == 0);
   }
 
@@ -1086,6 +1358,14 @@ void test_parity_slices(const LocalRecipe &recipe,
     return;
   }
   const ModelSpec &spec = loaded.model->spec;
+  int capture_checks = 0;
+  int post_publish_checks = 0;
+  int fixture_arrays = 0;
+  for (const json &entry : fixture["arrays"]) {
+    if (entry["case"] == "capital-full" || entry["case"] == "capital-split") {
+      ++fixture_arrays;
+    }
+  }
   for (const std::string case_id : {"capital-full", "capital-split"}) {
     struct PendingCheck {
       std::string label;
@@ -1223,11 +1503,64 @@ void test_parity_slices(const LocalRecipe &recipe,
         compare_values(check.label, actual, check.expected, check.atol,
                        check.rtol);
       }
+      capture_checks += static_cast<int>(pending.size());
       pending.clear();
       CHECK(append.value().publish().has_value());
       CHECK(cache.committed_kv() ==
             static_cast<std::uint32_t>(step_record["committed_kv"].get<int>()));
+
+      // Read back the materialized committed cache roots after publication
+      // and compare them against the frozen trace bounds.
+      const std::vector<mlx::core::array> committed_k = cache.committed_k();
+      const std::vector<mlx::core::array> committed_v = cache.committed_v();
+      for (const int layer : {0, 14, 27}) {
+        for (const std::string_view boundary : {"k_cache", "v_cache"}) {
+          const auto found =
+              metadata.find({layer, step_name + "/" + std::string(boundary)});
+          CHECK(found != metadata.end());
+          if (found == metadata.end()) {
+            continue;
+          }
+          const json &entry = *found->second;
+          const std::string label = case_id + "/" + step_name + "/post-" +
+                                    std::to_string(layer) + "/" +
+                                    std::string(boundary);
+          const std::string payload =
+              (fixture_dir / entry["payload"].get<std::string>()).string();
+          const json &bound = tolerances["boundaries"]["float16"][boundary];
+          const mlx::core::array &slice =
+              boundary == "k_cache"
+                  ? committed_k[static_cast<std::size_t>(layer)]
+                  : committed_v[static_cast<std::size_t>(layer)];
+          mlx::core::array selected = select_fixture_slice(slice, entry, label);
+          mlx::core::array readback = mlx::core::contiguous(selected);
+          mlx::core::eval(readback);
+          mlx::core::synchronize();
+          std::vector<float> actual(readback.size());
+          std::memcpy(actual.data(), readback.data<float>(),
+                      actual.size() * sizeof(float));
+          compare_values(label, actual, read_f32_payload(payload),
+                         bound["atol"].get<double>(),
+                         bound["rtol"].get<double>());
+          ++post_publish_checks;
+        }
+      }
     }
+  }
+  CHECK(capture_checks == fixture_arrays);
+  CHECK(capture_checks == 336);
+  CHECK(post_publish_checks == 48);
+
+  // The validator must check every layer, including the final layer's down
+  // projection, rather than returning after layer 0.
+  loaded.model->layers.back().down_proj.weight =
+      mlx::core::zeros({1, 1}, mlx::core::uint32);
+  auto invalid =
+      edgellm::cli::validate_qwen25_model(*loaded.model, *loaded.weights);
+  CHECK(!invalid.has_value());
+  if (!invalid) {
+    CHECK(invalid.error().context().find("layers.27.down_proj.weight") !=
+          std::string::npos);
   }
   loaded.model.reset();
   loaded.weights.reset();
@@ -1274,6 +1607,7 @@ int main(int argc, char **argv) {
   test_tokenizer_free_ids(root, recipe.value(), tokenizer.value());
   test_terminal_controls(root, recipe.value(), tokenizer.value());
   test_cli_tokenizer_view(argv[1], root);
+  test_cli_conflicting_manifest(argv[1], root);
   test_memory_bounds(root, recipe.value(), argv[2]);
   test_parity_slices(recipe.value(), cases / "short");
 

@@ -519,35 +519,36 @@ Result<LocalRecipe> parse_qwen_lock(const EmbeddedLockView &entry,
   if (manifest_present) {
     // A contradictory local manifest beside a matching config.json must fail
     // before execution even though resolution selected the embedded lock.
+    // Compare every identity-bearing section so a conflicting template,
+    // tokenizer, shard or index digest cannot reach tokenizer or weight work.
     const fs::path manifest_path = fs::path(root.path) / "manifest.json";
     auto manifest_text = read_bounded_file(
         manifest_path, limits.max_manifest_bytes, "manifest.json");
     if (!manifest_text) {
       return fail<LocalRecipe>(manifest_text.error());
     }
-    auto local_spec = parse_model_spec(manifest_text.value(), limits);
-    if (!local_spec) {
+    auto local_document = parse_bounded_json(manifest_text.value(), limits);
+    if (!local_document) {
       return fail<LocalRecipe>(
           invalid("model: conflicting local manifest: " +
-                  std::string(local_spec.error().context())));
+                  std::string(local_document.error().context())));
     }
-    if (local_spec.value().architecture != recipe.spec.architecture ||
-        local_spec.value().config_digest != recipe.spec.config_digest ||
-        local_spec.value().quantization_digest !=
-            recipe.spec.quantization_digest) {
-      return fail<LocalRecipe>(invalid("model: conflicting local manifest"));
-    }
-    auto local_index = parse_tensor_index(manifest_text.value(), limits);
-    if (!local_index) {
+    if (!local_document.value().is_object()) {
       return fail<LocalRecipe>(
-          invalid("model: conflicting local manifest: " +
-                  std::string(local_index.error().context())));
+          invalid("model: conflicting local manifest: expected an object"));
     }
-    auto local_manifest =
-        validate_inventory(local_spec.value(), local_index.value());
-    if (!local_manifest || local_manifest.value().semantic_digest !=
-                               recipe.manifest.semantic_digest) {
-      return fail<LocalRecipe>(invalid("model: conflicting local manifest"));
+    for (const std::string_view field :
+         {"schema", "id", "architecture", "revision", "config", "quantization",
+          "tokenizer", "tensor_inventory", "tied_aliases", "files",
+          "digests"}) {
+      const Json *expected = member(lock, field);
+      const Json *actual = member(local_document.value(), field);
+      if (expected == nullptr || actual == nullptr ||
+          canonical_json(*expected) != canonical_json(*actual)) {
+        return fail<LocalRecipe>(
+            invalid("model: conflicting local manifest: " + std::string(field) +
+                    " differs from the lock"));
+      }
     }
   }
 
