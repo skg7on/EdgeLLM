@@ -73,6 +73,8 @@ edgellm_add_mlx_decoder(edgellm_m1_qwen3_decoder edgellm-m1-qwen3-decoder
 target_include_directories(edgellm_m1_qwen3_decoder PRIVATE tests/unit)
 add_test(NAME T-M1-07.qwen3 COMMAND edgellm_m1_qwen3_decoder)
 set_tests_properties(T-M1-07.qwen3 PROPERTIES LABELS "golden;mlx" TIMEOUT 300)
+add_test(NAME T-M1-10.bf16 COMMAND edgellm_m1_qwen3_decoder real)
+set_tests_properties(T-M1-10.bf16 PROPERTIES LABELS "golden;mlx" TIMEOUT 600)
 
 function(edgellm_add_mlx_test target output_name)
   edgellm_add_mlx_executable(${target} ${output_name} ${ARGN})
@@ -150,6 +152,24 @@ add_test(NAME T-M1-09.native
     $<TARGET_FILE:edgellm_cli>
     $<TARGET_FILE:edgellm_native_generate>)
 set_tests_properties(T-M1-09.native PROPERTIES
+  LABELS "integration;mlx"
+  TIMEOUT 600)
+
+edgellm_add_mlx_executable(edgellm_m1_10_native edgellm-m1-10-native
+  tests/integration/qwen3_generation.cpp)
+target_include_directories(edgellm_m1_10_native PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/apps/cli"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends/mlx"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends/mlx/app"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends/cpu_ref"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+edgellm_use_json(edgellm_m1_10_native)
+target_link_libraries(edgellm_m1_10_native PRIVATE
+  edgellm_mlx_driver)
+target_compile_definitions(edgellm_m1_10_native PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME T-M1-10.native COMMAND edgellm_m1_10_native)
+set_tests_properties(T-M1-10.native PROPERTIES
   LABELS "integration;mlx"
   TIMEOUT 600)
 

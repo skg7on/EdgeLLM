@@ -21,8 +21,13 @@
 
 namespace edgellm::cli {
 
-// Validates the bound Qwen2.5 profile (all 28 layers, tied packed embedding
-// projection, biases, shapes, packed words and FP16 tensors).
+// Validates the bound Qwen2.5 (28 layers, FP16) or Qwen3-4B (36 layers, BF16,
+// per-head Q/K norms) profile: tied packed embedding projection, profile-
+// specific biases/norms, shapes, packed words and scale-dtype tensors.
+Status validate_qwen_model(const mlx_backend::MlxModel &model,
+                           const MlxWeights &weights);
+
+// Historical name retained for the M1.09 Qwen2.5 native test.
 Status validate_qwen25_model(const mlx_backend::MlxModel &model,
                              const MlxWeights &weights);
 

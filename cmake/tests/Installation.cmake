@@ -56,4 +56,13 @@ if(EDGELLM_MLX)
     "-DQWEN25_LOCK=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/manifests/qwen2.5-1.5b-instruct.json"
     "-DEDGELLM_STREAM_PROBE=$<TARGET_FILE:edgellm_installed_stream_probe>"
     ${_edgellm_bundle_args})
+  edgellm_add_install_test(T-M1-10 installed_qwen3.cmake "integration;mlx"
+    "-DEDGELLM_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+    "-DQWEN3_MODEL_ROOT=$ENV{QWEN3_MODEL_ROOT}"
+    "-DQWEN3_CASES=$ENV{QWEN3_CASES}"
+    "-DQWEN3_LOCK=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/manifests/qwen3-4b.json"
+    "-DQWEN25_MODEL_ROOT=$ENV{QWEN25_MODEL_ROOT}"
+    "-DQWEN25_CASES=$ENV{QWEN25_CASES}"
+    "-DEDGELLM_STREAM_PROBE=$<TARGET_FILE:edgellm_installed_stream_probe>"
+    ${_edgellm_bundle_args})
 endif()

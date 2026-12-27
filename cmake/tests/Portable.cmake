@@ -271,6 +271,12 @@ edgellm_add_fixture_test(edgellm_m1_09_tokenizer T-M1-09.tokenizer
   tests/golden/qwen_tokenizer.cpp edgellm_core "golden;unit" 300)
 edgellm_use_json(edgellm_m1_09_tokenizer)
 
+edgellm_add_fixture_test(edgellm_m1_10_tokenizer T-M1-10.tokenizer
+  tests/golden/qwen_tokenizer.cpp edgellm_core "golden;unit" 300)
+edgellm_use_json(edgellm_m1_10_tokenizer)
+target_compile_definitions(edgellm_m1_10_tokenizer PRIVATE
+  EDGELLM_QWEN3_TOKENIZER_TEST=1)
+
 edgellm_add_fixture_test(edgellm_m1_attention_ref T-M1-03.attention
   tests/unit/attention_reference.cpp edgellm_cpu_ref unit 60)
 

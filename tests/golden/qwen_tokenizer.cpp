@@ -50,6 +50,24 @@ using edgellm::StreamDecoder;
 using edgellm::TokenId;
 using nlohmann::json;
 
+#ifdef EDGELLM_QWEN3_TOKENIZER_TEST
+constexpr bool kQwen3Mode = true;
+constexpr const char *kRootEnvName = "QWEN3_MODEL_ROOT";
+constexpr const char *kCasesEnvName = "QWEN3_CASES";
+constexpr const char *kLockRelative = "fixtures/manifests/qwen3-4b.json";
+constexpr const char *kVectorRelative = "fixtures/qwen3/tokenizer-vectors.json";
+constexpr const char *kCaseLabel = "T-M1-10.tokenizer";
+#else
+constexpr bool kQwen3Mode = false;
+constexpr const char *kRootEnvName = "QWEN25_MODEL_ROOT";
+constexpr const char *kCasesEnvName = "QWEN25_CASES";
+constexpr const char *kLockRelative =
+    "fixtures/manifests/qwen2.5-1.5b-instruct.json";
+constexpr const char *kVectorRelative =
+    "fixtures/qwen2.5/tokenizer-vectors.json";
+constexpr const char *kCaseLabel = "T-M1-09.tokenizer";
+#endif
+
 struct TempDir {
   fs::path path;
   TempDir() {
@@ -591,9 +609,59 @@ void check_ids_against(const std::vector<TokenId> &actual, const json &expected,
   }
 }
 
+void test_synthetic_qwen3_template() {
+  SyntheticRoot context;
+  context.recipe.spec.architecture = edgellm::Architecture::qwen3;
+  // Also exercise the Qwen3 tokenizer.json merge representation: [left, right]
+  // string pairs instead of "left right" strings.
+  json document = json::parse(context.files.at("tokenizer.json"));
+  document["model"]["merges"] = json::array({json::array({"Ġ", "t"})});
+  context.replace_file("tokenizer.json", document.dump());
+  context.recipe.merges_sha256 = digest_json(document["model"]["merges"]);
+  auto loaded = edgellm::load_qwen_tokenizer(ModelRoot{context.root.string()},
+                                             context.recipe);
+  CHECK(loaded.has_value());
+  if (!loaded) {
+    std::fprintf(stderr, "synthetic qwen3 load failed: %s\n",
+                 std::string(loaded.error().context()).c_str());
+    return;
+  }
+  const QwenTokenizer &tokenizer = loaded.value();
+  const std::string prefix =
+      "<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n";
+  auto default_render = tokenizer.render_user("hi");
+  CHECK(default_render.has_value());
+  if (default_render) {
+    CHECK(default_render.value() == prefix + "<think>\n\n</think>\n\n");
+    CHECK(default_render.value().find("You are Qwen") == std::string::npos);
+  }
+  auto explicit_false = tokenizer.render_user("hi", false);
+  CHECK(explicit_false.has_value());
+  if (explicit_false && default_render) {
+    CHECK(explicit_false.value() == default_render.value());
+  }
+  auto explicit_true = tokenizer.render_user("hi", true);
+  CHECK(explicit_true.has_value());
+  if (explicit_true) {
+    CHECK(explicit_true.value() == prefix);
+  }
+  auto ids_false = tokenizer.encode_user("hi", false);
+  auto ids_default = tokenizer.encode_user("hi");
+  CHECK(ids_false.has_value() && ids_default.has_value());
+  if (ids_false && ids_default) {
+    CHECK(ids_false.value() == ids_default.value());
+  }
+  auto ids_true = tokenizer.encode_user("hi", true);
+  CHECK(ids_true.has_value());
+  if (ids_true && ids_false) {
+    CHECK(ids_true.value() != ids_false.value());
+  }
+}
+
 void test_real_vectors() {
-  const char *root_env = std::getenv("QWEN25_MODEL_ROOT");
-  const char *cases_env = std::getenv("QWEN25_CASES");
+  (void)kCaseLabel;
+  const char *root_env = std::getenv(kRootEnvName);
+  const char *cases_env = std::getenv(kCasesEnvName);
   (void)cases_env;
   std::error_code error;
   const bool root_present = root_env != nullptr && *root_env != '\0' &&
@@ -604,8 +672,8 @@ void test_real_vectors() {
   CHECK(cases_env != nullptr && *cases_env != '\0');
 #else
   if (!root_present) {
-    std::printf("T-M1-09.tokenizer real snapshot vectors: NOT_RUN "
-                "(QWEN25_MODEL_ROOT not set)\n");
+    std::printf("%s real snapshot vectors: NOT_RUN (%s not set)\n", kCaseLabel,
+                kRootEnvName);
     return;
   }
 #endif
@@ -613,7 +681,16 @@ void test_real_vectors() {
     return;
   }
 #ifdef __APPLE__
-  CHECK(fs::is_regular_file(fs::path(cases_env) / "acceptance" / "cli.json"));
+  if constexpr (kQwen3Mode) {
+    CHECK(fs::is_regular_file(fs::path(cases_env) / "false" / "cli.json"));
+    CHECK(fs::is_regular_file(fs::path(cases_env) / "true" / "cli.json"));
+    CHECK(
+        fs::is_regular_file(fs::path(cases_env) / "false" / "prompt-ids.json"));
+    CHECK(
+        fs::is_regular_file(fs::path(cases_env) / "true" / "prompt-ids.json"));
+  } else {
+    CHECK(fs::is_regular_file(fs::path(cases_env) / "acceptance" / "cli.json"));
+  }
 #endif
   auto resolved =
       edgellm::resolve_local_recipe(ModelRoot{root_env}, edgellm::Limits{});
@@ -632,11 +709,9 @@ void test_real_vectors() {
     return;
   }
   const QwenTokenizer &tokenizer = loaded.value();
-  const json vectors = json::parse(
-      edgellm::test::read_file("fixtures/qwen2.5/tokenizer-vectors.json"));
+  const json vectors = json::parse(edgellm::test::read_file(kVectorRelative));
   CHECK(vectors["lock_sha256"].get<std::string>() ==
-        edgellm::sha256_hex(edgellm::test::read_file(
-            "fixtures/manifests/qwen2.5-1.5b-instruct.json")));
+        edgellm::sha256_hex(edgellm::test::read_file(kLockRelative)));
 
   for (const json &entry : vectors["raw_cases"]) {
     const std::string id = entry["id"].get<std::string>();
@@ -675,22 +750,39 @@ void test_real_vectors() {
     const std::string id = entry["id"].get<std::string>();
     const std::string user =
         from_hex(entry["user_utf8_hex"].get<std::string>());
-    auto rendered = tokenizer.render_user(user);
+    const bool thinking = entry.value("enable_thinking", false);
+    const std::string label =
+        id + (thinking ? " (thinking on)" : " (thinking off)");
+    auto rendered = tokenizer.render_user(user, thinking);
     CHECK(rendered.has_value());
     if (!rendered) {
       continue;
     }
     if (to_hex(rendered.value()) !=
         entry["rendered_utf8_hex"].get<std::string>()) {
-      std::fprintf(stderr, "FAIL: %s rendered bytes differ\n", id.c_str());
+      std::fprintf(stderr, "FAIL: %s rendered bytes differ\n", label.c_str());
       ++edgellm::test::failures;
     }
-    auto ids = tokenizer.encode_user(user);
+    if (!thinking) {
+      auto default_rendered = tokenizer.render_user(user);
+      CHECK(default_rendered.has_value());
+      if (default_rendered) {
+        CHECK(default_rendered.value() == rendered.value());
+      }
+    }
+    auto ids = tokenizer.encode_user(user, thinking);
     CHECK(ids.has_value());
     if (!ids) {
       continue;
     }
-    check_ids_against(ids.value(), entry["token_ids"], id.c_str());
+    if (!thinking) {
+      auto default_ids = tokenizer.encode_user(user);
+      CHECK(default_ids.has_value());
+      if (default_ids) {
+        CHECK(default_ids.value() == ids.value());
+      }
+    }
+    check_ids_against(ids.value(), entry["token_ids"], label.c_str());
     QwenStreamingDetokenizer detokenizer;
     std::string decoded;
     for (std::size_t index = 0; index < ids.value().size(); ++index) {
@@ -702,26 +794,26 @@ void test_real_vectors() {
       const std::string expected_piece =
           from_hex(entry["decode_pieces_hex"][index].get<std::string>());
       if (piece.value() != expected_piece) {
-        std::fprintf(stderr, "FAIL: %s piece %zu differs\n", id.c_str(), index);
+        std::fprintf(stderr, "FAIL: %s piece %zu differs\n", label.c_str(),
+                     index);
         ++edgellm::test::failures;
       }
       decoded += detokenizer.add_piece(piece.value());
     }
     decoded += detokenizer.finalize();
     if (to_hex(decoded) != entry["decoded_utf8_hex"].get<std::string>()) {
-      std::fprintf(stderr, "FAIL: %s decoded bytes differ\n", id.c_str());
+      std::fprintf(stderr, "FAIL: %s decoded bytes differ\n", label.c_str());
       ++edgellm::test::failures;
     }
   }
 
-  // Anchor from the pinned chat template and the frozen CLI receipt.
+  // Anchor from the pinned chat template and frozen input checks.
   const std::string prompt = "explain how kv cache works";
   auto anchor_ids = tokenizer.encode_user(prompt);
   CHECK(anchor_ids.has_value());
-  if (anchor_ids) {
-    CHECK(anchor_ids.value().size() == 34);
+  auto le32_digest = [](const std::vector<TokenId> &ids) {
     edgellm::Sha256 hasher;
-    for (const TokenId token : anchor_ids.value()) {
+    for (const TokenId token : ids) {
       const std::array<std::uint8_t, 4> little{
           static_cast<std::uint8_t>(token & 0xFF),
           static_cast<std::uint8_t>((token >> 8) & 0xFF),
@@ -729,24 +821,67 @@ void test_real_vectors() {
           static_cast<std::uint8_t>((token >> 24) & 0xFF)};
       hasher.update(little);
     }
-    CHECK(edgellm::hex_encode(hasher.finish()) ==
-          "b49d40b9af0b289f8fc84532e0869e02dc5d0555807aec0eda1589598e2560cc");
+    return edgellm::hex_encode(hasher.finish());
+  };
+  if (anchor_ids) {
+    if constexpr (kQwen3Mode) {
+      CHECK(anchor_ids.value().size() == 17);
+      CHECK(le32_digest(anchor_ids.value()) ==
+            "13183deb4e5fdad6bd50635026520b5bec253f248f0891b3650d4bf2a6252dcd");
+    } else {
+      CHECK(anchor_ids.value().size() == 34);
+      CHECK(le32_digest(anchor_ids.value()) ==
+            "b49d40b9af0b289f8fc84532e0869e02dc5d0555807aec0eda1589598e2560cc");
+    }
   }
   auto anchor_render = tokenizer.render_user(prompt);
   CHECK(anchor_render.has_value());
   if (anchor_render) {
-    CHECK(edgellm::sha256_hex(anchor_render.value()) ==
-          "3042bc959a51c4334e531de5927fd2209ac20bac0af6ac4e42f77f5c5663cbb5");
+    if constexpr (kQwen3Mode) {
+      CHECK(edgellm::sha256_hex(anchor_render.value()) ==
+            "8c7fe493fae706553f415628cf03ce52322f7435024cde60ee5329ddf84f0353");
+      CHECK(anchor_render.value().find("You are Qwen") == std::string::npos);
+      CHECK(anchor_render.value().ends_with("<think>\n\n</think>\n\n"));
+    } else {
+      CHECK(edgellm::sha256_hex(anchor_render.value()) ==
+            "3042bc959a51c4334e531de5927fd2209ac20bac0af6ac4e42f77f5c5663cbb5");
+    }
   }
-
-  CHECK(tokenizer.decode_piece(151643).value() == "<|endoftext|>");
-  CHECK(tokenizer.decode_piece(151644).value() == "<|im_start|>");
-  CHECK(tokenizer.decode_piece(151645).value() == "<|im_end|>");
-  CHECK(tokenizer.ordered_stop_ids() == std::vector<TokenId>{151645});
-  CHECK(!tokenizer.decode_piece(151665).has_value());
-  CHECK(!tokenizer.decode_piece(-1).has_value());
-  CHECK(!tokenizer.decode_piece(151936).has_value());
-  CHECK(!tokenizer.encode_user("<|im_end|>", true).has_value());
+  if constexpr (kQwen3Mode) {
+    auto thinking_ids = tokenizer.encode_user(prompt, true);
+    CHECK(thinking_ids.has_value());
+    if (thinking_ids) {
+      CHECK(thinking_ids.value().size() == 13);
+      CHECK(le32_digest(thinking_ids.value()) ==
+            "55dfe4d96a26290852d039292349d8bb88ffd744586565d12b99b5c49281f748");
+    }
+    auto thinking_render = tokenizer.render_user(prompt, true);
+    CHECK(thinking_render.has_value());
+    if (thinking_render) {
+      CHECK(edgellm::sha256_hex(thinking_render.value()) ==
+            "9deee8d9181836ed15337314f641ad79367d8505730ddd41aa0d473705a2ff6f");
+      CHECK(thinking_render.value().find("<think>") == std::string::npos);
+    }
+    CHECK(tokenizer.decode_piece(151643).value() == "<|endoftext|>");
+    CHECK(tokenizer.decode_piece(151644).value() == "<|im_start|>");
+    CHECK(tokenizer.decode_piece(151645).value() == "<|im_end|>");
+    CHECK(tokenizer.decode_piece(151667).value() == "<think>");
+    CHECK(tokenizer.decode_piece(151668).value() == "</think>");
+    CHECK(tokenizer.ordered_stop_ids() == std::vector<TokenId>{151645});
+    CHECK(!tokenizer.decode_piece(151669).has_value());
+    CHECK(!tokenizer.decode_piece(-1).has_value());
+    CHECK(!tokenizer.decode_piece(151936).has_value());
+    CHECK(tokenizer.encode_user("<|im_end|>", true).has_value());
+  } else {
+    CHECK(tokenizer.decode_piece(151643).value() == "<|endoftext|>");
+    CHECK(tokenizer.decode_piece(151644).value() == "<|im_start|>");
+    CHECK(tokenizer.decode_piece(151645).value() == "<|im_end|>");
+    CHECK(tokenizer.ordered_stop_ids() == std::vector<TokenId>{151645});
+    CHECK(!tokenizer.decode_piece(151665).has_value());
+    CHECK(!tokenizer.decode_piece(-1).has_value());
+    CHECK(!tokenizer.decode_piece(151936).has_value());
+    CHECK(!tokenizer.encode_user("<|im_end|>", true).has_value());
+  }
 
   // Single-token scan across every defined vocabulary ID against the locked
   // MLX-LM detokenizer's add_token/finalize bytes (including token 188).
@@ -754,7 +889,11 @@ void test_real_vectors() {
     const json &scan = vectors["streaming_single_token_scan"];
     edgellm::Sha256 hasher;
     std::size_t defined_ids = 0;
-    for (TokenId id = 0; id < 151665; ++id) {
+    const TokenId scan_end =
+        scan.contains("max_id")
+            ? static_cast<TokenId>(scan["max_id"].get<std::size_t>() + 1)
+            : static_cast<TokenId>(scan["defined_ids"].get<std::size_t>());
+    for (TokenId id = 0; id < scan_end; ++id) {
       auto piece = tokenizer.decode_piece(id);
       CHECK(piece.has_value());
       if (!piece) {
@@ -914,6 +1053,39 @@ void test_real_vectors() {
         edgellm::load_qwen_tokenizer(ModelRoot{view->path.string()}, recipe);
     CHECK(!failed.has_value());
   }
+  if constexpr (kQwen3Mode) {
+    // A mutated template byte must be rejected even with a consistent file
+    // digest, because the locked template digest no longer matches.
+    const std::string original = read_file(source / "tokenizer_config.json");
+    json document = json::parse(original);
+    std::string mutated = document["chat_template"].get<std::string>();
+    const std::size_t at = mutated.find("<think>");
+    CHECK(at != std::string::npos);
+    if (at != std::string::npos) {
+      mutated[at] = 'X';
+    }
+    document["chat_template"] = mutated;
+    auto [view, recipe] = make_view("tokenizer_config.json", document.dump());
+    auto failed =
+        edgellm::load_qwen_tokenizer(ModelRoot{view->path.string()}, recipe);
+    CHECK(!failed.has_value());
+    // Swapping a differing Qwen2.5 text asset must fail the locked digest.
+    const char *qwen25 = std::getenv("QWEN25_MODEL_ROOT");
+    std::string foreign;
+    if (qwen25 != nullptr && *qwen25 != '\0') {
+      foreign = read_file(fs::path(qwen25) / "added_tokens.json");
+    }
+    if (foreign.empty()) {
+      foreign = "{}";
+    }
+    if (foreign != read_file(source / "added_tokens.json")) {
+      auto [swapped, swapped_recipe] =
+          make_view("added_tokens.json", foreign, false);
+      auto swapped_failed = edgellm::load_qwen_tokenizer(
+          ModelRoot{swapped->path.string()}, swapped_recipe);
+      CHECK(!swapped_failed.has_value());
+    }
+  }
 }
 
 } // namespace
@@ -921,6 +1093,7 @@ void test_real_vectors() {
 int main() {
   test_nfc();
   test_synthetic_tokenizer();
+  test_synthetic_qwen3_template();
   test_synthetic_corruption();
   test_real_vectors();
   if (edgellm::test::failures == 0) {

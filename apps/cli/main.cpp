@@ -403,7 +403,8 @@ int generate_main(int argc, char **argv) {
 
   if (!local_recipe.tiny) {
 #ifdef EDGELLM_CLI_MLX
-    if (spec.architecture != edgellm::Architecture::qwen2) {
+    if (spec.architecture != edgellm::Architecture::qwen2 &&
+        spec.architecture != edgellm::Architecture::qwen3) {
       std::fprintf(stderr, "error: model: unsupported architecture\n");
       return kExitUnsupported;
     }

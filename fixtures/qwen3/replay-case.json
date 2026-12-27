@@ -1,0 +1,25 @@
+{
+  "cache_dtype": "bfloat16",
+  "chunk_sizes": [15, 1],
+  "config_sha256": "sha256:b5efdcf3b0035a3638e7228dad4d85f5c4a23f156eb7cdb0b44c8366a5d34d9b",
+  "decode_count": 4,
+  "input_ids_sha256": "3090ed5ee8e290fcc420860442f61473de73bec8c5a1e7ff354b2cf52e1f962d",
+  "lock_sha256": "8e2a5d39ac06659d5e05f5417cbde12495103e5cc122b673d9f708ec7b797685",
+  "model_revision": "4dcb3d101c2a062e5c1d4bb173588c54ea6c4d25",
+  "output_count": 5,
+  "profile": "qwen3-4b-4bit",
+  "prompt": {
+    "count": 16,
+    "repeat_token": 100
+  },
+  "prompt_count": 16,
+  "schema": "edgellm.qwen3-replay-case/1",
+  "selection": "logprobs",
+  "source": {
+    "historical_native_command": "edgellm-native-bench --manifest fixtures/manifests/qwen3-4b.json --model-root \"$QWEN3_MODEL_ROOT\" --model qwen3-4b --prompt-tokens 16 --max-new-tokens 4 --no-warmup --dump-logits",
+    "historical_reference_command": "python -B -I tools/bench/reference_batch1.py --model-root \"$QWEN3_MODEL_ROOT\" --model qwen3-4b --prompt-tokens 16 --max-new-tokens 4 --no-warmup",
+    "historical_report_commit": "c3ab5a68b2371348f4c48c2313b5ad3cded67680",
+    "note": "M1.07 native-bench performed a full 16-token prefill while MLX-LM generate_step split the reference prefill into 15+1; both token histories are recorded in artifacts/M1/M1.10/divergence.json."
+  },
+  "warmup": false
+}

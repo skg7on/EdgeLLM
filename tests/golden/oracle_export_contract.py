@@ -611,5 +611,114 @@ class QwenCliExporterTests(unittest.TestCase):
             self.assertEqual(64, len(collected["requirements_sha256"]))
 
 
+class ReplayComparatorTests(unittest.TestCase):
+    """Contract for the Qwen3 real replay comparator (M1.10)."""
+
+    def _step(self, index, selected_id, candidates, phase=None):
+        step = {
+            "j": index,
+            "selected_id": selected_id,
+            "candidates": candidates,
+            "raw": {"candidates": candidates},
+        }
+        if phase is not None:
+            step["phase"] = phase
+        return step
+
+    def _replay(self, steps, **overrides):
+        value = {
+            "profile": "qwen3-4b-4bit",
+            "input_ids_sha256": "a" * 64,
+            "steps": steps,
+        }
+        value.update(overrides)
+        return value
+
+    def test_first_mismatch_on_prefill(self):
+        from tools.oracle.replay_qwen3 import compare_replays
+
+        expected = self._replay([
+            self._step(0, 804, [{"id": 804, "score": 6.5}], "prefill"),
+        ])
+        actual = self._replay([
+            self._step(0, 657, [{"id": 657, "score": 6.5}], "prefill"),
+        ])
+        with self.assertRaisesRegex(ValueError, "output index 0"):
+            compare_replays(expected, actual)
+
+    def test_later_mismatch_names_the_output_index(self):
+        from tools.oracle.replay_qwen3 import compare_replays
+
+        expected = self._replay([
+            self._step(0, 804, [{"id": 804, "score": 6.5}], "prefill"),
+            self._step(1, 198, [{"id": 198, "score": 17.5}], "decode"),
+            self._step(2, 16, [{"id": 16, "score": 14.06}], "decode"),
+        ])
+        actual = self._replay([
+            self._step(0, 804, [{"id": 804, "score": 6.5}], "prefill"),
+            self._step(1, 198, [{"id": 198, "score": 17.5}], "decode"),
+            self._step(2, 220, [{"id": 220, "score": 14.06}], "decode"),
+        ])
+        with self.assertRaisesRegex(ValueError, "output index 2"):
+            compare_replays(expected, actual)
+
+    def test_unequal_output_lengths_rejected_before_comparison(self):
+        from tools.oracle.replay_qwen3 import compare_replays
+
+        expected = self._replay([
+            self._step(0, 804, [{"id": 804, "score": 6.5}], "prefill"),
+            self._step(1, 198, [{"id": 198, "score": 17.5}], "decode"),
+        ])
+        actual = self._replay([
+            self._step(0, 804, [{"id": 804, "score": 6.5}], "prefill"),
+        ])
+        with self.assertRaisesRegex(ValueError, "output length mismatch"):
+            compare_replays(expected, actual)
+
+    def test_equal_rounded_scores_with_unequal_ids_fail(self):
+        from tools.oracle.replay_qwen3 import compare_replays
+
+        expected = self._replay([
+            self._step(0, 16, [{"id": 16, "score": 14.06250}], "decode"),
+        ])
+        actual = self._replay([
+            self._step(0, 16, [{"id": 220, "score": 14.06251}], "decode"),
+        ])
+        with self.assertRaisesRegex(ValueError,
+                                    "equal rounded scores with unequal IDs"):
+            compare_replays(expected, actual)
+
+    def test_identical_prefix_followed_by_eos_passes(self):
+        from tools.oracle.replay_qwen3 import compare_replays
+
+        expected = self._replay([
+            self._step(0, 804, [{"id": 804, "score": 6.5}], "prefill"),
+            self._step(1, 151645, [{"id": 151645, "score": 20.0}], "decode"),
+        ])
+        actual = self._replay([
+            self._step(0, 804, [{"id": 804, "score": 6.5}], "prefill"),
+            self._step(1, 151645, [{"id": 151645, "score": 20.0}], "decode"),
+        ])
+        self.assertTrue(compare_replays(expected, actual))
+
+    def test_identity_mismatches_rejected_before_step_compare(self):
+        from tools.oracle.replay_qwen3 import compare_replays
+
+        base = self._replay([
+            self._step(0, 804, [{"id": 804, "score": 6.5}], "prefill"),
+        ])
+        with self.assertRaisesRegex(ValueError, "profile mismatch"):
+            compare_replays(base, self._replay(base["steps"],
+                                               profile="qwen2.5-1.5b-instruct-4bit"))
+        with self.assertRaisesRegex(ValueError, "input_ids_sha256 mismatch"):
+            compare_replays(base, self._replay(base["steps"],
+                                               input_ids_sha256="b" * 64))
+        with self.assertRaisesRegex(ValueError, "step index mismatch"):
+            bad = self._replay([self._step(1, 804,
+                                           [{"id": 804, "score": 6.5}],
+                                           "prefill")])
+            compare_replays(base, bad)
+
+
 if __name__ == "__main__":
     unittest.main()

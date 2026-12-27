@@ -59,6 +59,20 @@ Error internal(std::string context) {
   return Error(StatusCode::internal_invariant, std::move(context));
 }
 
+mlx::core::Dtype backend_dtype(DType dtype) {
+  switch (dtype) {
+  case DType::float16:
+    return mlx::core::float16;
+  case DType::bfloat16:
+    return mlx::core::bfloat16;
+  case DType::float32:
+    return mlx::core::float32;
+  case DType::uint32:
+    return mlx::core::uint32;
+  }
+  return mlx::core::float32;
+}
+
 class ReservedPeakGuard {
 public:
   ReservedPeakGuard(LocalBudget &budget, MemoryEstimate estimate)
@@ -159,26 +173,40 @@ Status validate_profile(const LocalRecipe &recipe,
     return fail<void>(unsupported("generation: verified Qwen recipe required"));
   }
   const ModelSpec &spec = recipe.spec;
-  if (spec.architecture != Architecture::qwen2) {
+  DType expected_scales = DType::float16;
+  if (spec.architecture == Architecture::qwen2) {
+    if (spec.vocab_size != 151936 || spec.hidden_size != 1536 ||
+        spec.num_hidden_layers != 28 || spec.num_attention_heads != 12 ||
+        spec.num_key_value_heads != 2 || spec.head_dim != 128 ||
+        spec.intermediate_size != 8960 || !spec.attention_bias ||
+        spec.qk_norm || !spec.tie_word_embeddings ||
+        spec.max_position_embeddings < kQwen25QualificationCap) {
+      return fail<void>(
+          unsupported("model: unsupported Qwen2.5 execution profile"));
+    }
+    expected_scales = DType::float16;
+  } else if (spec.architecture == Architecture::qwen3) {
+    if (spec.vocab_size != 151936 || spec.hidden_size != 2560 ||
+        spec.num_hidden_layers != 36 || spec.num_attention_heads != 32 ||
+        spec.num_key_value_heads != 8 || spec.head_dim != 128 ||
+        spec.intermediate_size != 9728 || spec.attention_bias ||
+        !spec.qk_norm || !spec.tie_word_embeddings ||
+        spec.max_position_embeddings < kQwen3QualificationCap) {
+      return fail<void>(
+          unsupported("model: unsupported Qwen3 execution profile"));
+    }
+    expected_scales = DType::bfloat16;
+  } else {
     return fail<void>(unsupported("model: unsupported architecture"));
-  }
-  if (spec.vocab_size != 151936 || spec.hidden_size != 1536 ||
-      spec.num_hidden_layers != 28 || spec.num_attention_heads != 12 ||
-      spec.num_key_value_heads != 2 || spec.head_dim != 128 ||
-      spec.intermediate_size != 8960 || !spec.attention_bias || spec.qk_norm ||
-      !spec.tie_word_embeddings ||
-      spec.max_position_embeddings < kQwen25QualificationCap) {
-    return fail<void>(
-        unsupported("model: unsupported Qwen2.5 execution profile"));
   }
   if (spec.quantization.mode != QuantMode::affine ||
       spec.quantization.bits != 4 || spec.quantization.group_size != 64 ||
       spec.quantization.pack_order != PackOrder::low_nibble_first ||
       spec.quantization.word_dtype != DType::uint32 ||
-      spec.quantization.scales_dtype != DType::float16 ||
-      spec.quantization.biases_dtype != DType::float16) {
+      spec.quantization.scales_dtype != expected_scales ||
+      spec.quantization.biases_dtype != expected_scales) {
     return fail<void>(
-        unsupported("model: unsupported Qwen2.5 quantization profile"));
+        unsupported("model: unsupported Qwen quantization profile"));
   }
   for (const TokenId token : prompt) {
     if (token < 0 || static_cast<std::uint64_t>(token) >= spec.vocab_size) {
@@ -239,26 +267,34 @@ Status check_array(const mlx::core::array &array, mlx::core::Dtype dtype,
 
 Status validate_model(const MlxModel &model, const MlxWeights &weights) {
   const ModelSpec &spec = model.spec;
+  const mlx::core::Dtype weight_dtype =
+      backend_dtype(spec.quantization.scales_dtype);
   const int hidden = static_cast<int>(spec.hidden_size);
+  const int attention_width =
+      static_cast<int>(spec.num_attention_heads * spec.head_dim);
   const int kv_width =
       static_cast<int>(spec.num_key_value_heads * spec.head_dim);
   const int packed_hidden =
       static_cast<int>(spec.hidden_size * spec.quantization.bits / 32);
+  const int packed_attention =
+      static_cast<int>(attention_width * spec.quantization.bits / 32);
   const int packed_intermediate =
       static_cast<int>(spec.intermediate_size * spec.quantization.bits / 32);
   const int hidden_groups =
       static_cast<int>(spec.hidden_size / spec.quantization.group_size);
+  const int attention_groups =
+      static_cast<int>(attention_width / spec.quantization.group_size);
   const int intermediate_groups =
       static_cast<int>(spec.intermediate_size / spec.quantization.group_size);
 
-  if (auto status = check_array(model.embedding, mlx::core::float16,
+  if (auto status = check_array(model.embedding, weight_dtype,
                                 {static_cast<int>(spec.vocab_size), hidden},
                                 "model.embed_tokens");
       !status) {
     return status;
   }
-  if (auto status = check_array(model.final_norm_w, mlx::core::float16,
-                                {hidden}, "model.norm.weight");
+  if (auto status = check_array(model.final_norm_w, weight_dtype, {hidden},
+                                "model.norm.weight");
       !status) {
     return status;
   }
@@ -280,13 +316,13 @@ Status validate_model(const MlxModel &model, const MlxWeights &weights) {
     return status;
   }
   if (auto status = check_array(
-          *model.lm_head_scales, mlx::core::float16,
+          *model.lm_head_scales, weight_dtype,
           {static_cast<int>(spec.vocab_size), hidden_groups}, "lm_head.scales");
       !status) {
     return status;
   }
   if (auto status = check_array(
-          *model.lm_head_biases, mlx::core::float16,
+          *model.lm_head_biases, weight_dtype,
           {static_cast<int>(spec.vocab_size), hidden_groups}, "lm_head.biases");
       !status) {
     return status;
@@ -307,47 +343,68 @@ Status validate_model(const MlxModel &model, const MlxWeights &weights) {
           !status) {
         return status;
       }
-      if (auto status = check_array(linear.scales, mlx::core::float16,
-                                    {rows, groups}, prefix + name + ".scales");
+      if (auto status = check_array(linear.scales, weight_dtype, {rows, groups},
+                                    prefix + name + ".scales");
           !status) {
         return status;
       }
-      return check_array(linear.biases, mlx::core::float16, {rows, groups},
+      return check_array(linear.biases, weight_dtype, {rows, groups},
                          prefix + name + ".biases");
     };
-    if (auto status = check_array(layer.attn_norm_w, mlx::core::float16,
-                                  {hidden}, prefix + "attn_norm");
+    if (auto status = check_array(layer.attn_norm_w, weight_dtype, {hidden},
+                                  prefix + "attn_norm");
         !status) {
       return status;
     }
-    if (auto status = check_array(layer.ffn_norm_w, mlx::core::float16,
-                                  {hidden}, prefix + "ffn_norm");
+    if (auto status = check_array(layer.ffn_norm_w, weight_dtype, {hidden},
+                                  prefix + "ffn_norm");
         !status) {
       return status;
     }
-    if (layer.q_norm_w.has_value() || layer.k_norm_w.has_value()) {
-      return fail<void>(internal("model: Qwen2.5 must not bind Q/K norms"));
+    if (spec.qk_norm) {
+      if (!layer.q_norm_w.has_value() || !layer.k_norm_w.has_value()) {
+        return fail<void>(internal("model: Q/K norms are required"));
+      }
+      if (auto status =
+              check_array(*layer.q_norm_w, weight_dtype,
+                          {static_cast<int>(spec.head_dim)}, prefix + "q_norm");
+          !status) {
+        return status;
+      }
+      if (auto status =
+              check_array(*layer.k_norm_w, weight_dtype,
+                          {static_cast<int>(spec.head_dim)}, prefix + "k_norm");
+          !status) {
+        return status;
+      }
+    } else if (layer.q_norm_w.has_value() || layer.k_norm_w.has_value()) {
+      return fail<void>(internal("model: unexpected Q/K norms"));
     }
-    if (!layer.q_bias.has_value() || !layer.k_bias.has_value() ||
-        !layer.v_bias.has_value()) {
-      return fail<void>(internal("model: Q/K/V biases are required"));
+    if (spec.attention_bias) {
+      if (!layer.q_bias.has_value() || !layer.k_bias.has_value() ||
+          !layer.v_bias.has_value()) {
+        return fail<void>(internal("model: Q/K/V biases are required"));
+      }
+      if (auto status = check_array(*layer.q_bias, weight_dtype,
+                                    {attention_width}, prefix + "q_bias");
+          !status) {
+        return status;
+      }
+      if (auto status = check_array(*layer.k_bias, weight_dtype, {kv_width},
+                                    prefix + "k_bias");
+          !status) {
+        return status;
+      }
+      if (auto status = check_array(*layer.v_bias, weight_dtype, {kv_width},
+                                    prefix + "v_bias");
+          !status) {
+        return status;
+      }
+    } else if (layer.q_bias.has_value() || layer.k_bias.has_value() ||
+               layer.v_bias.has_value()) {
+      return fail<void>(internal("model: unexpected Q/K/V biases"));
     }
-    if (auto status = check_array(*layer.q_bias, mlx::core::float16, {hidden},
-                                  prefix + "q_bias");
-        !status) {
-      return status;
-    }
-    if (auto status = check_array(*layer.k_bias, mlx::core::float16, {kv_width},
-                                  prefix + "k_bias");
-        !status) {
-      return status;
-    }
-    if (auto status = check_array(*layer.v_bias, mlx::core::float16, {kv_width},
-                                  prefix + "v_bias");
-        !status) {
-      return status;
-    }
-    if (auto status = check_linear("q_proj", layer.q_proj, hidden,
+    if (auto status = check_linear("q_proj", layer.q_proj, attention_width,
                                    packed_hidden, hidden_groups);
         !status) {
       return status;
@@ -363,7 +420,7 @@ Status validate_model(const MlxModel &model, const MlxWeights &weights) {
       return status;
     }
     if (auto status = check_linear("o_proj", layer.o_proj, hidden,
-                                   packed_hidden, hidden_groups);
+                                   packed_attention, attention_groups);
         !status) {
       return status;
     }
@@ -410,6 +467,11 @@ Result<TokenId> sample_logits(const mlx::core::array &logits,
 }
 
 } // namespace
+
+Status validate_qwen_model(const mlx_backend::MlxModel &model,
+                           const MlxWeights &weights) {
+  return validate_model(model, weights);
+}
 
 Status validate_qwen25_model(const mlx_backend::MlxModel &model,
                              const MlxWeights &weights) {
@@ -690,21 +752,23 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
       return fail<StepOutcome>(
           internal("generation: cache buffers were not materialized"));
     }
+    const mlx::core::Dtype expected_kv =
+        backend_dtype(spec.quantization.scales_dtype);
     for (const mlx::core::Dtype dtype : k_dtypes) {
-      if (dtype != mlx::core::float16) {
+      if (dtype != expected_kv) {
         return fail<StepOutcome>(
-            internal("generation: committed K cache dtype is not float16"));
+            internal("generation: committed K cache dtype is wrong"));
       }
     }
     for (const mlx::core::Dtype dtype : v_dtypes) {
-      if (dtype != mlx::core::float16) {
+      if (dtype != expected_kv) {
         return fail<StepOutcome>(
-            internal("generation: committed V cache dtype is not float16"));
+            internal("generation: committed V cache dtype is wrong"));
       }
     }
     if (observer != nullptr && observer->on_commit) {
       observer->on_commit(cache.committed_kv(), cache.capacity(),
-                          DType::float16, model.layers.size());
+                          spec.quantization.scales_dtype, model.layers.size());
     }
     notify_budget();
     notify_cache_snapshot();

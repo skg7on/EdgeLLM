@@ -190,6 +190,23 @@ void materialize(MlxContext &ctx, const MlxStep &step) {
   ctx.synchronize();
 }
 
+// Mirrors mlx_lm.generate.generate_step's prefill boundaries: all but the final
+// prompt token are processed first, then the final token is forwarded on its
+// own to produce the first greedy logits. Matching the chunk boundaries is
+// required for numerically identical near-tie results and throughput stages.
+MlxStep run_prefill(const MlxModel &model, MlxPast &past,
+                    const std::vector<TokenId> &prompt, MlxContext &ctx) {
+  if (prompt.size() > 1) {
+    const std::vector<TokenId> head(prompt.begin(), prompt.end() - 1);
+    MlxStep first = run_step(model, past, head, false);
+    materialize(ctx, first);
+    past.k = std::move(first.k_roots);
+    past.v = std::move(first.v_roots);
+    past.prior_kv += static_cast<std::uint32_t>(head.size());
+  }
+  return run_step(model, past, {prompt.back()}, /*with_logits=*/true);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -233,11 +250,11 @@ int main(int argc, char **argv) {
     // Warm both stages, matching the reference's full-run warmup: prefill plus
     // a full decode, so neither side pays first-step kernel compilation.
     MlxPast past;
-    MlxStep step = run_step(model, past, prompt, true);
+    MlxStep step = run_prefill(model, past, prompt, ctx);
     materialize(ctx, step);
     TokenId tok = argmax_token(*step.logits);
-    past.k = step.k_roots;
-    past.v = step.v_roots;
+    past.k = std::move(step.k_roots);
+    past.v = std::move(step.v_roots);
     past.prior_kv = args.prompt_tokens;
     for (std::uint32_t i = 0; i < args.max_new_tokens; ++i) {
       MlxStep decode = run_step(model, past, {tok}, true);
@@ -250,8 +267,8 @@ int main(int argc, char **argv) {
   }
 
   MlxPast past;
-  MlxStep prefill = run_step(model, past, prompt, true);
   const double t0 = now_seconds();
+  MlxStep prefill = run_prefill(model, past, prompt, ctx);
   materialize(ctx, prefill);
   // The first greedy token is part of the prefill stage, matching the reference
   // where `next(iterator)` returns prefill plus the first sampled token.
