@@ -324,16 +324,16 @@
     }
   },
   "review_remediation": {
-    "p1_embedding_budget": "materialized FP16 embedding 466747392 bytes reserved/committed before eval and retained until model destruction; old peak 881105664 rejects; corrected peak 1347853056",
+    "p1_embedding_budget": "materialized FP16 embedding 466747392 bytes reserved/committed before eval and retained until model destruction; old peak 881105664 rejects; corrected combined peak 1347853056; materialized-load peak 1335294976 fresh B succeeds embedding and rejects cache, B-1 rejects before model load",
     "p1_local_manifest_identity_conflict": "canonical comparison of all lock identity fields before checkpoint admission; six independent real-view CLI mutations reject exit 3 with empty stdout/no stats; plain-ID bypass retained",
-    "p1_locked_detokenizer_finalization": "C++ QwenStreamingDetokenizer matches locked MLX-LM BPEStreamingDetokenizer add_token/finalize; exporter uses locked tokenizer.detokenizer; token 235 and 9284 emit U+FFFD; leading space trim and single-space hold covered",
+    "p1_locked_detokenizer_finalization": "C++ QwenStreamingDetokenizer matches locked MLX-LM BPEStreamingDetokenizer add_token/finalize; exporter uses locked tokenizer.detokenizer; exact CLI token 235 ID and --text efbfbd regressions in native and relocated installed tests; 9284 fixture emits U+FFFD; leading space trim and single-space hold covered",
     "p2_cache_snapshot_rollback": "on_cache_snapshot reports committed K/V digests and budget; B-1 rejection and growth cancellation preserve K/V, cursor, capacity, published IDs and charges and release reservations",
-    "p2_installed_matrix_and_notice": "original prompt without --text matches all 256 IDs and stats; both token replays retained; Unicode notice installed and checked in relocated prefix",
+    "p2_installed_matrix_and_notice": "original prompt without --text matches all 256 IDs and stats; both token replays and exact relocated token-235 ID/--text checks retained; Unicode notice installed and checked in relocated prefix",
     "p2_post_publish_kv_parity": "48 readback comparisons of committed K/V layers 0/14/27 after publish across full and split schedules against frozen bounds; coverage asserted",
     "p2_validate_all_layers": "validation loop checks every layer; malformed layers.27.down_proj rejected",
     "p3_evidence_retention": "raw CTest transcripts pruned; originals at 84cbf005b45a6511f9058d0b4962616dbc5f9757; reproduction commands retained"
   },
-  "revision": "a5f3ec96556b5029376a47c5bec5a3b71c734260",
+  "revision": "b1ec62fa2ae8e82e938a57ba2492f91c99492977",
   "schema": 1,
   "target": "apple-m5",
   "tests": {
@@ -350,12 +350,12 @@
       },
       {
         "id": "T-M1-09.native",
-        "reason": "real MLX load, all 28 layers validated, 336 capture plus 48 post-publish K/V comparisons, embedding charge retained, K/V snapshot rollback on B-1 and growth cancellation, token-235 U+FFFD, CLI conflict matrix",
+        "reason": "real MLX load, all 28 layers validated, 336 capture plus 48 post-publish K/V comparisons, embedding charge retained and materialized-load B-1, K/V snapshot rollback on B-1 and growth cancellation, token-235 driver and exact CLI ID/--text U+FFFD, CLI conflict matrix",
         "status": "PASS"
       },
       {
         "id": "T-M1-09.installed",
-        "reason": "moved Debug, Release and tests-disabled Release prefixes; streamed delivery; default==--greedy; prompt without text and both token replays; Unicode notice; negative resource controls",
+        "reason": "moved Debug, Release and tests-disabled Release prefixes; streamed delivery; default==--greedy; prompt without text and both token replays; relocated token-235 ID/--text reproduction; Unicode notice; negative resource controls",
         "status": "PASS"
       }
     ],

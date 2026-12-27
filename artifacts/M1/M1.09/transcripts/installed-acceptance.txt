@@ -8,6 +8,7 @@ debug relocated prefix:
   prompt-ids.json replay without --text: exact 256-ID receipt match
   prompt-ids.json replay with --text: exact receipt bytes match
   explicit --greedy: exact receipt bytes match
+  token-235 reproduction: ID mode "235\n"; --text mode efbfbd (U+FFFD); stats prompt_tokens=5 emitted=1 forward_calls=1 status=max_tokens
   unicode notice: share/licenses/edgellm/LICENSE.UNICODE-3.0.txt present and complete
   bundled libmlx.dylib sha256: fbf4efd845f5a617c43edf278bb408e6ba90f89d18601bbf6a6cc5d426a120b4
   bundled mlx.metallib sha256: 0cc855473cb625fb1f300ac5aef196b6ffbd1d8e0b1b4fe1f777dd8a97470eee
@@ -25,4 +26,4 @@ release tests-disabled prefix (EDGELLM_TESTS=OFF):
 final tests-disabled release independent launch:
   stdout 1162 bytes, sha256 198421ea93817ca1363cf465cc0fd4bbef7e6b3bbec17a2ade8a891c12395e99
   stats: prompt_tokens=34 emitted=256 forward_calls=256 status=max_tokens
-  same installed_qwen.cmake harness passed at final revision a5f3ec96556b5029376a47c5bec5a3b71c734260
+  same installed_qwen.cmake harness passed at final revision b1ec62fa2ae8e82e938a57ba2492f91c99492977

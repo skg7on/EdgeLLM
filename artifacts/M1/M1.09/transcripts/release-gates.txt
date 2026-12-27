@@ -1,6 +1,6 @@
-# Release preset checks at revision a5f3ec96556b5029376a47c5bec5a3b71c734260
+# Release preset checks at revision b1ec62fa2ae8e82e938a57ba2492f91c99492977
 T-M0-01.core_audit PASS
 T-M2-02.core_audit PASS
 T-M0-01.installed PASS
 T-M1-06.installed PASS
-T-M1-09.installed PASS
+T-M1-09.installed PASS (includes original prompt without --text, both token replays, relocated token-235 ID/--text and Unicode notice)

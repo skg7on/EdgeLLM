@@ -3,7 +3,7 @@
 **Issue:** [#92](https://github.com/skg7on/EdgeLLM/issues/92)
 **Date:** 2026-12-27
 **Target:** Apple M5 (macOS 27.2.1, arm64), plus native Ubuntu 26.04 ARM64 portability
-**Revision:** `a5f3ec96556b5029376a47c5bec5a3b71c734260`
+**Revision:** `b1ec62fa2ae8e82e938a57ba2492f91c99492977`
 **Contract:** `T-M1-09` (`resolve`, `tokenizer`, `native`, `installed`)
 **Evidence:** [gate.json](gate.json) · [gate-inputs.json](gate-inputs.json) · [parity.json](parity.json) · [memory.json](memory.json) · [transcripts](transcripts/)
 
@@ -33,7 +33,7 @@ M1 rollup and M1.08 GPU trace are preserved unchanged.
 | Short-chunk discrepancy beyond five decode steps | **RESOLVED BY EXPLICIT REJECTION** | failing schedules recorded; see below |
 | Single request ledger: weights + retained materialized embedding + cache/append/candidates/scratch; B and B-1 | **PASS** | [memory.json](memory.json) |
 | Context boundary `(2048,0)`, `(2048,1)`, `(2048,2)`, `(2049,0)` | **PASS / PASS / rejected / rejected** | [memory.json](memory.json) |
-| Terminal EOS ID retained once and hidden from text; stop on last token; cancellation pending bytes; write failure; abort candidate | **PASS** | `T-M1-09.native` |
+| Terminal EOS ID retained once and hidden from text; stop on last token; cancellation pending bytes; write failure; abort candidate; exact CLI token-235 ID and `--text` reproduction | **PASS** | `T-M1-09.native`, `T-M1-09.installed` |
 | K/V digest rollback snapshots on B-1 rejection and growth cancellation | **PASS** | `T-M1-09.native`, [memory.json](memory.json) |
 | Installed relocated CLI streams exact reference bytes/IDs with cleared offline environment | **PASS** | `T-M1-09.installed`, [transcripts/installed-acceptance.txt](transcripts/installed-acceptance.txt) |
 | Debug, Release and separate tests-disabled Release installs; original `--prompt` without `--text` and both `--tokens` replays; Unicode notice | **PASS** | `T-M1-09.installed`, [transcripts/release-gates.txt](transcripts/release-gates.txt) |

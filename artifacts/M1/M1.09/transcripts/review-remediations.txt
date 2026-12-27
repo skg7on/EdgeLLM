@@ -1,10 +1,10 @@
 # M1.09 review remediation summary (2026-12-27)
 P1 - embedding budget:
   reserved/committed 466,747,392 materialized-embedding bytes before eval/synchronize and retained until model destruction;
-  old 881,105,664 peak now fails resource_exhausted before model load; corrected combined peak 1,347,853,056 passed.
+  old 881,105,664 peak now fails resource_exhausted before model load; corrected combined peak 1,347,853,056 passed; materialized-load peak 1,335,294,976 succeeds embedding and rejects cache, B-1 rejects before model load.
 P1 - locked detokenizer finalization:
   C++ QwenStreamingDetokenizer matches MLX-LM BPEStreamingDetokenizer add_token/finalize and leading-space/single-space rules;
-  offline exporter renders via locked tokenizer.detokenizer; token 235 emits efbfbd; 9284 fixture emits efbfbd;
+  offline exporter renders via locked tokenizer.detokenizer; token 235 emits efbfbd in driver and exact CLI ID/--text regressions (native and relocated installed); 9284 fixture emits efbfbd;
   receipt decoded bytes and all field hashes unchanged; tokenizer vectors regenerated with locked reference.
 P1 - conflicting local manifest identities:
   canonical lock comparison rejects template/tokenizer/vocab/merges/shard/index conflicts before checkpoint admission;
@@ -17,7 +17,7 @@ P2 - rollback snapshot tests:
 P2 - post-publish K/V parity:
   48 readback comparisons after publish (layers 0/14/27, K and V, full and split schedules); 384 total boundary comparisons.
 P2 - installed matrix and notice:
-  original --prompt without --text matches all 256 IDs and stats; both token replays retained;
+  original --prompt without --text matches all 256 IDs and stats; both token replays and relocated token-235 ID/--text regressions retained;
   LICENSE.UNICODE-3.0.txt installed and checked in relocated prefix.
 P3 - retention:
   raw CTest transcripts pruned; originals retrievable from 84cbf005b45a6511f9058d0b4962616dbc5f9757; commands in gate-inputs.json.

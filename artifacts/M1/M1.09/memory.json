@@ -1,11 +1,16 @@
 {
   "bounds": {
     "combined_embedding_and_cache_cap": {
+      "at_B": "embedding materialized, then combined cache peak rejects",
+      "at_B_minus_1": 1335294975,
+      "at_B_minus_1_result": "resource_exhausted before model-load observer; charged resident released to weights_payload; reserved 0; live models 0",
       "budget_bytes": 1335294976,
       "fails_combined_cache_peak": true,
       "fits_cache_alone": true,
       "fits_weights_and_materialized_embedding": true,
+      "last_charged_at_B_minus_1_bytes": 868547584,
       "last_charged_resident_bytes": 1335294976,
+      "temporary_reservations_released_at_B_minus_1_bytes": 0,
       "temporary_reservations_released_bytes": 0
     },
     "combined_request_128_token_prompt_2_new_tokens": {
@@ -76,7 +81,7 @@
     "weights_payload": 868547584,
     "weights_plus_embedding_materialization_peak": 1335294976
   },
-  "revision": "a5f3ec96556b5029376a47c5bec5a3b71c734260",
+  "revision": "b1ec62fa2ae8e82e938a57ba2492f91c99492977",
   "sampling_points": [
     {
       "breakdown": {
@@ -92,7 +97,7 @@
       "ledger_peak_bytes": 1347853056,
       "mlx_allocator_peak_bytes": 1553394988,
       "point": "after_complete_run",
-      "process_maxrss_bytes": 995475456
+      "process_maxrss_bytes": 996048896
     }
   ],
   "schema": 1,

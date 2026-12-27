@@ -13,7 +13,7 @@
     "review_reproductions": {
       "manifest_identity_conflict_matrix": "T-M1-09.native test_cli_conflicting_manifest (six independent template/tokenizer/vocab/merges/shard/index view mutations, exit 3, empty stdout)",
       "old_peak_budget_rejection": "build/macos-arm64-debug/edgellm generate --model \"$QWEN25_MODEL_ROOT\" --tokens \"[100,...128]\" --max-new-tokens 2 --budget-bytes 881105664  # exit 8, empty stdout",
-      "token_235_finalization": "build/macos-arm64-debug/edgellm generate --model \"$QWEN25_MODEL_ROOT\" --tokens \"[100,100,100,100,100]\" --max-new-tokens 1 --greedy --text | xxd -p  # expected efbfbd"
+      "token_235_finalization": "build/macos-arm64-debug/edgellm generate --model \"$QWEN25_MODEL_ROOT\" --tokens \"[100,100,100,100,100]\" --max-new-tokens 1 [--text]  # ID 235 newline or efbfbd; covered by T-M1-09.native and T-M1-09.installed"
     },
     "tests_disabled_release": "cmake --preset macos-arm64-release -B \"$scratch/build\" -DEDGELLM_TESTS=OFF && cmake --build \"$scratch/build\" && cmake --install \"$scratch/build\" --prefix \"$scratch/stage\" && mv \"$scratch/stage\" \"$scratch/moved\" && (cd \"$scratch/empty\" && env -i PATH=\"$scratch/moved/bin\" HOME=\"$scratch/empty\" edgellm generate --model \"$QWEN25_MODEL_ROOT\" --prompt \"explain how kv cache works\" --max-new-tokens 256 --text)"
   },
@@ -95,6 +95,6 @@
     "parity.json",
     "gate.json"
   ],
-  "tested_revision": "a5f3ec96556b5029376a47c5bec5a3b71c734260",
+  "tested_revision": "b1ec62fa2ae8e82e938a57ba2492f91c99492977",
   "work_package": "M1.09"
 }
