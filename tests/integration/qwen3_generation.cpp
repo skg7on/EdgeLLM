@@ -18,6 +18,7 @@
 // a single memory ledger and cancellation/stop/EOS terminal behavior.
 
 #include <sys/resource.h>
+#include <sys/wait.h>
 
 #include <array>
 #include <cmath>
@@ -111,6 +112,19 @@ std::string read_text(const fs::path &path) {
   std::ifstream input(path, std::ios::binary);
   return std::string((std::istreambuf_iterator<char>(input)),
                      std::istreambuf_iterator<char>());
+}
+
+std::string quote_shell(const std::string &value) {
+  std::string out = "'";
+  for (const char ch : value) {
+    if (ch == '\'') {
+      out += "'\\''";
+    } else {
+      out.push_back(ch);
+    }
+  }
+  out.push_back('\'');
+  return out;
 }
 
 std::vector<float> read_f32_payload(const fs::path &path) {
@@ -1633,9 +1647,33 @@ void test_terminal_and_schedules(const ModelRoot &root,
   }
 }
 
+void test_bench_rejects_zero_prompt(const std::string &bench_path) {
+  TempDir temp;
+  const fs::path missing_root = temp.path / "missing-model-root";
+  const fs::path out = temp.path / "bench.out";
+  const fs::path err = temp.path / "bench.err";
+  const std::string command = quote_shell(bench_path) + " --model-root " +
+                              quote_shell(missing_root.string()) +
+                              " --prompt-tokens 0 --max-new-tokens 1 > " +
+                              quote_shell(out.string()) + " 2> " +
+                              quote_shell(err.string());
+  const int status = std::system(command.c_str());
+  const int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+  CHECK(code == 2);
+  CHECK(read_text(out).empty());
+  CHECK(read_text(err).find("--prompt-tokens must be positive") !=
+        std::string::npos);
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+  CHECK(argc >= 2);
+  if (argc < 2) {
+    std::fprintf(stderr, "usage: %s <native-bench-path>\n", argv[0]);
+    return 2;
+  }
+
   const char *root_env = std::getenv("QWEN3_MODEL_ROOT");
   const char *cases_env = std::getenv("QWEN3_CASES");
   CHECK(root_env != nullptr && *root_env != '\0');
@@ -1673,6 +1711,7 @@ int main() {
   test_parity_slices(recipe.value(), cases / "short", root);
   test_growth_and_memory(root, recipe.value(), cases);
   test_terminal_and_schedules(root, recipe.value(), tokenizer.value(), cases);
+  test_bench_rejects_zero_prompt(argv[1]);
 
   if (edgellm::test::failures == 0) {
     std::printf("qwen3_generation: pass\n");

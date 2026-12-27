@@ -701,6 +701,32 @@ class ReplayComparatorTests(unittest.TestCase):
         ])
         self.assertTrue(compare_replays(expected, actual))
 
+    def test_empty_candidate_list_rejected(self):
+        from tools.oracle.replay_qwen3 import compare_replays
+
+        expected = self._replay([
+            self._step(0, 16, [{"id": 16, "score": 14.0625},
+                               {"id": 220, "score": 14.0625}], "decode"),
+        ])
+        actual = self._replay([
+            self._step(0, 16, [], "decode"),
+        ])
+        with self.assertRaisesRegex(ValueError, "must be nonempty"):
+            compare_replays(expected, actual)
+
+    def test_truncated_candidate_list_rejected(self):
+        from tools.oracle.replay_qwen3 import compare_replays
+
+        expected = self._replay([
+            self._step(0, 16, [{"id": 16, "score": 14.0625},
+                               {"id": 220, "score": 14.0625}], "decode"),
+        ])
+        actual = self._replay([
+            self._step(0, 16, [{"id": 16, "score": 14.0625}], "decode"),
+        ])
+        with self.assertRaisesRegex(ValueError, "candidate count mismatch"):
+            compare_replays(expected, actual)
+
     def test_identity_mismatches_rejected_before_step_compare(self):
         from tools.oracle.replay_qwen3 import compare_replays
 

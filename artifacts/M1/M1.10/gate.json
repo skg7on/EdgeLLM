@@ -22,7 +22,7 @@
     {
       "evidence": "artifacts/M1/M1.10/divergence.json",
       "id": "bf16-divergence",
-      "reason": "T-M1-10.bf16: M1.07 schedule-induced near-tie frozen and reproduced; native 15+1 chunk replay matches reference IDs [804,198,16,13,3070] including tie 16/220 margin 0.0; native benchmark aligned to MLX-LM prefill boundaries",
+      "reason": "T-M1-10.bf16: M1.07 schedule-induced near-tie frozen and reproduced; replayed case pinned to checked-in five-output descriptor with shortened/nonfinite negative tests; matched 15+1 replay exact IDs [804,198,16,13,3070] including tie 16/220 margin 0.0; native benchmark aligned to MLX-LM prefill boundaries",
       "required": true,
       "status": "PASS",
       "target": "apple-m5"
@@ -30,7 +30,7 @@
     {
       "evidence": "artifacts/M1/M1.10/parity.json",
       "id": "native-direct-control",
-      "reason": "T-M1-10.native: one native MLX load, 36 layers, BF16 KV at every commit, 546 frozen slice checks and 78 post-publish KV checks, exact greedy IDs, chunk schedules, Q/K norm controls, strict profile/root rejection",
+      "reason": "T-M1-10.native: one native MLX load, 36 layers, BF16 KV at every commit, 546 frozen slice checks and 78 post-publish KV checks, exact greedy IDs, chunk schedules, Q/K norm controls, strict profile/root rejection, zero-prompt benchmark CLI rejection",
       "required": true,
       "status": "PASS",
       "target": "apple-m5"

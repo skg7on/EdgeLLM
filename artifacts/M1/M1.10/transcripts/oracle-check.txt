@@ -29,7 +29,7 @@ Replay descriptor (fixtures/qwen3/replay-case.json):
   input_ids_sha256=3090ed5ee8e290fcc420860442f61473de73bec8c5a1e7ff354b2cf52e1f962d
   reference IDs [804, 198, 16, 13, 3070]
   output index 2: raw candidates 16=14.0625, 220=14.0625 (margin 0.0), tied max [16, 220]
-  deterministic repeat: reference.json sha256 652852cc... identical
+  re-exported after comparator hardening: reference.json sha256 fbda7b01...
 
 Comparator contract (tests/golden/oracle_export_contract.py):
-  Ran 27 tests in 0.022s - OK
+  Ran 29 tests in 0.011s - OK (includes empty/truncated candidate-list rejections)

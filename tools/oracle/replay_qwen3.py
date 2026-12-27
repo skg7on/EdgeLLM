@@ -365,6 +365,14 @@ def compare_replays(expected, actual, *, score_digits=4):
         got_candidates = got.get("candidates", got.get("raw", {}).get("candidates"))
         if not isinstance(want_candidates, list) or not isinstance(got_candidates, list):
             raise ValueError("replay candidates are missing")
+        if not want_candidates or not got_candidates:
+            raise ValueError(
+                f"replay candidate lists must be nonempty at output index {index}")
+        if len(want_candidates) != len(got_candidates):
+            raise ValueError(
+                f"replay candidate count mismatch before comparison at output "
+                f"index {index}: expected {len(want_candidates)} "
+                f"actual {len(got_candidates)}")
         for rank, (wc, gc) in enumerate(zip(want_candidates, got_candidates)):
             if round(wc["score"], score_digits) == round(gc["score"], score_digits):
                 if wc["id"] != gc["id"]:

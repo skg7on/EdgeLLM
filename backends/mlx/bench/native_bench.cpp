@@ -230,6 +230,10 @@ int main(int argc, char **argv) {
       args.model = next();
     }
   }
+  if (args.prompt_tokens == 0) {
+    std::fprintf(stderr, "--prompt-tokens must be positive\n");
+    return 2;
+  }
   if (args.model_root.empty()) {
     std::fprintf(stderr, "--model-root is required\n");
     return 2;

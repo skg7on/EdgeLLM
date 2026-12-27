@@ -66,6 +66,12 @@ uses the same `prompt[:-1]` then final-token boundary as MLX-LM
 greedy decoding with exact IDs, candidate IDs and frozen logit tolerances.
 The replay descriptor and per-step candidates are in
 [divergence.json](divergence.json) and [fixtures/qwen3/replay-case.json](../../../fixtures/qwen3/replay-case.json).
+`T-M1-10.bf16` pins the replayed descriptor to the checked-in five-output case,
+requires the historical near-tie at output index 2, rejects nonfinite logits
+and candidate values before ranking/comparison, and includes negative tests for
+a shortened two-output replay and a NaN reference logit. The replay comparator
+rejects empty or truncated candidate lists. `edgellm-native-bench` rejects
+`--prompt-tokens 0` before model loading (CLI regression in T-M1-10.native).
 
 ## Locks and frozen reference hashes
 
@@ -80,11 +86,11 @@ The replay descriptor and per-step candidates are in
 | Qwen3 tokenizer vectors | `eaf77b11847366b956e39070e4e19378e163052e20e96dcc635f7bfc72857a2e` |
 | Replay descriptor | `ca6c403f5a66b60bc04236586b21d222c5d583a3593985d174c532f21c637d22` |
 | Offline CLI exporter | `4f53a5aae7d254291a3c822ce4d7993bc2156e070eea4364ec7e6e8f249514b2` |
-| Replay exporter | `0eed2f4f930fc6160ae52323fb383cfde65fc016bb91fbc165f5e2cda722cf37` |
+| Replay exporter | `d947ca9593bae261a553c1eacee8eb1d0506971afc4f92fc122a39c3484721b8` |
 | Frozen `false/cli.json` / `prompt-ids.json` | `bd1a3ae2a2a444a2eed439a040a9dee8cc3e0ddf080334922afad682a344d93e` / `76e24ef158bf0b17aeaf50cffc594d6560919369843ddc9b1cc05b0544b2cca2` |
 | Frozen `true/cli.json` / `prompt-ids.json` | `d7bb9d73d86543bf727fe4cfa83b9af021571c3c2ee69564472feb9507e12844` / `64514eba34dad856c8c0faaa4eb1f4383f32f028546ffa8a5b180f1f7307b134` |
 | Frozen `short/fixture.json` | `76c357466c03608fee82c565fc6ca2f53caab508a1362636082aec5c048b1681` |
-| Replay oracle `oracle/reference.json` | `652852cca4ff519fa012a5eff3eba43aa7c07b98bd66a46c4787e26458075e26` |
+| Replay oracle `oracle/reference.json` | `fbda7b016c535a1ca270eb2b3e8ce25e8ba5ff4ce521d8e33a959da27d781d69` |
 | Oracle anchor verify (`oracle-check.json`) | `372f075069b0d8f658e08886da0aebf479872da5026d0c7a54454393a11f044f` |
 
 The acceptance prompt renders 17 input IDs with thinking off (default) and 13

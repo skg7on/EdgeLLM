@@ -15,8 +15,8 @@ ctest --preset macos-arm64-debug -N -R '^T-M1-(09|10)[.]'
   Total Tests: 8 (four per model)
 
 ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-10[.]'
-  T-M1-10.bf16       Passed   12.74 sec
-  T-M1-10.native     Passed  155.80 sec
+  T-M1-10.bf16       Passed   11.82 sec (includes shortened-replay and nonfinite-oracle negative tests)
+  T-M1-10.native     Passed  154.30 sec (includes native-bench zero-prompt CLI rejection)
   T-M1-10.tokenizer  Passed   12.00 sec
   T-M1-10.installed  Passed  145.76 sec
   100% tests passed, 0 tests failed out of 4

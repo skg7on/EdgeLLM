@@ -29,8 +29,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <string>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -90,6 +92,13 @@ void compare(const std::string &label, const std::vector<float> &actual,
     return;
   }
   for (std::size_t i = 0; i < actual.size(); ++i) {
+    if (!std::isfinite(actual[i]) || !std::isfinite(expected[i])) {
+      std::fprintf(stderr, "FAIL: %s[%zu] nonfinite actual=%g expected=%g\n",
+                   label.c_str(), i, static_cast<double>(actual[i]),
+                   static_cast<double>(expected[i]));
+      ++edgellm::test::failures;
+      return;
+    }
     const double diff = std::fabs(static_cast<double>(actual[i]) - expected[i]);
     if (diff > atol + rtol * std::fabs(expected[i])) {
       std::fprintf(stderr, "FAIL: %s[%zu] actual=%g expected=%g\n",
@@ -315,6 +324,11 @@ std::vector<float> logits_f32(const mlx::core::array &logits) {
   return std::vector<float>(data, data + readback.size());
 }
 
+bool all_finite(const std::vector<float> &values) {
+  return std::all_of(values.begin(), values.end(),
+                     [](float value) { return std::isfinite(value); });
+}
+
 std::int32_t lowest_id_argmax(const std::vector<float> &scores) {
   std::int32_t best = 0;
   for (std::size_t index = 1; index < scores.size(); ++index) {
@@ -351,13 +365,17 @@ top_candidates(const std::vector<float> &scores, std::size_t count) {
   return result;
 }
 
-std::optional<RealReplay> load_replay(const std::filesystem::path &cases) {
+std::optional<RealReplay> load_replay(const std::filesystem::path &cases,
+                                      bool report = true) {
   const auto replay_path = cases / "replay.json";
   const auto oracle_path = cases / "oracle" / "reference.json";
   if (!std::filesystem::is_regular_file(replay_path) ||
       !std::filesystem::is_regular_file(oracle_path)) {
-    std::fprintf(stderr, "T-M1-10.bf16 replay descriptor or oracle missing\n");
-    ++edgellm::test::failures;
+    if (report) {
+      std::fprintf(stderr,
+                   "T-M1-10.bf16 replay descriptor or oracle missing\n");
+      ++edgellm::test::failures;
+    }
     return std::nullopt;
   }
   json replay;
@@ -366,30 +384,42 @@ std::optional<RealReplay> load_replay(const std::filesystem::path &cases) {
     replay = json::parse(read_binary(replay_path));
     reference = json::parse(read_binary(oracle_path));
   } catch (const std::exception &error) {
-    std::fprintf(stderr, "T-M1-10.bf16 replay parse failed: %s\n",
-                 error.what());
-    ++edgellm::test::failures;
+    if (report) {
+      std::fprintf(stderr, "T-M1-10.bf16 replay parse failed: %s\n",
+                   error.what());
+      ++edgellm::test::failures;
+    }
     return std::nullopt;
   }
   const std::string lock_sha = sha256_file(
       edgellm::test::source_path("fixtures/manifests/qwen3-4b.json"));
   json lock;
+  json checked_in_case;
   try {
     lock = json::parse(
         edgellm::test::read_file("fixtures/manifests/qwen3-4b.json"));
+    checked_in_case = json::parse(
+        edgellm::test::read_file("fixtures/qwen3/replay-case.json"));
   } catch (const std::exception &error) {
-    std::fprintf(stderr, "T-M1-10.bf16 lock parse failed: %s\n", error.what());
-    ++edgellm::test::failures;
+    if (report) {
+      std::fprintf(stderr, "T-M1-10.bf16 lock parse failed: %s\n",
+                   error.what());
+      ++edgellm::test::failures;
+    }
     return std::nullopt;
   }
   bool valid = true;
   auto require = [&](bool condition, const char *message) {
     if (!condition) {
-      std::fprintf(stderr, "FAIL: %s\n", message);
-      ++edgellm::test::failures;
+      if (report) {
+        std::fprintf(stderr, "FAIL: %s\n", message);
+        ++edgellm::test::failures;
+      }
       valid = false;
     }
   };
+  require(replay == checked_in_case,
+          "replay descriptor differs from the checked-in M1.10 case");
   require(replay.value("schema", "") == "edgellm.qwen3-replay-case/1",
           "replay schema");
   require(reference.value("schema", "") == "edgellm.qwen3-replay-reference/1",
@@ -442,11 +472,11 @@ std::optional<RealReplay> load_replay(const std::filesystem::path &cases) {
               reference.value("input_ids_sha256", "") == input_digest,
           "replay input digest");
   const int output_count = replay.value("output_count", 0);
-  require(output_count > 0 &&
+  require(output_count == 5 &&
               replay.value("decode_count", -1) == output_count - 1 &&
               reference.value("output_count", 0) == output_count &&
               reference.value("decode_count", -1) == output_count - 1,
-          "replay output counts");
+          "replay must cover all five historical outputs");
   const auto chunk_sizes_json = replay["chunk_sizes"];
   require(chunk_sizes_json.is_array() && !chunk_sizes_json.empty() &&
               reference["chunk_sizes"] == chunk_sizes_json,
@@ -487,6 +517,28 @@ std::optional<RealReplay> load_replay(const std::filesystem::path &cases) {
             "replay step cache dtype");
     const int logits_count = step.value("logits_count", 0);
     require(logits_count == 151936, "replay logit vocabulary size");
+    for (const char *section_name : {"raw", "selection"}) {
+      const json &section = step[section_name];
+      require(section.is_object() && section.contains("candidates") &&
+                  section["candidates"].is_array() &&
+                  !section["candidates"].empty(),
+              "replay candidate list must be nonempty");
+      if (section.is_object() && section.contains("candidates") &&
+          section["candidates"].is_array()) {
+        for (const json &candidate : section["candidates"]) {
+          require(candidate.is_object() && candidate.contains("id") &&
+                      candidate["id"].is_number_integer() &&
+                      candidate.contains("score") &&
+                      candidate["score"].is_number() &&
+                      std::isfinite(candidate["score"].get<double>()),
+                  "replay candidate id/score must be finite");
+        }
+      }
+      require(section.is_object() && section.contains("margin") &&
+                  section["margin"].is_number() &&
+                  std::isfinite(section["margin"].get<double>()),
+              "replay candidate margin must be finite");
+    }
     const std::string raw_file = step.value("raw_logits_file", "");
     const auto raw_path = cases / "oracle" / raw_file;
     const std::string raw_bytes = read_binary(raw_path);
@@ -507,6 +559,8 @@ std::optional<RealReplay> load_replay(const std::filesystem::path &cases) {
     parsed_step.raw_logits.resize(static_cast<std::size_t>(logits_count));
     std::memcpy(parsed_step.raw_logits.data(), raw_bytes.data(),
                 raw_bytes.size());
+    require(all_finite(parsed_step.raw_logits),
+            "replay raw logits must be finite");
     parsed.steps.push_back(std::move(parsed_step));
   }
   const json &generated = reference["generated_ids"];
@@ -517,10 +571,103 @@ std::optional<RealReplay> load_replay(const std::filesystem::path &cases) {
   }
   require(static_cast<int>(parsed.generated_ids.size()) == output_count,
           "replay generated ID count");
+  require(reference["generated_ids"] == json::array({804, 198, 16, 13, 3070}),
+          "replay reference history differs from the locked historical case");
+  if (steps.is_array() && steps.size() == 5) {
+    require(steps[2]["selection"].value("margin", -1.0) == 0.0,
+            "replay must exercise the margin-0.0 near-tie at output index 2");
+  }
   if (!valid) {
     return std::nullopt;
   }
   return parsed;
+}
+
+struct ReplayTempDir {
+  std::filesystem::path path;
+  ReplayTempDir() {
+    std::string pattern =
+        (std::filesystem::temp_directory_path() / "edgellm-bf16-neg-XXXXXX")
+            .string();
+    const char *created = ::mkdtemp(pattern.data());
+    if (created == nullptr) {
+      std::perror("mkdtemp");
+      std::abort();
+    }
+    path = created;
+  }
+  ReplayTempDir(const ReplayTempDir &) = delete;
+  ReplayTempDir &operator=(const ReplayTempDir &) = delete;
+  ~ReplayTempDir() {
+    std::error_code error;
+    std::filesystem::remove_all(path, error);
+  }
+};
+
+void write_json_file(const std::filesystem::path &path, const json &value) {
+  std::ofstream output(path, std::ios::binary | std::ios::trunc);
+  output << value.dump(2) << '\n';
+}
+
+void test_replay_metadata_negatives(const std::filesystem::path &cases) {
+  const json replay = json::parse(read_binary(cases / "replay.json"));
+  const json reference =
+      json::parse(read_binary(cases / "oracle" / "reference.json"));
+
+  // A shortened replay that still carries the same input and 15+1 split must
+  // be rejected: the gate is pinned to the five-output historical case.
+  {
+    ReplayTempDir temp;
+    std::filesystem::create_directories(temp.path / "oracle");
+    json shortened_replay = replay;
+    json shortened_reference = reference;
+    shortened_replay["output_count"] = 2;
+    shortened_replay["decode_count"] = 1;
+    shortened_reference["output_count"] = 2;
+    shortened_reference["decode_count"] = 1;
+    shortened_reference["steps"] =
+        json::array({reference["steps"][0], reference["steps"][1]});
+    shortened_reference["generated_ids"] = json::array(
+        {reference["generated_ids"][0], reference["generated_ids"][1]});
+    write_json_file(temp.path / "replay.json", shortened_replay);
+    write_json_file(temp.path / "oracle" / "reference.json",
+                    shortened_reference);
+    const int before = edgellm::test::failures;
+    auto result = load_replay(temp.path, /*report=*/false);
+    CHECK(!result.has_value());
+    CHECK(edgellm::test::failures == before);
+  }
+
+  // A nonfinite reference logit must be rejected even when its payload digest
+  // is updated consistently.
+  {
+    ReplayTempDir temp;
+    std::filesystem::create_directories(temp.path / "oracle");
+    json tampered_reference = reference;
+    const std::string raw_name =
+        reference["steps"][0]["raw_logits_file"].get<std::string>();
+    std::string raw_bytes = read_binary(cases / "oracle" / raw_name);
+    if (raw_bytes.size() >= sizeof(float)) {
+      float value = 0.0f;
+      std::memcpy(&value, raw_bytes.data(), sizeof(float));
+      value = std::numeric_limits<float>::quiet_NaN();
+      std::memcpy(raw_bytes.data(), &value, sizeof(float));
+    }
+    std::ofstream output(temp.path / "oracle" / raw_name,
+                         std::ios::binary | std::ios::trunc);
+    output.write(raw_bytes.data(),
+                 static_cast<std::streamsize>(raw_bytes.size()));
+    output.close();
+    tampered_reference["steps"][0]["raw_logits_sha256"] =
+        edgellm::sha256_hex(raw_bytes);
+    write_json_file(temp.path / "replay.json", replay);
+    write_json_file(temp.path / "oracle" / "reference.json",
+                    tampered_reference);
+    const int before = edgellm::test::failures;
+    auto result = load_replay(temp.path, /*report=*/false);
+    CHECK(!result.has_value());
+    CHECK(edgellm::test::failures == before);
+  }
 }
 
 void record_bf16_failure(const char *label, int index, int expected, int actual,
@@ -550,6 +697,7 @@ int run_real_replay() {
                  "T-M1-10.bf16: invalid or incomplete replay records\n");
     return 1;
   }
+  test_replay_metadata_negatives(cases);
   std::printf("T-M1-10.bf16 replay input verified: %zu prompt IDs, chunks=%zu, "
               "output_count=%d\n",
               replay->prompt.size(), replay->chunk_sizes.size(),
@@ -664,10 +812,24 @@ int run_real_replay() {
             const auto actual = logits_f32(*step.value().logits);
             const RealReplayStep &expected = replay->steps[0];
             CHECK(actual.size() == expected.raw_logits.size());
+            const bool actual_finite = all_finite(actual);
+            const bool expected_finite = all_finite(expected.raw_logits);
+            if (!actual_finite || !expected_finite) {
+              std::fprintf(stderr,
+                           "FAIL: %s prefill logits contain nonfinite values\n",
+                           label);
+              ++edgellm::test::failures;
+              diverged = true;
+            }
             double max_diff = 0.0;
             std::size_t violations = 0;
             for (std::size_t i = 0;
                  i < std::min(actual.size(), expected.raw_logits.size()); ++i) {
+              if (!std::isfinite(actual[i]) ||
+                  !std::isfinite(expected.raw_logits[i])) {
+                ++violations;
+                continue;
+              }
               const double diff = std::fabs(static_cast<double>(actual[i]) -
                                             expected.raw_logits[i]);
               max_diff = std::max(max_diff, diff);
@@ -681,36 +843,48 @@ int run_real_replay() {
                            label, violations, max_diff);
               ++edgellm::test::failures;
             }
-            const std::int32_t native_id = lowest_id_argmax(actual);
-            if (native_id != expected.selected_id) {
+            std::int32_t native_id = expected.selected_id;
+            if (actual_finite) {
+              native_id = lowest_id_argmax(actual);
+            }
+            if (actual_finite && native_id != expected.selected_id) {
               record_bf16_failure(label, 0, expected.selected_id, native_id,
                                   expected);
               diverged = true;
             }
-            const auto candidates = top_candidates(actual, 8);
-            const json &wanted = expected.raw_json["raw"]["candidates"];
-            CHECK(candidates.size() == wanted.size());
-            for (std::size_t rank = 0;
-                 rank < std::min(candidates.size(), wanted.size()); ++rank) {
-              if (candidates[rank].first != wanted[rank]["id"].get<int>()) {
-                std::fprintf(
-                    stderr, "FAIL: %s prefill candidate rank %zu id %d != %d\n",
-                    label, rank, candidates[rank].first,
-                    wanted[rank]["id"].get<int>());
-                ++edgellm::test::failures;
-              }
-              const double diff =
-                  std::fabs(static_cast<double>(candidates[rank].second) -
-                            wanted[rank]["score"].get<double>());
-              if (diff >
-                  atol +
-                      rtol * std::fabs(wanted[rank]["score"].get<double>())) {
-                std::fprintf(
-                    stderr,
-                    "FAIL: %s prefill candidate rank %zu score %g != %g\n",
-                    label, rank, candidates[rank].second,
-                    wanted[rank]["score"].get<double>());
-                ++edgellm::test::failures;
+            if (actual_finite) {
+              const auto candidates = top_candidates(actual, 8);
+              const json &wanted = expected.raw_json["raw"]["candidates"];
+              CHECK(candidates.size() == wanted.size());
+              for (std::size_t rank = 0;
+                   rank < std::min(candidates.size(), wanted.size()); ++rank) {
+                const double wanted_score = wanted[rank]["score"].get<double>();
+                if (!std::isfinite(candidates[rank].second) ||
+                    !std::isfinite(wanted_score)) {
+                  std::fprintf(
+                      stderr, "FAIL: %s prefill candidate rank %zu nonfinite\n",
+                      label, rank);
+                  ++edgellm::test::failures;
+                  continue;
+                }
+                if (candidates[rank].first != wanted[rank]["id"].get<int>()) {
+                  std::fprintf(
+                      stderr,
+                      "FAIL: %s prefill candidate rank %zu id %d != %d\n",
+                      label, rank, candidates[rank].first,
+                      wanted[rank]["id"].get<int>());
+                  ++edgellm::test::failures;
+                }
+                const double diff =
+                    std::fabs(static_cast<double>(candidates[rank].second) -
+                              wanted_score);
+                if (diff > atol + rtol * std::fabs(wanted_score)) {
+                  std::fprintf(
+                      stderr,
+                      "FAIL: %s prefill candidate rank %zu score %g != %g\n",
+                      label, rank, candidates[rank].second, wanted_score);
+                  ++edgellm::test::failures;
+                }
               }
             }
             generated.push_back(native_id);
@@ -737,10 +911,26 @@ int run_real_replay() {
       const RealReplayStep &expected =
           replay->steps[static_cast<std::size_t>(j)];
       CHECK(actual.size() == expected.raw_logits.size());
+      const bool actual_finite = all_finite(actual);
+      const bool expected_finite = all_finite(expected.raw_logits);
+      if (!actual_finite || !expected_finite) {
+        std::fprintf(stderr,
+                     "FAIL: %s index %d logits contain nonfinite values\n",
+                     label, j);
+        ++edgellm::test::failures;
+        if (!diverged) {
+          diverged = true;
+        }
+      }
       double max_diff = 0.0;
       std::size_t violations = 0;
       for (std::size_t i = 0;
            i < std::min(actual.size(), expected.raw_logits.size()); ++i) {
+        if (!std::isfinite(actual[i]) ||
+            !std::isfinite(expected.raw_logits[i])) {
+          ++violations;
+          continue;
+        }
         const double diff =
             std::fabs(static_cast<double>(actual[i]) - expected.raw_logits[i]);
         max_diff = std::max(max_diff, diff);
@@ -753,36 +943,47 @@ int run_real_replay() {
                      label, j, violations, max_diff);
         ++edgellm::test::failures;
       }
-      const std::int32_t native_id = lowest_id_argmax(actual);
-      if (native_id != expected.selected_id && !diverged) {
+      std::int32_t native_id = expected.selected_id;
+      if (actual_finite) {
+        native_id = lowest_id_argmax(actual);
+      }
+      if (actual_finite && native_id != expected.selected_id && !diverged) {
         record_bf16_failure(label, j, expected.selected_id, native_id,
                             expected);
         diverged = true;
       }
-      const auto candidates = top_candidates(actual, 8);
-      const json &wanted = expected.raw_json["raw"]["candidates"];
-      CHECK(candidates.size() == wanted.size());
-      for (std::size_t rank = 0;
-           rank < std::min(candidates.size(), wanted.size()); ++rank) {
-        if (candidates[rank].first != wanted[rank]["id"].get<int>()) {
-          if (!diverged) {
+      if (actual_finite) {
+        const auto candidates = top_candidates(actual, 8);
+        const json &wanted = expected.raw_json["raw"]["candidates"];
+        CHECK(candidates.size() == wanted.size());
+        for (std::size_t rank = 0;
+             rank < std::min(candidates.size(), wanted.size()); ++rank) {
+          const double wanted_score = wanted[rank]["score"].get<double>();
+          if (!std::isfinite(candidates[rank].second) ||
+              !std::isfinite(wanted_score)) {
             std::fprintf(stderr,
-                         "FAIL: %s index %d candidate rank %zu id %d != %d\n",
-                         label, j, rank, candidates[rank].first,
-                         wanted[rank]["id"].get<int>());
+                         "FAIL: %s index %d candidate rank %zu nonfinite\n",
+                         label, j, rank);
+            ++edgellm::test::failures;
+            continue;
+          }
+          if (candidates[rank].first != wanted[rank]["id"].get<int>()) {
+            if (!diverged) {
+              std::fprintf(stderr,
+                           "FAIL: %s index %d candidate rank %zu id %d != %d\n",
+                           label, j, rank, candidates[rank].first,
+                           wanted[rank]["id"].get<int>());
+              ++edgellm::test::failures;
+            }
+          }
+          const double diff = std::fabs(
+              static_cast<double>(candidates[rank].second) - wanted_score);
+          if (diff > atol + rtol * std::fabs(wanted_score)) {
+            std::fprintf(
+                stderr, "FAIL: %s index %d candidate rank %zu score %g != %g\n",
+                label, j, rank, candidates[rank].second, wanted_score);
             ++edgellm::test::failures;
           }
-        }
-        const double diff =
-            std::fabs(static_cast<double>(candidates[rank].second) -
-                      wanted[rank]["score"].get<double>());
-        if (diff >
-            atol + rtol * std::fabs(wanted[rank]["score"].get<double>())) {
-          std::fprintf(stderr,
-                       "FAIL: %s index %d candidate rank %zu score %g != %g\n",
-                       label, j, rank, candidates[rank].second,
-                       wanted[rank]["score"].get<double>());
-          ++edgellm::test::failures;
         }
       }
       generated.push_back(native_id);
