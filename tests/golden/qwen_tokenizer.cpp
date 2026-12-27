@@ -448,23 +448,71 @@ void test_synthetic_tokenizer() {
     CHECK(decoder.feed(piece.value()).empty());
     CHECK(decoder.finish().empty());
   }
-  // Locked MLX-LM detokenizer semantics: hold incomplete UTF-8 and a single
-  // space token, trim one leading first space, and finalize incomplete bytes
-  // as U+FFFD.
+  // Locked MLX-LM final detokenizer bytes with bounded eager emission: hold
+  // only an incomplete UTF-8 suffix, emit decided U+FFFD replacements and
+  // deferred standalone spaces immediately, trim one leading space, and
+  // finalize incomplete bytes as U+FFFD.
   {
     QwenStreamingDetokenizer detok;
     CHECK(detok.add_piece(std::string_view("\xF0\x9F", 2)).empty());
+    CHECK(detok.pending_bytes() == 2);
+    CHECK(detok.pending_bytes() <= QwenStreamingDetokenizer::kMaxPendingBytes);
     CHECK(detok.add_piece(std::string_view("\x99\x82", 2)) == "🙂");
+    CHECK(detok.pending_bytes() == 0);
     CHECK(detok.finalize().empty());
-    CHECK(detok.add_piece(std::string_view("\x8D", 1)).empty());
+    // Invalid trailing bytes are decided immediately.
+    CHECK(detok.add_piece(std::string_view("\x8D", 1)) ==
+          std::string_view("\xEF\xBF\xBD", 3));
+    CHECK(detok.pending_bytes() == 0);
+    CHECK(detok.finalize().empty());
+    // Truncated valid sequence is held until finalization.
+    CHECK(detok.add_piece(std::string_view("\xF0\x9F", 2)).empty());
     CHECK(detok.finalize() == std::string_view("\xEF\xBF\xBD", 3));
     detok.reset();
     CHECK(detok.add_piece(" ").empty());
-    CHECK(detok.add_piece(" ").empty());
-    CHECK(detok.finalize() == " ");
+    CHECK(detok.add_piece(" ") == " ");
+    CHECK(detok.finalize().empty());
     detok.reset();
     CHECK(detok.add_piece(" ").empty());
     CHECK(detok.add_piece("A") == "A");
+    // Maximal-subpart replacement matches Python decode("utf-8", "replace").
+    detok.reset();
+    CHECK(detok.add_piece(std::string_view("\xE4", 1)).empty());
+    CHECK(detok.pending_bytes() == 1);
+    CHECK(detok.add_piece(std::string_view("\x80", 1)).empty());
+    CHECK(detok.pending_bytes() == 2);
+    CHECK(detok.add_piece("A") == std::string_view("\xEF\xBF\xBD"
+                                                   "A",
+                                                   4));
+    CHECK(detok.pending_bytes() == 0);
+    // Token 188 raw byte zero maps through the locked streaming byte decoder.
+    detok.reset();
+    CHECK(detok.add_piece(std::string_view("\0", 1)) ==
+          std::string_view("\xC4\x80", 2));
+    CHECK(detok.finalize().empty());
+  }
+  {
+    // A long run of spaces stays bounded and trims only the leading one.
+    QwenStreamingDetokenizer detok;
+    std::size_t emitted = 0;
+    for (std::size_t index = 0; index < 2048; ++index) {
+      const std::string piece = detok.add_piece(" ");
+      emitted += piece.size();
+      CHECK(piece.size() <= 1);
+      CHECK(detok.pending_bytes() == 0);
+    }
+    CHECK(emitted == 2047);
+    CHECK(detok.finalize().empty());
+  }
+  {
+    // The trimmed leading space never completes a stop; the second space is
+    // emitted immediately and completes a single-space stop.
+    auto decoder = StreamDecoder::create({" "}).value();
+    QwenStreamingDetokenizer detok;
+    CHECK(decoder.feed(detok.add_piece(" ")).empty());
+    CHECK(!decoder.matched_stop());
+    CHECK(decoder.feed(detok.add_piece(" ")).empty());
+    CHECK(decoder.matched_stop());
   }
 }
 
@@ -700,6 +748,52 @@ void test_real_vectors() {
   CHECK(!tokenizer.decode_piece(151936).has_value());
   CHECK(!tokenizer.encode_user("<|im_end|>", true).has_value());
 
+  // Single-token scan across every defined vocabulary ID against the locked
+  // MLX-LM detokenizer's add_token/finalize bytes (including token 188).
+  {
+    const json &scan = vectors["streaming_single_token_scan"];
+    edgellm::Sha256 hasher;
+    std::size_t defined_ids = 0;
+    for (TokenId id = 0; id < 151665; ++id) {
+      auto piece = tokenizer.decode_piece(id);
+      CHECK(piece.has_value());
+      if (!piece) {
+        continue;
+      }
+      ++defined_ids;
+      QwenStreamingDetokenizer detokenizer;
+      std::string rendered = detokenizer.add_piece(piece.value());
+      CHECK(detokenizer.pending_bytes() <=
+            QwenStreamingDetokenizer::kMaxPendingBytes);
+      rendered += detokenizer.finalize();
+      CHECK(detokenizer.pending_bytes() == 0);
+      const auto length = static_cast<std::uint32_t>(rendered.size());
+      const std::array<std::uint8_t, 4> little{
+          static_cast<std::uint8_t>(length & 0xFF),
+          static_cast<std::uint8_t>((length >> 8) & 0xFF),
+          static_cast<std::uint8_t>((length >> 16) & 0xFF),
+          static_cast<std::uint8_t>((length >> 24) & 0xFF)};
+      hasher.update(little);
+      hasher.update(std::span<const std::uint8_t>(
+          reinterpret_cast<const std::uint8_t *>(rendered.data()),
+          rendered.size()));
+    }
+    CHECK(defined_ids == scan["defined_ids"].get<std::size_t>());
+    CHECK(edgellm::hex_encode(hasher.finish()) ==
+          scan["sha256"].get<std::string>());
+    auto raw188 = tokenizer.decode_piece(188);
+    CHECK(raw188.has_value());
+    if (raw188) {
+      CHECK(to_hex(raw188.value()) ==
+            scan["token_188"]["decode_piece_hex"].get<std::string>());
+      QwenStreamingDetokenizer detokenizer;
+      std::string rendered = detokenizer.add_piece(raw188.value());
+      rendered += detokenizer.finalize();
+      CHECK(to_hex(rendered) ==
+            scan["token_188"]["rendered_utf8_hex"].get<std::string>());
+    }
+  }
+
   for (const json &entry : vectors["stream_cases"]) {
     const std::string id = entry["id"].get<std::string>();
     std::vector<std::string> stops;
@@ -728,6 +822,8 @@ void test_real_vectors() {
         ++edgellm::test::failures;
       }
       const std::string text_piece = detokenizer.add_piece(piece.value());
+      CHECK(detokenizer.pending_bytes() <=
+            QwenStreamingDetokenizer::kMaxPendingBytes);
       const std::string emitted = decoder.value().feed(text_piece);
       if (to_hex(emitted) != expected_outputs[index].get<std::string>()) {
         std::fprintf(stderr, "FAIL: stream %s feed %zu differs\n", id.c_str(),

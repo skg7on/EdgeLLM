@@ -513,7 +513,7 @@ void test_real_snapshot() {
   for (const auto &[relative, expected] :
        {std::pair{
             "acceptance/cli.json",
-            "a2cfe42427de673703514ee395455dd82e6decfb16be6a78a43cae3051209fb8"},
+            "3b9d0645a871bb3379d791d9bfd47c9126c6da2b3a69b1b8d71de9cf8d24e77c"},
         std::pair{
             "acceptance/prompt-ids.json",
             "20f4165b7d2d8c80f61f3f6b890383bd2392495de12165b1c223a10d4fa03353"},

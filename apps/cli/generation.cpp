@@ -103,7 +103,7 @@ Result<void> OutputRenderer::emit_hidden_text(TokenId token) {
   return ok();
 }
 
-Result<void> OutputRenderer::finish() {
+Result<bool> OutputRenderer::finish() {
   bool wrote = false;
   if (policy_ == RenderPolicy::qwen_locked_detokenizer &&
       (render_text_ || has_stop_strings_) && !decoder_.matched_stop()) {
@@ -126,11 +126,11 @@ Result<void> OutputRenderer::finish() {
   if (wrote) {
     out_->flush();
     if (!*out_) {
-      return fail<void>(
+      return fail<bool>(
           Error(StatusCode::io_error, "generation: output write failed"));
     }
   }
-  return ok();
+  return ok(decoder_.matched_stop());
 }
 
 Result<GenerationRun>
@@ -251,8 +251,12 @@ run_generation(const ModelSpec &spec, const cpuref::TinyWeights &weights,
     current = sampled.value();
   }
 
-  if (auto finished = renderer.finish(); !finished) {
+  auto finished = renderer.finish();
+  if (!finished) {
     return fail<GenerationRun>(finished.error());
+  }
+  if (finished.value() && run.reason != FinishReason::cancelled) {
+    run.reason = FinishReason::stop;
   }
 
   return ok(std::move(run));

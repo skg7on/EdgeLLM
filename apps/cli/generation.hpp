@@ -83,7 +83,10 @@ public:
   // text bytes are hidden in rendered mode.
   Result<void> emit_hidden_text(TokenId token);
 
-  Result<void> finish();
+  // Flushes finalization bytes that cannot change and applies the remaining
+  // stop-prefix flush. Returns true when a stop string has completed,
+  // including a stop completed by finalization bytes.
+  Result<bool> finish();
 
   [[nodiscard]] bool matched_stop() const noexcept {
     return decoder_.matched_stop();

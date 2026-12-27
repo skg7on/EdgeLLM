@@ -93,27 +93,38 @@ private:
   std::unordered_map<std::uint32_t, std::uint8_t> glyph_to_byte_;
 };
 
-// Streaming text state matching the locked MLX-LM BPEStreamingDetokenizer
-// (Qwen clean_up_tokenization_spaces=false): holds trailing incomplete UTF-8
-// and a single space token, trims one leading space of the first emitted text,
-// and finalizes a trailing incomplete sequence as U+FFFD.
+// Streaming text state matching the final rendered bytes of the locked
+// MLX-LM BPEStreamingDetokenizer (Qwen clean_up_tokenization_spaces=false): it
+// trims one leading space of the first emitted text and finalizes a trailing
+// incomplete sequence as U+FFFD. Bytes are emitted as soon as they can no
+// longer change, so at most one incomplete UTF-8 sequence (three raw bytes) is
+// pending at a time; deferred standalone spaces and decided replacement
+// characters are never buffered. The raw BPE byte mapping stays in
+// decode_piece; here a raw NUL byte reproduces the locked detokenizer's
+// streaming byte decoder, which UTF-8 encodes the byte-zero glyph (token 188).
 class QwenStreamingDetokenizer {
 public:
+  static constexpr std::size_t kMaxPendingBytes = 3;
+
   void reset() noexcept {
     pending_.clear();
-    emitted_nonempty_ = false;
+    leading_resolved_ = false;
   }
 
-  // Consumes one token's whole raw bytes and returns newly emitted UTF-8.
+  // Consumes one token's whole raw bytes and returns newly emitted safe UTF-8.
   std::string add_piece(std::string_view raw_bytes);
 
   // Finalizes pending bytes as Python bytes.decode("utf-8", "replace") does.
   std::string finalize();
 
+  [[nodiscard]] std::size_t pending_bytes() const noexcept {
+    return pending_.size();
+  }
+
 private:
-  std::string trim_and_record(std::string text);
+  std::string consume(std::string_view raw_bytes, bool final);
   std::string pending_;
-  bool emitted_nonempty_ = false;
+  bool leading_resolved_ = false;
 };
 
 Result<QwenTokenizer> load_qwen_tokenizer(const ModelRoot &root,

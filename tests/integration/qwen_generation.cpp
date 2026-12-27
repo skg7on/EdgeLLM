@@ -31,6 +31,7 @@
 #include <map>
 #include <optional>
 #include <ostream>
+#include <span>
 #include <sstream>
 #include <streambuf>
 #include <string>
@@ -523,6 +524,103 @@ void test_terminal_controls(const ModelRoot &root, const LocalRecipe &recipe,
     if (ids_run) {
       CHECK(ids_run.value().generated_ids == std::vector<TokenId>({235}));
       CHECK(ids_out.str() == "235\n");
+    }
+  }
+
+  // A stop completed by a deferred standalone space (or by bytes finalized
+  // at end of stream) ends on the completing token without an extra forward.
+  {
+    const std::vector<TokenId> five_hundred(5, 100);
+    const std::vector<TokenId> first_five{235, 198, 32, 13, 220};
+    const std::string stop_output("\xEF\xBF\xBD\nA.", 6);
+    const std::string id_lines = "235\n198\n32\n13\n220\n";
+    for (const bool render_text : {false, true}) {
+      for (const std::uint32_t cap : {8u, 5u}) {
+        std::ostringstream out;
+        auto run = run_qwen_generation(root, recipe, &tokenizer, five_hundred,
+                                       greedy_options(cap, render_text, {" "}),
+                                       out, []() { return false; });
+        CHECK(run.has_value());
+        if (run) {
+          CHECK(run.value().generated_ids == first_five);
+          CHECK(run.value().forward_calls == 5);
+          CHECK(run.value().reason == FinishReason::stop);
+          CHECK(out.str() == (render_text ? stop_output : id_lines));
+        }
+      }
+    }
+    // Multi-token stop whose final character is a deferred standalone space.
+    for (const bool render_text : {false, true}) {
+      std::ostringstream out;
+      auto run = run_qwen_generation(root, recipe, &tokenizer, five_hundred,
+                                     greedy_options(8, render_text, {". "}),
+                                     out, []() { return false; });
+      CHECK(run.has_value());
+      if (run) {
+        CHECK(run.value().generated_ids == first_five);
+        CHECK(run.value().forward_calls == 5);
+        CHECK(run.value().reason == FinishReason::stop);
+        CHECK(out.str() ==
+              (render_text ? std::string("\xEF\xBF\xBD\nA", 5) : id_lines));
+      }
+    }
+    // Finalization of the incomplete token 235 completes a stop on the last
+    // allowed token: the stop reason must replace max_tokens.
+    for (const bool render_text : {false, true}) {
+      std::ostringstream out;
+      auto run =
+          run_qwen_generation(root, recipe, &tokenizer, five_hundred,
+                              greedy_options(1, render_text, {"\xEF\xBF\xBD"}),
+                              out, []() { return false; });
+      CHECK(run.has_value());
+      if (run) {
+        CHECK(run.value().generated_ids == std::vector<TokenId>({235}));
+        CHECK(run.value().forward_calls == 1);
+        CHECK(run.value().reason == FinishReason::stop);
+        CHECK(out.str() == (render_text ? std::string() : "235\n"));
+      }
+    }
+    // Prompt [126] emits 235 then 126 (raw byte 0xC2 held as an incomplete
+    // UTF-8 lead). At the cap the two U+FFFD bytes only complete the stop at
+    // finalization.
+    const std::vector<TokenId> incomplete_prompt{126};
+    std::ostringstream final_out;
+    auto final_run = run_qwen_generation(
+        root, recipe, &tokenizer, incomplete_prompt,
+        greedy_options(2, /*render_text=*/true, {"\xEF\xBF\xBD\xEF\xBF\xBD"}),
+        final_out, []() { return false; });
+    CHECK(final_run.has_value());
+    if (final_run) {
+      CHECK(final_run.value().generated_ids ==
+            std::vector<TokenId>({235, 126}));
+      CHECK(final_run.value().forward_calls == 2);
+      CHECK(final_run.value().reason == FinishReason::stop);
+      CHECK(final_out.str().empty());
+    }
+    // Token 9284 (raw bytes F0 9F) is held as a valid incomplete UTF-8 prefix
+    // and only yields U+FFFD at finalization, completing a stop there.
+    std::ostringstream renderer_out;
+    auto renderer_result = edgellm::cli::OutputRenderer::create(
+        renderer_out, /*render_text=*/true, {"\xEF\xBF\xBD"},
+        edgellm::cli::PieceDecoder([&tokenizer](TokenId token) {
+          return tokenizer.decode_piece(token);
+        }),
+        edgellm::cli::RenderPolicy::qwen_locked_detokenizer);
+    CHECK(renderer_result.has_value());
+    if (renderer_result) {
+      auto renderer = std::move(renderer_result.value());
+      auto emitted = renderer.emit(9284);
+      CHECK(emitted.has_value());
+      if (emitted) {
+        CHECK(!emitted.value());
+      }
+      CHECK(renderer_out.str().empty());
+      auto finished = renderer.finish();
+      CHECK(finished.has_value());
+      if (finished) {
+        CHECK(finished.value());
+      }
+      CHECK(renderer_out.str().empty());
     }
   }
 

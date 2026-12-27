@@ -953,13 +953,6 @@ QwenTokenizer::encode_user(std::string_view user_text, bool thinking) const {
 
 namespace {
 
-bool ends_with_replacement(std::string_view text) {
-  return text.size() >= 3 &&
-         static_cast<std::uint8_t>(text[text.size() - 3]) == 0xEF &&
-         static_cast<std::uint8_t>(text[text.size() - 2]) == 0xBF &&
-         static_cast<std::uint8_t>(text[text.size() - 1]) == 0xBD;
-}
-
 void append_replacement(std::string &out) { out += "\xEF\xBF\xBD"; }
 
 void append_code_point(std::string &out, std::uint32_t code_point) {
@@ -980,14 +973,34 @@ void append_code_point(std::string &out, std::uint32_t code_point) {
   }
 }
 
-// Equivalent to bytes.decode("utf-8", "replace") using maximal-subpart
-// replacement, matching the locked Python detokenizer finalization.
-std::string decode_utf8_replacing(std::string_view bytes) {
+} // namespace
+
+std::string QwenStreamingDetokenizer::consume(std::string_view raw_bytes,
+                                              bool final) {
+  // Mirror the locked _decode_bytes mapping quirk: the byte-zero glyph maps
+  // to raw 0x00 through decode_piece, while the locked streaming decoder
+  // UTF-8-encodes that glyph (U+0100, c4 80) instead of appending a NUL byte.
+  std::string input;
+  input.reserve(pending_.size() + raw_bytes.size() * 2);
+  input.append(pending_);
+  pending_.clear();
+  for (const char character : raw_bytes) {
+    if (character == '\0') {
+      input.push_back(static_cast<char>(0xC4));
+      input.push_back(static_cast<char>(0x80));
+    } else {
+      input.push_back(character);
+    }
+  }
+
+  // Equivalent to Python bytes.decode("utf-8", "replace") with maximal-subpart
+  // replacement, except a valid incomplete trailing sequence is kept pending
+  // until more bytes arrive or finalize() replaces it with U+FFFD.
   std::string out;
-  out.reserve(bytes.size());
+  out.reserve(input.size());
   std::size_t index = 0;
-  while (index < bytes.size()) {
-    const auto b0 = static_cast<std::uint8_t>(bytes[index]);
+  while (index < input.size()) {
+    const auto b0 = static_cast<std::uint8_t>(input[index]);
     if (b0 < 0x80) {
       out.push_back(static_cast<char>(b0));
       ++index;
@@ -1017,12 +1030,16 @@ std::string decode_utf8_replacing(std::string_view bytes) {
       ++index;
       continue;
     }
-    if (index + 1 >= bytes.size()) {
+    if (index + 1 >= input.size()) {
+      if (!final) {
+        pending_.assign(input.substr(index));
+        break;
+      }
       append_replacement(out);
       ++index;
       continue;
     }
-    const auto b1 = static_cast<std::uint8_t>(bytes[index + 1]);
+    const auto b1 = static_cast<std::uint8_t>(input[index + 1]);
     if (b1 < second_min || b1 > second_max) {
       append_replacement(out);
       ++index;
@@ -1033,12 +1050,16 @@ std::string decode_utf8_replacing(std::string_view bytes) {
       index += 2;
       continue;
     }
-    if (index + 2 >= bytes.size()) {
+    if (index + 2 >= input.size()) {
+      if (!final) {
+        pending_.assign(input.substr(index));
+        break;
+      }
       append_replacement(out);
       index += 2;
       continue;
     }
-    const auto b2 = static_cast<std::uint8_t>(bytes[index + 2]);
+    const auto b2 = static_cast<std::uint8_t>(input[index + 2]);
     if ((b2 & 0xC0) != 0x80) {
       append_replacement(out);
       index += 2;
@@ -1050,12 +1071,16 @@ std::string decode_utf8_replacing(std::string_view bytes) {
       index += 3;
       continue;
     }
-    if (index + 3 >= bytes.size()) {
+    if (index + 3 >= input.size()) {
+      if (!final) {
+        pending_.assign(input.substr(index));
+        break;
+      }
       append_replacement(out);
       index += 3;
       continue;
     }
-    const auto b3 = static_cast<std::uint8_t>(bytes[index + 3]);
+    const auto b3 = static_cast<std::uint8_t>(input[index + 3]);
     if ((b3 & 0xC0) != 0x80) {
       append_replacement(out);
       index += 3;
@@ -1065,43 +1090,23 @@ std::string decode_utf8_replacing(std::string_view bytes) {
                                ((b2 & 0x3F) << 6) | (b3 & 0x3F));
     index += 4;
   }
+  if (final) {
+    pending_.clear();
+  }
+  if (!leading_resolved_ && !out.empty()) {
+    leading_resolved_ = true;
+    if (out.front() == ' ') {
+      out.erase(out.begin());
+    }
+  }
   return out;
 }
 
-} // namespace
-
-std::string QwenStreamingDetokenizer::trim_and_record(std::string text) {
-  if (text.empty()) {
-    return {};
-  }
-  if (!emitted_nonempty_ && text.front() == ' ') {
-    text.erase(text.begin());
-  }
-  if (!text.empty()) {
-    emitted_nonempty_ = true;
-  }
-  return text;
-}
-
 std::string QwenStreamingDetokenizer::add_piece(std::string_view raw_bytes) {
-  pending_.append(raw_bytes);
-  std::string decoded = decode_utf8_replacing(pending_);
-  const bool single_space = raw_bytes.size() == 1 && raw_bytes.front() == ' ';
-  if (ends_with_replacement(decoded) || single_space) {
-    return {};
-  }
-  pending_.clear();
-  return trim_and_record(std::move(decoded));
+  return consume(raw_bytes, false);
 }
 
-std::string QwenStreamingDetokenizer::finalize() {
-  if (pending_.empty()) {
-    return {};
-  }
-  std::string decoded = decode_utf8_replacing(pending_);
-  pending_.clear();
-  return trim_and_record(std::move(decoded));
-}
+std::string QwenStreamingDetokenizer::finalize() { return consume({}, true); }
 
 Result<std::string> QwenTokenizer::decode_piece(TokenId token_id) const {
   if (token_id < 0) {

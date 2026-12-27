@@ -467,9 +467,9 @@
         "8d"
       ],
       "feed_outputs_hex": [
-        ""
+        "efbfbd"
       ],
-      "finish_utf8_hex": "efbfbd",
+      "finish_utf8_hex": "",
       "id": "incomplete-single-byte-235",
       "matched_stop": false,
       "output_utf8_hex": "efbfbd",
@@ -572,9 +572,9 @@
         "",
         "0941",
         "0d0a",
-        ""
+        "20"
       ],
-      "finish_utf8_hex": "20",
+      "finish_utf8_hex": "",
       "id": "leading-space-trim",
       "matched_stop": false,
       "output_utf8_hex": "09410d0a20",
@@ -585,8 +585,33 @@
         319,
         220
       ]
+    },
+    {
+      "decode_pieces_hex": [
+        "00"
+      ],
+      "feed_outputs_hex": [
+        "c480"
+      ],
+      "finish_utf8_hex": "",
+      "id": "byte-zero-188",
+      "matched_stop": false,
+      "output_utf8_hex": "c480",
+      "stop_strings": [],
+      "token_ids": [
+        188
+      ]
     }
   ],
+  "streaming_single_token_scan": {
+    "defined_ids": 151665,
+    "digest_input": "sha256 over u32le byte length then UTF-8 bytes of the locked MLX-LM BPEStreamingDetokenizer add_token/finalize output for each defined token ID 0..151664 in ascending order",
+    "sha256": "e0908e8916bec0cbd6ebe2ea07f419d5f2abb157cd3286ac2bcf7bc2c99a5dc7",
+    "token_188": {
+      "decode_piece_hex": "00",
+      "rendered_utf8_hex": "c480"
+    }
+  },
   "template_arguments": {
     "add_generation_prompt": true
   },

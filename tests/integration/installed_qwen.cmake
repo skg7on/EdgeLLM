@@ -408,6 +408,78 @@ foreach(_token_text_mode IN ITEMS OFF ON)
   endif()
 endforeach()
 
+# Stop strings completed by a standalone space token, a multi-token stop
+# ending in whitespace, and finalization bytes must end on the completing
+# token, hide stop bytes and win over the output cap.
+string(ASCII 239 191 189 _fffd_stop)
+function(_edgellm_run_qwen_stop_case label expected_stdout_hex
+    expected_stats)
+  set(_out "${EDGELLM_WORK_DIR}/${label}.out")
+  set(_err "${EDGELLM_WORK_DIR}/${label}.err")
+  execute_process(
+    COMMAND ${_env} "${_cli}" generate
+      --model "${QWEN25_MODEL_ROOT}" ${ARGN}
+    WORKING_DIRECTORY "${_empty}"
+    RESULT_VARIABLE _rc
+    OUTPUT_FILE "${_out}"
+    ERROR_FILE "${_err}")
+  if(NOT _rc EQUAL 0)
+    message(FATAL_ERROR
+      "installed Qwen ${label} failed (${_rc})")
+  endif()
+  file(READ "${_out}" _hex HEX)
+  if(NOT "${_hex}" STREQUAL "${expected_stdout_hex}")
+    message(FATAL_ERROR
+      "installed Qwen ${label} stdout hex '${_hex}' != "
+      "'${expected_stdout_hex}'")
+  endif()
+  file(READ "${_err}" _err_text)
+  string(STRIP "${_err_text}" _err_trimmed)
+  if(NOT "${_err_trimmed}" STREQUAL "${expected_stats}")
+    message(FATAL_ERROR
+      "installed Qwen ${label} stats mismatch; expected '${expected_stats}'\n"
+      "stderr:\n${_err_text}")
+  endif()
+endfunction()
+
+set(_five_token_ids_hex "3233350a3139380a33320a31330a3232300a")
+set(_stop_text_hex "efbfbd0a412e")
+set(_multi_stop_text_hex "efbfbd0a41")
+_edgellm_run_qwen_stop_case("stop-space-cap8-id"
+  "${_five_token_ids_hex}"
+  "stats: prompt_tokens=5 emitted=5 forward_calls=5 status=stop"
+  --tokens "[100,100,100,100,100]" --max-new-tokens 8 --stop " ")
+_edgellm_run_qwen_stop_case("stop-space-cap8-text"
+  "${_stop_text_hex}"
+  "stats: prompt_tokens=5 emitted=5 forward_calls=5 status=stop"
+  --tokens "[100,100,100,100,100]" --max-new-tokens 8 --stop " " --text)
+_edgellm_run_qwen_stop_case("stop-space-cap5-id"
+  "${_five_token_ids_hex}"
+  "stats: prompt_tokens=5 emitted=5 forward_calls=5 status=stop"
+  --tokens "[100,100,100,100,100]" --max-new-tokens 5 --stop " ")
+_edgellm_run_qwen_stop_case("stop-space-cap5-text"
+  "${_stop_text_hex}"
+  "stats: prompt_tokens=5 emitted=5 forward_calls=5 status=stop"
+  --tokens "[100,100,100,100,100]" --max-new-tokens 5 --stop " " --text)
+_edgellm_run_qwen_stop_case("stop-multi-whitespace-id"
+  "${_five_token_ids_hex}"
+  "stats: prompt_tokens=5 emitted=5 forward_calls=5 status=stop"
+  --tokens "[100,100,100,100,100]" --max-new-tokens 8 --stop ". ")
+_edgellm_run_qwen_stop_case("stop-multi-whitespace-text"
+  "${_multi_stop_text_hex}"
+  "stats: prompt_tokens=5 emitted=5 forward_calls=5 status=stop"
+  --tokens "[100,100,100,100,100]" --max-new-tokens 8 --stop ". " --text)
+_edgellm_run_qwen_stop_case("stop-finalized-replacement-id"
+  "3233350a"
+  "stats: prompt_tokens=5 emitted=1 forward_calls=1 status=stop"
+  --tokens "[100,100,100,100,100]" --max-new-tokens 1
+  --stop "${_fffd_stop}")
+_edgellm_run_qwen_stop_case("stop-finalized-replacement-text"
+  ""
+  "stats: prompt_tokens=5 emitted=1 forward_calls=1 status=stop"
+  --tokens "[100,100,100,100,100]" --max-new-tokens 1
+  --stop "${_fffd_stop}" --text)
+
 # Token-ID replay from prompt-ids.json, without and with --text.
 set(_ids_out "${EDGELLM_WORK_DIR}/ids.out")
 set(_ids_err "${EDGELLM_WORK_DIR}/ids.err")

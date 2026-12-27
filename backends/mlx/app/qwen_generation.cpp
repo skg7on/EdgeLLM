@@ -812,9 +812,13 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
     }
   }
 
-  if (auto rendered_tail = renderer.finish(); !rendered_tail) {
+  auto rendered_tail = renderer.finish();
+  if (!rendered_tail) {
     notify_cache_snapshot();
     return fail_run(rendered_tail.error());
+  }
+  if (rendered_tail.value() && reason != FinishReason::cancelled) {
+    reason = FinishReason::stop;
   }
   run.reason = reason;
   run.committed_kv = cache.committed_kv();

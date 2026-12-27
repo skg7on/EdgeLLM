@@ -24,6 +24,7 @@ arrays stay outside Git; only digests are reported on standard output.
 """
 
 import argparse
+import codecs
 import hashlib
 import json
 import os
@@ -78,21 +79,41 @@ class LockedDetokenizer:
 
     All rendered UTF-8 bytes, including leading-space trimming and U+FFFD
     finalization of incomplete trailing bytes, come from the locked reference
-    detokenizer's ``add_token`` and ``finalize`` methods.
+    detokenizer's ``add_token`` and ``finalize`` methods. ``piece_bytes``
+    exposes the raw BPE byte sequence of one token for stop-timing checks only.
     """
 
     def __init__(self, tokenizer):
+        from mlx_lm.tokenizer_utils import BPEStreamingDetokenizer
+
+        BPEStreamingDetokenizer.make_byte_decoder()
+        self._byte_decoder = BPEStreamingDetokenizer._byte_decoder
         self._tokenizer = tokenizer
         self._detokenizer = tokenizer.detokenizer
         self._detokenizer.reset()
 
-    def add_token(self, token_id):
+    def _token_string(self, token_id):
         if type(token_id) is not int or token_id < 0:
             raise ValueError(f"invalid token ID {token_id!r}")
         token = self._tokenizer.convert_ids_to_tokens(token_id)
         if token is None or not isinstance(token, str) or token == "":
             raise ValueError(f"missing token ID {token_id}")
+        return token
+
+    def add_token(self, token_id):
+        self._token_string(token_id)
         self._detokenizer.add_token(token_id)
+
+    def piece_bytes(self, token_id):
+        token = self._token_string(token_id)
+        out = bytearray()
+        for character in token:
+            byte = self._byte_decoder.get(character)
+            if byte is None:
+                out.extend(character.encode("utf-8"))
+            else:
+                out.append(byte)
+        return bytes(out)
 
     @property
     def last_segment(self):
@@ -100,6 +121,36 @@ class LockedDetokenizer:
 
     def finalize(self):
         self._detokenizer.finalize()
+
+
+class EagerStream:
+    """Bounded eager renderer mirroring the C++ QwenStreamingDetokenizer.
+
+    Emits decoded UTF-8 bytes as soon as they can no longer change, trimming
+    one leading space and holding only an incomplete UTF-8 suffix until it
+    completes or finalizes as U+FFFD. A raw NUL byte maps to the locked
+    detokenizer's UTF-8 encoding of the byte-zero glyph (c4 80). Stop timing is
+    checked against this logical byte stream while all emitted receipt bytes
+    still come from the locked detokenizer above.
+    """
+
+    def __init__(self):
+        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self._leading_resolved = False
+
+    def _trim(self, text):
+        if not self._leading_resolved and text:
+            self._leading_resolved = True
+            if text[0] == " ":
+                text = text[1:]
+        return text.encode("utf-8")
+
+    def add_piece(self, raw_bytes):
+        converted = bytes(raw_bytes).replace(b"\x00", b"\xc4\x80")
+        return self._trim(self._decoder.decode(converted, final=False))
+
+    def finalize(self):
+        return self._trim(self._decoder.decode(b"", final=True))
 
 
 class StopMatcher:
@@ -198,10 +249,13 @@ def render_cli_output(prompt_ids, max_new_tokens, cap, stop_ids, forward,
 
     ``forward`` follows ``export_mlx_lm.run_case``. ``detokenizer_factory``
     returns a fresh object with the locked MLX-LM detokenizer interface
-    (``add_token``, ``last_segment`` and ``finalize``). The terminal EOS token
-    is retained in ``generated_ids`` exactly once but its bytes are hidden; a
-    token completing a stop string is retained with only bytes before the stop
-    emitted.
+    (``add_token``, ``last_segment``, ``finalize`` and ``piece_bytes``). The
+    terminal EOS token is retained in ``generated_ids`` exactly once but its
+    bytes are hidden; a token completing a stop string is retained with only
+    bytes before the stop emitted. Stop completion is checked against the
+    bounded eager byte stream so a stop completed by a deferred standalone
+    space ends on that token, and a stop completed while finalizing bytes
+    reports ``stop`` instead of the output cap.
     """
     if not prompt_ids:
         raise ValueError("prompt must not be empty")
@@ -212,7 +266,10 @@ def render_cli_output(prompt_ids, max_new_tokens, cap, stop_ids, forward,
     stop_ids = set(stop_ids)
     detokenizer = detokenizer_factory()
     decoder = StopMatcher(stop_strings)
+    eager = EagerStream() if stop_strings else None
+    eager_decoder = StopMatcher(stop_strings) if stop_strings else None
     output = bytearray()
+    finalized = False
 
     def emit_segment():
         piece = detokenizer.last_segment
@@ -221,6 +278,14 @@ def render_cli_output(prompt_ids, max_new_tokens, cap, stop_ids, forward,
         if piece:
             output.extend(decoder.feed(piece.encode("utf-8")))
 
+    def flush_final():
+        nonlocal finalized
+        if finalized:
+            return
+        finalized = True
+        detokenizer.finalize()
+        emit_segment()
+
     def on_emit(token):
         if token in stop_ids:
             return "eos"
@@ -228,6 +293,19 @@ def render_cli_output(prompt_ids, max_new_tokens, cap, stop_ids, forward,
         emit_segment()
         if decoder.matched_stop:
             return "stop"
+        if eager is not None:
+            eager_out = eager.add_piece(detokenizer.piece_bytes(token))
+            if eager_out:
+                eager_decoder.feed(eager_out)
+            if eager_decoder.matched_stop:
+                # Locked detokenizer bytes up to the stop may still be
+                # pending; finalize through the same stop cutter so only the
+                # independently decoded prefix before the stop is retained.
+                flush_final()
+                if not decoder.matched_stop:
+                    raise ValueError(
+                        "eager stop does not match locked detokenizer bytes")
+                return "stop"
         return None
 
     steps = run_case(prompt_ids, [len(prompt_ids)], max_new_tokens, cap,
@@ -238,10 +316,11 @@ def render_cli_output(prompt_ids, max_new_tokens, cap, stop_ids, forward,
     reference_stop_reason = steps[-1]["stop_reason"] if steps else None
     finish_reason = normalize_finish_reason(reference_stop_reason)
     if not decoder.matched_stop:
-        detokenizer.finalize()
-        emit_segment()
-        if not decoder.matched_stop:
-            output.extend(decoder.finish())
+        flush_final()
+    if decoder.matched_stop:
+        finish_reason = "stop"
+    else:
+        output.extend(decoder.finish())
 
     return {
         "history": list(prompt_ids) + generated_ids,

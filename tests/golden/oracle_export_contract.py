@@ -125,6 +125,11 @@ class FakeDetokenizer:
         self.added.append(token_id)
         self._last = self._pieces[token_id]
 
+    def piece_bytes(self, token_id):
+        if token_id not in self._pieces:
+            raise ValueError(f"missing token ID {token_id}")
+        return self._pieces[token_id].encode("utf-8")
+
     @property
     def last_segment(self):
         return self._last
@@ -132,6 +137,53 @@ class FakeDetokenizer:
     def finalize(self):
         self.finalized = True
         self._last = self._final
+
+
+class LockedByteDetokenizer:
+    """Test fake reproducing locked streaming deferral over raw BPE pieces."""
+
+    def __init__(self, pieces):
+        self._pieces = dict(pieces)
+        self._pending = b""
+        self._text = ""
+        self._last = ""
+        self.added = []
+        self.finalized = False
+
+    def add_token(self, token_id):
+        if token_id not in self._pieces:
+            raise ValueError(f"missing token ID {token_id}")
+        self.added.append(token_id)
+        raw = self._pieces[token_id]
+        self._pending += raw
+        converted = self._pending.replace(b"\x00", b"\xc4\x80")
+        text = converted.decode("utf-8", "replace")
+        if not text.endswith("\ufffd") and raw != b" ":
+            self._pending = b""
+            self._last = self._maybe_trim(text)
+        else:
+            self._last = ""
+
+    def piece_bytes(self, token_id):
+        if token_id not in self._pieces:
+            raise ValueError(f"missing token ID {token_id}")
+        return self._pieces[token_id]
+
+    @property
+    def last_segment(self):
+        return self._last
+
+    def finalize(self):
+        self.finalized = True
+        text = self._pending.decode("utf-8", "replace")
+        self._pending = b""
+        self._last = self._maybe_trim(text)
+
+    def _maybe_trim(self, text):
+        if text.startswith(" ") and not self._text:
+            text = text[1:]
+        self._text += text
+        return text
 
 
 class QwenCliExporterTests(unittest.TestCase):
@@ -164,6 +216,16 @@ class QwenCliExporterTests(unittest.TestCase):
             return next(iterator)
 
         return forward
+
+    def _byte_detokenizer(self, pieces):
+        made = []
+
+        def create():
+            instance = LockedByteDetokenizer(pieces)
+            made.append(instance)
+            return instance
+
+        return create, made
 
     def _receipt(self, result, **overrides):
         from tools.oracle.export_qwen_cli import make_cli_receipt
@@ -304,6 +366,91 @@ class QwenCliExporterTests(unittest.TestCase):
         result = render_cli_output(
             [1, 2], 1, 16, [99], self._forward([50], calls), create)
         self.assertEqual("🙂".encode(), result["output_bytes"])
+
+    def test_deferred_space_stop_ends_on_stop_token_without_extra_forward(self):
+        from tools.oracle.export_qwen_cli import render_cli_output
+
+        for max_new_tokens in (8, 2):
+            calls = []
+            create, made = self._byte_detokenizer(
+                {50: b"A", 51: b" ", 52: b"EXTRA"})
+            result = render_cli_output(
+                [1, 2], max_new_tokens, 16, [99],
+                self._forward([50, 51, 52], calls), create,
+                stop_strings=[" "])
+            self.assertEqual(2, len(calls))
+            self.assertEqual([50, 51], result["generated_ids"])
+            self.assertEqual(2, result["forward_calls"])
+            self.assertEqual(b"A", result["output_bytes"])
+            self.assertEqual("41", result["decoded_utf8_hex"])
+            self.assertEqual("stop", result["finish_reason"])
+            self.assertEqual("stop", result["reference_stop_reason"])
+            self.assertEqual(2, result["output_count"])
+            self.assertEqual([50, 51], made[0].added)
+            self.assertTrue(made[0].finalized)
+
+    def test_multi_token_stop_ending_in_whitespace_stops_early(self):
+        from tools.oracle.export_qwen_cli import render_cli_output
+
+        calls = []
+        create, made = self._byte_detokenizer(
+            {50: b"hello", 51: b".", 52: b" ", 53: b"tail"})
+        result = render_cli_output(
+            [1, 2], 8, 16, [99], self._forward([50, 51, 52, 53], calls),
+            create, stop_strings=[". "])
+        self.assertEqual(3, len(calls))
+        self.assertEqual([50, 51, 52], result["generated_ids"])
+        self.assertEqual(b"hello", result["output_bytes"])
+        self.assertEqual("stop", result["finish_reason"])
+        self.assertEqual([50, 51, 52], made[0].added)
+
+    def test_finalization_stop_replaces_max_tokens_reason(self):
+        from tools.oracle.export_qwen_cli import render_cli_output
+
+        calls = []
+        create, made = self._byte_detokenizer({50: b"\xf0\x9f"})
+        result = render_cli_output(
+            [1, 2], 1, 16, [99], self._forward([50], calls), create,
+            stop_strings=["\ufffd"])
+        self.assertEqual(1, len(calls))
+        self.assertEqual([50], result["generated_ids"])
+        self.assertEqual(1, result["forward_calls"])
+        self.assertEqual(b"", result["output_bytes"])
+        self.assertEqual("stop", result["finish_reason"])
+        self.assertEqual("length", result["reference_stop_reason"])
+        self.assertTrue(made[0].finalized)
+
+    def test_byte_zero_token_renders_like_locked_detokenizer(self):
+        from tools.oracle.export_qwen_cli import render_cli_output
+
+        calls = []
+        create, _ = self._byte_detokenizer({50: b"\x00"})
+        result = render_cli_output(
+            [1, 2], 1, 16, [99], self._forward([50], calls), create)
+        self.assertEqual([50], result["generated_ids"])
+        self.assertEqual(b"\xc4\x80", result["output_bytes"])
+        self.assertEqual("c480", result["decoded_utf8_hex"])
+        self.assertEqual("max_tokens", result["finish_reason"])
+
+    def test_long_space_run_is_trimmed_and_bounded(self):
+        from tools.oracle.export_qwen_cli import EagerStream, render_cli_output
+
+        eager = EagerStream()
+        pieces = [eager.add_piece(b" ") for _ in range(2048)]
+        self.assertEqual(2047, sum(len(piece) for piece in pieces))
+        self.assertEqual(b"", eager.finalize())
+        self.assertEqual(b"", EagerStream().finalize())
+        zero = EagerStream()
+        self.assertEqual(b"\xc4\x80", zero.add_piece(b"\x00"))
+        self.assertEqual(b"", zero.finalize())
+        calls = []
+        create, _ = self._byte_detokenizer({50: b" "})
+        result = render_cli_output(
+            [1, 2], 2048, 4096, [99],
+            lambda *_args: 50, create)
+        self.assertEqual(2048, result["output_count"])
+        self.assertEqual(2048, result["forward_calls"])
+        self.assertEqual(b" " * 2047, result["output_bytes"])
 
     def test_missing_token_id_is_rejected(self):
         from tools.oracle.export_qwen_cli import render_cli_output
