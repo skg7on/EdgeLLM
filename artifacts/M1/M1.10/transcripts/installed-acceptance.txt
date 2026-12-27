@@ -1,0 +1,23 @@
+T-M1-10 installed offline acceptance (revision 52ffed7ad5797933f36310c370f7f2d8dba4774e)
+Relocated install from EDGELLM_TESTS=OFF Release build, cleared environment:
+  env -i PATH=$MOVED/bin HOME=$EMPTY TMPDIR=$EMPTY
+Command (accepted prompt omitted from logs; input digest in receipt):
+  edgellm generate --model "$QWEN3_MODEL_ROOT/" --prompt 'explain how kv cache works'     --max-new-tokens 256 --text
+  exit=0
+  stream probe: first_byte_alive=1 child_exit=0
+  stdout bytes=1266 sha256=d32044a40d2dcad087b478014ebf566af4024c0a15cfa92f1dbf4c82a8ceb351
+  stderr: stats: prompt_tokens=17 emitted=256 forward_calls=256 status=max_tokens
+  explicit --greedy: identical stdout bytes/digest
+  --prompt without --text: exact 256 ID lines (generated_ids_sha256=1c421d60...)
+  --tokens false/prompt-ids.json: exact IDs and exact text digest
+  --tokens 16 x 100 max-new 4 --greedy: [804,198,220,220]
+  --prompt 'hi' max-new 32 --greedy --text: 36 bytes, EOS status, Unicode U+1F60A preserved
+  --tokens false/prompt-ids.json max-new 2 --text --stop ' Cache': stdout 'KV', status=stop
+Receipt identity:
+  false/cli.json profile qwen3-4b-4bit, lock sha 8e2a5d39..., revision 4dcb3d10...,
+  template sha 87a2728c..., config sha d7f0811a...; Qwen2.5 receipt rejected by identity
+  thinking-on receipt validated independently (13 IDs, rendered/ID hashes match)
+Rejected before generation with empty stdout and no stats:
+  manifest-only lock directory; Qwen2.5 config view
+  installed package contains no native/helper/python; otool shows @rpath/libmlx.dylib only
+  snapshot digests unchanged before/after

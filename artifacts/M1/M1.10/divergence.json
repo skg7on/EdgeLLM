@@ -1,0 +1,128 @@
+{
+  "after": {
+    "candidate_ids_match": true,
+    "change": "native_bench now mirrors MLX-LM generate_step prefill boundaries (prompt[:-1], then the last prompt token) and the replay harness feeds the recorded 15+1 chunks",
+    "first_divergence_output_index": null,
+    "matched_chunk_replay": "T-M1-10.bf16 (teacher-forced and free greedy) passes exact IDs, all candidate IDs and frozen logit tolerance checks",
+    "native_tokens": [
+      804,
+      198,
+      16,
+      13,
+      3070
+    ],
+    "raw_logits_max_tolerance_path": "artifacts/M0/M0.03/tolerances/qwen3-4b.json (bfloat16 atol=0.0005, rtol=0.008) unchanged",
+    "reference_tokens": [
+      804,
+      198,
+      16,
+      13,
+      3070
+    ],
+    "status": "PASS"
+  },
+  "before": {
+    "cause": "Mismatched prefill chunk boundaries: the native benchmark forwarded all 16 prompt tokens in one step while the MLX-LM reference split the same prompt into 15+1. The reference's bfloat16 logits at output index 2 are an exact tie (margin 0.0) resolved to the lower ID 16; the full-prefill path's logits differ by one bfloat16 step (top-two margin 0.0625, choosing 220). No tolerance was widened and no precision was changed.",
+    "first_divergence_output_index": 2,
+    "historical_failing_revision": "c3ab5a68b2371348f4c48c2313b5ad3cded67680",
+    "historical_failure_status": "FAIL (preserved in artifacts/M1/M1.07/README.md and gate.json)",
+    "native_full_prefill_decode1_margin": 0.0625,
+    "native_full_prefill_decode1_top_ids": [
+      220,
+      16
+    ],
+    "native_selected_id": 220,
+    "native_tokens": [
+      804,
+      198,
+      220,
+      220,
+      16
+    ],
+    "pre_fix_native_revision": "f406e09 (M1.10 implementation base before aligning native benchmark prefill boundaries)",
+    "reference_dtype": "bfloat16",
+    "reference_margin": 0.0,
+    "reference_raw_candidates": [
+      {
+        "id": 16,
+        "score": 14.0625
+      },
+      {
+        "id": 220,
+        "score": 14.0625
+      },
+      {
+        "id": 12,
+        "score": 13.5625
+      },
+      {
+        "id": 286,
+        "score": 13.4375
+      }
+    ],
+    "reference_selected_id": 16,
+    "reference_selection_candidates": [
+      {
+        "id": 16,
+        "score": -3.0625
+      },
+      {
+        "id": 220,
+        "score": -3.0625
+      },
+      {
+        "id": 12,
+        "score": -3.5625
+      },
+      {
+        "id": 286,
+        "score": -3.6875
+      }
+    ],
+    "reference_tied_max_ids": [
+      16,
+      220
+    ],
+    "reference_tokens": [
+      804,
+      198,
+      16,
+      13,
+      3070
+    ]
+  },
+  "generated": "2026-12-27",
+  "historical_report_commit": "c3ab5a68b2371348f4c48c2313b5ad3cded67680",
+  "input": {
+    "config_sha256": "sha256:b5efdcf3b0035a3638e7228dad4d85f5c4a23f156eb7cdb0b44c8366a5d34d9b",
+    "decode_count": 4,
+    "description": "M1.07 repeated-ID benchmark: 16 tokens of ID 100, decode_count 4",
+    "input_ids_sha256": "3090ed5ee8e290fcc420860442f61473de73bec8c5a1e7ff354b2cf52e1f962d",
+    "lock_sha256": "8e2a5d39ac06659d5e05f5417cbde12495103e5cc122b673d9f708ec7b797685",
+    "model_revision": "4dcb3d101c2a062e5c1d4bb173588c54ea6c4d25",
+    "output_count": 5,
+    "prompt_count": 16,
+    "replay_case_sha256": "ca6c403f5a66b60bc04236586b21d222c5d583a3593985d174c532f21c637d22",
+    "replay_reference_sha256": "652852cca4ff519fa012a5eff3eba43aa7c07b98bd66a46c4787e26458075e26"
+  },
+  "schedule": {
+    "cache_dtype": "bfloat16",
+    "native_after_chunk_sizes": [
+      15,
+      1
+    ],
+    "native_before_chunk_sizes": [
+      16
+    ],
+    "reference_chunk_sizes": [
+      15,
+      1
+    ],
+    "reference_source": "MLX-LM generate_step with prefill_step_size=16 processes prompt[:-1] then the last token",
+    "selection_semantics": "MLX-LM generate_step selects argmax of bfloat16 logprobs; raw logits are recorded alongside the selection input"
+  },
+  "schema": 1,
+  "status": "RESOLVED",
+  "target": "apple-m5",
+  "work_package": "M1.10"
+}

@@ -36,20 +36,25 @@ or misplaced. Evidence: `artifacts/M1/M1.07/`.
 The native Qwen2.5 benchmark matches the reference greedy IDs. The
 [standalone generator](../artifacts/M1/M1.07/native-generate-dense-parity.md)
 exercises bounded dense commits with token IDs. The installed `edgellm`
-command accepts `tiny-gqa` and the measured Qwen2.5-1.5B-Instruct text profile;
-see [M1.09 evidence](../artifacts/M1/M1.09/README.md).
+command accepts `tiny-gqa`, the measured Qwen2.5-1.5B-Instruct FP16 text
+profile and the measured Qwen3-4B BF16 text profile; see
+[M1.09 evidence](../artifacts/M1/M1.09/README.md) and
+[M1.10 evidence](../artifacts/M1/M1.10/README.md).
 
 ### Native CLI support
 
 | Locked snapshot | Native MLX evidence today | Native text | Required checks |
 |---|---|---|---|
 | Qwen2.5-1.5B-Instruct, FP16 KV | Verified local resolution, token-ID control and direct FP16 native text ([M1.09](../artifacts/M1/M1.09/README.md)) | **PASS** | [M1.09](implementation/detailed/M1-native-inference.md#m109--native-qwen25-text-generation), `T-M2-06.qwen25`, `T-M7-05.qwen25` |
-| Qwen3-4B, BF16 KV | Real prefill matches, [greedy decode fails at a near-tie](../artifacts/M1/M1.07/README.md) | `NOT_RUN` | [M1.10](implementation/detailed/M1-native-inference.md#m110--native-qwen3-4b-inference-and-text-generation), `T-M2-06.qwen3`, `T-M7-05.qwen3` |
+| Qwen3-4B, BF16 KV | Verified local resolution, both thinking templates, BF16 direct replay/text and independent load/growth budget ([M1.10](../artifacts/M1/M1.10/README.md)); the historical M1.07 near-tie was a benchmark prefill chunk-boundary mismatch, preserved in [divergence.json](../artifacts/M1/M1.10/divergence.json) | **PASS** | [M1.10](implementation/detailed/M1-native-inference.md#m110--native-qwen3-4b-inference-and-text-generation), `T-M2-06.qwen3`, `T-M7-05.qwen3` |
 
 The [acceptance commands](implementation/detailed/M1-native-inference.md#native-cli-acceptance)
 use the original checkpoint directories with no extra manifest. An installed
 build must pass the model's own text and ID checks before advertising it.
-Qwen3-8B has no lock or native support.
+Qwen3-8B has no lock or native support. M1.10 qualifies the locked Qwen3-4B
+checkpoint with BF16 scales/biases and KV, per-head Q/K RMSNorm before
+split-half RoPE, tied output, `enable_thinking=false` default and both explicit
+template variants; see [M1.10 evidence](../artifacts/M1/M1.10/README.md).
 
 ## Locked model definitions
 

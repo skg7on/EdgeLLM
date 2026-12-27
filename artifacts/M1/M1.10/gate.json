@@ -1,0 +1,67 @@
+{
+  "decision": "PASS",
+  "evidence_retention": {
+    "note": "Raw logs, arrays, checkpoints and full replay files never entered Git; structured summaries and redacted short transcripts are retained here.",
+    "pruned_files": [],
+    "raw_committed": false,
+    "raw_local_store": ".cache/m1.10-cases (gitignored)",
+    "reproduction_commands": "artifacts/M1/M1.10/gate-inputs.json"
+  },
+  "generated": "2026-12-27",
+  "revision": "52ffed7ad5797933f36310c370f7f2d8dba4774e",
+  "revision_state": "Tested revision 52ffed7ad5797933f36310c370f7f2d8dba4774e (code, tests and fixtures); evidence commit follows separately. Summary evidence only; raw logs, model snapshot and full arrays remain outside Git under ignored local stores.",
+  "rows": [
+    {
+      "evidence": "artifacts/M1/M1.10/README.md",
+      "id": "tokenizer",
+      "reason": "T-M1-10.tokenizer: Qwen3 NFC/BPE/merge-array vectors, both thinking variants, special IDs, 12 streaming vectors, 151,669-ID scan digest, swapped Qwen2.5 asset and mutated template rejected",
+      "required": true,
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "evidence": "artifacts/M1/M1.10/divergence.json",
+      "id": "bf16-divergence",
+      "reason": "T-M1-10.bf16: M1.07 schedule-induced near-tie frozen and reproduced; native 15+1 chunk replay matches reference IDs [804,198,16,13,3070] including tie 16/220 margin 0.0; native benchmark aligned to MLX-LM prefill boundaries",
+      "required": true,
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "evidence": "artifacts/M1/M1.10/parity.json",
+      "id": "native-direct-control",
+      "reason": "T-M1-10.native: one native MLX load, 36 layers, BF16 KV at every commit, 546 frozen slice checks and 78 post-publish KV checks, exact greedy IDs, chunk schedules, Q/K norm controls, strict profile/root rejection",
+      "required": true,
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "evidence": "artifacts/M1/M1.10/memory.json",
+      "id": "memory-bounds",
+      "reason": "one Qwen3 request ledger across load, embedding, cache, candidate, growth and scratch; B/B-1 at materialized load, prefill and growth; 18,874,368 to 37,748,736 byte cache charge; MLX allocator peak and maxrss recorded separately",
+      "required": true,
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "evidence": "artifacts/M1/M1.10/README.md",
+      "id": "installed",
+      "reason": "T-M1-10.installed: relocated offline CLI streams exact 17-prompt/256-ID/1266-byte receipt with cleared env; Debug, Release and tests-disabled Release; token replays, EOS, stop-on-final-token, identity receipt checks; rejects mismatched recipe/root",
+      "required": true,
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "evidence": "artifacts/M1/M1.10/parity.json",
+      "id": "linux-arm64-portable",
+      "reason": "no native Linux ARM64 host in this session; MLX-disabled portable build on the macOS host passed all 53 tests including T-M1-10.tokenizer",
+      "required": false,
+      "status": "NOT_RUN",
+      "target": "linux-arm64"
+    }
+  ],
+  "schema": 1,
+  "status": "complete",
+  "target": "apple-m5",
+  "work_package": "M1.10"
+}

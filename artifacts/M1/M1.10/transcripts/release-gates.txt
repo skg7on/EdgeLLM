@@ -1,0 +1,31 @@
+T-M1-10 Release verification (revision 52ffed7ad5797933f36310c370f7f2d8dba4774e)
+
+cmake --preset macos-arm64-release && cmake --build --preset macos-arm64-release
+ctest --preset macos-arm64-release --no-tests=error --output-on-failure -R '^T-M1-(09|10)[.]installed$'
+  T-M1-09.installed Passed 100.42 sec
+  T-M1-10.installed Passed 131.30 sec
+  100% tests passed, 0 tests failed out of 2
+
+Tests-disabled Release install, relocation and cleared-environment acceptance:
+  scratch=$SCRATCH (temporary directory, removed after evidence capture)
+  cmake --preset macos-arm64-release -B $SCRATCH/build -DEDGELLM_TESTS=OFF
+  cmake --build $SCRATCH/build
+  cmake --install $SCRATCH/build --prefix $SCRATCH/stage
+  mv $SCRATCH/stage $SCRATCH/moved
+  (cd $SCRATCH/empty && env -i PATH=$SCRATCH/moved/bin HOME=$SCRATCH/empty TMPDIR=$SCRATCH/empty      edgellm generate --model $QWEN3_MODEL_ROOT      --prompt 'explain how kv cache works' --max-new-tokens 256 --text)
+  exit=0
+  stdout bytes=1266 sha256=d32044a40d2dcad087b478014ebf566af4024c0a15cfa92f1dbf4c82a8ceb351
+  stderr: stats: prompt_tokens=17 emitted=256 forward_calls=256 status=max_tokens
+
+Moved-prefix token replays with the same cleared environment:
+  16 repeated IDs (100) max-new 4 --greedy:
+    exit=0 stdout=[804,198,220,220] (4 IDs)
+    stderr: stats: prompt_tokens=16 emitted=4 forward_calls=4 status=max_tokens
+  false/prompt-ids.json max-new 16 --greedy:
+    exit=0 stdout prefix=[82707,19479,320,1592,12,1130,19479,8,374,264,16587,3692,304,6481,3460,4128]
+    stderr: stats: prompt_tokens=17 emitted=16 forward_calls=16 status=max_tokens
+  otool -L moved/bin/edgellm: @rpath/libmlx.dylib only (no build tree reference)
+
+MLX-disabled portable build on macOS host (Linux ARM64 host NOT_RUN):
+  100% tests passed, 0 tests failed out of 53
+  T-M1-10.tokenizer Passed (with portable-only build)

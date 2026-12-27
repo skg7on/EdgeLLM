@@ -1,0 +1,35 @@
+Qwen3 offline oracle, replay and comparator checks
+Environment: HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1, MLX 0.30.5, MLX-LM 0.30.6, Python 3.14.8
+Model root: $QWEN3_MODEL_ROOT (read-only)
+
+Lock verification:
+  verified qwen3-4b-4bit: sha256:a1330f1670d98f8fc17bca3c5260cef1bb42b904f858de57ca31eeb5d74d2cf1
+
+Calibration anchor:
+  qwen3-4b-4bit: PASS (19 full logits rows)
+
+Offline CLI receipts:
+  false: 17 prompt IDs, 256 generated IDs, 1266 output bytes, finish=max_tokens
+         input_ids_sha256=13183deb4e5fdad6bd50635026520b5bec253f248f0891b3650d4bf2a6252dcd
+         rendered_utf8_sha256=8c7fe493fae706553f415628cf03ce52322f7435024cde60ee5329ddf84f0353
+  true:  13 prompt IDs, 256 generated IDs, 1180 output bytes, finish=max_tokens
+         input_ids_sha256=55dfe4d96a26290852d039292349d8bb88ffd744586565d12b99b5c49281f748
+         rendered_utf8_sha256=9deee8d9181836ed15337314f641ad79367d8505730ddd41aa0d473705a2ff6f
+  default (omitted --enable-thinking) equals explicit false byte-for-byte:
+         cli.json bd1a3ae2... and prompt-ids.json 76e24ef1... identical
+  thinking-on template independently validated from true/cli.json:
+         input IDs 13, rendered/ID hashes above
+
+Short M0.03 fixture:
+  qwen3-4b-4bit: 10 text cases, 19 forward steps, 798 checked arrays, 2048-token cap
+  selected layers 0,18,35; capital-full 126 arrays, capital-split 210 arrays
+
+Replay descriptor (fixtures/qwen3/replay-case.json):
+  input 16 x token 100, chunks [15,1], decode_count 4, output_count 5, cache bfloat16
+  input_ids_sha256=3090ed5ee8e290fcc420860442f61473de73bec8c5a1e7ff354b2cf52e1f962d
+  reference IDs [804, 198, 16, 13, 3070]
+  output index 2: raw candidates 16=14.0625, 220=14.0625 (margin 0.0), tied max [16, 220]
+  deterministic repeat: reference.json sha256 652852cc... identical
+
+Comparator contract (tests/golden/oracle_export_contract.py):
+  Ran 27 tests in 0.022s - OK

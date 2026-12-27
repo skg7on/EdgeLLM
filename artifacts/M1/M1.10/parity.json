@@ -1,0 +1,236 @@
+{
+  "bf16_replay": {
+    "cache_dtype": "bfloat16",
+    "chunk_sizes": [
+      15,
+      1
+    ],
+    "forced_and_free_ids_match": true,
+    "input_ids_sha256": "3090ed5ee8e290fcc420860442f61473de73bec8c5a1e7ff354b2cf52e1f962d",
+    "near_tie_ids": [
+      16,
+      220
+    ],
+    "near_tie_margin": 0.0,
+    "near_tie_output_index": 2,
+    "oracle_exporter_sha256": "0eed2f4f930fc6160ae52323fb383cfde65fc016bb91fbc165f5e2cda722cf37",
+    "oracle_reference_sha256": "652852cca4ff519fa012a5eff3eba43aa7c07b98bd66a46c4787e26458075e26",
+    "reference_ids": [
+      804,
+      198,
+      16,
+      13,
+      3070
+    ],
+    "status": "PASS"
+  },
+  "chunk_schedules": {
+    "full_prompt_2_2_1_frozen": "capital-split fixture (prefill chunks 2,2,1) passed",
+    "prompt_128_advertised": [
+      32,
+      64,
+      65
+    ],
+    "prompt_128_full_vs_advertised_ids_match": true,
+    "rejected_status": "unsupported_capability",
+    "unsupported_rejected": [
+      "prompt_16 chunk_15",
+      "prompt_128 chunk_16"
+    ]
+  },
+  "frozen_short_fixture": {
+    "cases_checked": [
+      "capital-full",
+      "capital-split",
+      "capital-forced"
+    ],
+    "first_mismatch": null,
+    "forward_steps": 19,
+    "post_publish_kv_checks": 78,
+    "selected_array_checks": 546,
+    "selected_arrays": 798,
+    "selected_layers": [
+      0,
+      18,
+      35
+    ],
+    "sha256": "76c357466c03608fee82c565fc6ca2f53caab508a1362636082aec5c048b1681",
+    "status": "PASS",
+    "text_cases": 10,
+    "tolerance_profile": "bfloat16 atol=0.0005 rtol=0.008 from artifacts/M0/M0.03/tolerances/qwen3-4b.json"
+  },
+  "generated": "2026-12-27",
+  "identities": {
+    "attention_bias": false,
+    "biases_dtype": "bfloat16",
+    "config_semantic_digest": "sha256:d7f0811a4ce2947516e3c173c05eba5b612208d9b2ccad71d0ca4b03700fe23b",
+    "head_dim": 128,
+    "hidden_size": 2560,
+    "intermediate_size": 9728,
+    "inventory_digest": "sha256:b6fc89cb5c7ce7c106c0c74820710e5234b361a5c4d45959dd63d28abf0759e9",
+    "k_norm_shape": [
+      128
+    ],
+    "k_proj_logical": [
+      1024,
+      2560
+    ],
+    "kv_dtype": "bfloat16",
+    "kv_heads": 8,
+    "layers": 36,
+    "lock_sha256": "8e2a5d39ac06659d5e05f5417cbde12495103e5cc122b673d9f708ec7b797685",
+    "manifest_digest": "sha256:a1330f1670d98f8fc17bca3c5260cef1bb42b904f858de57ca31eeb5d74d2cf1",
+    "max_position_embeddings": 40960,
+    "o_proj_logical": [
+      2560,
+      4096
+    ],
+    "physical_entries": 904,
+    "q_norm_shape": [
+      128
+    ],
+    "q_proj_logical": [
+      4096,
+      2560
+    ],
+    "query_heads": 32,
+    "raw_config_sha256": "sha256:b5efdcf3b0035a3638e7228dad4d85f5c4a23f156eb7cdb0b44c8366a5d34d9b",
+    "scales_dtype": "bfloat16",
+    "template_sha256": "sha256:87a2728cb8dc9fe424d624542f6060ec05a1d285ebbec578bb078900e33396b5",
+    "tied_output": true,
+    "tokenizer_digest": "sha256:a92094af5d08ce58c286b3c214d74f8f7fef619a45465e118e25ab5d45cf6eca",
+    "v_proj_logical": [
+      1024,
+      2560
+    ],
+    "vocab_size": 151936
+  },
+  "installed_cli": {
+    "acceptance_bytes": 1266,
+    "acceptance_command_sha256": "d32044a40d2dcad087b478014ebf566af4024c0a15cfa92f1dbf4c82a8ceb351",
+    "acceptance_ids": 256,
+    "eos_bytes": 36,
+    "eos_terminal_ids": 12,
+    "eos_text_sha256": "f878bc27bef5262a4e3c8e42d58af3f0669809dfef4a09be9e313aa87cbe25b5",
+    "finish_reason": "max_tokens",
+    "greedy_equal": true,
+    "near_tie_input_full_prefill_ids": [
+      804,
+      198,
+      220,
+      220
+    ],
+    "prompt_ids_replay_ids_equal": true,
+    "prompt_ids_replay_text_equal": true,
+    "prompt_ids_without_text_equal": true,
+    "status": "PASS",
+    "stop_on_final_token_stdout_hex": "4b56"
+  },
+  "oracle_receipts": {
+    "false": {
+      "cli_sha256": "bd1a3ae2a2a444a2eed439a040a9dee8cc3e0ddf080334922afad682a344d93e",
+      "decoded_bytes": 1266,
+      "finish_reason": "max_tokens",
+      "forward_calls": 256,
+      "generated_ids": 256,
+      "input_ids": 17,
+      "prompt_ids_sha256": "76e24ef158bf0b17aeaf50cffc594d6560919369843ddc9b1cc05b0544b2cca2"
+    },
+    "oracle_anchor_verify": {
+      "full_logits_rows": 19,
+      "result_sha256": "372f075069b0d8f658e08886da0aebf479872da5026d0c7a54454393a11f044f",
+      "status": "PASS"
+    },
+    "replay_reference_deterministic_repeat": true,
+    "true": {
+      "cli_sha256": "d7bb9d73d86543bf727fe4cfa83b9af021571c3c2ee69564472feb9507e12844",
+      "decoded_bytes": 1180,
+      "finish_reason": "max_tokens",
+      "forward_calls": 256,
+      "generated_ids": 256,
+      "input_ids": 13,
+      "prompt_ids_sha256": "64514eba34dad856c8c0faaa4eb1f4383f32f028546ffa8a5b180f1f7307b134"
+    }
+  },
+  "qk_norm_controls": {
+    "misplaced_post_rope_norm_first_mismatch_boundary": "q_after_rope",
+    "missing_qk_norm_first_mismatch_boundary": "q_before_rope",
+    "nonzero_position_case": "capital-split prefill-1 (query positions 2,3)",
+    "normal_capture_first_mismatch": null,
+    "validator_rejects_changed_scale_dtype": true,
+    "validator_rejects_missing_norm": true,
+    "validator_rejects_wrong_kv_width": true
+  },
+  "revision": "52ffed7ad5797933f36310c370f7f2d8dba4774e",
+  "schema": 1,
+  "target": "apple-m5",
+  "tests": {
+    "debug_t_m1_10": {
+      "bf16": "PASS",
+      "installed": "PASS",
+      "native": "PASS",
+      "tokenizer": "PASS"
+    },
+    "format_check": "T-M0-01.format PASS",
+    "joint_regressions": {
+      "M0-01.core_audit": "PASS",
+      "M1.09.native": "PASS",
+      "M1.09.resolve": "PASS",
+      "M1.09.tokenizer": "PASS",
+      "M2-02.core_audit": "PASS"
+    },
+    "linux_arm64": {
+      "reason": "no native Linux ARM64 host in this session",
+      "status": "NOT_RUN"
+    },
+    "portable_mlx_off_macos_host": {
+      "failed": 0,
+      "passed": 53
+    },
+    "registered_per_model": {
+      "M1.09": [
+        "tokenizer",
+        "resolve",
+        "native",
+        "installed"
+      ],
+      "M1.10": [
+        "bf16",
+        "tokenizer",
+        "native",
+        "installed"
+      ]
+    },
+    "release_installed": {
+      "M1.09.installed": "PASS",
+      "M1.10.installed": "PASS"
+    },
+    "tests_disabled_release_acceptance": "PASS"
+  },
+  "tokenizer_template": {
+    "exporter_default_equals_explicit_false": true,
+    "exporter_sha256": "4f53a5aae7d254291a3c822ce4d7993bc2156e070eea4364ec7e6e8f249514b2",
+    "qwen2.5_asset_swap_rejected": true,
+    "raw_cases": 21,
+    "single_token_scan": {
+      "defined_ids": 151669,
+      "sha256": "08d85176c1a770ce81e810fab28b23015aae77cc58e0e56ec90efb16dd0b3ff6"
+    },
+    "status": "PASS",
+    "stream_cases": 12,
+    "template_byte_mutation_rejected": true,
+    "templated_cases": 16,
+    "thinking_off_default": {
+      "input_ids": 17,
+      "input_ids_sha256": "13183deb4e5fdad6bd50635026520b5bec253f248f0891b3650d4bf2a6252dcd",
+      "rendered_utf8_sha256": "8c7fe493fae706553f415628cf03ce52322f7435024cde60ee5329ddf84f0353"
+    },
+    "thinking_on": {
+      "input_ids": 13,
+      "input_ids_sha256": "55dfe4d96a26290852d039292349d8bb88ffd744586565d12b99b5c49281f748",
+      "rendered_utf8_sha256": "9deee8d9181836ed15337314f641ad79367d8505730ddd41aa0d473705a2ff6f"
+    },
+    "vectors_sha256": "eaf77b11847366b956e39070e4e19378e163052e20e96dcc635f7bfc72857a2e"
+  },
+  "work_package": "M1.10"
+}

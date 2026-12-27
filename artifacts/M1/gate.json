@@ -1,6 +1,6 @@
 {
   "decision": "PASS",
-  "generated": "2026-12-12",
+  "generated": "2026-12-27",
   "mandatory_rows": [
     {
       "evidence": "artifacts/M1/M1.07/comparison-qwen2.5-batch1.json",
@@ -29,6 +29,27 @@
       "reason": "prefill 0.827 and decode 0.687 below the 0.90 target; shortfall preserved for M5",
       "required": false,
       "status": "FAIL"
+    },
+    {
+      "evidence": "artifacts/M1/M1.09/gate.json",
+      "id": "qwen2.5-native-text-control",
+      "reason": "M1.09 T-M1-09.resolve/tokenizer/native/installed: installed Apple MLX Qwen2.5 FP16 text control, 256 IDs/1162 bytes, single request ledger, relocated offline CLI",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "evidence": "artifacts/M1/M1.10/divergence.json",
+      "id": "qwen3-4b-bf16-divergence",
+      "reason": "M1.10 T-M1-10.bf16: historical M1.07 near-tie reproduced; benchmark prefill chunk-boundary mismatch resolved by 15+1 alignment; exact IDs and candidates including tie 16/220 margin 0.0",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "evidence": "artifacts/M1/M1.10/gate.json",
+      "id": "qwen3-4b-native-text-control",
+      "reason": "M1.10 T-M1-10.tokenizer/native/installed: installed Apple MLX Qwen3-4B BF16 text control, both templates, 256 IDs/1266 bytes, chain-of-custody memory bounds and relocated offline CLI",
+      "required": true,
+      "status": "PASS"
     }
   ],
   "milestone": "M1",
@@ -81,15 +102,39 @@
       "path": "artifacts/M1/M1.08/gate.json",
       "sha256": "sha256:8ad1e354566fcf3ae6cc3fdb0ebabb93c99da94be2a1afccfd9d7e13f229b13e",
       "work_package": "M1.08"
+    },
+    {
+      "decision": "PASS",
+      "path": "artifacts/M1/M1.09/gate.json",
+      "sha256": "sha256:75b84a91deb30aa192837d92f4f792489b947e3f4f4db6a67978d3381ed1c79a",
+      "work_package": "M1.09"
+    },
+    {
+      "decision": "PASS",
+      "path": "artifacts/M1/M1.10/gate.json",
+      "sha256": "sha256:19169015787689d4e7616060faacbaae0f1d644e3b32781033a7ddcfbdefde0c",
+      "work_package": "M1.10"
     }
   ],
+  "prior_rollup": {
+    "generated": "2026-12-12",
+    "revision": "002839c322dca4e4c24a8f39afa790fc796f286e"
+  },
   "profiles": {
     "dense-stable": {
       "reason": "native Qwen2.5 token-ID parity and measured batch-1 throughput recorded; throughput shortfall handed to M5",
       "status": "PASS"
+    },
+    "qwen2.5-text-control": {
+      "reason": "M1.09 installed FP16 native text and ledger evidence recorded",
+      "status": "PASS"
+    },
+    "qwen3-4b-text-control": {
+      "reason": "M1.10 installed BF16 native text, both templates, replay and independent ledger evidence recorded",
+      "status": "PASS"
     }
   },
-  "revision": "002839c322dca4e4c24a8f39afa790fc796f286e",
+  "revision": "52ffed7ad5797933f36310c370f7f2d8dba4774e",
   "schema": 1,
   "target": "apple-m5"
 }
