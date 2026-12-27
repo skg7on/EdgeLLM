@@ -1,9 +1,9 @@
 # M1.09 — Native Qwen2.5-1.5B-Instruct text generation
 
 **Issue:** [#92](https://github.com/skg7on/EdgeLLM/issues/92)
-**Date:** 2026-12-26
+**Date:** 2026-12-27
 **Target:** Apple M5 (macOS 27.2.1, arm64), plus native Ubuntu 26.04 ARM64 portability
-**Revision:** `d3daa131b006d013dca9c3a054644bd7034b74ed`
+**Revision:** `a5f3ec96556b5029376a47c5bec5a3b71c734260`
 **Contract:** `T-M1-09` (`resolve`, `tokenizer`, `native`, `installed`)
 **Evidence:** [gate.json](gate.json) · [gate-inputs.json](gate-inputs.json) · [parity.json](parity.json) · [memory.json](memory.json) · [transcripts](transcripts/)
 
@@ -24,19 +24,20 @@ M1 rollup and M1.08 GPU trace are preserved unchanged.
 |---|---|---|
 | Content resolution of unchanged/renamed read-only snapshot with trailing slash | **PASS** | `T-M1-09.resolve`, [parity.json](parity.json) |
 | Baseline failures reproduced on the old CLI | **PASS** | [transcripts/baseline-failures.txt](transcripts/baseline-failures.txt) |
-| Contradictory/altered roots, duplicate locks, escaping paths and oversized input rejected | **PASS** | `T-M1-09.resolve` (16 negative mutations) |
+| Contradictory/altered roots, duplicate locks, escaping paths, conflicting template/tokenizer/vocab/merges/shard/index identities and oversized input rejected | **PASS** | `T-M1-09.resolve`, `T-M1-09.native` CLI view |
 | Qwen2.5 NFC, pinned pretokenizer, byte-level BPE, added tokens and chat template | **PASS** | `T-M1-09.tokenizer` (20 raw, 8 templated vectors) |
-| Split UTF-8, split/overlapping stops, EOF prefixes, incomplete bytes and final flush | **PASS** | `T-M1-09.tokenizer` (9 streaming vectors) |
-| Direct Apple MLX route: one real load, one selected model, real forwards, FP16 cache at every commit | **PASS** | `T-M1-09.native`, observer callbacks |
-| Exact greedy IDs and frozen slice parity for `capital-full` and `capital-split` | **PASS** | [parity.json](parity.json), 336 arrays within frozen bounds, first mismatch `null` |
+| Locked MLX-LM streaming detokenizer: split UTF-8, split/overlapping stops, EOF prefixes, leading-space trim, single-space hold, incomplete-byte U+FFFD finalization and final flush | **PASS** | `T-M1-09.tokenizer` (11 streaming vectors), `T-M1-09.native` token 235 |
+| Direct Apple MLX route: one real load, one selected model, all 28 layers validated, real forwards, FP16 cache at every commit | **PASS** | `T-M1-09.native`, observer callbacks |
+| Exact greedy IDs and frozen slice parity for `capital-full` and `capital-split` | **PASS** | [parity.json](parity.json), 336 capture checks plus 48 post-publication committed K/V checks within frozen bounds, first mismatch `null` |
 | Full vs chunked prefill on 128-token prompt, full and 32/32/32/32 | **PASS** | [parity.json](parity.json) |
 | Short-chunk discrepancy beyond five decode steps | **RESOLVED BY EXPLICIT REJECTION** | failing schedules recorded; see below |
-| Single request ledger: load/cache/append/candidates/scratch; B and B-1 | **PASS** | [memory.json](memory.json) |
+| Single request ledger: weights + retained materialized embedding + cache/append/candidates/scratch; B and B-1 | **PASS** | [memory.json](memory.json) |
 | Context boundary `(2048,0)`, `(2048,1)`, `(2048,2)`, `(2049,0)` | **PASS / PASS / rejected / rejected** | [memory.json](memory.json) |
 | Terminal EOS ID retained once and hidden from text; stop on last token; cancellation pending bytes; write failure; abort candidate | **PASS** | `T-M1-09.native` |
+| K/V digest rollback snapshots on B-1 rejection and growth cancellation | **PASS** | `T-M1-09.native`, [memory.json](memory.json) |
 | Installed relocated CLI streams exact reference bytes/IDs with cleared offline environment | **PASS** | `T-M1-09.installed`, [transcripts/installed-acceptance.txt](transcripts/installed-acceptance.txt) |
-| Debug, Release and separate tests-disabled Release installs | **PASS** | `T-M1-09.installed`, [transcripts/release-gates.txt](transcripts/release-gates.txt) |
-| Native Ubuntu 26.04 ARM64 portable build | **PASS** | 50 passed, 1 MLX-only check skipped, [transcripts/linux-arm64-debug.txt](transcripts/linux-arm64-debug.txt) |
+| Debug, Release and separate tests-disabled Release installs; original `--prompt` without `--text` and both `--tokens` replays; Unicode notice | **PASS** | `T-M1-09.installed`, [transcripts/release-gates.txt](transcripts/release-gates.txt) |
+| Native Ubuntu 26.04 ARM64 portable build | **PASS** | 50 passed, 1 MLX-only check skipped, [parity.json](parity.json) |
 | Qwen3-4B native text | **NOT_RUN** | unchanged; separate M1.10 gate |
 
 Exactly four M1.09 cases are registered in the Debug inventory:
@@ -55,13 +56,20 @@ passed 30/30 tests.
 | Config semantic digest | `sha256:f4c47af769de46ac59942d5b1dfb5b080faced0392aebd57985d78dcaf5af9ef` |
 | Tokenizer digest | `sha256:825aedf00e24538d1b3fe379c260ddbd4f670035250270c28625c49ff3917a70` |
 | Template digest | `sha256:d5495a1e5db0611132a97e46a65dbb64a642a499421228b9c8b93229097fa9a4` |
-| Frozen `acceptance/cli.json` | `a4f54dafee38fd49a9e433fe2a08d1162bca39afb8aa059bb326e33fd055fb18` |
+| Offline exporter | `tools/oracle/export_qwen_cli.py`, SHA-256 `f6006f696f24aad2e3c7fd64af98dc1e184062eacc0662dcf7a159ea29d6ff3b` |
+| Frozen `acceptance/cli.json` | `a2cfe42427de673703514ee395455dd82e6decfb16be6a78a43cae3051209fb8` |
 | Frozen `acceptance/prompt-ids.json` | `20f4165b7d2d8c80f61f3f6b890383bd2392495de12165b1c223a10d4fa03353` |
 | Frozen `short/fixture.json` | `bef658ee59d4e90ec85fecc20b34089f9d6e62cead870019f879de9347ee0a1f` |
-| Tokenizer vectors fixture | `b83f0a5096ae96826939a7b481c91d1e06123bb6f177c50ef19f82c4f0dfda50` |
+| Tokenizer vectors fixture | `4026ee3c40939b86bff52afc8f5a5870a73ca7e125da5b8c88e3d37c0ccfe7ad` |
+| Pre-review control `cli.json` / exporter / vectors | `a4f54daf...` / `d9ed2ec4...` / `b83f0a50...` (see [transcripts/frozen-receipts.txt](transcripts/frozen-receipts.txt)) |
 
-The offline exporter produced a deterministic repeat (`cli.json` and
-`prompt-ids.json` byte-identical). The calibration anchor verified PASS with 19
+The offline exporter now renders through the locked MLX-LM streaming
+detokenizer's `add_token` and `finalize` methods instead of copying a C++
+decoder port. It produced a deterministic repeat (`cli.json` and
+`prompt-ids.json` byte-identical). The accepted prompt's rendered bytes, input
+IDs, generated IDs, 1162 decoded bytes and every receipt field hash are
+unchanged from the pre-review control; only the exporter identity hash changed,
+so `cli.json` is now `a2cfe424...`. The calibration anchor verified PASS with 19
 full logits rows ([transcripts/oracle-check.txt](transcripts/oracle-check.txt)).
 Acceptance reference: 34 prompt IDs (LE-u32 SHA-256
 `b49d40b9af0b289f8fc84532e0869e02dc5d0555807aec0eda1589598e2560cc`), rendered
@@ -71,6 +79,13 @@ UTF-8 SHA-256 `3042bc959a51c4334e531de5927fd2209ac20bac0af6ac4e42f77f5c5663cbb5`
 decoded bytes (SHA-256
 `198421ea93817ca1363cf465cc0fd4bbef7e6b3bbec17a2ade8a891c12395e99`),
 `finish_reason=max_tokens` normalized from reference `length`.
+
+The tokenizer vector fixture was regenerated with the locked detokenizer.
+Decoded fields now match locked rendering (leading first-space trim changes the
+raw `whitespace-crlf`, `leading-spaces` and `adjacent-special` expectations;
+the streaming `incomplete-utf8-eof` and 235 cases finalize as U+FFFD; 9 original
+plus `incomplete-single-byte-235` and `leading-space-trim` streaming cases).
+C++ raw token pieces and reference detokenizer bytes remain checked separately.
 
 ## Baseline failures
 
@@ -92,11 +107,17 @@ config strings never select a recipe. It validates the parsed model spec,
 quantization and inventory digests, the six tokenizer file entries, lock
 identity, and `open_checkpoint` validates every shard/index length, shape,
 dtype, offset, tied alias and streamed SHA-256 before device allocation.
-Contradictory local manifests, duplicate registry matches, escaping paths,
-missing/extra/truncated shards, altered bytes and oversized input fail closed.
-The resolver returns the same `LocalRecipe` fields for injected portable roots
-and the real snapshot under a renamed read-only symlink view with a trailing
-slash; the root file set and all 11 file digests are verified unchanged.
+Contradictory local manifests are compared canonically field-by-field against
+the embedded lock; template, tokenizer, vocab, merges, shard and index digest
+conflicts fail closed before checkpoint admission. The CLI regression uses a
+real symlink view with each of those six mutations independently: exit 3,
+empty stdout, no stats, no forward. Duplicate registry matches, escaping paths,
+missing/extra/truncated shards, altered bytes and oversized input also fail
+closed. The resolver returns the same `LocalRecipe` fields for injected
+portable roots and the real snapshot under a renamed read-only symlink view
+with a trailing slash; the root file set and all 11 file digests are verified
+unchanged. Plain `--tokens` without text or stops retains its tokenizer-I/O
+bypass.
 
 The MLX loader streams each shard through a charged header/read frame and hashes
 the bytes it copies into MLX arrays; a file changed between resolution and
@@ -111,42 +132,66 @@ Unicode 16.0.0 NFC (vendored compact tables with
 M0-bound `cmake/dependencies.lock.json` stays byte-identical per the M1.01
 precedent), the pinned isolated Qwen split regex, byte-level BPE, added-token
 normalization/spacing flags, and the pinned Qwen2.5 system policy with no
-automatic BOS. `decode_piece` returns whole token byte sequences and
-`StreamDecoder` holds split code points and stop prefixes; pending bytes are
-bounded by the stop-prefix/UTF-8 suffix. Special IDs 151643 (pad), 151644
-(message start) and 151645 (message end/EOS) are checked. Plain `--tokens`
-without text or stops opens no tokenizer files; a model view missing tokenizer
-resources fails before forward in text modes. Corrupted tokenizer/vocab/merge/
-template files are rejected (including after matching file hashes to exercise
-component digest checks) and malformed UTF-8 or invalid IDs fail.
+automatic BOS. `decode_piece` returns whole token byte sequences.
 
-The 20 raw, 8 templated and 9 streaming vectors in
+`QwenStreamingDetokenizer` matches the locked MLX-LM
+`BPEStreamingDetokenizer` for Qwen (`clean_up_tokenization_spaces=false`): it
+holds a trailing incomplete UTF-8 sequence and single-space token, trims one
+leading space from the first emitted text, and finalizes incomplete trailing
+bytes with maximal-subpart U+FFFD replacement identical to Python
+`decode("utf-8", "replace")`. The shared CLI renderer uses this policy for
+Qwen; `StreamDecoder` continues to hold stop prefixes (and the historical tiny
+CPU path is unchanged). The offline exporter uses the locked
+`tokenizer.detokenizer` directly (`add_token`, `last_segment`, `finalize`) plus
+an independent stop-prefix matcher. Complete split emoji bytes, split and
+mid-piece stops, EOS hiding, cancellation and finalization are tested on both
+sides; `--tokens '[100,100,100,100,100]' --max-new-tokens 1 --text` now emits
+token 235 as `efbfbd` (U+FFFD) instead of empty output.
+
+Special IDs 151643 (pad), 151644 (message start) and 151645 (message end/EOS)
+are checked. Plain `--tokens` without text or stops opens no tokenizer files; a
+model view missing tokenizer resources fails before forward in text modes.
+Corrupted tokenizer/vocab/merge/template files are rejected (including after
+matching file hashes to exercise component digest checks) and malformed UTF-8
+or invalid IDs fail.
+
+The 20 raw, 8 templated and 11 streaming vectors in
 `fixtures/qwen2.5/tokenizer-vectors.json` cover empty input, composed and
 decomposed é, CJK, emoji/ZWJ, Arabic, digits, contractions, CRLF, tabs, trailing
 and multiple spaces, adjacent special literals, split emoji bytes, stops split
 across three pieces, a stop completed mid-piece, overlapping stops, partial
-stop prefixes at EOF, incomplete trailing UTF-8 and final flush.
+stop prefixes at EOF, incomplete trailing UTF-8 (9284 and 235), leading-space
+trimming and final flush.
 
 ## Direct Apple MLX control
 
 The private MLX-free header `apps/cli/qwen_generation.hpp` exposes
-`run_qwen_generation` with an injectable test-process observer. The Apple
-implementation validates the Qwen2.5 profile before weight loading, binds 28
-layers with hidden 1536, 12 query heads, two KV heads and head dimension 128,
-checks Q/K/V biases, packed uint32 weights, FP16 scales/biases/norms/embedding
-and the tied packed `lm_head` (quantized matmul), inspects materialized cache
-buffers at every commit (FP16 despite both configs declaring `bfloat16`), and
-publishes each emitted ID once. The final prefill chunk produces the first
-token; decode processes only the previous emitted ID; logits are requested only
-at sampling frontiers. EOS/stop terminal IDs are retained exactly once while
-their bytes are hidden, and cancellation is honored before submit and before
-publication. A test-only helper and the installed CLI share the same driver.
+`run_qwen_generation` with an injectable test-process observer, including a
+`on_cache_snapshot` callback that reports committed K/V SHA-256 digests and
+budget state. The Apple implementation validates the Qwen2.5 profile before
+weight loading, binds 28 layers with hidden 1536, 12 query heads, two KV heads
+and head dimension 128, checks Q/K/V biases, packed uint32 weights,
+FP16 scales/biases/norms/embedding and the tied packed `lm_head` (quantized
+matmul). Model validation covers all 28 layers (a malformed final
+`layers.27.down_proj` is rejected by a direct validator test). After binding and
+validation it reserves, commits and retains the materialized embedding charge
+before `eval`/`synchronize` and releases it only after model/weight
+destruction. It inspects materialized cache buffers at every commit (FP16
+despite both configs declaring `bfloat16`), and publishes each emitted ID once.
+The final prefill chunk produces the first token; decode processes only the
+previous emitted ID; logits are requested only at sampling frontiers. EOS/stop
+terminal IDs are retained exactly once while their bytes are hidden, and
+cancellation is honored before submit and before publication. A test-only
+helper and the installed CLI share the same driver.
 
 Numerical parity for `capital-full` and `capital-split` (`2/2/1`) requires exact
-greedy IDs `[12095, 13, 12095]` and compares embedding, selected layer slices,
-final raw logits and committed K/V at all 336 sampled arrays against the M0.03
-frozen FP16 bounds with zero mismatches. The 128-token `[100]*128` prompt
-produces `[235,76565,198,13874,19324,33975,20030,2142,374,264,943,315,3590,7203,429,21538]`
+greedy IDs `[12095, 13, 12095]` and 336 boundary capture comparisons (embedding,
+selected layer slices, final raw logits and candidate K/V). After each
+publication, the committed K/V slices for layers 0, 14 and 27 are read back and
+compared again against the frozen FP16 bounds: 8 steps × 3 layers × 2 tensors =
+48 post-publication checks, 384 comparisons total, zero mismatches. The
+128-token `[100]*128` prompt produces
+`[235,76565,198,13874,19324,33975,20030,2142,374,264,943,315,3590,7203,429,21538]`
 identically for full prefill and four 32-token chunks (`committed_kv=143`,
 `capacity=256`).
 
@@ -164,35 +209,67 @@ switched to full prefill.
 
 ## Memory and rollback
 
-One `LocalBudget` outlives staging, resident weights, dense-cache old/replacement
-roots, incremental candidate K/V roots, frontier logits scratch and retained
-copies; tied embedding storage and old-root handles are counted once. For FP16,
-K and V cost `2 × 28 × 2 × 128 × 2 = 28,672` bytes per slot; the dense payload
-is `3,670,016` bytes at 128 slots and `7,340,032` at 256 slots. Exact-peak
-reservations succeed and `B-1` fails with `resource_exhausted` for load, the
-128→256 growth with the old allocation charged until publish, and the combined
-request; prior cursor, output count, resident charges and root digests are
-preserved on rejection, aborted candidates release both resident delta and peak
-without publication, and repeated load/unload leaves zero live models or
-charges. See [memory.json](memory.json) for modeled bytes, the MLX allocator
-peak and process maxrss, with units and sampling points kept separate.
+One `LocalBudget` outlives staging, resident weights, the retained materialized
+FP16 embedding table, dense-cache old/replacement roots, incremental candidate
+K/V roots, frontier logits scratch and retained copies; tied embedding storage
+and old-root handles are counted once. For FP16, K and V cost
+`2 × 28 × 2 × 128 × 2 = 28,672` bytes per slot; the dense payload is
+`3,670,016` bytes at 128 slots and `7,340,032` at 256 slots. The materialized
+embedding table is `151,936 × 1,536 × 2 = 466,747,392` bytes and is reserved,
+committed and retained before evaluation. The corrected combined request peak
+for the 128-token prompt with two new tokens is
+`868,547,584 + 466,747,392 + 7,340,032 + 3,670,016 + 28,672 + 1,519,360 =
+1,347,853,056` bytes. The pre-review peak `881,105,664` that omitted the
+embedding is now rejected with `resource_exhausted` before model load, and a
+cap equal to packed weights plus embedding still rejects the combined cache
+peak.
+
+Exact-peak reservations succeed and `B-1` fails with `resource_exhausted` for
+load, the 128→256 growth with the old allocation charged until publish, and the
+combined request. `on_cache_snapshot` proves committed K/V digests, cursor
+(`committed_kv=128`), capacity (`128`), published IDs (`235`), resident charge
+(`1,338,964,992 = weights + embedding + B(128)`) and released temporary
+reservations (`0`) are unchanged after B-1 rejection and after aborting a
+submitted growth candidate by cancellation. Aborted candidates in the prefill
+and growth paths release both resident delta and peak without publication, and
+repeated load/unload leaves zero live models or charges. See
+[memory.json](memory.json) for modeled bytes, the MLX allocator peak and
+process maxrss, with units and sampling points kept separate.
 
 ## Installation and relocation
 
 `EDGELLM_TESTS=OFF` builds still produce the driver and dense cache. `edgellm`
 is linked to MLX only on Apple with MLX enabled, rewritten to
 `@rpath/libmlx.dylib`, given `@loader_path/../lib`, re-signed during install and
-packaged with the tested `libmlx.dylib` and `mlx.metallib`. The installed gate
+packaged with the tested `libmlx.dylib`, `mlx.metallib`, the project `LICENSE`
+and the vendored Unicode notice `LICENSE.UNICODE-3.0.txt`. The installed gate
 runs from a fresh relocated prefix with only that prefix's `bin` on `PATH` and
-a cleared environment: it verifies streamed delivery of the first byte before
-the child exits, exact 1162-byte/256-ID output, explicit `--greedy` equality,
-`prompt-ids.json` replay with and without `--text`, matching stats and receipt
-hashes, root digests unchanged, bundled library load and hashes, and failure
-followed by restore when libmlx, metallib, or model tokenizer files are
-withheld. The test-only native helper is not installed. The smoke and core
+a cleared environment: it verifies the Unicode notice, streamed delivery of
+the first byte before the child exits, exact 1162-byte/256-ID output, explicit
+`--greedy` equality, original `--prompt` without `--text` matching all 256 IDs
+and stats, `prompt-ids.json` replay with and without `--text`, matching stats
+and receipt hashes, root digests unchanged, bundled library load and hashes,
+and failure followed by restore when libmlx, metallib, or model tokenizer files
+are withheld. The test-only native helper is not installed. The smoke and core
 audits continue to reject MLX in the portable core/archive/consumer and in an
 MLX-off CLI (with negative controls); an MLX-enabled Apple CLI is required to
 link the expected library and relocated rpath.
+
+## Evidence retention
+
+Structured summaries and redacted/short transcripts are retained under
+`artifacts/M1/M1.09/`. Raw full CTest transcripts (`debug-regressions.txt`,
+`linux-arm64-debug.txt`, `m109-cases.txt`) were pruned after summarization and
+remain retrievable from Git history at the pre-prune snapshot commit
+`84cbf005b45a6511f9058d0b4962616dbc5f9757` (the push before review fixes).
+Reproduction commands are in [gate-inputs.json](gate-inputs.json); the raw
+snapshot can be inspected with:
+
+```sh
+git show 84cbf005b45a6511f9058d0b4962616dbc5f9757:artifacts/M1/M1.09/transcripts/linux-arm64-debug.txt
+git show 84cbf005b45a6511f9058d0b4962616dbc5f9757:artifacts/M1/M1.09/transcripts/debug-regressions.txt
+git show 84cbf005b45a6511f9058d0b4962616dbc5f9757:artifacts/M1/M1.09/transcripts/m109-cases.txt
+```
 
 ## Commands
 

@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-26",
+  "generated": "2026-12-27",
   "handoff": {
     "m1_10_issue": "#93",
     "m2_06_issue": "#23",
@@ -24,6 +24,7 @@
     "offline_cleared_env_only_moved_bin_on_path": true,
     "output_bytes": 1162,
     "prompt_id_count": 34,
+    "prompt_without_text_matches_receipt_ids": true,
     "relocated_rpath": "@loader_path/../lib",
     "restored_resources_succeed": true,
     "root_file_set_and_digests_unchanged": true,
@@ -31,6 +32,7 @@
     "stream_first_byte_while_child_alive": true,
     "token_id_replay_no_text_matches_receipt_ids": true,
     "token_id_replay_with_text_matches_receipt_bytes": true,
+    "unicode_notice_installed": "share/licenses/edgellm/LICENSE.UNICODE-3.0.txt",
     "withheld_libmlx_fails": true,
     "withheld_metallib_fails": true,
     "withheld_tokenizer_files_fail_before_forward": true
@@ -169,6 +171,10 @@
       ]
     },
     "context_limit": "2048 qualification cap within 32768 configured maximum",
+    "layer_validation": {
+      "all_28_layers_validated": true,
+      "late_layer_mutation_rejected": "layers.27.down_proj.weight"
+    },
     "prompt_128_full": {
       "capacity": 256,
       "committed_kv": 143,
@@ -201,30 +207,44 @@
       "new_tokens": 16
     },
     "slice_parity": {
-      "boundaries_compared": 336,
+      "boundaries_compared": 384,
+      "capture_boundaries_compared": 336,
       "cases": [
         "capital-full",
         "capital-split"
       ],
       "first_mismatch": null,
+      "post_publish_committed_kv_comparisons": 48,
+      "post_publish_layers": [
+        0,
+        14,
+        27
+      ],
+      "post_publish_tensors": [
+        "k_cache",
+        "v_cache"
+      ],
       "tolerance": "artifacts/M0/M0.03/tolerances/qwen2.5-1.5b-instruct.json"
     },
     "terminal_behavior": {
       "abort_after_submit_releases_without_publication": true,
       "cancellation_with_pending_bytes_flushes_safe_prefix": true,
       "eos_id_retained_once_and_hidden_in_text": true,
+      "locked_detokenizer_incomplete_token_235_emits_u_plus_fffd": true,
+      "locked_detokenizer_trims_leading_space": true,
       "output_write_failure_typed_io_error": true,
       "stop_on_last_allowed_token_reports_stop": true
     }
   },
   "reference": {
-    "cli_json_sha256": "a4f54dafee38fd49a9e433fe2a08d1162bca39afb8aa059bb326e33fd055fb18",
+    "cli_json_sha256": "a2cfe42427de673703514ee395455dd82e6decfb16be6a78a43cae3051209fb8",
     "decoded_utf8": {
       "bytes": 1162,
       "sha256": "198421ea93817ca1363cf465cc0fd4bbef7e6b3bbec17a2ade8a891c12395e99"
     },
     "deterministic_repeat_equal": true,
     "exporter": "tools/oracle/export_qwen_cli.py",
+    "exporter_sha256": "f6006f696f24aad2e3c7fd64af98dc1e184062eacc0662dcf7a159ea29d6ff3b",
     "finish_reason": "max_tokens",
     "generated_ids": {
       "count": 256,
@@ -236,35 +256,64 @@
     },
     "oracle_calibration_anchor": "PASS (19 full logits rows)",
     "oracle_cases_sha256": "c80fb1a91ee86de3479f073f9a707c58bb226b97a7c552488e90c388b0a177e2",
+    "pre_review_control": {
+      "cli_json_sha256": "a4f54dafee38fd49a9e433fe2a08d1162bca39afb8aa059bb326e33fd055fb18",
+      "decoded_bytes_unchanged": true,
+      "exporter_sha256": "d9ed2ec4d809afd901ef6806f664030bd60eddecef3144e25e28126c3f655b05",
+      "receipt_field_hashes_unchanged": true,
+      "tokenizer_vectors_sha256": "b83f0a5096ae96826939a7b481c91d1e06123bb6f177c50ef19f82c4f0dfda50"
+    },
     "prompt_ids_sha256": "20f4165b7d2d8c80f61f3f6b890383bd2392495de12165b1c223a10d4fa03353",
+    "reference_render_path": "locked MLX-LM tokenizer.detokenizer add_token/last_segment/finalize + independent StopMatcher",
     "reference_stop_reason": "length",
     "rendered_utf8_sha256": "3042bc959a51c4334e531de5927fd2209ac20bac0af6ac4e42f77f5c5663cbb5",
     "short_fixture_sha256": "bef658ee59d4e90ec85fecc20b34089f9d6e62cead870019f879de9347ee0a1f",
-    "tokenizer_vectors_sha256": "b83f0a5096ae96826939a7b481c91d1e06123bb6f177c50ef19f82c4f0dfda50"
+    "tokenizer_vectors_sha256": "4026ee3c40939b86bff52afc8f5a5870a73ca7e125da5b8c88e3d37c0ccfe7ad"
   },
   "resolve": {
     "baseline_failures_without_m1_09": {
       "manifest_only_lock_as_manifest": "exit 4, empty stdout, model: unverified architecture",
       "original_directory_trailing_slash": "exit 5, empty stdout, cannot open manifest.json"
     },
+    "cli_real_view_conflict_regression": {
+      "exit_code": 3,
+      "forward_calls": 0,
+      "mutations": [
+        "template",
+        "tokenizer",
+        "vocab",
+        "merges",
+        "shard",
+        "index"
+      ],
+      "plain_token_id_bypass_preserved": true,
+      "stats_absent": true,
+      "stdout_empty": true
+    },
     "negative_mutations_rejected_before_forward": [
-      "missing shard",
-      "extra shard",
-      "truncated shard",
       "altered shard byte",
-      "swapped config",
-      "wrong index",
-      "escaping path",
-      "wrong tensor shape",
-      "conflicting manifest",
-      "conflicting qwen manifest",
-      "oversized input",
       "ambiguous duplicate registry match",
-      "missing locked config identity",
       "changed lock digest",
-      "missing manifest and config",
+      "conflicting manifest",
+      "conflicting merges digest identity",
+      "conflicting qwen manifest",
+      "conflicting shard digest identity",
+      "conflicting shard index digest identity",
+      "conflicting template identity",
+      "conflicting tokenizer digest identity",
+      "conflicting vocab digest identity",
+      "escaping path",
+      "extra shard",
       "manifest-only qwen lock",
-      "missing tokenizer resources in a text view"
+      "missing locked config identity",
+      "missing manifest and config",
+      "missing shard",
+      "missing tokenizer resources in a text view",
+      "oversized input",
+      "swapped config",
+      "truncated shard",
+      "wrong index",
+      "wrong tensor shape"
     ],
     "positive": {
       "physical_tensors": 732,
@@ -274,29 +323,39 @@
       "unchanged_root_with_trailing_slash": "PASS"
     }
   },
-  "revision": "d3daa131b006d013dca9c3a054644bd7034b74ed",
+  "review_remediation": {
+    "p1_embedding_budget": "materialized FP16 embedding 466747392 bytes reserved/committed before eval and retained until model destruction; old peak 881105664 rejects; corrected peak 1347853056",
+    "p1_local_manifest_identity_conflict": "canonical comparison of all lock identity fields before checkpoint admission; six independent real-view CLI mutations reject exit 3 with empty stdout/no stats; plain-ID bypass retained",
+    "p1_locked_detokenizer_finalization": "C++ QwenStreamingDetokenizer matches locked MLX-LM BPEStreamingDetokenizer add_token/finalize; exporter uses locked tokenizer.detokenizer; token 235 and 9284 emit U+FFFD; leading space trim and single-space hold covered",
+    "p2_cache_snapshot_rollback": "on_cache_snapshot reports committed K/V digests and budget; B-1 rejection and growth cancellation preserve K/V, cursor, capacity, published IDs and charges and release reservations",
+    "p2_installed_matrix_and_notice": "original prompt without --text matches all 256 IDs and stats; both token replays retained; Unicode notice installed and checked in relocated prefix",
+    "p2_post_publish_kv_parity": "48 readback comparisons of committed K/V layers 0/14/27 after publish across full and split schedules against frozen bounds; coverage asserted",
+    "p2_validate_all_layers": "validation loop checks every layer; malformed layers.27.down_proj rejected",
+    "p3_evidence_retention": "raw CTest transcripts pruned; originals at 84cbf005b45a6511f9058d0b4962616dbc5f9757; reproduction commands retained"
+  },
+  "revision": "a5f3ec96556b5029376a47c5bec5a3b71c734260",
   "schema": 1,
   "target": "apple-m5",
   "tests": {
     "cases": [
       {
         "id": "T-M1-09.resolve",
-        "reason": "tiny fixture, injected positive/mutations, real snapshot with trailing slash and renamed read-only symlink view, root digests unchanged",
+        "reason": "tiny fixture, injected positive/mutations including all lock identity conflicts, real snapshot with trailing slash and renamed read-only symlink view, root digests unchanged",
         "status": "PASS"
       },
       {
         "id": "T-M1-09.tokenizer",
-        "reason": "20 raw, 8 templated and 9 streaming vectors match frozen receipt; NFC/split UTF-8/stops and corrupted file rejection; hashes and anchor match",
+        "reason": "20 raw, 8 templated and 11 streaming locked-detokenizer vectors; split UTF-8, leading trim, U+FFFD finalization, stops, hashes and anchor match",
         "status": "PASS"
       },
       {
         "id": "T-M1-09.native",
-        "reason": "one real MLX model load, one selected model, 3 native forwards, cache dtype float16 at every commit, exact greedy IDs and 336 frozen boundary arrays within FP16 bounds",
+        "reason": "real MLX load, all 28 layers validated, 336 capture plus 48 post-publish K/V comparisons, embedding charge retained, K/V snapshot rollback on B-1 and growth cancellation, token-235 U+FFFD, CLI conflict matrix",
         "status": "PASS"
       },
       {
         "id": "T-M1-09.installed",
-        "reason": "moved Debug, Release and tests-disabled Release prefixes; streamed delivery; default==--greedy; prompt tokens and token-ID replay with/without --text match cli.json; root unchanged",
+        "reason": "moved Debug, Release and tests-disabled Release prefixes; streamed delivery; default==--greedy; prompt without text and both token replays; Unicode notice; negative resource controls",
         "status": "PASS"
       }
     ],
@@ -308,6 +367,17 @@
     ]
   },
   "tokenizer": {
+    "fixture_regenerated_with_locked_detokenizer": true,
+    "locked_detokenizer": {
+      "incomplete_cases": [
+        "9284",
+        "235"
+      ],
+      "incomplete_utf8_finalization": "U+FFFD (Python decode utf-8 replace)",
+      "leading_space_trim": true,
+      "reference": "MLX-LM BPEStreamingDetokenizer with clean_up_tokenization_spaces=false",
+      "single_space_token_hold": true
+    },
     "locked_files_verified": 6,
     "nfc_unicode_version": "16.0.0",
     "plain_token_id_bypass_zero_text_opens": "PASS",
@@ -317,7 +387,11 @@
       "im_start": 151644,
       "pad": 151643
     },
-    "stream_cases": 9,
+    "stream_cases": 11,
+    "stream_vector_additions": [
+      "incomplete-single-byte-235",
+      "leading-space-trim"
+    ],
     "template_vocab_merges_digests_verified": true,
     "templated_cases": 8
   },

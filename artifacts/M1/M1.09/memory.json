@@ -1,14 +1,28 @@
 {
   "bounds": {
+    "combined_embedding_and_cache_cap": {
+      "budget_bytes": 1335294976,
+      "fails_combined_cache_peak": true,
+      "fits_cache_alone": true,
+      "fits_weights_and_materialized_embedding": true,
+      "last_charged_resident_bytes": 1335294976,
+      "temporary_reservations_released_bytes": 0
+    },
     "combined_request_128_token_prompt_2_new_tokens": {
       "at_B": "success",
       "at_B_minus_1": "resource_exhausted_at_growth",
+      "cache_capacity_at_rejection": 128,
+      "cache_kv_digests_unchanged_on_rejection": true,
+      "expected_peak_formula": "weights_payload + materialized_embedding_fp16 + dense_buffer_bytes(256) + dense_buffer_bytes(128) + dense_buffer_bytes(1) + vocab*10",
+      "old_peak_omitting_embedding_bytes": 881105664,
+      "old_peak_omitting_embedding_rejected": true,
       "prior_cursor_committed_kv": 128,
       "published_ids_at_rejection": 1,
       "released_after_unwind": true,
-      "required_peak_bytes": 881105664,
-      "resident_charges_at_rejection_bytes": 872217600,
-      "root_digests_unchanged": true
+      "required_peak_bytes": 1347853056,
+      "resident_charges_at_rejection_bytes": 1338964992,
+      "root_digests_unchanged": true,
+      "temporary_reservations_released_at_rejection_bytes": 0
     },
     "context_pairs": {
       "(2048,0)": "success, zero forward calls and no IDs",
@@ -19,17 +33,21 @@
     "dense_growth_128_to_256": {
       "abort_releases_resident_delta_and_peak": true,
       "at_B": "success",
-      "at_B_minus_1": "resource_exhausted_preserves_capacity_128_committed_128_charged_3670016",
+      "at_B_minus_1": "resource_exhausted_preserves_capacity_128_committed_128_charged_1338964992",
+      "cache_kv_digests_unchanged_on_growth_cancellation": true,
+      "cache_only_required_peak_bytes": 11038720,
+      "expected_runtime_formula": "weights_payload + materialized_embedding_fp16 + B(256) + B(128) + B(1) + vocab*10",
       "formula": "dense_buffer_bytes(256) + dense_buffer_bytes(128) + dense_buffer_bytes(1)",
       "old_roots_charged_until_publish": true,
       "required_peak_bytes": 11038720
     },
     "helper_single_budget_cap": {
-      "budget_bytes": 868628559,
-      "fails_combined_peak": true,
+      "budget_bytes": 881105664,
+      "fails_combined_peak_before_materialization": true,
       "fits_cache_alone": true,
-      "fits_weights_alone": true,
-      "helper_exit_code": 8
+      "fits_packed_weights_alone": true,
+      "helper_exit_code": 8,
+      "rejected_before_model_load_observer": true
     },
     "leak_checks": {
       "live_models_after_each": 0,
@@ -43,7 +61,7 @@
       "required_peak_bytes": 23347
     }
   },
-  "generated": "2026-12-26",
+  "generated": "2026-12-27",
   "modeled_component_payloads_bytes": {
     "candidate_128_slots": 3670016,
     "candidate_1_slot": 28672,
@@ -51,27 +69,30 @@
     "dense_buffer_256_slots": 7340032,
     "dense_slot_fp16": 28672,
     "frontier_logits_scratch": 1519360,
-    "note": "staging header frame, resident weights, old/replacement dense roots, incremental candidate K/V roots and frontier logits scratch; shared tied lm_head and old-root handles count once",
+    "materialized_embedding_fp16": 466747392,
+    "note": "staging header frame, resident packed weights, retained materialized FP16 embedding table, old/replacement dense roots, incremental candidate K/V roots and frontier logits scratch; shared tied lm_head and old-root handles count once",
     "staging_header_frame": 80975,
     "weights_load_peak": 868628559,
-    "weights_payload": 868547584
+    "weights_payload": 868547584,
+    "weights_plus_embedding_materialization_peak": 1335294976
   },
-  "revision": "d3daa131b006d013dca9c3a054644bd7034b74ed",
+  "revision": "a5f3ec96556b5029376a47c5bec5a3b71c734260",
   "sampling_points": [
     {
       "breakdown": {
         "candidate_1_slot": 28672,
         "logits_scratch": 1519360,
+        "materialized_embedding_fp16": 466747392,
         "old_replacement_roots": "B(256)+B(128)",
         "weights_payload": 868547584
       },
       "case": "combined-request-128-token-prompt-2-new-tokens",
       "command": "build/macos-arm64-debug/edgellm-m1-09-native build/macos-arm64-debug/edgellm build/macos-arm64-debug/edgellm-native-generate",
-      "expected_ledger_peak_formula": "weights_payload + dense_buffer_bytes(256) + dense_buffer_bytes(128) + dense_buffer_bytes(1) + vocab*10",
-      "ledger_peak_bytes": 881105664,
+      "expected_ledger_peak_formula": "weights_payload + materialized_embedding_fp16 + dense_buffer_bytes(256) + dense_buffer_bytes(128) + dense_buffer_bytes(1) + vocab*10",
+      "ledger_peak_bytes": 1347853056,
       "mlx_allocator_peak_bytes": 1553394988,
       "point": "after_complete_run",
-      "process_maxrss_bytes": 994541568
+      "process_maxrss_bytes": 995475456
     }
   ],
   "schema": 1,
