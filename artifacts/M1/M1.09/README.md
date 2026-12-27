@@ -3,7 +3,7 @@
 **Issue:** [#92](https://github.com/skg7on/EdgeLLM/issues/92)
 **Date:** 2026-12-27
 **Target:** Apple M5 (macOS 27.2.1, arm64), plus native Ubuntu 26.04 ARM64 portability
-**Revision:** `b1ec62fa2ae8e82e938a57ba2492f91c99492977`
+**Revision:** `1492eaf2637c0d92a38568f87fd588c7ccc6f544`
 **Contract:** `T-M1-09` (`resolve`, `tokenizer`, `native`, `installed`)
 **Evidence:** [gate.json](gate.json) · [gate-inputs.json](gate-inputs.json) · [parity.json](parity.json) · [memory.json](memory.json) · [transcripts](transcripts/)
 
@@ -26,17 +26,17 @@ M1 rollup and M1.08 GPU trace are preserved unchanged.
 | Baseline failures reproduced on the old CLI | **PASS** | [transcripts/baseline-failures.txt](transcripts/baseline-failures.txt) |
 | Contradictory/altered roots, duplicate locks, escaping paths, conflicting template/tokenizer/vocab/merges/shard/index identities and oversized input rejected | **PASS** | `T-M1-09.resolve`, `T-M1-09.native` CLI view |
 | Qwen2.5 NFC, pinned pretokenizer, byte-level BPE, added tokens and chat template | **PASS** | `T-M1-09.tokenizer` (20 raw, 8 templated vectors) |
-| Locked MLX-LM streaming detokenizer: split UTF-8, split/overlapping stops, EOF prefixes, leading-space trim, single-space hold, incomplete-byte U+FFFD finalization and final flush | **PASS** | `T-M1-09.tokenizer` (11 streaming vectors), `T-M1-09.native` token 235 |
+| Locked MLX-LM streaming detokenizer final bytes with bounded eager emission: split UTF-8, split/overlapping/multi-token/whitespace stops, EOF prefixes, leading-space trim, single-space stop completion, incomplete-byte U+FFFD finalization and final flush; full 151,665-ID single-token scan and token-188 `c480` golden vector | **PASS** | `T-M1-09.tokenizer` (12 streaming vectors and scan digest), `T-M1-09.native` token 235 |
 | Direct Apple MLX route: one real load, one selected model, all 28 layers validated, real forwards, FP16 cache at every commit | **PASS** | `T-M1-09.native`, observer callbacks |
 | Exact greedy IDs and frozen slice parity for `capital-full` and `capital-split` | **PASS** | [parity.json](parity.json), 336 capture checks plus 48 post-publication committed K/V checks within frozen bounds, first mismatch `null` |
 | Full vs chunked prefill on 128-token prompt, full and 32/32/32/32 | **PASS** | [parity.json](parity.json) |
 | Short-chunk discrepancy beyond five decode steps | **RESOLVED BY EXPLICIT REJECTION** | failing schedules recorded; see below |
 | Single request ledger: weights + retained materialized embedding + cache/append/candidates/scratch; B and B-1 | **PASS** | [memory.json](memory.json) |
 | Context boundary `(2048,0)`, `(2048,1)`, `(2048,2)`, `(2049,0)` | **PASS / PASS / rejected / rejected** | [memory.json](memory.json) |
-| Terminal EOS ID retained once and hidden from text; stop on last token; cancellation pending bytes; write failure; abort candidate; exact CLI token-235 ID and `--text` reproduction | **PASS** | `T-M1-09.native`, `T-M1-09.installed` |
+| Terminal EOS ID retained once and hidden from text; buffered standalone-space, multi-token whitespace and finalization stops end on the completing token with exact IDs, forward counts and stop reason; stop on last token; cancellation pending bytes; write failure; abort candidate; exact CLI token-235 ID and `--text` reproduction | **PASS** | `T-M1-09.native`, `T-M1-09.installed` |
 | K/V digest rollback snapshots on B-1 rejection and growth cancellation | **PASS** | `T-M1-09.native`, [memory.json](memory.json) |
 | Installed relocated CLI streams exact reference bytes/IDs with cleared offline environment | **PASS** | `T-M1-09.installed`, [transcripts/installed-acceptance.txt](transcripts/installed-acceptance.txt) |
-| Debug, Release and separate tests-disabled Release installs; original `--prompt` without `--text` and both `--tokens` replays; Unicode notice | **PASS** | `T-M1-09.installed`, [transcripts/release-gates.txt](transcripts/release-gates.txt) |
+| Debug, Release and separate tests-disabled Release installs; original `--prompt` without `--text`, both `--tokens` replays and the relocated stop space/whitespace/finalization matrix; Unicode notice | **PASS** | `T-M1-09.installed`, [transcripts/release-gates.txt](transcripts/release-gates.txt) |
 | Native Ubuntu 26.04 ARM64 portable build | **PASS** | 50 passed, 1 MLX-only check skipped, [parity.json](parity.json) |
 | Qwen3-4B native text | **NOT_RUN** | unchanged; separate M1.10 gate |
 
@@ -56,22 +56,25 @@ passed 30/30 tests.
 | Config semantic digest | `sha256:f4c47af769de46ac59942d5b1dfb5b080faced0392aebd57985d78dcaf5af9ef` |
 | Tokenizer digest | `sha256:825aedf00e24538d1b3fe379c260ddbd4f670035250270c28625c49ff3917a70` |
 | Template digest | `sha256:d5495a1e5db0611132a97e46a65dbb64a642a499421228b9c8b93229097fa9a4` |
-| Offline exporter | `tools/oracle/export_qwen_cli.py`, SHA-256 `f6006f696f24aad2e3c7fd64af98dc1e184062eacc0662dcf7a159ea29d6ff3b` |
-| Frozen `acceptance/cli.json` | `a2cfe42427de673703514ee395455dd82e6decfb16be6a78a43cae3051209fb8` |
+| Offline exporter | `tools/oracle/export_qwen_cli.py`, SHA-256 `ec4c7cde8088750415786b7a953195728ae694f403bf5d2b245671790c3bc472` |
+| Frozen `acceptance/cli.json` | `3b9d0645a871bb3379d791d9bfd47c9126c6da2b3a69b1b8d71de9cf8d24e77c` |
 | Frozen `acceptance/prompt-ids.json` | `20f4165b7d2d8c80f61f3f6b890383bd2392495de12165b1c223a10d4fa03353` |
 | Frozen `short/fixture.json` | `bef658ee59d4e90ec85fecc20b34089f9d6e62cead870019f879de9347ee0a1f` |
-| Tokenizer vectors fixture | `4026ee3c40939b86bff52afc8f5a5870a73ca7e125da5b8c88e3d37c0ccfe7ad` |
+| Tokenizer vectors fixture | `6b01624453e2ecd273343ba25d173212afc46aceb6902f2bdb43d7cce941124b` |
+| Single-token locked rendering scan (151,665 defined IDs) | `sha256:e0908e8916bec0cbd6ebe2ea07f419d5f2abb157cd3286ac2bcf7bc2c99a5dc7` |
 | Pre-review control `cli.json` / exporter / vectors | `a4f54daf...` / `d9ed2ec4...` / `b83f0a50...` (see [transcripts/frozen-receipts.txt](transcripts/frozen-receipts.txt)) |
 
-The offline exporter now renders through the locked MLX-LM streaming
-detokenizer's `add_token` and `finalize` methods instead of copying a C++
-decoder port. It produced a deterministic repeat (`cli.json` and
+The offline exporter renders receipt bytes through the locked MLX-LM streaming
+detokenizer's `add_token`, `last_segment` and `finalize` methods and uses a
+bounded eager byte mirror only to time stop completion at deferred standalone
+spaces and finalization. It produced a deterministic repeat (`cli.json` and
 `prompt-ids.json` byte-identical). The accepted prompt's rendered bytes, input
 IDs, generated IDs, 1162 decoded bytes and every receipt field hash are
-unchanged from the pre-review control; only the exporter identity hash changed,
-so `cli.json` is now `a2cfe424...`. The calibration anchor verified PASS with 19
-full logits rows ([transcripts/oracle-check.txt](transcripts/oracle-check.txt)).
-Acceptance reference: 34 prompt IDs (LE-u32 SHA-256
+unchanged from the pre-review and first-round controls; the second-round
+exporter change updates only its identity hash, so `cli.json` is now
+`3b9d0645...`. The calibration anchor verified PASS with 19 full logits rows
+([transcripts/oracle-check.txt](transcripts/oracle-check.txt)). Acceptance
+reference: 34 prompt IDs (LE-u32 SHA-256
 `b49d40b9af0b289f8fc84532e0869e02dc5d0555807aec0eda1589598e2560cc`), rendered
 UTF-8 SHA-256 `3042bc959a51c4334e531de5927fd2209ac20bac0af6ac4e42f77f5c5663cbb5`,
 256 generated IDs (LE-u32 SHA-256
@@ -80,12 +83,15 @@ decoded bytes (SHA-256
 `198421ea93817ca1363cf465cc0fd4bbef7e6b3bbec17a2ade8a891c12395e99`),
 `finish_reason=max_tokens` normalized from reference `length`.
 
-The tokenizer vector fixture was regenerated with the locked detokenizer.
-Decoded fields now match locked rendering (leading first-space trim changes the
-raw `whitespace-crlf`, `leading-spaces` and `adjacent-special` expectations;
-the streaming `incomplete-utf8-eof` and 235 cases finalize as U+FFFD; 9 original
-plus `incomplete-single-byte-235` and `leading-space-trim` streaming cases).
-C++ raw token pieces and reference detokenizer bytes remain checked separately.
+The tokenizer vector fixture was regenerated for the second round with the
+locked detokenizer bytes and the bounded eager streaming contract: 20 raw, 8
+templated and 12 streaming vectors plus the full single-token scan digest over
+all 151,665 defined IDs. The two vectors whose chunk timing changes
+(`incomplete-single-byte-235`, `leading-space-trim`) now record eager
+safe-prefix emission while final `output_utf8_hex` bytes remain locked
+outcomes; `byte-zero-188` records token 188's raw piece `00` and rendered
+`c480`. C++ raw token pieces and reference detokenizer bytes remain checked
+separately.
 
 ## Baseline failures
 
@@ -134,19 +140,30 @@ precedent), the pinned isolated Qwen split regex, byte-level BPE, added-token
 normalization/spacing flags, and the pinned Qwen2.5 system policy with no
 automatic BOS. `decode_piece` returns whole token byte sequences.
 
-`QwenStreamingDetokenizer` matches the locked MLX-LM
-`BPEStreamingDetokenizer` for Qwen (`clean_up_tokenization_spaces=false`): it
-holds a trailing incomplete UTF-8 sequence and single-space token, trims one
-leading space from the first emitted text, and finalizes incomplete trailing
-bytes with maximal-subpart U+FFFD replacement identical to Python
-`decode("utf-8", "replace")`. The shared CLI renderer uses this policy for
-Qwen; `StreamDecoder` continues to hold stop prefixes (and the historical tiny
-CPU path is unchanged). The offline exporter uses the locked
-`tokenizer.detokenizer` directly (`add_token`, `last_segment`, `finalize`) plus
-an independent stop-prefix matcher. Complete split emoji bytes, split and
-mid-piece stops, EOS hiding, cancellation and finalization are tested on both
-sides; `--tokens '[100,100,100,100,100]' --max-new-tokens 1 --text` now emits
-token 235 as `efbfbd` (U+FFFD) instead of empty output.
+`QwenStreamingDetokenizer` emits each decoded byte as soon as it can no longer
+change while matching the locked MLX-LM `BPEStreamingDetokenizer` final bytes
+for Qwen (`clean_up_tokenization_spaces=false`): it holds at most one
+incomplete UTF-8 sequence (`kMaxPendingBytes = 3`), trims one leading space from
+the first emitted text, and finalizes incomplete trailing bytes with
+maximal-subpart U+FFFD replacement identical to Python
+`decode("utf-8", "replace")`. Raw byte zero from `decode_piece` (token 188)
+reproduces the locked streaming byte decoder's glyph encoding (`c4 80`,
+U+0100) while the raw BPE byte mapping stays `00`. Decided U+FFFD bytes and
+standalone spaces are emitted immediately once the leading trim decision is
+resolved; a 2,048-space run emits 2,047 bytes with zero pending bytes after the
+first. The shared CLI renderer uses this policy for Qwen; `StreamDecoder`
+continues to hold stop prefixes (and the historical tiny CPU path is
+unchanged). `OutputRenderer::finish` reports stop matches from finalization
+bytes, so the driver, tiny loop and exporter report `stop` instead of
+`max_tokens`/`eos` (cancellation is preserved). The offline exporter uses the
+locked `tokenizer.detokenizer` directly (`add_token`, `last_segment`,
+`finalize`) for all receipt bytes, an independent stop-prefix matcher and a
+bounded eager stop-timing check. Complete split emoji bytes, split, multi-token
+and whitespace stops, bounded pending spaces, EOS hiding, cancellation and
+finalization are tested on both sides; `--tokens '[100,100,100,100,100]'
+--max-new-tokens 1 --text` emits token 235 as `efbfbd` (U+FFFD), and with
+`--stop '\ufffd'` emits no bytes and reports `stop`; the full 151,665-ID
+single-token scan matches the locked detokenizer digest, including token 188.
 
 Special IDs 151643 (pad), 151644 (message start) and 151645 (message end/EOS)
 are checked. Plain `--tokens` without text or stops opens no tokenizer files; a
@@ -155,13 +172,14 @@ Corrupted tokenizer/vocab/merge/template files are rejected (including after
 matching file hashes to exercise component digest checks) and malformed UTF-8
 or invalid IDs fail.
 
-The 20 raw, 8 templated and 11 streaming vectors in
+The 20 raw, 8 templated and 12 streaming vectors in
 `fixtures/qwen2.5/tokenizer-vectors.json` cover empty input, composed and
 decomposed é, CJK, emoji/ZWJ, Arabic, digits, contractions, CRLF, tabs, trailing
 and multiple spaces, adjacent special literals, split emoji bytes, stops split
 across three pieces, a stop completed mid-piece, overlapping stops, partial
 stop prefixes at EOF, incomplete trailing UTF-8 (9284 and 235), leading-space
-trimming and final flush.
+trimming, token-188 byte zero and final flush. `streaming_single_token_scan`
+pins the locked single-token digest over all 151,665 defined IDs.
 
 ## Direct Apple MLX control
 
@@ -181,8 +199,12 @@ despite both configs declaring `bfloat16`), and publishes each emitted ID once.
 The final prefill chunk produces the first token; decode processes only the
 previous emitted ID; logits are requested only at sampling frontiers. EOS/stop
 terminal IDs are retained exactly once while their bytes are hidden, and
-cancellation is honored before submit and before publication. A test-only
-helper and the installed CLI share the same driver.
+cancellation is honored before submit and before publication. A buffered
+standalone-space or multi-token whitespace stop ends on the completing token
+with no extra forward; the five-token `[100]*5` stream terminates at ID 220
+after five forwards with `status=stop` at caps 8 and 5, and prompt `[126]`
+reports `stop` only when finalization emits its replacement character. A
+test-only helper and the installed CLI share the same driver.
 
 Numerical parity for `capital-full` and `capital-split` (`2/2/1`) requires exact
 greedy IDs `[12095, 13, 12095]` and 336 boundary capture comparisons (embedding,
@@ -247,8 +269,10 @@ runs from a fresh relocated prefix with only that prefix's `bin` on `PATH` and
 a cleared environment: it verifies the Unicode notice, streamed delivery of
 the first byte before the child exits, exact 1162-byte/256-ID output, explicit
 `--greedy` equality, original `--prompt` without `--text` matching all 256 IDs
-and stats, `prompt-ids.json` replay with and without `--text`, matching stats
-and receipt hashes, root digests unchanged, bundled library load and hashes,
+and stats, `prompt-ids.json` replay with and without `--text`, relocated stop
+space/whitespace/finalization reproductions (ID and text modes, cap 8 and cap
+5), matching stats and receipt hashes, root digests unchanged, bundled library
+load and hashes,
 and failure followed by restore when libmlx, metallib, or model tokenizer files
 are withheld. The test-only native helper is not installed. The smoke and core
 audits continue to reject MLX in the portable core/archive/consumer and in an
@@ -262,8 +286,11 @@ Structured summaries and redacted/short transcripts are retained under
 `linux-arm64-debug.txt`, `m109-cases.txt`) were pruned after summarization and
 remain retrievable from Git history at the pre-prune snapshot commit
 `84cbf005b45a6511f9058d0b4962616dbc5f9757` (the push before review fixes).
-Reproduction commands are in [gate-inputs.json](gate-inputs.json); the raw
-snapshot can be inspected with:
+Second-round verification is summarized in
+[transcripts/second-review-verification.txt](transcripts/second-review-verification.txt)
+at revision `1492eaf...`; raw second-round logs were not committed and remain
+reproducible from [gate-inputs.json](gate-inputs.json). The pruned raw snapshot
+can be inspected with:
 
 ```sh
 git show 84cbf005b45a6511f9058d0b4962616dbc5f9757:artifacts/M1/M1.09/transcripts/linux-arm64-debug.txt

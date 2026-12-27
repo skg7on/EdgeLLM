@@ -11,8 +11,19 @@
     "raw_snapshot_retrieval": "git show 84cbf005b45a6511f9058d0b4962616dbc5f9757:artifacts/M1/M1.09/transcripts/<file>",
     "release_installed": "cmake --preset macos-arm64-release -DPython3_EXECUTABLE=$PWD/.venv/bin/python && cmake --build --preset macos-arm64-release && ctest --preset macos-arm64-release --no-tests=error --output-on-failure -R '^T-M1-09[.]installed$'",
     "review_reproductions": {
+      "combined_peak_success": "build/macos-arm64-debug/edgellm-native-generate --manifest fixtures/manifests/qwen2.5-1.5b-instruct.json --model-root \"$QWEN25_MODEL_ROOT\" --tokens '[100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100]' --max-new-tokens 2 --budget-bytes 1347853056  # exit 0, two emitted IDs",
+      "growth_budget_rejection": "build/macos-arm64-debug/edgellm-native-generate --manifest fixtures/manifests/qwen2.5-1.5b-instruct.json --model-root \"$QWEN25_MODEL_ROOT\" --tokens '[100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100]' --max-new-tokens 2 --budget-bytes 1347853055  # exit 8, rejection at growth, one emitted ID",
       "manifest_identity_conflict_matrix": "T-M1-09.native test_cli_conflicting_manifest (six independent template/tokenizer/vocab/merges/shard/index view mutations, exit 3, empty stdout)",
-      "old_peak_budget_rejection": "build/macos-arm64-debug/edgellm generate --model \"$QWEN25_MODEL_ROOT\" --tokens \"[100,...128]\" --max-new-tokens 2 --budget-bytes 881105664  # exit 8, empty stdout",
+      "old_peak_budget_rejection": "build/macos-arm64-debug/edgellm-native-generate --manifest fixtures/manifests/qwen2.5-1.5b-instruct.json --model-root \"$QWEN25_MODEL_ROOT\" --tokens '[100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100,100]' --max-new-tokens 2 --budget-bytes 881105664  # exit 8, empty stdout",
+      "stop_regressions": {
+        "finalization_time_stop_reason": "build/macos-arm64-debug/edgellm generate --model \"$QWEN25_MODEL_ROOT\" --tokens '[126]' --max-new-tokens 2 --text --stop '\ufffd\ufffd'  # empty stdout; stop completes only on finalization; status=stop",
+        "finalized_replacement_stop": "build/macos-arm64-debug/edgellm generate --model \"$QWEN25_MODEL_ROOT\" --tokens '[100,100,100,100,100]' --max-new-tokens 1 --text --stop '\ufffd'  # empty stdout; emitted=1 forward_calls=1 status=stop",
+        "multi_token_whitespace_stop": "build/macos-arm64-debug/edgellm generate --model \"$QWEN25_MODEL_ROOT\" --tokens '[100,100,100,100,100]' --max-new-tokens 8 --stop '. ' --text  # efbfbd0a41; terminal ID 220 after 5 forwards; status=stop",
+        "pending_space_bound": "T-M1-09.tokenizer synthetic: 2048 consecutive space tokens emit 2047 bytes with pending_bytes()==0 after the first; kMaxPendingBytes=3",
+        "space_cap5_text": "build/macos-arm64-debug/edgellm generate --model \"$QWEN25_MODEL_ROOT\" --tokens '[100,100,100,100,100]' --max-new-tokens 5 --stop ' ' --text  # efbfbd0a412e; stop wins over cap; status=stop",
+        "space_cap8_id": "build/macos-arm64-debug/edgellm generate --model \"$QWEN25_MODEL_ROOT\" --tokens '[100,100,100,100,100]' --max-new-tokens 8 --stop ' '  # IDs 235,198,32,13,220; emitted=5 forward_calls=5 status=stop",
+        "space_cap8_text": "build/macos-arm64-debug/edgellm generate --model \"$QWEN25_MODEL_ROOT\" --tokens '[100,100,100,100,100]' --max-new-tokens 8 --stop ' ' --text  # efbfbd0a412e; emitted=5 forward_calls=5 status=stop"
+      },
       "token_235_finalization": "build/macos-arm64-debug/edgellm generate --model \"$QWEN25_MODEL_ROOT\" --tokens \"[100,100,100,100,100]\" --max-new-tokens 1 [--text]  # ID 235 newline or efbfbd; covered by T-M1-09.native and T-M1-09.installed"
     },
     "tests_disabled_release": "cmake --preset macos-arm64-release -B \"$scratch/build\" -DEDGELLM_TESTS=OFF && cmake --build \"$scratch/build\" && cmake --install \"$scratch/build\" --prefix \"$scratch/stage\" && mv \"$scratch/stage\" \"$scratch/moved\" && (cd \"$scratch/empty\" && env -i PATH=\"$scratch/moved/bin\" HOME=\"$scratch/empty\" edgellm generate --model \"$QWEN25_MODEL_ROOT\" --prompt \"explain how kv cache works\" --max-new-tokens 256 --text)"
@@ -29,8 +40,8 @@
   "generated": "2026-12-27",
   "inputs": {
     "dependencies_lock_note": "cmake/dependencies.lock.json remains byte-identical to the M0-bound lock; Unicode 16.0.0 NFC tables are vendored with third_party/unicode_nfc/PROVENANCE.json and verified at configure time (following the M1.01 vendored pin precedent).",
-    "exporter_sha256": "f6006f696f24aad2e3c7fd64af98dc1e184062eacc0662dcf7a159ea29d6ff3b",
-    "frozen_receipt_cli_json_sha256": "a2cfe42427de673703514ee395455dd82e6decfb16be6a78a43cae3051209fb8",
+    "exporter_sha256": "ec4c7cde8088750415786b7a953195728ae694f403bf5d2b245671790c3bc472",
+    "frozen_receipt_cli_json_sha256": "3b9d0645a871bb3379d791d9bfd47c9126c6da2b3a69b1b8d71de9cf8d24e77c",
     "frozen_receipt_prompt_ids_sha256": "20f4165b7d2d8c80f61f3f6b890383bd2392495de12165b1c223a10d4fa03353",
     "frozen_short_fixture_sha256": "bef658ee59d4e90ec85fecc20b34089f9d6e62cead870019f879de9347ee0a1f",
     "lock": {
@@ -85,8 +96,9 @@
       "exporter_sha256": "d9ed2ec4d809afd901ef6806f664030bd60eddecef3144e25e28126c3f655b05",
       "tokenizer_vectors_sha256": "b83f0a5096ae96826939a7b481c91d1e06123bb6f177c50ef19f82c4f0dfda50"
     },
-    "tokenizer_fixture_note": "Regenerated with locked MLX-LM detokenizer add_token/finalize; receipt decoded bytes/hash unchanged, cli.json changes only exporter identity hash.",
-    "tokenizer_vectors_sha256": "4026ee3c40939b86bff52afc8f5a5870a73ca7e125da5b8c88e3d37c0ccfe7ad",
+    "single_token_scan_sha256": "e0908e8916bec0cbd6ebe2ea07f419d5f2abb157cd3286ac2bcf7bc2c99a5dc7",
+    "tokenizer_fixture_note": "Second-review fixture: 12 streaming vectors (byte-zero-188 added; eager safe-prefix feed timing for 235 and leading-space-trim) plus the full 151,665-ID locked single-token scan digest; decoded bytes, generated IDs and all receipt field hashes are unchanged; cli.json updates only its exporter identity hash.",
+    "tokenizer_vectors_sha256": "6b01624453e2ecd273343ba25d173212afc46aceb6902f2bdb43d7cce941124b",
     "unicode_nfc_provenance": "third_party/unicode_nfc/PROVENANCE.json"
   },
   "schema": 1,
@@ -95,6 +107,6 @@
     "parity.json",
     "gate.json"
   ],
-  "tested_revision": "b1ec62fa2ae8e82e938a57ba2492f91c99492977",
+  "tested_revision": "1492eaf2637c0d92a38568f87fd588c7ccc6f544",
   "work_package": "M1.09"
 }

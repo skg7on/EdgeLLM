@@ -21,3 +21,20 @@ P2 - installed matrix and notice:
   LICENSE.UNICODE-3.0.txt installed and checked in relocated prefix.
 P3 - retention:
   raw CTest transcripts pruned; originals retrievable from 84cbf005b45a6511f9058d0b4962616dbc5f9757; commands in gate-inputs.json.
+
+Second review remediation (revision 1492eaf2637c0d92a38568f87fd588c7ccc6f544):
+P1 - buffered stop:
+  QwenStreamingDetokenizer emits safe bytes eagerly with pending <= 3 bytes;
+  deferred standalone space completes stops without an extra forward (IDs end at 220 after 5 forwards),
+  multi-token whitespace stop ". " ends at the completing token, stop wins at cap 5,
+  finalization-time stop matches replace max_tokens/eos unless cancelled.
+  OutputRenderer::finish returns matched; C++ driver, tiny loop and exporter propagate it.
+  2048-space probe: 2047 bytes emitted, pending_bytes()==0 after the first.
+P2 - token 188:
+  decode_piece keeps raw 00; streaming renderer maps byte zero to locked c4 80;
+  fixture adds byte-zero-188 plus 151,665-ID single-token scan digest e0908e89...;
+  run tokenizer/per-piece vectors regenerated with eager safe-prefix feed timing.
+P3 - evidence metadata:
+  gate.json revision fields agree on 1492eaf; gate-inputs uses edgellm-native-generate helper budget
+  diagnostics (exit 8 at 881105664 and 1347853055, exit 0 at 1347853056); reference receipt
+  and tokenizer/exporter hashes refreshed; all tests and relocated builds rerun.

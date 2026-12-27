@@ -1,5 +1,5 @@
 {
-  "code_revision": "b1ec62fa2ae8e82e938a57ba2492f91c99492977",
+  "code_revision": "1492eaf2637c0d92a38568f87fd588c7ccc6f544",
   "decision": "PASS",
   "evidence_retention": {
     "note": "Raw full CTest transcripts were summarized and pruned; originals remain retrievable from the pre-prune snapshot commit in Git history. Structured summaries and redacted transcripts are retained in artifacts/M1/M1.09.",
@@ -20,8 +20,8 @@
     ]
   },
   "generated": "2026-12-27",
-  "revision": "b1ec62fa2ae8e82e938a57ba2492f91c99492977",
-  "revision_state": "Tested worktree revision a5f3ec96556b5029376a47c5bec5a3b71c734260; evidence commit follows separately. Summary evidence only; raw logs, model snapshot and full arrays remain outside Git under ignored local stores.",
+  "revision": "1492eaf2637c0d92a38568f87fd588c7ccc6f544",
+  "revision_state": "Tested revision 1492eaf2637c0d92a38568f87fd588c7ccc6f544 (code, tests and fixtures); evidence commit follows separately. Summary evidence only; raw logs, model snapshot and full arrays remain outside Git under ignored local stores.",
   "rows": [
     {
       "evidence": "artifacts/M1/M1.09/README.md",
@@ -34,7 +34,7 @@
     {
       "evidence": "artifacts/M1/M1.09/README.md",
       "id": "tokenizer",
-      "reason": "T-M1-09.tokenizer: Qwen2.5 NFC/byte-BPE/chat vectors, 11 locked-detokenizer streaming vectors (U+FFFD finalization, leading trim, stops/split UTF-8), digest and corrupted-file rejection",
+      "reason": "T-M1-09.tokenizer: Qwen2.5 NFC/byte-BPE/chat vectors, 12 locked-detokenizer streaming vectors (bounded eager safe emission, single-space/multi-token stop vectors, U+FFFD finalization at emit/finalize, leading trim, split UTF-8, token 188 c480), full 151,665-ID single-token scan digest, digest and corrupted-file rejection",
       "required": true,
       "status": "PASS",
       "target": "apple-m5"
@@ -42,7 +42,7 @@
     {
       "evidence": "artifacts/M1/M1.09/parity.json",
       "id": "native-direct-control",
-      "reason": "T-M1-09.native: one real MLX load, all 28 layers validated, native forwards, float16 cache at every commit, exact greedy IDs, 336 capture + 48 post-publish K/V comparisons, materialized-load B/B-1, token-235 driver and exact CLI U+FFFD",
+      "reason": "T-M1-09.native: one real MLX load, all 28 layers validated, native forwards, float16 cache at every commit, exact greedy IDs, 336 capture + 48 post-publish K/V comparisons, materialized-load B/B-1, bounded-pending detokenizer, deferred-space/multi-token/finalization stop terminal IDs, forward counts and reasons, token-235 driver and exact CLI U+FFFD",
       "required": true,
       "status": "PASS",
       "target": "apple-m5"
@@ -58,7 +58,7 @@
     {
       "evidence": "artifacts/M1/M1.09/README.md",
       "id": "installed",
-      "reason": "T-M1-09.installed: relocated offline CLI streams exact 256-ID receipt bytes; Debug, Release and tests-disabled Release; prompt without text, both token replays and exact token-235 ID/--text; Unicode notice; negative resource controls",
+      "reason": "T-M1-09.installed: relocated offline CLI streams exact 256-ID receipt bytes; Debug, Release and tests-disabled Release; prompt without text, both token replays, exact token-235 ID/--text, stop space/whitespace/finalization matrix, Unicode notice; negative resource controls",
       "required": true,
       "status": "PASS",
       "target": "apple-m5"

@@ -228,23 +228,28 @@
     },
     "terminal_behavior": {
       "abort_after_submit_releases_without_publication": true,
+      "bounded_detokenizer_pending_bytes": 3,
+      "buffered_standalone_space_stop_terminal_id_220_forward_calls_5": true,
       "cancellation_with_pending_bytes_flushes_safe_prefix": true,
       "eos_id_retained_once_and_hidden_in_text": true,
+      "finalization_time_stop_reports_stop": true,
       "locked_detokenizer_incomplete_token_235_emits_u_plus_fffd": true,
       "locked_detokenizer_trims_leading_space": true,
+      "multi_token_whitespace_stop_ends_early": true,
       "output_write_failure_typed_io_error": true,
-      "stop_on_last_allowed_token_reports_stop": true
+      "stop_on_last_allowed_token_reports_stop": true,
+      "token_188_raw_byte_zero_renders_u_0100": true
     }
   },
   "reference": {
-    "cli_json_sha256": "a2cfe42427de673703514ee395455dd82e6decfb16be6a78a43cae3051209fb8",
+    "cli_json_sha256": "3b9d0645a871bb3379d791d9bfd47c9126c6da2b3a69b1b8d71de9cf8d24e77c",
     "decoded_utf8": {
       "bytes": 1162,
       "sha256": "198421ea93817ca1363cf465cc0fd4bbef7e6b3bbec17a2ade8a891c12395e99"
     },
     "deterministic_repeat_equal": true,
     "exporter": "tools/oracle/export_qwen_cli.py",
-    "exporter_sha256": "f6006f696f24aad2e3c7fd64af98dc1e184062eacc0662dcf7a159ea29d6ff3b",
+    "exporter_sha256": "ec4c7cde8088750415786b7a953195728ae694f403bf5d2b245671790c3bc472",
     "finish_reason": "max_tokens",
     "generated_ids": {
       "count": 256,
@@ -263,12 +268,19 @@
       "receipt_field_hashes_unchanged": true,
       "tokenizer_vectors_sha256": "b83f0a5096ae96826939a7b481c91d1e06123bb6f177c50ef19f82c4f0dfda50"
     },
+    "prior_round_control": {
+      "cli_json_sha256": "a2cfe42427de673703514ee395455dd82e6decfb16be6a78a43cae3051209fb8",
+      "decoded_bytes_unchanged": true,
+      "exporter_sha256": "f6006f696f24aad2e3c7fd64af98dc1e184062eacc0662dcf7a159ea29d6ff3b",
+      "receipt_field_hashes_unchanged": true,
+      "tokenizer_vectors_sha256": "4026ee3c40939b86bff52afc8f5a5870a73ca7e125da5b8c88e3d37c0ccfe7ad"
+    },
     "prompt_ids_sha256": "20f4165b7d2d8c80f61f3f6b890383bd2392495de12165b1c223a10d4fa03353",
-    "reference_render_path": "locked MLX-LM tokenizer.detokenizer add_token/last_segment/finalize + independent StopMatcher",
+    "reference_render_path": "locked MLX-LM tokenizer.detokenizer add_token/last_segment/finalize for all receipt bytes; bounded eager mirror only for stop timing; independent StopMatcher",
     "reference_stop_reason": "length",
     "rendered_utf8_sha256": "3042bc959a51c4334e531de5927fd2209ac20bac0af6ac4e42f77f5c5663cbb5",
     "short_fixture_sha256": "bef658ee59d4e90ec85fecc20b34089f9d6e62cead870019f879de9347ee0a1f",
-    "tokenizer_vectors_sha256": "4026ee3c40939b86bff52afc8f5a5870a73ca7e125da5b8c88e3d37c0ccfe7ad"
+    "tokenizer_vectors_sha256": "6b01624453e2ecd273343ba25d173212afc46aceb6902f2bdb43d7cce941124b"
   },
   "resolve": {
     "baseline_failures_without_m1_09": {
@@ -326,14 +338,19 @@
   "review_remediation": {
     "p1_embedding_budget": "materialized FP16 embedding 466747392 bytes reserved/committed before eval and retained until model destruction; old peak 881105664 rejects; corrected combined peak 1347853056; materialized-load peak 1335294976 fresh B succeeds embedding and rejects cache, B-1 rejects before model load",
     "p1_local_manifest_identity_conflict": "canonical comparison of all lock identity fields before checkpoint admission; six independent real-view CLI mutations reject exit 3 with empty stdout/no stats; plain-ID bypass retained",
-    "p1_locked_detokenizer_finalization": "C++ QwenStreamingDetokenizer matches locked MLX-LM BPEStreamingDetokenizer add_token/finalize; exporter uses locked tokenizer.detokenizer; exact CLI token 235 ID and --text efbfbd regressions in native and relocated installed tests; 9284 fixture emits U+FFFD; leading space trim and single-space hold covered",
+    "p1_locked_detokenizer_finalization": "first round matched locked MLX-LM BPEStreamingDetokenizer add_token/finalize and used locked tokenizer.detokenizer in the exporter; second round replaced single-space deferral with bounded eager safe-prefix emission while preserving locked final bytes, exact CLI token 235 ID/--text efbfbd and 9284 U+FFFD",
     "p2_cache_snapshot_rollback": "on_cache_snapshot reports committed K/V digests and budget; B-1 rejection and growth cancellation preserve K/V, cursor, capacity, published IDs and charges and release reservations",
     "p2_installed_matrix_and_notice": "original prompt without --text matches all 256 IDs and stats; both token replays and exact relocated token-235 ID/--text checks retained; Unicode notice installed and checked in relocated prefix",
     "p2_post_publish_kv_parity": "48 readback comparisons of committed K/V layers 0/14/27 after publish across full and split schedules against frozen bounds; coverage asserted",
     "p2_validate_all_layers": "validation loop checks every layer; malformed layers.27.down_proj rejected",
-    "p3_evidence_retention": "raw CTest transcripts pruned; originals at 84cbf005b45a6511f9058d0b4962616dbc5f9757; reproduction commands retained"
+    "p3_evidence_retention": "raw CTest transcripts pruned; originals at 84cbf005b45a6511f9058d0b4962616dbc5f9757; reproduction commands retained",
+    "second_round_buffered_stop": "eager bounded detokenizer emits deferred standalone spaces and decided bytes immediately; single-space and multi-token whitespace stops end on the completing token with exact terminal IDs and forward counts; stop wins on the last allowed token",
+    "second_round_evidence": "gate/README metadata and helper budget commands corrected; all tests and relocated Debug/Release/tests-disabled plus Linux ARM64 rerun at revision 1492eaf2637c0d92a38568f87fd588c7ccc6f544",
+    "second_round_finalization_stop_reason": "OutputRenderer::finish reports matched stops so finalization-time matches replace max_tokens/eos (cancellation preserved) in the Qwen driver, tiny loop and offline exporter",
+    "second_round_pending_bound": "QwenStreamingDetokenizer holds at most 3 bytes of incomplete UTF-8; 2048-space probe emits 2047 bytes with zero pending after the first",
+    "second_round_token_188": "decode_piece preserves raw 00; streaming renderer reproduces locked byte-zero glyph c4 80; full 151,665-ID single-token scan digest matches"
   },
-  "revision": "b1ec62fa2ae8e82e938a57ba2492f91c99492977",
+  "revision": "1492eaf2637c0d92a38568f87fd588c7ccc6f544",
   "schema": 1,
   "target": "apple-m5",
   "tests": {
@@ -345,17 +362,17 @@
       },
       {
         "id": "T-M1-09.tokenizer",
-        "reason": "20 raw, 8 templated and 11 streaming locked-detokenizer vectors; split UTF-8, leading trim, U+FFFD finalization, stops, hashes and anchor match",
+        "reason": "20 raw, 8 templated and 12 streaming locked-detokenizer vectors; full 151,665-ID single-token scan digest; split UTF-8, leading trim, U+FFFD finalization, bounded pending, stops, token 188, hashes and anchor match",
         "status": "PASS"
       },
       {
         "id": "T-M1-09.native",
-        "reason": "real MLX load, all 28 layers validated, 336 capture plus 48 post-publish K/V comparisons, embedding charge retained and materialized-load B-1, K/V snapshot rollback on B-1 and growth cancellation, token-235 driver and exact CLI ID/--text U+FFFD, CLI conflict matrix",
+        "reason": "real MLX load, all 28 layers validated, 336 capture plus 48 post-publish K/V comparisons, embedding charge retained and materialized-load B-1, K/V snapshot rollback on B-1 and growth cancellation, deferred-space/multi-token/finalization stop matrix with exact IDs, forwards and reasons, token-235 driver and exact CLI ID/--text U+FFFD, CLI conflict matrix",
         "status": "PASS"
       },
       {
         "id": "T-M1-09.installed",
-        "reason": "moved Debug, Release and tests-disabled Release prefixes; streamed delivery; default==--greedy; prompt without text and both token replays; relocated token-235 ID/--text reproduction; Unicode notice; negative resource controls",
+        "reason": "moved Debug, Release and tests-disabled Release prefixes; streamed delivery; default==--greedy; prompt without text and both token replays; relocated token-235 ID/--text and stop space/whitespace/finalization matrix; Unicode notice; negative resource controls",
         "status": "PASS"
       }
     ],
@@ -369,14 +386,28 @@
   "tokenizer": {
     "fixture_regenerated_with_locked_detokenizer": true,
     "locked_detokenizer": {
+      "byte_zero_token_188": {
+        "decode_piece_hex": "00",
+        "rendered_utf8_hex": "c480"
+      },
+      "deferred_space_stop_completes_on_token": true,
+      "final_bytes_match_add_token_finalize": true,
+      "finalization_time_stop_updates_reason": true,
       "incomplete_cases": [
         "9284",
         "235"
       ],
       "incomplete_utf8_finalization": "U+FFFD (Python decode utf-8 replace)",
       "leading_space_trim": true,
+      "long_space_run": "2048 spaces emit 2047 bytes; pending_bytes()==0 after first",
+      "pending_bound_bytes": 3,
       "reference": "MLX-LM BPEStreamingDetokenizer with clean_up_tokenization_spaces=false",
-      "single_space_token_hold": true
+      "single_token_scan": {
+        "defined_ids": 151665,
+        "locked_equals_cpp_eager": true,
+        "sha256": "e0908e8916bec0cbd6ebe2ea07f419d5f2abb157cd3286ac2bcf7bc2c99a5dc7"
+      },
+      "streaming_policy": "bounded eager safe-prefix emission; pending is at most one incomplete UTF-8 sequence (3 raw bytes); decided U+FFFD and standalone spaces are emitted immediately"
     },
     "locked_files_verified": 6,
     "nfc_unicode_version": "16.0.0",
@@ -387,10 +418,11 @@
       "im_start": 151644,
       "pad": 151643
     },
-    "stream_cases": 11,
+    "stream_cases": 12,
     "stream_vector_additions": [
       "incomplete-single-byte-235",
-      "leading-space-trim"
+      "leading-space-trim",
+      "byte-zero-188"
     ],
     "template_vocab_merges_digests_verified": true,
     "templated_cases": 8

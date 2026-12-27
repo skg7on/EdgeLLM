@@ -1,6 +1,7 @@
-# Release preset checks at revision b1ec62fa2ae8e82e938a57ba2492f91c99492977
+# Release preset checks at revision 1492eaf2637c0d92a38568f87fd588c7ccc6f544
+T-M1-09.installed PASS (includes stop space/whitespace/finalization matrix in ID and text modes)
 T-M0-01.core_audit PASS
 T-M2-02.core_audit PASS
 T-M0-01.installed PASS
 T-M1-06.installed PASS
-T-M1-09.installed PASS (includes original prompt without --text, both token replays, relocated token-235 ID/--text and Unicode notice)
+Release relocated install: PASS (102.55 sec)

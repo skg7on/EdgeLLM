@@ -1,0 +1,55 @@
+# M1.09 second review remediation verification (2026-12-27)
+tested revision: 1492eaf2637c0d92a38568f87fd588c7ccc6f544
+
+Debug M1.09 inventory (4/4 executed and passed):
+  T-M1-09.native     PASS (138.92 sec)
+  T-M1-09.resolve    PASS (7.24 sec)
+  T-M1-09.tokenizer  PASS (6.33 sec; 151,665-ID scan digest matches)
+  T-M1-09.installed  PASS (119.77 sec; relocated stop matrix included)
+Mac regression filter: 30/30 passed (T-M0-01.core_audit/installed,
+  M1-01..07 and M1.09, M2-02.core_audit)
+Release relocated T-M1-09.installed: PASS (102.55 sec)
+tests-disabled Release relocated:
+  independent env -i launch: stdout 1162 bytes, sha256
+    198421ea93817ca1363cf465cc0fd4bbef7e6b3bbec17a2ade8a891c12395e99
+  stats: prompt_tokens=34 emitted=256 forward_calls=256 status=max_tokens
+  installed_qwen.cmake harness: PASS (same stop matrix and receipt checks)
+Linux ARM64 (Ubuntu 26.04 LTS aarch64, GCC 15.2.0, CMake 4.2.3, MLX off):
+  50 passed, 0 failed, 1 expected skip (T-M0-03.oracle_mlx)
+  tiny CLI and portability/oracle contract tests executed
+Offline exporter contract: 21/21 passed (python -B -I)
+Native memory sample at tested revision:
+  ledger_peak_bytes=1347853056 mlx_allocator_peak_bytes=1553394988
+  process_maxrss_bytes=1009254400
+
+Stop/finalization reproductions on relocated CLI:
+  tokens [100,100,100,100,100] cap 8 --stop ' ' ID mode:
+    IDs 235,198,32,13,220; stats emitted=5 forward_calls=5 status=stop
+  same cap 8 --stop ' ' --text:
+    stdout efbfbd0a412e; stats emitted=5 forward_calls=5 status=stop
+  same cap 5 --stop ' ' --text:
+    stdout efbfbd0a412e; stats emitted=5 forward_calls=5 status=stop
+  same cap 8 --stop '. ' --text:
+    stdout efbfbd0a41; IDs end at 220 after 5 forwards; status=stop
+  same prompt cap 1 --text --stop U+FFFD:
+    empty stdout; stats emitted=1 forward_calls=1 status=stop
+  prompt [126] cap 2 --text --stop U+FFFD U+FFFD:
+    empty stdout; stats emitted=2 forward_calls=2 status=stop
+    (stop completes only when finalization emits the held UTF-8 lead)
+Tokenizer:
+  token 188 decode_piece raw piece 00; streaming output c480
+  single-token scan over 151,665 defined IDs matches locked digest
+    e0908e8916bec0cbd6ebe2ea07f419d5f2abb157cd3286ac2bcf7bc2c99a5dc7
+  2048 consecutive space tokens emit 2047 bytes with pending_bytes()==0
+    after the first; kMaxPendingBytes=3
+Budget diagnostic helper (valid 128-token [100,...] array, max-new-tokens 2):
+  --budget-bytes 881105664   exit 8, empty stdout
+  --budget-bytes 1347853055  exit 8, rejection at growth (235 emitted first)
+  --budget-bytes 1347853056  exit 0, two emitted IDs
+Reference receipts:
+  acceptance/cli.json sha256
+    3b9d0645a871bb3379d791d9bfd47c9126c6da2b3a69b1b8d71de9cf8d24e77c
+  acceptance/prompt-ids.json sha256
+    20f4165b7d2d8c80f61f3f6b890383bd2392495de12165b1c223a10d4fa03353
+  deterministic second export byte-identical; decoded bytes/IDs/field hashes
+  unchanged from pre-review and first-round controls

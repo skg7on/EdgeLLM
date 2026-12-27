@@ -81,7 +81,7 @@
     "weights_payload": 868547584,
     "weights_plus_embedding_materialization_peak": 1335294976
   },
-  "revision": "b1ec62fa2ae8e82e938a57ba2492f91c99492977",
+  "revision": "1492eaf2637c0d92a38568f87fd588c7ccc6f544",
   "sampling_points": [
     {
       "breakdown": {
@@ -97,7 +97,7 @@
       "ledger_peak_bytes": 1347853056,
       "mlx_allocator_peak_bytes": 1553394988,
       "point": "after_complete_run",
-      "process_maxrss_bytes": 996048896
+      "process_maxrss_bytes": 1009254400
     }
   ],
   "schema": 1,
