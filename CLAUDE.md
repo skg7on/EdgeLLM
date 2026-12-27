@@ -4,40 +4,56 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-M0 feasibility is recorded. The [M1 rollup](artifacts/M1/gate.json)
-predates the [native Qwen CLI checks](docs/implementation/detailed/M1-native-inference.md#native-cli-acceptance).
-Preserve M1.08 GPU trace evidence. M1.09 qualifies Qwen2.5 text and M1.10
-qualifies native Qwen3-4B text; both installed controls are recorded under
-`artifacts/M1/M1.09/` and `artifacts/M1/M1.10/`. Verify each through the
+M0 feasibility is recorded. The [M1 rollup](artifacts/M1/gate.json) now
+includes the [native Qwen CLI controls](docs/implementation/detailed/M1-native-inference.md#native-cli-acceptance)
+recorded at revision `52ffed7`; the earlier rollup is preserved under
+`prior_rollup`. Preserve M1.08 GPU trace evidence. M1.09 qualifies Qwen2.5 text
+and M1.10 qualifies native Qwen3-4B text; both installed controls are recorded
+under `artifacts/M1/M1.09/` and `artifacts/M1/M1.10/`. Verify each through the
 installed engine in M2.06 and after relocation in M7.05. See
 [ADR 0007](docs/adr/0007-native-qwen-text.md).
 
-- **Installed CLI** — [M1.06](artifacts/M1/M1.06/README.md) uses the CPU
-  reference decoder and locked `tiny-gqa` recipe. Plain token IDs bypass
-  tokenizer I/O. Prompt, text and stop-string paths require the verified
-  tokenizer and template. Test malformed byte sequences as well as split
-  code points. The current decoder can emit invalid UTF-8.
+- **Installed CLI** — [M1.06](artifacts/M1/M1.06/README.md) runs the locked
+  `tiny-gqa` recipe on the CPU reference decoder. With MLX enabled on Apple,
+  the same `edgellm generate` command also opens the verified Qwen2.5-1.5B
+  and Qwen3-4B snapshots by content ([M1.09](artifacts/M1/M1.09/README.md),
+  [M1.10](artifacts/M1/M1.10/README.md)); MLX-disabled builds reject them.
+  Plain token IDs without `--text` or string stops bypass tokenizer I/O.
+  Prompt, text and stop-string paths require the verified tokenizer and
+  template. Test malformed byte sequences as well as split code points. The
+  tiny CPU decoder can still emit invalid UTF-8; the Qwen streaming
+  detokenizer holds at most 3 pending UTF-8 bytes and finalizes incomplete
+  trailing bytes with U+FFFD.
 - **Dense commit** — `commit_step` prepares the cursor and validates the
-  append. `DenseAppend::publish` still builds lazy replacement roots. Before
-  using this path for native generation, check allocation products and stale
-  reservations, fence the replacement roots and retain the transient charge
-  until obsolete roots are released.
+  append. `DenseAppend::publish` rejects stale write ranges and candidate
+  shape/dtype mismatches, materializes replacement roots with
+  `eval`/`synchronize` while the old roots and reservation are still held,
+  then drops obsolete roots before releasing the transient charge. The native
+  Qwen drivers use this path under the single-request ledger; retain the
+  materialized embedding charge and prove rollback at `B`/`B-1`.
 - **Native Qwen2.5** — [M1.09](artifacts/M1/M1.09/README.md) qualifies the
-  installed Apple MLX CLI, FP16 KV, the pinned Qwen2.5 template/tokenizer and
-  the single-request ledger. Keep the reported modeled load/KV bounds, MLX
-  allocator peak and process footprint separate. The [standalone generator](artifacts/M1/M1.07/native-generate-dense-parity.md)
+  installed Apple MLX CLI through `T-M1-09.{resolve,tokenizer,native,installed}`:
+  content resolution of the unchanged read-only snapshot, FP16 KV, the pinned
+  Qwen2.5 template/tokenizer with the bounded streaming detokenizer and the
+  single-request ledger. Keep the reported modeled load/KV bounds, MLX
+  allocator peak and process footprint separate. The driver admits full
+  prefill, at most four chunks each of at least 32 tokens, or the prompt ≤8
+  token diagnostic envelope; other splits fail closed as unsupported. The
+  [standalone generator](artifacts/M1/M1.07/native-generate-dense-parity.md)
   remains for token-ID parity diagnostics.
 - **Batch 1** — [M1.07](artifacts/M1/M1.07/README.md) reports ten warmed
   FP16 KV comparisons at 0.800/0.645 prefill/decode, below the 0.90 target.
   Preserve the shortfall for M5 and follow [ADR 0006](docs/adr/0006-benchmark.md).
 - **Qwen3** — The synthetic fixture covers explicit head dimensions and
   per-head Q/K normalization before RoPE. [M1.10](artifacts/M1/M1.10/README.md)
-  qualifies the real Qwen3-4B BF16 installed CLI, both thinking templates
+  qualifies the real Qwen3-4B BF16 installed CLI through
+  `T-M1-10.{bf16,tokenizer,native,installed}`, both thinking templates
   (default off), 904 tensor entries / 36 layers and its independent single
   request ledger. The M1.07 near-tie was a benchmark prefill chunk-boundary
   mismatch (16 vs 15+1), frozen in `artifacts/M1/M1.10/divergence.json`;
-  matched chunk replay is exact at the tie margin `0.0`. Qwen3-8B remains
-  unsupported.
+  matched chunk replay is exact at the tie margin `0.0`. Native Linux ARM64
+  is `NOT_RUN` for M1.10 (no host); the MLX-disabled portable build passed all
+  53 tests. Qwen3-8B remains unsupported.
 
 ## Goal
 
@@ -122,9 +138,12 @@ Working discipline enforced by the docs:
 ## Commands
 
 Use a Metal-capable session for MLX tests. The macOS debug suite includes the
-relocated CLI, dense commit and synthetic Qwen3 checks. Real checkpoint runs
-require separate evidence. Use the repository root's `.venv/bin/python` for
-Python tests, oracle exports and MLX-LM benchmarks on macOS. Follow the
+relocated CLI, dense commit, synthetic Qwen3 checks and the portable Qwen
+resolver/tokenizer vectors (`T-M1-09.resolve`, `T-M1-09.tokenizer`,
+`T-M1-10.tokenizer`). Real-checkpoint Qwen cases require
+`QWEN25_MODEL_ROOT`/`QWEN3_MODEL_ROOT` and separate evidence. Use the
+repository root's `.venv/bin/python` for Python tests, oracle exports and
+MLX-LM benchmarks on macOS. Follow the
 [locked environment setup](docs/building.md#mlx-lm-tests-and-benchmarks)
 before configuring either test preset.
 
