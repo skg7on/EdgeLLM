@@ -6,7 +6,8 @@ Documentation map
 
 The repository keeps design and evidence docs in Markdown under ``docs/``.
 The published manual is the Sphinx site sourced from ``docs/manual/`` in
-reStructuredText (rST).
+reStructuredText (rST) and rendered with the Furo theme, including its light
+and dark color modes.
 
 ==============================================  ==============================================================
 Location                                        Contents
@@ -27,9 +28,10 @@ Build this manual locally
 -------------------------
 
 The manual is compiled with Sphinx using the pinned dependencies in
-``docs/manual/requirements.txt`` (Sphinx 9.2.0 requires Python 3.13 or newer;
-the verified local environment is CPython 3.14.8). Create a throwaway virtual
-environment under the ignored ``.cache/`` directory:
+``docs/manual/requirements.txt`` (Sphinx 9.2.0 and Furo 2025.12.19; Sphinx
+9.2.0 requires Python 3.13 or newer and the verified local environment is
+CPython 3.14.8). Create a throwaway virtual environment under the ignored
+``.cache/`` directory:
 
 .. code-block:: sh
 
@@ -95,6 +97,7 @@ Adding a new manual page
 
 Create an rST file with a title underlined by ``=`` characters of at least the
 same length, link it from a toctree, and run the strict Sphinx build above.
-Fix all warnings before opening a PR. If you add a Sphinx extension or theme
-option, update ``docs/manual/conf.py`` and pin any new package in
-``docs/manual/requirements.txt``.
+Fix all warnings before opening a PR. If you add a Sphinx extension or Furo
+theme option, update ``docs/manual/conf.py`` and pin any new package in
+``docs/manual/requirements.txt``. Site styling overrides live in
+``docs/manual/_static/custom.css`` and should target Furo's classes.
