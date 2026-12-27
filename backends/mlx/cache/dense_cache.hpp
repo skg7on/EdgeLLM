@@ -66,6 +66,14 @@ public:
   std::vector<mlx::core::array> committed_k() const;
   std::vector<mlx::core::array> committed_v() const;
 
+  // Actual resident buffer dtypes per layer after each commit, used to prove
+  // the physical KV dtype independently of the upstream config declaration.
+  std::vector<mlx::core::Dtype> k_buffer_dtypes() const;
+  std::vector<mlx::core::Dtype> v_buffer_dtypes() const;
+
+  // True when every resident K/V buffer root reports materialized completion.
+  bool all_buffers_available() const;
+
 private:
   friend Result<DenseAppend> reserve_append(DenseCache &, std::uint32_t,
                                             std::uint32_t, LocalBudget &);

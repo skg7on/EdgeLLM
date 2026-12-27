@@ -1,0 +1,79 @@
+{
+  "code_revision": "1492eaf2637c0d92a38568f87fd588c7ccc6f544",
+  "decision": "PASS",
+  "evidence_retention": {
+    "note": "Raw full CTest transcripts were summarized and pruned; originals remain retrievable from the pre-prune snapshot commit in Git history. Structured summaries and redacted transcripts are retained in artifacts/M1/M1.09.",
+    "pruned_files": [
+      "artifacts/M1/M1.09/transcripts/debug-regressions.txt",
+      "artifacts/M1/M1.09/transcripts/linux-arm64-debug.txt",
+      "artifacts/M1/M1.09/transcripts/m109-cases.txt"
+    ],
+    "raw_pruned": true,
+    "raw_snapshot_commit": "84cbf005b45a6511f9058d0b4962616dbc5f9757",
+    "reproduction_commands": "artifacts/M1/M1.09/gate-inputs.json",
+    "retained_summaries": [
+      "artifacts/M1/M1.09/README.md",
+      "artifacts/M1/M1.09/gate.json",
+      "artifacts/M1/M1.09/gate-inputs.json",
+      "artifacts/M1/M1.09/parity.json",
+      "artifacts/M1/M1.09/memory.json"
+    ]
+  },
+  "generated": "2026-12-27",
+  "revision": "1492eaf2637c0d92a38568f87fd588c7ccc6f544",
+  "revision_state": "Tested revision 1492eaf2637c0d92a38568f87fd588c7ccc6f544 (code, tests and fixtures); evidence commit follows separately. Summary evidence only; raw logs, model snapshot and full arrays remain outside Git under ignored local stores.",
+  "rows": [
+    {
+      "evidence": "artifacts/M1/M1.09/README.md",
+      "id": "resolve",
+      "reason": "T-M1-09.resolve: content-based resolution, renamed/read-only view, canonical template/tokenizer/vocab/merges/shard/index conflict rejection, CLI real-view conflict regression, root unchanged",
+      "required": true,
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "evidence": "artifacts/M1/M1.09/README.md",
+      "id": "tokenizer",
+      "reason": "T-M1-09.tokenizer: Qwen2.5 NFC/byte-BPE/chat vectors, 12 locked-detokenizer streaming vectors (bounded eager safe emission, single-space/multi-token stop vectors, U+FFFD finalization at emit/finalize, leading trim, split UTF-8, token 188 c480), full 151,665-ID single-token scan digest, digest and corrupted-file rejection",
+      "required": true,
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "evidence": "artifacts/M1/M1.09/parity.json",
+      "id": "native-direct-control",
+      "reason": "T-M1-09.native: one real MLX load, all 28 layers validated, native forwards, float16 cache at every commit, exact greedy IDs, 336 capture + 48 post-publish K/V comparisons, materialized-load B/B-1, bounded-pending detokenizer, deferred-space/multi-token/finalization stop terminal IDs, forward counts and reasons, token-235 driver and exact CLI U+FFFD",
+      "required": true,
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "evidence": "artifacts/M1/M1.09/memory.json",
+      "id": "memory-bounds",
+      "reason": "one request ledger across load/materialized embedding/cache/append/candidates/scratch; old peak rejects; materialized-load B/B-1 and corrected combined B/B-1; K/V digests and charges preserved on rejection/cancellation; load/unload release charges",
+      "required": true,
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "evidence": "artifacts/M1/M1.09/README.md",
+      "id": "installed",
+      "reason": "T-M1-09.installed: relocated offline CLI streams exact 256-ID receipt bytes; Debug, Release and tests-disabled Release; prompt without text, both token replays, exact token-235 ID/--text, stop space/whitespace/finalization matrix, Unicode notice; negative resource controls",
+      "required": true,
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "evidence": "artifacts/M1/M1.09/parity.json",
+      "id": "linux-arm64-portable",
+      "reason": "linux-arm64-debug: 50 passed, 1 expected skipped MLX-only check; tiny CLI and portability audits pass",
+      "required": true,
+      "status": "PASS",
+      "target": "linux-arm64"
+    }
+  ],
+  "schema": 1,
+  "status": "complete",
+  "target": "apple-m5",
+  "work_package": "M1.09"
+}

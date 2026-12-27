@@ -1,0 +1,27 @@
+frozen offline reference receipt hashes (2026-12-27, revision 1492eaf2637c0d92a38568f87fd588c7ccc6f544):
+  fixtures/manifests/qwen2.5-1.5b-instruct.json sha256 9a7a65ec20d168508ba0ea267b2a7acbea95dcfa20b95bb7e513000a6aa027ef
+  fixtures/qwen2.5/tokenizer-vectors.json sha256 6b01624453e2ecd273343ba25d173212afc46aceb6902f2bdb43d7cce941124b
+  tools/oracle/export_qwen_cli.py sha256 ec4c7cde8088750415786b7a953195728ae694f403bf5d2b245671790c3bc472
+  acceptance/cli.json sha256 3b9d0645a871bb3379d791d9bfd47c9126c6da2b3a69b1b8d71de9cf8d24e77c
+  acceptance/prompt-ids.json sha256 20f4165b7d2d8c80f61f3f6b890383bd2392495de12165b1c223a10d4fa03353
+  short/fixture.json sha256 bef658ee59d4e90ec85fecc20b34089f9d6e62cead870019f879de9347ee0a1f
+  single-token locked scan (151,665 defined IDs) sha256 e0908e8916bec0cbd6ebe2ea07f419d5f2abb157cd3286ac2bcf7bc2c99a5dc7
+  offline exporter deterministic repeat: byte-identical cli.json and prompt-ids.json
+  rendered UTF-8 sha256 3042bc959a51c4334e531de5927fd2209ac20bac0af6ac4e42f77f5c5663cbb5
+  input IDs (34, LE uint32) sha256 b49d40b9af0b289f8fc84532e0869e02dc5d0555807aec0eda1589598e2560cc
+  generated IDs (256, LE uint32) sha256 e0f14ad00dcfddf2cf18213b3fdcfed3a57edeb9e7993699615dc4c7ef9cd36e
+  decoded bytes (1162) sha256 198421ea93817ca1363cf465cc0fd4bbef7e6b3bbec17a2ade8a891c12395e99
+  receipt decoded bytes, input/generated IDs and every field hash unchanged from prior controls
+  token 188 golden: decode_piece 00, locked streaming renderer c480
+  oracle calibration anchor: PASS (19 full logits rows)
+first-round control (before second review, revision b1ec62fa2ae8e82e938a57ba2492f91c99492977):
+  acceptance/cli.json sha256 a2cfe42427de673703514ee395455dd82e6decfb16be6a78a43cae3051209fb8
+  tools/oracle/export_qwen_cli.py sha256 f6006f696f24aad2e3c7fd64af98dc1e184062eacc0662dcf7a159ea29d6ff3b
+  fixtures/qwen2.5/tokenizer-vectors.json sha256 4026ee3c40939b86bff52afc8f5a5870a73ca7e125da5b8c88e3d37c0ccfe7ad
+pre-review control (before review remediation):
+  acceptance/cli.json sha256 a4f54dafee38fd49a9e433fe2a08d1162bca39afb8aa059bb326e33fd055fb18
+  tools/oracle/export_qwen_cli.py sha256 d9ed2ec4d809afd901ef6806f664030bd60eddecef3144e25e28126c3f655b05
+  fixtures/qwen2.5/tokenizer-vectors.json sha256 b83f0a5096ae96826949a7b481c91d1e06123bb6f177c50ef19f82c4f0dfda50
+  receipt field hashes and decoded bytes unchanged after locked-detokenizer exporter switch
+  offline exporter deterministic repeat: byte-identical cli.json and prompt-ids.json
+  oracle calibration anchor: PASS (19 full logits rows)

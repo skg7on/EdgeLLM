@@ -33,7 +33,8 @@ RECIPES = {"qwen2.5-1.5b-instruct-4bit": "qwen2", "qwen3-4b-4bit": "qwen3"}
 VERSIONS = {"mlx": "0.30.5", "mlx-lm": "0.30.6"}
 
 
-def run_case(prompt, chunks, count, cap, stop_ids, forward, *, forced=()):
+def run_case(prompt, chunks, count, cap, stop_ids, forward, *, forced=(),
+             on_emit=None):
     """Run a dense schedule while keeping the newly emitted token out of KV."""
     if not prompt or not chunks or any(n <= 0 for n in chunks) or sum(chunks) != len(prompt):
         raise ValueError("positive chunks must cover a nonempty prompt")
@@ -47,9 +48,10 @@ def run_case(prompt, chunks, count, cap, stop_ids, forward, *, forced=()):
     committed = 0
     history = list(prompt)
     records = []
+    emitted_stop = None
 
     def submit(ids, label, phase, frontier):
-        nonlocal committed
+        nonlocal committed, emitted_stop
         rank1 = forward(ids, committed, label, phase, frontier)
         positions = list(range(committed, committed + len(ids)))
         committed += len(ids)
@@ -57,6 +59,10 @@ def run_case(prompt, chunks, count, cap, stop_ids, forward, *, forced=()):
         if frontier:
             emitted = forced[len(history) - len(prompt)] if forced else rank1
             history.append(emitted)
+            if on_emit is not None and emitted_stop is None:
+                emitted_stop = on_emit(emitted)
+                if emitted_stop is not None and emitted_stop not in ("stop", "eos"):
+                    raise ValueError(f"invalid emission stop reason {emitted_stop!r}")
         records.append({
             "step": label, "phase": phase, "input_ids": list(ids),
             "query_positions": positions, "prompt_len": len(prompt),
@@ -69,10 +75,15 @@ def run_case(prompt, chunks, count, cap, stop_ids, forward, *, forced=()):
         submit(prompt[committed:committed + size], f"prefill-{index}", "prefill",
                index == len(chunks) - 1)
     for index in range(count - 1):
-        if history[-1] in stop_ids:
+        if history[-1] in stop_ids or emitted_stop is not None:
             break
         submit(history[-1:], f"decode-{index}", "decode", True)
-    records[-1]["stop_reason"] = "eos" if history[-1] in stop_ids else "length"
+    if history[-1] in stop_ids or emitted_stop == "eos":
+        records[-1]["stop_reason"] = "eos"
+    elif emitted_stop == "stop":
+        records[-1]["stop_reason"] = "stop"
+    else:
+        records[-1]["stop_reason"] = "length"
     return records
 
 

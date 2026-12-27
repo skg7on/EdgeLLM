@@ -1,0 +1,12 @@
+{
+  "generated_file": "third_party/unicode_nfc/unicode_nfc_tables.hpp",
+  "generated_sha256": "50390704c7e8b4e8698ed69edd0975f17761acd2e3a37c90c7d13d0ca1f8a59d",
+  "generator": "tools/convert/generate_unicode_nfc.py using CPython 3.14.8 unicodedata",
+  "license": "Unicode-3.0",
+  "license_file": "third_party/unicode_nfc/LICENSE.txt",
+  "name": "unicode-nfc-data",
+  "offline_build_checks": "CMake verifies the generated table hash against this provenance; the compiler embeds the tables and never downloads or parses Unicode data at runtime.",
+  "runtime_python_dependency": false,
+  "source": "https://www.unicode.org/Public/16.0.0/ucd/",
+  "version": "16.0.0"
+}

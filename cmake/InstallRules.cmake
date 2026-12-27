@@ -19,6 +19,10 @@ install(DIRECTORY include/
   DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
   DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/edgellm")
+install(FILES
+  "${CMAKE_CURRENT_SOURCE_DIR}/third_party/unicode_nfc/LICENSE.txt"
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/edgellm"
+  RENAME "LICENSE.UNICODE-3.0.txt")
 
 if(EDGELLM_MLX)
   install(TARGETS edgellm_mlx edgellm_mlx_ops_probe
@@ -27,6 +31,7 @@ if(EDGELLM_MLX)
     install(FILES "${EDGELLM_MLX_LIBRARY}" "${EDGELLM_MLX_METALLIB}"
       DESTINATION "${CMAKE_INSTALL_LIBDIR}")
     foreach(_edgellm_mlx_executable IN ITEMS
+        edgellm
         edgellm-mlx-smoke
         edgellm-mlx-ops-probe)
       install(CODE "

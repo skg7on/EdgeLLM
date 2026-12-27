@@ -89,9 +89,23 @@ Result<SafetensorsHeader> parse_safetensors(std::span<const std::uint8_t> bytes,
   }
 
   const std::uint64_t data_start = 8 + header_len;
-  const std::uint64_t data_size = bytes.size() - data_start;
+  auto header = parse_safetensors_header(
+      bytes.subspan(8, static_cast<std::size_t>(header_len)),
+      bytes.size() - data_start, shard, limits);
+  if (!header) {
+    return header;
+  }
+  header.value().data_start = data_start;
+  return header;
+}
+
+Result<SafetensorsHeader>
+parse_safetensors_header(std::span<const std::uint8_t> header_bytes,
+                         std::uint64_t data_size, std::string_view shard,
+                         const ReaderLimits &limits) {
+  const std::string prefix = std::string(shard) + ": ";
   const std::string_view header_json(
-      reinterpret_cast<const char *>(bytes.data() + 8), header_len);
+      reinterpret_cast<const char *>(header_bytes.data()), header_bytes.size());
 
   auto document = parse_bounded_json(header_json, limits.json_limits);
   if (!document) {
@@ -202,7 +216,7 @@ Result<SafetensorsHeader> parse_safetensors(std::span<const std::uint8_t> bytes,
   }
 
   SafetensorsHeader result;
-  result.data_start = data_start;
+  result.data_start = 0;
   result.tensors = std::move(tensors);
   return ok(std::move(result));
 }

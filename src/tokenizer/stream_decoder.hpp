@@ -40,6 +40,11 @@ class StreamDecoder {
 public:
   static Result<StreamDecoder> create(std::vector<std::string> stop_strings);
 
+  StreamDecoder(StreamDecoder &&) noexcept = default;
+  StreamDecoder &operator=(StreamDecoder &&) noexcept = default;
+  StreamDecoder(const StreamDecoder &) = delete;
+  StreamDecoder &operator=(const StreamDecoder &) = delete;
+
   std::string feed(std::string_view bytes);
   std::string_view buffered() const noexcept { return buffer_; }
   bool matched_stop() const noexcept { return matched_stop_; }

@@ -26,7 +26,8 @@ foreach(_var IN ITEMS
     EDGELLM_PREFIX_DIR
     EDGELLM_WORK_DIR
     EDGELLM_CONFIG
-    EDGELLM_SOURCE_DIR)
+    EDGELLM_SOURCE_DIR
+    EDGELLM_MLX_ENABLED)
   if(NOT DEFINED ${_var})
     message(FATAL_ERROR "installed_generate: ${_var} must be defined")
   endif()
@@ -127,8 +128,30 @@ execute_process(
 if(NOT _link_rc EQUAL 0)
   message(FATAL_ERROR "cannot inspect linkage of ${_cli}: ${_link_err}")
 endif()
-if(_links MATCHES "[Pp]ython" OR _links MATCHES "libmlx")
-  message(FATAL_ERROR "portable CLI links Python or MLX:\n${_links}")
+if(_links MATCHES "[Pp]ython")
+  message(FATAL_ERROR "portable CLI links Python:\n${_links}")
+endif()
+if(EDGELLM_MLX_ENABLED)
+  if(NOT _links MATCHES "@rpath/libmlx\\.dylib")
+    message(FATAL_ERROR
+      "MLX-enabled CLI does not use @rpath/libmlx.dylib:\n${_links}")
+  endif()
+  execute_process(
+    COMMAND /usr/bin/otool -l "${_cli}"
+    RESULT_VARIABLE _rpath_rc
+    OUTPUT_VARIABLE _rpath_out
+    ERROR_VARIABLE _rpath_err)
+  if(NOT _rpath_rc EQUAL 0)
+    message(FATAL_ERROR "cannot inspect rpath of ${_cli}: ${_rpath_err}")
+  endif()
+  string(FIND "${_rpath_out}" "@loader_path/../lib" _rpath_pos)
+  if(_rpath_pos EQUAL -1)
+    message(FATAL_ERROR "MLX-enabled CLI lacks @loader_path/../lib rpath")
+  endif()
+else()
+  if(_links MATCHES "libmlx")
+    message(FATAL_ERROR "MLX-off CLI links libmlx:\n${_links}")
+  endif()
 endif()
 
 # Token-ID path.

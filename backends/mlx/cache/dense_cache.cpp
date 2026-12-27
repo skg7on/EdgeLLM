@@ -231,6 +231,38 @@ std::vector<mlx::core::array> DenseCache::committed_v() const {
   return committed_slices(v_buffers_, config_, committed_);
 }
 
+std::vector<mlx::core::Dtype> DenseCache::k_buffer_dtypes() const {
+  std::vector<mlx::core::Dtype> dtypes;
+  dtypes.reserve(k_buffers_.size());
+  for (const mlx::core::array &buffer : k_buffers_) {
+    dtypes.push_back(buffer.dtype());
+  }
+  return dtypes;
+}
+
+std::vector<mlx::core::Dtype> DenseCache::v_buffer_dtypes() const {
+  std::vector<mlx::core::Dtype> dtypes;
+  dtypes.reserve(v_buffers_.size());
+  for (const mlx::core::array &buffer : v_buffers_) {
+    dtypes.push_back(buffer.dtype());
+  }
+  return dtypes;
+}
+
+bool DenseCache::all_buffers_available() const {
+  for (const mlx::core::array &buffer : k_buffers_) {
+    if (!buffer.is_available()) {
+      return false;
+    }
+  }
+  for (const mlx::core::array &buffer : v_buffers_) {
+    if (!buffer.is_available()) {
+      return false;
+    }
+  }
+  return true;
+}
+
 DenseAppend::DenseAppend(DenseCache *cache, std::uint32_t write_begin,
                          std::uint32_t write_end, std::uint32_t new_capacity,
                          MemoryEstimate estimate, LocalBudget *budget)
@@ -453,9 +485,22 @@ Result<DenseAppend> reserve_append(DenseCache &cache, std::uint32_t prior_kv,
     return fail<DenseAppend>(old_resident.error());
   }
 
+  auto candidate = checked_buffer_bytes(cache.config_, query_count);
+  if (!candidate) {
+    return fail<DenseAppend>(candidate.error());
+  }
+  auto peak_temp = detail::checked_add(old_resident.value(), candidate.value(),
+                                       "dense cache append");
+  if (!peak_temp) {
+    return fail<DenseAppend>(peak_temp.error());
+  }
+
   MemoryEstimate estimate;
   estimate.extra_resident_bytes = resident.value() - old_resident.value();
-  estimate.extra_peak_temp_bytes = old_resident.value(); // old live during copy
+  // While the append is in flight the old/replacement buffers and the
+  // incremental candidate K/V roots coexist. Shared old-root handles count
+  // once; candidates are payload B(query_count).
+  estimate.extra_peak_temp_bytes = peak_temp.value();
 
   const Status reserved = budget.reserve(estimate);
   if (!reserved) {

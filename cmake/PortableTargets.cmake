@@ -14,7 +14,11 @@
 
 find_package(Threads REQUIRED)
 
+include(GenerateQwenLocks)
+edgellm_generate_qwen_locks(_edgellm_qwen_locks_source)
+
 add_library(edgellm_core STATIC
+  ${_edgellm_qwen_locks_source}
   src/runtime/version.cpp
   src/runtime/queue.cpp
   src/runtime/request_table.cpp
@@ -32,6 +36,7 @@ add_library(edgellm_core STATIC
   src/model/canonical_json.cpp
   src/model/spec.cpp
   src/model/registry.cpp
+  src/model/local_recipe.cpp
   src/state/sequence_cursor.cpp
   src/state/sequence_state.cpp
   src/weights/manifest.cpp
@@ -40,7 +45,9 @@ add_library(edgellm_core STATIC
   src/weights/loader.cpp
   src/sampling/reference.cpp
   src/tokenizer/adapter.cpp
-  src/tokenizer/stream_decoder.cpp)
+  src/tokenizer/stream_decoder.cpp
+  src/tokenizer/unicode_nfc.cpp
+  src/tokenizer/qwen.cpp)
 edgellm_configure_cxx(edgellm_core PUBLIC)
 target_include_directories(edgellm_core PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
@@ -49,9 +56,15 @@ target_include_directories(edgellm_core PUBLIC
 # Private: the core guards backend thunks through the shared ABI helper.
 # Handle-table headers stay backend-only.
 target_include_directories(edgellm_core PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends"
+  "${CMAKE_CURRENT_SOURCE_DIR}/third_party/unicode_nfc")
 edgellm_use_json(edgellm_core)
 target_link_libraries(edgellm_core PUBLIC Threads::Threads)
+
+# Integrity hashing runs over multi-hundred-megabyte shards during debug tests;
+# optimize only the SHA-256 translation unit so debug builds remain usable.
+set_source_files_properties(src/model/sha256.cpp PROPERTIES
+  COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 
 add_library(edgellm_mock STATIC backends/mock/registration.cpp)
 edgellm_configure_cxx(edgellm_mock PUBLIC)
@@ -103,8 +116,21 @@ target_link_libraries(edgellm_builtins_portable PUBLIC
   edgellm_mock
   edgellm_cpu_ref_registration)
 
-add_executable(edgellm_cli apps/cli/main.cpp apps/cli/generation.cpp)
+# Shared tiny/Qwen rendering and stop handling. The Apple driver links this
+# library so both routes publish IDs and text through one implementation.
+add_library(edgellm_cli_generation STATIC apps/cli/generation.cpp)
+edgellm_configure_cxx(edgellm_cli_generation PUBLIC)
+target_include_directories(edgellm_cli_generation PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/apps/cli")
+target_link_libraries(edgellm_cli_generation PUBLIC
+  edgellm_core
+  edgellm_cpu_ref)
+
+add_executable(edgellm_cli apps/cli/main.cpp)
 edgellm_configure_cxx(edgellm_cli PRIVATE)
 set_target_properties(edgellm_cli PROPERTIES OUTPUT_NAME edgellm)
-target_link_libraries(edgellm_cli PRIVATE edgellm_mock edgellm_cpu_ref)
+target_link_libraries(edgellm_cli PRIVATE
+  edgellm_mock
+  edgellm_cpu_ref
+  edgellm_cli_generation)
 edgellm_use_json(edgellm_cli)

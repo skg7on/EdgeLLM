@@ -107,11 +107,13 @@ void test_growth_boundaries() {
 
 void test_exact_and_one_byte_under_cap() {
   const DenseConfig cfg = test_config();
-  // Budget must cover create (bytes(4)) plus the grow's reserve
-  // (extra_resident = bytes(8) - bytes(4), extra_peak_temp = bytes(4)):
-  //   bytes(4) + (bytes(8) - bytes(4)) + bytes(4) == bytes(8) + bytes(4).
-  const std::uint64_t exact =
-      dense_buffer_bytes(cfg, 8) + dense_buffer_bytes(cfg, 4);
+  // Budget must cover create (bytes(4)) plus the grow's reserve:
+  //   extra_resident = bytes(8) - bytes(4),
+  //   extra_peak_temp = bytes(4) old/replacement copy + bytes(5) candidates.
+  // Total peak = bytes(8) + bytes(4) + bytes(5).
+  const std::uint64_t exact = dense_buffer_bytes(cfg, 8) +
+                              dense_buffer_bytes(cfg, 4) +
+                              dense_buffer_bytes(cfg, 5);
 
   {
     LocalBudget exact_budget(exact);
@@ -435,6 +437,154 @@ void test_stale_append_rejected() {
   CHECK(k.first == 1.0f && k.second == 1.0f);
 }
 
+// M1.09 Task 5: full-size FP16 KV geometry, 128 -> 256 growth peak, rejection
+// at exact peak minus one byte, abort rollback and retained-root charging.
+std::vector<mlx::core::array> zero_layer_kv(std::uint32_t layers,
+                                            std::uint32_t heads,
+                                            std::uint32_t queries,
+                                            std::uint32_t dim) {
+  std::vector<mlx::core::array> result;
+  result.reserve(layers);
+  for (std::uint32_t layer = 0; layer < layers; ++layer) {
+    result.push_back(
+        mlx::core::zeros({1, static_cast<int>(heads), static_cast<int>(queries),
+                          static_cast<int>(dim)},
+                         mlx::core::float16));
+  }
+  return result;
+}
+
+void test_real_geometry_growth_bounds() {
+  DenseConfig cfg;
+  cfg.max_context = 2048;
+  cfg.initial_capacity = 128;
+  cfg.num_layers = 28;
+  cfg.heads_kv = 2;
+  cfg.head_dim = 128;
+  cfg.kv_dtype = edgellm::DType::float16;
+  cfg.growth_factor = 2.0;
+  CHECK(dense_buffer_bytes(cfg, 1) == 28672);
+  CHECK(dense_buffer_bytes(cfg, 128) == 3670016);
+  CHECK(dense_buffer_bytes(cfg, 256) == 7340032);
+
+  const std::uint64_t b128 = dense_buffer_bytes(cfg, 128);
+  const std::uint64_t b256 = dense_buffer_bytes(cfg, 256);
+  const std::uint64_t b1 = dense_buffer_bytes(cfg, 1);
+  const std::uint64_t exact_peak = b256 + b128 + b1;
+
+  // Fresh cache at exact combined peak: fill capacity 128, then grow to 256.
+  {
+    LocalBudget budget(exact_peak);
+    auto cache = DenseCache::create(cfg, budget);
+    CHECK(cache.has_value());
+    if (!cache)
+      return;
+    CHECK(budget.charged_resident_bytes() == b128);
+    auto fill = reserve_append(cache.value(), 0, 128, budget);
+    CHECK(fill.has_value());
+    if (!fill)
+      return;
+    CHECK(fill.value().estimate().extra_resident_bytes == 0);
+    CHECK(fill.value().estimate().extra_peak_temp_bytes == 2 * b128);
+    fill.value().attach_candidates(zero_layer_kv(28, 2, 128, 128),
+                                   zero_layer_kv(28, 2, 128, 128));
+    CHECK(fill.value().publish().has_value());
+    CHECK(cache.value().committed_kv() == 128);
+    CHECK(cache.value().capacity() == 128);
+    CHECK(budget.charged_resident_bytes() == b128);
+    CHECK(budget.reserved_peak_bytes() == 0);
+    CHECK(budget.peak_charge_bytes() == 3 * b128);
+
+    auto grow = reserve_append(cache.value(), 128, 1, budget);
+    CHECK(grow.has_value());
+    if (!grow)
+      return;
+    CHECK(grow.value().estimate().extra_resident_bytes == b256 - b128);
+    CHECK(grow.value().estimate().extra_peak_temp_bytes == b128 + b1);
+    // Old allocation remains charged until publish retires it: charged
+    // resident is the replacement capacity and the old root is the peak temp.
+    CHECK(budget.charged_resident_bytes() == b256);
+    CHECK(budget.reserved_peak_bytes() == b128 + b1);
+    CHECK(budget.charged_resident_bytes() + budget.reserved_peak_bytes() ==
+          exact_peak);
+    CHECK(cache.value().capacity() == 128);
+    CHECK(cache.value().committed_kv() == 128);
+    grow.value().attach_candidates(zero_layer_kv(28, 2, 1, 128),
+                                   zero_layer_kv(28, 2, 1, 128));
+    CHECK(grow.value().publish().has_value());
+    CHECK(cache.value().capacity() == 256);
+    CHECK(cache.value().committed_kv() == 129);
+    CHECK(budget.charged_resident_bytes() == b256);
+    CHECK(budget.reserved_peak_bytes() == 0);
+    CHECK(budget.peak_charge_bytes() == exact_peak);
+    const auto kdtypes = cache.value().k_buffer_dtypes();
+    const auto vdtypes = cache.value().v_buffer_dtypes();
+    CHECK(kdtypes.size() == 28 && vdtypes.size() == 28);
+    for (const auto dtype : kdtypes) {
+      CHECK(dtype == mlx::core::float16);
+    }
+    for (const auto dtype : vdtypes) {
+      CHECK(dtype == mlx::core::float16);
+    }
+    CHECK(cache.value().all_buffers_available());
+  }
+
+  // One byte below exact peak: fill succeeds, growth rejects and preserves the
+  // prior state and resident charges.
+  {
+    LocalBudget budget(exact_peak - 1);
+    auto cache = DenseCache::create(cfg, budget);
+    CHECK(cache.has_value());
+    if (!cache)
+      return;
+    auto fill = reserve_append(cache.value(), 0, 128, budget);
+    CHECK(fill.has_value());
+    if (!fill)
+      return;
+    fill.value().attach_candidates(zero_layer_kv(28, 2, 128, 128),
+                                   zero_layer_kv(28, 2, 128, 128));
+    CHECK(fill.value().publish().has_value());
+    auto grow = reserve_append(cache.value(), 128, 1, budget);
+    CHECK(!grow.has_value());
+    if (!grow) {
+      CHECK(grow.error().code() == StatusCode::resource_exhausted);
+    }
+    CHECK(cache.value().committed_kv() == 128);
+    CHECK(cache.value().capacity() == 128);
+    CHECK(budget.charged_resident_bytes() == b128);
+    CHECK(budget.reserved_peak_bytes() == 0);
+  }
+
+  // Abort a growth reservation after reservation: the resident delta and peak
+  // both release and the old capacity remains charged.
+  {
+    LocalBudget budget(exact_peak);
+    auto cache = DenseCache::create(cfg, budget);
+    CHECK(cache.has_value());
+    if (!cache)
+      return;
+    auto fill = reserve_append(cache.value(), 0, 128, budget);
+    CHECK(fill.has_value());
+    if (!fill)
+      return;
+    fill.value().attach_candidates(zero_layer_kv(28, 2, 128, 128),
+                                   zero_layer_kv(28, 2, 128, 128));
+    CHECK(fill.value().publish().has_value());
+    auto grow = reserve_append(cache.value(), 128, 1, budget);
+    CHECK(grow.has_value());
+    if (!grow)
+      return;
+    CHECK(budget.charged_resident_bytes() == b256);
+    grow.value().attach_candidates(zero_layer_kv(28, 2, 1, 128),
+                                   zero_layer_kv(28, 2, 1, 128));
+    grow.value().abort();
+    CHECK(budget.charged_resident_bytes() == b128);
+    CHECK(budget.reserved_peak_bytes() == 0);
+    CHECK(cache.value().capacity() == 128);
+    CHECK(cache.value().committed_kv() == 128);
+  }
+}
+
 // Evidence instrumentation (M1.05 Task 4): drive a capacity-4 cache through
 // appends 0->2->4 and a grow 4->8 to committed=5, then print the measured copy
 // bytes and the LocalBudget demand sampled at the in-flight grow peak (the
@@ -509,6 +659,7 @@ int main(int argc, char **argv) {
   test_overflowing_product_rejected();
   test_dimension_exceeds_shape_range();
   test_stale_append_rejected();
+  test_real_geometry_growth_bounds();
   if (edgellm::test::failures == 0) {
     std::printf("dense_cache: pass\n");
     return 0;

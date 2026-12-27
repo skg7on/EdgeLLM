@@ -18,11 +18,120 @@
 #include <ostream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "tokenizer/stream_decoder.hpp"
 
 namespace edgellm::cli {
+
+OutputRenderer::OutputRenderer(std::ostream &out, bool render_text,
+                               StreamDecoder decoder, PieceDecoder decode_piece,
+                               bool has_stop_strings, RenderPolicy policy)
+    : out_(&out), render_text_(render_text), decoder_(std::move(decoder)),
+      decode_piece_(std::move(decode_piece)),
+      has_stop_strings_(has_stop_strings), policy_(policy) {}
+
+Result<OutputRenderer>
+OutputRenderer::create(std::ostream &out, bool render_text,
+                       std::vector<std::string> stop_strings,
+                       PieceDecoder decode_piece, RenderPolicy policy) {
+  const bool has_stops = !stop_strings.empty();
+  auto decoder = StreamDecoder::create(std::move(stop_strings));
+  if (!decoder) {
+    return fail<OutputRenderer>(decoder.error());
+  }
+  OutputRenderer renderer(out, render_text, std::move(decoder.value()),
+                          std::move(decode_piece), has_stops, policy);
+  renderer.qwen_detokenizer_.reset();
+  return ok(std::move(renderer));
+}
+
+Result<bool> OutputRenderer::emit(TokenId token) {
+  std::string piece;
+  const auto produce_piece = [&]() -> Status {
+    if (!decode_piece_) {
+      return fail<void>(
+          Error(StatusCode::invalid_argument,
+                "generation: tokenizer required for text output"));
+    }
+    auto raw = decode_piece_(token);
+    if (!raw) {
+      return fail<void>(raw.error());
+    }
+    if (policy_ == RenderPolicy::qwen_locked_detokenizer) {
+      piece = qwen_detokenizer_.add_piece(raw.value());
+    } else {
+      piece = std::move(raw.value());
+    }
+    return ok();
+  };
+  if (render_text_) {
+    if (auto status = produce_piece(); !status) {
+      return fail<bool>(status.error());
+    }
+    const std::string chunk = decoder_.feed(piece);
+    if (!chunk.empty()) {
+      (*out_) << chunk;
+    }
+  } else {
+    (*out_) << token << '\n';
+    if (has_stop_strings_ && decode_piece_) {
+      if (auto status = produce_piece(); !status) {
+        return fail<bool>(status.error());
+      }
+      (void)decoder_.feed(piece);
+    }
+  }
+  out_->flush();
+  if (!*out_) {
+    return fail<bool>(
+        Error(StatusCode::io_error, "generation: output write failed"));
+  }
+  return ok(decoder_.matched_stop());
+}
+
+Result<void> OutputRenderer::emit_hidden_text(TokenId token) {
+  if (!render_text_) {
+    (*out_) << token << '\n';
+  }
+  out_->flush();
+  if (!*out_) {
+    return fail<void>(
+        Error(StatusCode::io_error, "generation: output write failed"));
+  }
+  return ok();
+}
+
+Result<bool> OutputRenderer::finish() {
+  bool wrote = false;
+  if (policy_ == RenderPolicy::qwen_locked_detokenizer &&
+      (render_text_ || has_stop_strings_) && !decoder_.matched_stop()) {
+    const std::string finalized = qwen_detokenizer_.finalize();
+    if (!finalized.empty()) {
+      const std::string chunk = decoder_.feed(finalized);
+      if (render_text_ && !chunk.empty()) {
+        (*out_) << chunk;
+        wrote = true;
+      }
+    }
+  }
+  if (render_text_ && !decoder_.matched_stop()) {
+    const std::string tail = decoder_.finish();
+    if (!tail.empty()) {
+      (*out_) << tail;
+      wrote = true;
+    }
+  }
+  if (wrote) {
+    out_->flush();
+    if (!*out_) {
+      return fail<bool>(
+          Error(StatusCode::io_error, "generation: output write failed"));
+    }
+  }
+  return ok(decoder_.matched_stop());
+}
 
 Result<GenerationRun>
 run_generation(const ModelSpec &spec, const cpuref::TinyWeights &weights,
@@ -38,11 +147,18 @@ run_generation(const ModelSpec &spec, const cpuref::TinyWeights &weights,
   const bool render_text = options.render_text;
   const bool needs_decoder = render_text || !options.stop_strings.empty();
 
-  auto decoder_result = StreamDecoder::create(options.stop_strings);
-  if (!decoder_result) {
-    return fail<GenerationRun>(decoder_result.error());
+  PieceDecoder decode;
+  if (verified_tokenizer != nullptr) {
+    decode = [verified_tokenizer](TokenId token) {
+      return verified_tokenizer->decode_piece(token);
+    };
   }
-  StreamDecoder decoder = std::move(decoder_result.value());
+  auto renderer_result = OutputRenderer::create(
+      out, render_text, options.stop_strings, std::move(decode));
+  if (!renderer_result) {
+    return fail<GenerationRun>(renderer_result.error());
+  }
+  OutputRenderer renderer = std::move(renderer_result.value());
 
   RequestRng rng(options.seed);
   cpuref::RefPast past = cpuref::fresh_past(spec);
@@ -91,31 +207,13 @@ run_generation(const ModelSpec &spec, const cpuref::TinyWeights &weights,
     // Retain the token, including a terminal token that completes a stop.
     run.generated_ids.push_back(current);
 
-    if (render_text) {
-      if (const auto byte = verified_tokenizer->byte_token(current)) {
-        const char value = static_cast<char>(byte.value());
-        const std::string chunk = decoder.feed(std::string_view(&value, 1));
-        if (!chunk.empty()) {
-          out << chunk;
-        }
-      }
-    } else {
-      out << current << '\n';
-      if (!options.stop_strings.empty() && verified_tokenizer != nullptr) {
-        if (const auto byte = verified_tokenizer->byte_token(current)) {
-          const char value = static_cast<char>(byte.value());
-          decoder.feed(std::string_view(&value, 1));
-        }
-      }
-    }
-    out.flush();
-    if (!out) {
-      return fail<GenerationRun>(
-          Error(StatusCode::io_error, "generation: output write failed"));
+    auto emitted = renderer.emit(current);
+    if (!emitted) {
+      return fail<GenerationRun>(emitted.error());
     }
 
     // A stop completed on this token is reported ahead of the output cap.
-    if (needs_decoder && decoder.matched_stop()) {
+    if (needs_decoder && emitted.value()) {
       run.reason = FinishReason::stop;
       break;
     }
@@ -153,16 +251,12 @@ run_generation(const ModelSpec &spec, const cpuref::TinyWeights &weights,
     current = sampled.value();
   }
 
-  if (render_text && verified_tokenizer != nullptr && !decoder.matched_stop()) {
-    const std::string tail = decoder.finish();
-    if (!tail.empty()) {
-      out << tail;
-      out.flush();
-      if (!out) {
-        return fail<GenerationRun>(
-            Error(StatusCode::io_error, "generation: output write failed"));
-      }
-    }
+  auto finished = renderer.finish();
+  if (!finished) {
+    return fail<GenerationRun>(finished.error());
+  }
+  if (finished.value() && run.reason != FinishReason::cancelled) {
+    run.reason = FinishReason::stop;
   }
 
   return ok(std::move(run));

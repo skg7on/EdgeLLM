@@ -1,0 +1,7 @@
+# Baseline on unmodified installed binary before M1.09 implementation
+case original+slash exit=5 stdout_bytes=0
+error: cannot open /Users/.../8b403126fc14f14cfc99bb4cfa72ecbc129ea677//manifest.json
+case manifest-only exit=4 stdout_bytes=0
+error: model: unverified architecture
+case manifest-only tokens exit=4 stdout_bytes=0
+error: model: unverified architecture

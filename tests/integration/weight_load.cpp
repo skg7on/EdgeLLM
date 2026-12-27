@@ -149,6 +149,7 @@ void test_load_unaligned_shard() {
         .dtype = edgellm::DType::uint32,
         .shape = {2},
         .logical_shape = {2}}},
+      {},
       {}};
   LocalBudget budget(fs::file_size(shard_path) + payload.size());
   {
@@ -183,22 +184,87 @@ void test_injected_second_shard_failure() {
     return;
   }
 
-  std::uint64_t shard_a_resident = 0;
-  for (const edgellm::ValidatedRange &range : checkpoint.ranges) {
-    if (range.shard == kShardA) {
-      shard_a_resident += range.length;
-    }
-  }
   const std::uint64_t shard_a_file = fs::file_size(
       edgellm::test::source_path("fixtures/m1-02") + "/" + kShardA);
 
-  // Admit shard one exactly; shard two must then fail to reserve.
-  LocalBudget budget(shard_a_resident + shard_a_file);
+  // The streaming loader reserves each shard's resident arrays plus its
+  // bounded header frame; admitting shard one exactly leaves too little for
+  // the second shard's resident arrays and frame.
+  LocalBudget budget(shard_a_file);
   auto weights = edgellm::load_weights(checkpoint, budget);
   CHECK(!weights.has_value());
   CHECK(weights.error().code() == StatusCode::resource_exhausted);
   CHECK(MlxWeights::live_models() == 0);
   CHECK(budget.charged_resident_bytes() == 0);
+}
+
+void test_load_peak_boundary_and_leaks() {
+  const ValidatedCheckpoint checkpoint = open_fixture();
+  if (checkpoint.ranges.empty()) {
+    return;
+  }
+  // Measure the combined load peak from the single-request ledger.
+  std::uint64_t peak = 0;
+  {
+    LocalBudget measure(8u << 20);
+    auto loaded = edgellm::load_weights(checkpoint, measure);
+    CHECK(loaded.has_value());
+    if (!loaded) {
+      return;
+    }
+    peak = measure.peak_charge_bytes();
+    CHECK(peak > 0);
+    CHECK(measure.charged_resident_bytes() > 0);
+  }
+  CHECK(MlxWeights::live_models() == 0);
+
+  // Exact combined peak succeeds and releases all resident charges after the
+  // model is dropped.
+  {
+    LocalBudget budget(peak);
+    {
+      auto loaded = edgellm::load_weights(checkpoint, budget);
+      CHECK(loaded.has_value());
+      if (loaded) {
+        CHECK(MlxWeights::live_models() == 1);
+        CHECK(budget.peak_charge_bytes() <= peak);
+        CHECK(budget.charged_resident_bytes() > 0);
+      }
+    }
+    CHECK(MlxWeights::live_models() == 0);
+    CHECK(budget.charged_resident_bytes() == 0);
+    CHECK(budget.reserved_peak_bytes() == 0);
+  }
+
+  // One byte below the combined peak rejects with no published model, no
+  // outstanding resident charge and no held transient peak.
+  {
+    LocalBudget budget(peak - 1);
+    auto loaded = edgellm::load_weights(checkpoint, budget);
+    CHECK(!loaded.has_value());
+    if (!loaded) {
+      CHECK(loaded.error().code() == StatusCode::resource_exhausted);
+    }
+    CHECK(MlxWeights::live_models() == 0);
+    CHECK(budget.charged_resident_bytes() == 0);
+    CHECK(budget.reserved_peak_bytes() == 0);
+  }
+
+  // Repeated load/unload cycles leak neither live models nor budget charges.
+  {
+    LocalBudget budget(peak);
+    for (int iteration = 0; iteration < 5; ++iteration) {
+      auto loaded = edgellm::load_weights(checkpoint, budget);
+      CHECK(loaded.has_value());
+      if (!loaded) {
+        break;
+      }
+      CHECK(MlxWeights::live_models() == 1);
+    }
+    CHECK(MlxWeights::live_models() == 0);
+    CHECK(budget.charged_resident_bytes() == 0);
+    CHECK(budget.reserved_peak_bytes() == 0);
+  }
 }
 
 void run_cycles(const std::string &out_path) {
@@ -268,6 +334,7 @@ int main(int argc, char **argv) {
     test_load_and_tied_alias();
     test_load_unaligned_shard();
     test_injected_second_shard_failure();
+    test_load_peak_boundary_and_leaks();
   }
   if (mode != "load") {
     run_cycles(out_path);
