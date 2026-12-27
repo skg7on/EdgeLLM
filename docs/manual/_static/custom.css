@@ -1,11 +1,11 @@
-.wy-side-nav-search .logo {
-  max-width: 100%;
+/* Keep the wide EdgeLLM wordmark legible in the Furo sidebar. */
+.sidebar-logo {
+  max-width: min(100%, 16rem);
 }
 
-.wy-nav-content {
-  max-width: 1100px;
-}
-
-.wy-menu-vertical li.current > a {
-  font-weight: 600;
+/* Furo's 46em article column is narrow for wide command and reference tables. */
+@media (min-width: 80em) {
+  .content {
+    width: 56em;
+  }
 }

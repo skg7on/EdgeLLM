@@ -33,18 +33,24 @@ source_suffix = {".rst": "restructuredtext"}
 root_doc = "index"
 exclude_patterns = ["_build", "html", "Thumbs.db", ".DS_Store"]
 
-html_theme = "sphinx_rtd_theme"
+html_theme = "furo"
 html_title = "EdgeLLM Documentation"
 html_baseurl = "https://skg7on.github.io/EdgeLLM/"
 html_logo = "_static/edgellm-wide.png"
 html_static_path = ["_static"]
 html_css_files = ["custom.css"]
 html_theme_options = {
-    "logo_only": True,
-    "navigation_depth": 4,
-    "collapse_navigation": False,
-    "titles_only": False,
-    "style_external_links": True,
+    "sidebar_hide_name": True,
+    "source_repository": "https://github.com/skg7on/EdgeLLM",
+    "source_branch": "main",
+    "source_directory": "docs/manual/",
+    "light_css_variables": {
+        "color-brand-primary": "#0048f8",
+        "color-brand-content": "#1d4fd8",
+    },
+    "dark_css_variables": {
+        "color-brand-primary": "#5ca5ff",
+        "color-brand-content": "#7ab8ff",
+    },
 }
-html_show_sourcelink = False
 html_last_updated_fmt = "%Y-%m-%d"
