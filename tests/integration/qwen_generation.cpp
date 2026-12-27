@@ -791,6 +791,44 @@ void test_memory_bounds(const ModelRoot &root, const LocalRecipe &recipe,
     CHECK(MlxWeights::live_models() == 0);
   }
   {
+    // One byte below the packed-weights-plus-materialized-embedding peak
+    // fails before embedding materialization, with weights charges released.
+    int model_loads = 0;
+    int forwards = 0;
+    int terminals = 0;
+    std::uint64_t last_charged = 0;
+    std::uint64_t last_reserved = 1;
+    QwenGenerationObserver observer;
+    observer.on_model_loaded = [&](const ModelSpec &, std::string_view) {
+      ++model_loads;
+    };
+    observer.on_forward = [&](std::uint32_t, std::uint32_t, bool) {
+      ++forwards;
+    };
+    observer.on_budget = [&](std::uint64_t charged, std::uint64_t reserved,
+                             std::uint64_t, std::uint64_t) {
+      last_charged = charged;
+      last_reserved = reserved;
+    };
+    observer.on_terminal = [&](FinishReason, std::span<const TokenId>) {
+      ++terminals;
+    };
+    std::ostringstream out;
+    auto options = greedy_options(0);
+    options.budget_bytes = weights_payload + embedding_bytes - 1;
+    auto run = run_qwen_generation(
+        root, recipe, nullptr, repeated, options, out, []() { return false; },
+        &observer);
+    CHECK(!run && run.error().code() == StatusCode::resource_exhausted);
+    CHECK(model_loads == 0);
+    CHECK(forwards == 0);
+    CHECK(terminals == 0);
+    CHECK(out.str().empty());
+    CHECK(last_charged == weights_payload);
+    CHECK(last_reserved == 0);
+    CHECK(MlxWeights::live_models() == 0);
+  }
+  {
     int model_loads = 0;
     int forwards = 0;
     int terminals = 0;
@@ -1265,6 +1303,22 @@ void test_cli_tokenizer_view(const std::string &cli_path,
   for (std::size_t index = 0; index < 4; ++index) {
     CHECK(receipt["generated_ids"][index].get<TokenId>() > 0);
   }
+
+  // Exact CLI reproduction for the incomplete trailing token 235.
+  code = run_cli({"generate", "--model", root.path, "--tokens",
+                  "[100,100,100,100,100]", "--max-new-tokens", "1"},
+                 out, err);
+  CHECK(code == 0);
+  CHECK(out == "235\n");
+  CHECK(err.find("stats: prompt_tokens=5 emitted=1 forward_calls=1 "
+                 "status=max_tokens") != std::string::npos);
+  code = run_cli({"generate", "--model", root.path, "--tokens",
+                  "[100,100,100,100,100]", "--max-new-tokens", "1", "--text"},
+                 out, err);
+  CHECK(code == 0);
+  CHECK(out == std::string_view("\xEF\xBF\xBD", 3));
+  CHECK(err.find("stats: prompt_tokens=5 emitted=1 forward_calls=1 "
+                 "status=max_tokens") != std::string::npos);
 }
 
 struct ParityLoader {

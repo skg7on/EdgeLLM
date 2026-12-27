@@ -366,6 +366,48 @@ _edgellm_verify_ids("installed prompt without text"
   "${_prompt_ids_out}" "${_prompt_ids_err}" "${_expected_id_text}"
   "${_expected_stats}")
 
+# Exact incomplete-token finalization reproduction through the relocated CLI.
+foreach(_token_text_mode IN ITEMS OFF ON)
+  set(_token235_out "${EDGELLM_WORK_DIR}/token235-${_token_text_mode}.out")
+  set(_token235_err "${EDGELLM_WORK_DIR}/token235-${_token_text_mode}.err")
+  set(_token235_args
+    generate --model "${QWEN25_MODEL_ROOT}"
+    --tokens "[100,100,100,100,100]" --max-new-tokens 1)
+  if(_token_text_mode STREQUAL "ON")
+    list(APPEND _token235_args --text)
+  endif()
+  execute_process(
+    COMMAND ${_env} "${_cli}" ${_token235_args}
+    WORKING_DIRECTORY "${_empty}"
+    RESULT_VARIABLE _token235_rc
+    OUTPUT_FILE "${_token235_out}"
+    ERROR_FILE "${_token235_err}")
+  if(NOT _token235_rc EQUAL 0)
+    message(FATAL_ERROR
+      "installed Qwen token-235 reproduction failed (${_token235_rc})")
+  endif()
+  file(READ "${_token235_out}" _token235_hex HEX)
+  file(READ "${_token235_err}" _token235_err_text)
+  if(_token_text_mode STREQUAL "ON")
+    if(NOT _token235_hex STREQUAL "efbfbd")
+      message(FATAL_ERROR
+        "installed Qwen token-235 --text expected efbfbd, got ${_token235_hex}")
+    endif()
+  else()
+    if(NOT _token235_hex STREQUAL "3233350a")
+      message(FATAL_ERROR
+        "installed Qwen token-235 ID mode expected 235 newline, got ${_token235_hex}")
+    endif()
+  endif()
+  string(FIND "${_token235_err_text}"
+    "stats: prompt_tokens=5 emitted=1 forward_calls=1 status=max_tokens"
+    _token235_stats_pos)
+  if(_token235_stats_pos EQUAL -1)
+    message(FATAL_ERROR
+      "installed Qwen token-235 stats mismatch: ${_token235_err_text}")
+  endif()
+endforeach()
+
 # Token-ID replay from prompt-ids.json, without and with --text.
 set(_ids_out "${EDGELLM_WORK_DIR}/ids.out")
 set(_ids_err "${EDGELLM_WORK_DIR}/ids.err")
