@@ -366,9 +366,15 @@ top_candidates(const std::vector<float> &scores, std::size_t count) {
 }
 
 std::optional<RealReplay> load_replay(const std::filesystem::path &cases,
-                                      bool report = true) {
+                                      bool report = true,
+                                      std::string *error_out = nullptr) {
   const auto replay_path = cases / "replay.json";
   const auto oracle_path = cases / "oracle" / "reference.json";
+  auto record_error = [&](const char *message) {
+    if (error_out != nullptr && error_out->empty()) {
+      *error_out = message;
+    }
+  };
   if (!std::filesystem::is_regular_file(replay_path) ||
       !std::filesystem::is_regular_file(oracle_path)) {
     if (report) {
@@ -376,6 +382,7 @@ std::optional<RealReplay> load_replay(const std::filesystem::path &cases,
                    "T-M1-10.bf16 replay descriptor or oracle missing\n");
       ++edgellm::test::failures;
     }
+    record_error("replay descriptor or oracle missing");
     return std::nullopt;
   }
   json replay;
@@ -389,6 +396,7 @@ std::optional<RealReplay> load_replay(const std::filesystem::path &cases,
                    error.what());
       ++edgellm::test::failures;
     }
+    record_error("replay parse failed");
     return std::nullopt;
   }
   const std::string lock_sha = sha256_file(
@@ -406,6 +414,7 @@ std::optional<RealReplay> load_replay(const std::filesystem::path &cases,
                    error.what());
       ++edgellm::test::failures;
     }
+    record_error("replay lock parse failed");
     return std::nullopt;
   }
   bool valid = true;
@@ -415,6 +424,7 @@ std::optional<RealReplay> load_replay(const std::filesystem::path &cases,
         std::fprintf(stderr, "FAIL: %s\n", message);
         ++edgellm::test::failures;
       }
+      record_error(message);
       valid = false;
     }
   };
@@ -609,16 +619,32 @@ void write_json_file(const std::filesystem::path &path, const json &value) {
   output << value.dump(2) << '\n';
 }
 
+void copy_valid_replay(const std::filesystem::path &cases,
+                       const std::filesystem::path &destination) {
+  std::filesystem::create_directories(destination / "oracle");
+  std::filesystem::copy_file(cases / "replay.json",
+                             destination / "replay.json");
+  for (const auto &entry :
+       std::filesystem::directory_iterator(cases / "oracle")) {
+    if (entry.is_regular_file()) {
+      std::filesystem::copy_file(entry.path(), destination / "oracle" /
+                                                   entry.path().filename());
+    }
+  }
+}
+
 void test_replay_metadata_negatives(const std::filesystem::path &cases) {
   const json replay = json::parse(read_binary(cases / "replay.json"));
   const json reference =
       json::parse(read_binary(cases / "oracle" / "reference.json"));
 
-  // A shortened replay that still carries the same input and 15+1 split must
-  // be rejected: the gate is pinned to the five-output historical case.
+  // Start from a complete, loadable copy, then shorten only the descriptor and
+  // reference output count. The gate must reject it for the pinned-case reason.
   {
     ReplayTempDir temp;
-    std::filesystem::create_directories(temp.path / "oracle");
+    copy_valid_replay(cases, temp.path);
+    auto valid = load_replay(temp.path, /*report=*/false);
+    CHECK(valid.has_value());
     json shortened_replay = replay;
     json shortened_reference = reference;
     shortened_replay["output_count"] = 2;
@@ -633,20 +659,24 @@ void test_replay_metadata_negatives(const std::filesystem::path &cases) {
     write_json_file(temp.path / "oracle" / "reference.json",
                     shortened_reference);
     const int before = edgellm::test::failures;
-    auto result = load_replay(temp.path, /*report=*/false);
+    std::string error;
+    auto result = load_replay(temp.path, /*report=*/false, &error);
     CHECK(!result.has_value());
+    CHECK(error.find("checked-in M1.10 case") != std::string::npos);
     CHECK(edgellm::test::failures == before);
   }
 
-  // A nonfinite reference logit must be rejected even when its payload digest
-  // is updated consistently.
+  // Start from a complete, loadable copy, then inject a NaN into one raw logit
+  // payload and update its digest. Only the finite-logit check can reject it.
   {
     ReplayTempDir temp;
-    std::filesystem::create_directories(temp.path / "oracle");
+    copy_valid_replay(cases, temp.path);
+    auto valid = load_replay(temp.path, /*report=*/false);
+    CHECK(valid.has_value());
     json tampered_reference = reference;
     const std::string raw_name =
         reference["steps"][0]["raw_logits_file"].get<std::string>();
-    std::string raw_bytes = read_binary(cases / "oracle" / raw_name);
+    std::string raw_bytes = read_binary(temp.path / "oracle" / raw_name);
     if (raw_bytes.size() >= sizeof(float)) {
       float value = 0.0f;
       std::memcpy(&value, raw_bytes.data(), sizeof(float));
@@ -660,12 +690,13 @@ void test_replay_metadata_negatives(const std::filesystem::path &cases) {
     output.close();
     tampered_reference["steps"][0]["raw_logits_sha256"] =
         edgellm::sha256_hex(raw_bytes);
-    write_json_file(temp.path / "replay.json", replay);
     write_json_file(temp.path / "oracle" / "reference.json",
                     tampered_reference);
     const int before = edgellm::test::failures;
-    auto result = load_replay(temp.path, /*report=*/false);
+    std::string error;
+    auto result = load_replay(temp.path, /*report=*/false, &error);
     CHECK(!result.has_value());
+    CHECK(error.find("raw logits must be finite") != std::string::npos);
     CHECK(edgellm::test::failures == before);
   }
 }
