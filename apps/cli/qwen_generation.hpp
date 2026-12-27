@@ -30,9 +30,10 @@
 
 namespace edgellm::cli {
 
-// The locked 2,048-position qualification cap within the 32,768 configured
-// maximum for the Qwen2.5-1.5B-Instruct FP16 recipe.
+// The locked 2,048-position qualification cap within the configured maximum
+// for both the Qwen2.5-1.5B-Instruct FP16 recipe and the Qwen3-4B BF16 recipe.
 inline constexpr std::uint32_t kQwen25QualificationCap = 2048;
+inline constexpr std::uint32_t kQwen3QualificationCap = 2048;
 
 // Test-process-only observation hook. The installed CLI never injects one; the
 // native integration test uses it to prove a single real MLX load, real

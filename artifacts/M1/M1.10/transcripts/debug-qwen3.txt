@@ -1,0 +1,54 @@
+T-M1-10 Debug qualification (revision 52ffed7ad5797933f36310c370f7f2d8dba4774e)
+Environment: macOS 27.2.1 (26B131), Apple M5, arm64, Apple clang 21.0.0, CMake 4.2.3, MLX 0.30.5
+Model root: $QWEN3_MODEL_ROOT (read-only Qwen3-4B-4bit/4dcb3d101c2a062e5c1d4bb173588c54ea6c4d25)
+Cases dir:  $QWEN3_CASES
+
+ctest --preset macos-arm64-debug -N -R '^T-M1-(09|10)[.]'
+  Test  #8: T-M1-10.bf16
+  Test #15: T-M1-09.native
+  Test #16: T-M1-10.native
+  Test #55: T-M1-09.resolve
+  Test #56: T-M1-09.tokenizer
+  Test #57: T-M1-10.tokenizer
+  Test #68: T-M1-09.installed
+  Test #69: T-M1-10.installed
+  Total Tests: 8 (four per model)
+
+ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-10[.]'
+  T-M1-10.bf16       Passed   12.74 sec
+  T-M1-10.native     Passed  155.80 sec
+  T-M1-10.tokenizer  Passed   12.00 sec
+  T-M1-10.installed  Passed  145.76 sec
+  100% tests passed, 0 tests failed out of 4
+
+T-M1-10.native direct output line:
+  memory: sample=qwen3 ledger_peak_bytes=3099122432 mlx_allocator_peak_bytes=3368025396 process_maxrss_bytes=2395406336
+  qwen3_generation: pass
+
+Joint regressions:
+  T-M1-09.native  Passed 130.05 sec
+  T-M1-09.resolve Passed   7.73 sec
+  T-M1-09.tokenizer Passed 6.67 sec
+  T-M0-01.core_audit Passed 0.18 sec
+  T-M2-02.core_audit Passed 0.22 sec
+  100% tests passed, 0 tests failed out of 5
+
+Formatting:
+  T-M0-01.format Passed 3.62 sec
+
+First-review hardening rerun (revision 97fc95ba7b0246bc480686466dca744bee2edb77)
+  ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-10[.]bf16$'
+    T-M1-10.bf16 Passed 11.82 sec (includes shortened-replay and nonfinite-oracle negative tests)
+  ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-10[.]native$'
+    T-M1-10.native Passed 154.30 sec (includes native-bench zero-prompt CLI rejection)
+  tests/golden/oracle_export_contract.py: Ran 29 tests in 0.011s - OK
+  T-M0-01.format Passed 3.63 sec
+
+Second-review negative-test follow-up rerun (revision 31f4094efed1c05b07b90934a9523591c9c6ebd7)
+  ctest --preset macos-arm64-debug --no-tests=error --output-on-failure     -R '^T-(M1-10[.]bf16|M0-03[.]oracle_export_contract|M0-01[.]format)$'
+    T-M1-10.bf16       Passed   12.13 sec
+    T-M0-01.format     Passed    3.57 sec
+    T-M0-03.oracle_export_contract Passed 0.06 sec (29 tests OK)
+  Negative replay tests start from a complete copy of the valid oracle, assert it
+  loads, then apply only the shortening or NaN mutation and require the specific
+  rejection reason ("checked-in M1.10 case" / "raw logits must be finite").

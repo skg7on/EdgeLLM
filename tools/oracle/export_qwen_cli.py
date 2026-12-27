@@ -605,13 +605,31 @@ def export(args):
     if effective_stops != sorted(lock["tokenizer"]["ordered_stop_ids"]):
         raise ValueError("effective MLX-LM stop IDs differ from the tokenizer lock")
 
-    prompt_cases = {"text_cases": [{"id": "prompt", "mode": "chat",
+    profile = config["model_type"]
+    enable_thinking = args.enable_thinking
+    if profile == "qwen3":
+        if enable_thinking is None:
+            enable_thinking = False
+        mode = "thinking" if enable_thinking else "non-thinking"
+        template_section = lock["tokenizer"]["template"]
+        variant = template_section.get("variants", {}).get(
+            "thinking" if enable_thinking else "non-thinking")
+        if variant is None:
+            raise ValueError("qwen3 lock lacks a matching thinking variant")
+        expected_arguments = variant
+    else:
+        if enable_thinking:
+            raise ValueError("qwen2.5 has no thinking template variant")
+        enable_thinking = False
+        mode = "chat"
+        expected_arguments = lock["tokenizer"]["template"]["arguments"]
+    prompt_cases = {"text_cases": [{"id": "prompt", "mode": mode,
                                     "text": args.prompt}]}
-    prompt_rows = tokenize_cases(tokenizer, prompt_cases, config["model_type"])
+    prompt_rows = tokenize_cases(tokenizer, prompt_cases, profile)
     if len(prompt_rows) != 1:
         raise ValueError("expected exactly one rendered prompt row")
     prompt_row = prompt_rows[0]
-    if prompt_row["template_arguments"] != lock["tokenizer"]["template"]["arguments"]:
+    if prompt_row["template_arguments"] != expected_arguments:
         raise ValueError("template arguments disagree with the tokenizer lock")
     input_ids = prompt_row["token_ids"]
     rendered_utf8_hex = prompt_row["rendered_utf8_hex"]
@@ -686,9 +704,14 @@ def main():
     parser.add_argument("--prompt", required=True)
     parser.add_argument("--max-new-tokens", type=int, required=True)
     parser.add_argument("--context-cap", type=int, default=CONTEXT_CAP)
+    parser.add_argument("--enable-thinking", choices=("false", "true"),
+                        default=None)
     parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    if args.enable_thinking is not None:
+        args.enable_thinking = args.enable_thinking == "true"
     try:
-        export(parser.parse_args())
+        export(args)
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"{error}\n")
 

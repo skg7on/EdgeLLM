@@ -29,9 +29,10 @@
 
 namespace edgellm {
 
-// Offline Qwen2.5 byte-level BPE tokenizer and pinned chat template. Loading
-// verifies all six locked tokenizer files and the template/component digests
-// before text encoding; plain token IDs never need to construct one.
+// Offline Qwen byte-level BPE tokenizer and pinned Qwen2.5/Qwen3 chat
+// templates. Loading verifies all six locked tokenizer files and the
+// template/component digests before text encoding; plain token IDs never need
+// to construct one.
 class QwenTokenizer {
 public:
   static Result<QwenTokenizer> load(const ModelRoot &root,
@@ -43,9 +44,9 @@ public:
   // merged with the locked BPE ranks.
   Result<std::vector<TokenId>> encode(std::string_view text) const;
 
-  // Renders one user message with the pinned Qwen2.5 chat policy and encodes
-  // it with no automatic BOS. `thinking` is reserved for the shared Qwen3
-  // interface and must be false for this Qwen2.5 template.
+  // Renders one user message with the pinned Qwen2.5 or Qwen3 chat policy and
+  // encodes it with no automatic BOS. Qwen3 defaults to thinking off and
+  // supports the explicit thinking-on variant; Qwen2.5 rejects `thinking`.
   Result<std::vector<TokenId>> encode_user(std::string_view user_text,
                                            bool thinking = false) const;
 

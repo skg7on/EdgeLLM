@@ -6,9 +6,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 M0 feasibility is recorded. The [M1 rollup](artifacts/M1/gate.json)
 predates the [native Qwen CLI checks](docs/implementation/detailed/M1-native-inference.md#native-cli-acceptance).
-Preserve M1.08 GPU trace evidence. M1.09 covers Qwen2.5 text and M1.10
-covers native Qwen3-4B. Verify each through the installed engine in
-M2.06 and after relocation in M7.05. See [ADR 0007](docs/adr/0007-native-qwen-text.md).
+Preserve M1.08 GPU trace evidence. M1.09 qualifies Qwen2.5 text and M1.10
+qualifies native Qwen3-4B text; both installed controls are recorded under
+`artifacts/M1/M1.09/` and `artifacts/M1/M1.10/`. Verify each through the
+installed engine in M2.06 and after relocation in M7.05. See
+[ADR 0007](docs/adr/0007-native-qwen-text.md).
 
 - **Installed CLI** — [M1.06](artifacts/M1/M1.06/README.md) uses the CPU
   reference decoder and locked `tiny-gqa` recipe. Plain token IDs bypass
@@ -20,18 +22,22 @@ M2.06 and after relocation in M7.05. See [ADR 0007](docs/adr/0007-native-qwen-te
   using this path for native generation, check allocation products and stale
   reservations, fence the replacement roots and retain the transient charge
   until obsolete roots are released.
-- **Native Qwen2.5** — The [standalone generator](artifacts/M1/M1.07/native-generate-dense-parity.md)
-  takes token IDs. The installed CLI rejects Qwen2.5. Test the real prompt,
-  full and supported chunked prefill, streamed IDs and rendered bytes on
-  the installed path. Report modeled load/KV bounds, MLX allocator peak
-  and process footprint separately.
+- **Native Qwen2.5** — [M1.09](artifacts/M1/M1.09/README.md) qualifies the
+  installed Apple MLX CLI, FP16 KV, the pinned Qwen2.5 template/tokenizer and
+  the single-request ledger. Keep the reported modeled load/KV bounds, MLX
+  allocator peak and process footprint separate. The [standalone generator](artifacts/M1/M1.07/native-generate-dense-parity.md)
+  remains for token-ID parity diagnostics.
 - **Batch 1** — [M1.07](artifacts/M1/M1.07/README.md) reports ten warmed
   FP16 KV comparisons at 0.800/0.645 prefill/decode, below the 0.90 target.
   Preserve the shortfall for M5 and follow [ADR 0006](docs/adr/0006-benchmark.md).
 - **Qwen3** — The synthetic fixture covers explicit head dimensions and
-  per-head Q/K normalization before RoPE. Real Qwen3-4B BF16 prefill matches
-  MLX-LM, but decode diverges at a near-tie. Keep real parity at `FAIL`
-  and Qwen text qualification at `NOT_RUN`.
+  per-head Q/K normalization before RoPE. [M1.10](artifacts/M1/M1.10/README.md)
+  qualifies the real Qwen3-4B BF16 installed CLI, both thinking templates
+  (default off), 904 tensor entries / 36 layers and its independent single
+  request ledger. The M1.07 near-tie was a benchmark prefill chunk-boundary
+  mismatch (16 vs 15+1), frozen in `artifacts/M1/M1.10/divergence.json`;
+  matched chunk replay is exact at the tie margin `0.0`. Qwen3-8B remains
+  unsupported.
 
 ## Goal
 

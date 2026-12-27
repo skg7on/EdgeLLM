@@ -1,0 +1,132 @@
+{
+  "after_rejection_and_cancellation": {
+    "final_resident_after_success_bytes": 3078581248,
+    "growth_cancellation_preserved_cursor_capacity_charges_and_kv_digests": true,
+    "growth_charge_delta_bytes": 18874368,
+    "growth_rejection_preserved_cursor_capacity_charges_and_kv_digests": true,
+    "prefill_resident_charge_bytes": 3059706880
+  },
+  "boundaries": [
+    {
+      "budget": 3040832512,
+      "forwards": 0,
+      "model_loads": 1,
+      "name": "combined_load_without_cache",
+      "result": "resource_exhausted after model load before cache creation",
+      "success_run": false
+    },
+    {
+      "budget": 3040832511,
+      "forwards": 0,
+      "model_loads": 0,
+      "name": "combined_load_without_cache_minus_one",
+      "result": "resource_exhausted before embedding materialization",
+      "success_run": false
+    },
+    {
+      "budget": 2321210112,
+      "forwards": 0,
+      "model_loads": 0,
+      "name": "old_peak_omitting_embedding",
+      "result": "resource_exhausted",
+      "success_run": false
+    },
+    {
+      "budget": 3098974976,
+      "forwards": 1,
+      "measured_peak_bytes": 3098974976,
+      "name": "prefill_peak",
+      "result": "success IDs [804]",
+      "success_run": true
+    },
+    {
+      "budget": 3098974975,
+      "forwards": 0,
+      "model_loads": 1,
+      "name": "prefill_peak_minus_one",
+      "result": "resource_exhausted before first forward",
+      "success_run": false
+    },
+    {
+      "budget": 3099122432,
+      "forwards": 2,
+      "measured_peak_bytes": 3099122432,
+      "name": "combined_growth_peak",
+      "result": "success IDs [804,198], committed_kv=129, capacity=256",
+      "success_run": true
+    },
+    {
+      "budget": 3099122431,
+      "capacity": 128,
+      "charged_resident_bytes": 3059706880,
+      "commits": 1,
+      "committed_kv": 128,
+      "emitted": 1,
+      "forwards": 1,
+      "name": "combined_growth_peak_minus_one",
+      "output_ids": [
+        804
+      ],
+      "reserved_peak_bytes": 0,
+      "result": "resource_exhausted at growth; prior state preserved",
+      "success_run": false
+    }
+  ],
+  "context_boundaries": {
+    "2048_0": {
+      "committed_kv": 0,
+      "forward_calls": 0,
+      "status": "accepted"
+    },
+    "2048_1": {
+      "committed_kv": 2048,
+      "forward_calls": 1,
+      "status": "accepted"
+    },
+    "2048_2": {
+      "code": "invalid_argument",
+      "status": "rejected"
+    },
+    "2049_0": {
+      "code": "invalid_argument",
+      "status": "rejected"
+    }
+  },
+  "generated": "2026-12-27",
+  "measured": {
+    "allocation_lifetime": "old capacity, replacement capacity, incremental candidate and frontier scratch overlap during the fenced append; resident charge changes from 18874368 to 37748736 bytes after publication",
+    "cache_capacity_slots": 256,
+    "context_positions": 129,
+    "ledger_growth_peak_terms": {
+      "candidate_b1": 147456,
+      "embedding": 777912320,
+      "new_cache_b256": 37748736,
+      "old_cache_b128": 18874368,
+      "scratch": 1519360,
+      "weights": 2262920192
+    },
+    "ledger_peak_bytes": 3099122432,
+    "mlx_allocator_peak_bytes": 3368025396,
+    "mlx_peak_note": "MLX allocator high-water mark is process-wide and includes non-ledger runtime/compiler allocations; process maxrss is measured separately with getrusage",
+    "phase": "prefill 128 (initial capacity 128) then decode growth 128 to 256",
+    "process_maxrss_bytes": 2395406336,
+    "sample": "debug native test, completed run after 129 committed positions and 36 materialized BF16 K/V roots per layer"
+  },
+  "modeled": {
+    "cache_128_slots_bytes": 18874368,
+    "cache_256_slots_bytes": 37748736,
+    "formula": "cache_bytes(slots) = 2 * 36 layers * 8 kv_heads * 128 head_dim * 2 bytes * slots = 147456 * slots",
+    "kv_payload_bytes_per_slot": 147456,
+    "materialized_embedding_bytes": 777912320,
+    "scratch_frontier_bytes": 1519360,
+    "shard_bytes": 2263022529,
+    "shard_data_start_bytes": 102337,
+    "weights_payload_bytes": 2262920192
+  },
+  "revision": "52ffed7ad5797933f36310c370f7f2d8dba4774e",
+  "schema": 1,
+  "status": "PASS",
+  "target": "apple-m5",
+  "units": "bytes",
+  "work_package": "M1.10"
+}

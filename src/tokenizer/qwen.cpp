@@ -400,7 +400,8 @@ Result<QwenTokenizer> QwenTokenizer::load(const ModelRoot &root,
   if (recipe.tiny) {
     return fail<QwenTokenizer>(unsupported("tokenizer: Qwen recipe required"));
   }
-  if (recipe.spec.architecture != Architecture::qwen2) {
+  if (recipe.spec.architecture != Architecture::qwen2 &&
+      recipe.spec.architecture != Architecture::qwen3) {
     return fail<QwenTokenizer>(
         unsupported("tokenizer: unsupported architecture"));
   }
@@ -627,18 +628,30 @@ Result<QwenTokenizer> QwenTokenizer::load(const ModelRoot &root,
 
   std::uint32_t rank = 0;
   for (const Json &merge : *merges) {
-    if (!merge.is_string()) {
-      return fail<QwenTokenizer>(
-          invalid("tokenizer: merge entry is not a string"));
-    }
-    const std::string text = merge.get<std::string>();
-    const std::size_t space = text.find(' ');
-    if (space == std::string::npos || space == 0 || space + 1 >= text.size() ||
-        text.find(' ', space + 1) != std::string::npos) {
+    std::string left;
+    std::string right;
+    if (merge.is_string()) {
+      const std::string text = merge.get<std::string>();
+      const std::size_t space = text.find(' ');
+      if (space == std::string::npos || space == 0 ||
+          space + 1 >= text.size() ||
+          text.find(' ', space + 1) != std::string::npos) {
+        return fail<QwenTokenizer>(invalid("tokenizer: malformed merge entry"));
+      }
+      left = text.substr(0, space);
+      right = text.substr(space + 1);
+    } else if (merge.is_array() && merge.size() == 2 && merge[0].is_string() &&
+               merge[1].is_string()) {
+      // Qwen3's tokenizer.json stores merges as [left, right] string pairs.
+      left = merge[0].get<std::string>();
+      right = merge[1].get<std::string>();
+      if (left.empty() || right.empty()) {
+        return fail<QwenTokenizer>(invalid("tokenizer: malformed merge entry"));
+      }
+    } else {
       return fail<QwenTokenizer>(invalid("tokenizer: malformed merge entry"));
     }
-    const std::string key = merge_key(std::string_view(text).substr(0, space),
-                                      std::string_view(text).substr(space + 1));
+    const std::string key = merge_key(left, right);
     if (!tokenizer.merge_ranks_.emplace(key, rank).second) {
       return fail<QwenTokenizer>(invalid("tokenizer: duplicate merge pair"));
     }
@@ -920,11 +933,12 @@ QwenTokenizer::encode(std::string_view text) const {
 
 Result<std::string> QwenTokenizer::render_user(std::string_view user_text,
                                                bool thinking) const {
-  if (architecture_ != Architecture::qwen2) {
+  if (architecture_ != Architecture::qwen2 &&
+      architecture_ != Architecture::qwen3) {
     return fail<std::string>(
         unsupported("tokenizer: unsupported architecture"));
   }
-  if (thinking) {
+  if (architecture_ == Architecture::qwen2 && thinking) {
     return fail<std::string>(
         unsupported("tokenizer: Qwen2.5 has no thinking template variant"));
   }
@@ -934,6 +948,19 @@ Result<std::string> QwenTokenizer::render_user(std::string_view user_text,
   }
   std::string rendered;
   rendered.reserve(user_text.size() + 256);
+  if (architecture_ == Architecture::qwen3) {
+    // Pinned single-user Qwen3 ChatML template with the assistant generation
+    // prefix. Thinking off (the default) appends the exact empty thinking
+    // block; thinking on stops at the generation prefix. No implicit BOS and
+    // no generated-tag stripping are applied.
+    rendered += "<|im_start|>user\n";
+    rendered.append(user_text);
+    rendered += "<|im_end|>\n<|im_start|>assistant\n";
+    if (!thinking) {
+      rendered += "<think>\n\n</think>\n\n";
+    }
+    return ok(std::move(rendered));
+  }
   rendered += "<|im_start|>system\n";
   rendered.append(kQwen25SystemPolicy);
   rendered += "<|im_end|>\n<|im_start|>user\n";

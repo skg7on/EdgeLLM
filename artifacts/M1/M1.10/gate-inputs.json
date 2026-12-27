@@ -1,0 +1,115 @@
+{
+  "commands": {
+    "comparator_contract": "python -B -I tests/golden/oracle_export_contract.py",
+    "configure_build_debug": "cmake --preset macos-arm64-debug -DPython3_EXECUTABLE=$PWD/.venv/bin/python && cmake --build --preset macos-arm64-debug",
+    "format": "ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M0-01[.]format$'",
+    "inventory": "ctest --preset macos-arm64-debug -N -R '^T-M1-(09|10)[.]'",
+    "joint_regressions": "ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-(M1-09[.](native|tokenizer|resolve)|M0-01[.]core_audit|M2-02[.]core_audit)$'",
+    "linux_arm64": "cmake --preset linux-arm64-debug && cmake --build --preset linux-arm64-debug && ctest --preset linux-arm64-debug --no-tests=error --output-on-failure  # NOT_RUN: no Linux ARM64 host",
+    "oracle_anchor": "python -m tools.oracle.qualify_fixtures verify --reference $QWEN3_EVIDENCE/calibration/r01 --candidate $QWEN3_EVIDENCE/holdout/r04 --tolerances artifacts/M0/M0.03/tolerances/qwen3-4b.json --out $QWEN3_CASES/oracle-check.json",
+    "oracle_export_default_control": "python -B -m tools.oracle.export_qwen_cli --lock fixtures/manifests/qwen3-4b.json --model-root $QWEN3_MODEL_ROOT --prompt 'explain how kv cache works' --max-new-tokens 256 --out $QWEN3_CASES/false-default",
+    "oracle_export_false": "python -B -m tools.oracle.export_qwen_cli --lock fixtures/manifests/qwen3-4b.json --model-root $QWEN3_MODEL_ROOT --prompt 'explain how kv cache works' --max-new-tokens 256 --enable-thinking false --out $QWEN3_CASES/false",
+    "oracle_export_short": "python -B -m tools.oracle.export_mlx_lm --lock fixtures/manifests/qwen3-4b.json --model-root $QWEN3_MODEL_ROOT --cases fixtures/oracle-cases.json --out $QWEN3_CASES/short",
+    "oracle_export_true": "python -B -m tools.oracle.export_qwen_cli --lock fixtures/manifests/qwen3-4b.json --model-root $QWEN3_MODEL_ROOT --prompt 'explain how kv cache works' --max-new-tokens 256 --enable-thinking true --out $QWEN3_CASES/true",
+    "portable_mlx_off": "cmake -S . -B build/portable-apple -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DEDGELLM_MLX=OFF -DEDGELLM_TESTS=ON && cmake --build build/portable-apple && ctest --test-dir build/portable-apple --no-tests=error --output-on-failure",
+    "qwen3_cases": "ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -R '^T-M1-10[.]'",
+    "release_configure_build": "cmake --preset macos-arm64-release -DPython3_EXECUTABLE=$PWD/.venv/bin/python && cmake --build --preset macos-arm64-release",
+    "release_installed": "ctest --preset macos-arm64-release --no-tests=error --output-on-failure -R '^T-M1-(09|10)[.]installed$'",
+    "replay_export": "cp fixtures/qwen3/replay-case.json $QWEN3_CASES/replay.json && python -B -m tools.oracle.replay_qwen3 --lock fixtures/manifests/qwen3-4b.json --model-root $QWEN3_MODEL_ROOT --case $QWEN3_CASES/replay.json --out $QWEN3_CASES/oracle",
+    "tests_disabled_release": "scratch=$(mktemp -d); cmake --preset macos-arm64-release -B $scratch/build -DEDGELLM_TESTS=OFF; cmake --build $scratch/build; cmake --install $scratch/build --prefix $scratch/stage; mv $scratch/stage $scratch/moved; mkdir $scratch/empty; (cd $scratch/empty && env -i PATH=$scratch/moved/bin HOME=$scratch/empty TMPDIR=$scratch/empty edgellm generate --model $QWEN3_MODEL_ROOT --prompt 'explain how kv cache works' --max-new-tokens 256 --text)"
+  },
+  "environment": {
+    "linux_arm64": "NOT_RUN (no native Linux ARM64 host available)",
+    "macos": "macOS 27.2.1 (26B131), Apple M5, arm64, Apple clang 21.0.0, CMake 4.2.3, MLX 0.30.5, MLX-LM 0.30.6 offline tooling only, Python 3.14.8"
+  },
+  "generated": "2026-12-27",
+  "hardening_rerun": {
+    "checks": {
+      "T-M0-01.format": "PASS",
+      "T-M0-03.oracle_export_contract": "PASS (29 tests)",
+      "T-M1-10.bf16": "PASS",
+      "T-M1-10.native": "PASS"
+    },
+    "inputs": {
+      "native_bench_sha256": "269a187f7b1217f311d74bb04e6a1f186db8e689038247e019b626d5a790b4ad",
+      "oracle_export_contract_sha256": "17f0816b8da2594af7c26ed0530aa1fa04eb284c7447dd56050ff9b71975a40a",
+      "qwen3_decoder_sha256": "45e8431041af2dce4e2bd83666e8215eace0f945559c2ad28ff090e71a5169b4",
+      "replay_oracle_reference_sha256": "fbda7b016c535a1ca270eb2b3e8ce25e8ba5ff4ce521d8e33a959da27d781d69",
+      "replay_qwen3_sha256": "d947ca9593bae261a553c1eacee8eb1d0506971afc4f92fc122a39c3484721b8"
+    },
+    "revision": "97fc95ba7b0246bc480686466dca744bee2edb77",
+    "scope": "first review fixes: BF16 descriptor pin and nonfinite-logit rejection, zero-prompt benchmark rejection, candidate-list comparator validation",
+    "status": "PASS"
+  },
+  "inputs": {
+    "config_raw_sha256": "sha256:b5efdcf3b0035a3638e7228dad4d85f5c4a23f156eb7cdb0b44c8366a5d34d9b",
+    "config_semantic_digest": "sha256:d7f0811a4ce2947516e3c173c05eba5b612208d9b2ccad71d0ca4b03700fe23b",
+    "export_qwen_cli_sha256": "4f53a5aae7d254291a3c822ce4d7993bc2156e070eea4364ec7e6e8f249514b2",
+    "frozen_false_cli_sha256": "bd1a3ae2a2a444a2eed439a040a9dee8cc3e0ddf080334922afad682a344d93e",
+    "frozen_false_prompt_ids_sha256": "76e24ef158bf0b17aeaf50cffc594d6560919369843ddc9b1cc05b0544b2cca2",
+    "frozen_short_fixture_sha256": "76c357466c03608fee82c565fc6ca2f53caab508a1362636082aec5c048b1681",
+    "frozen_true_cli_sha256": "d7bb9d73d86543bf727fe4cfa83b9af021571c3c2ee69564472feb9507e12844",
+    "frozen_true_prompt_ids_sha256": "64514eba34dad856c8c0faaa4eb1f4383f32f028546ffa8a5b180f1f7307b134",
+    "inventory_sha256": "sha256:b6fc89cb5c7ce7c106c0c74820710e5234b361a5c4d45959dd63d28abf0759e9",
+    "lock_sha256": "8e2a5d39ac06659d5e05f5417cbde12495103e5cc122b673d9f708ec7b797685",
+    "manifest_sha256": "sha256:a1330f1670d98f8fc17bca3c5260cef1bb42b904f858de57ca31eeb5d74d2cf1",
+    "native_bench_sha256": "a1b6d413cab439918abd774715fd8f02dcb3ddd0f9f5b8fd364af3383bdc4adc",
+    "oracle_cases_sha256": "c80fb1a91ee86de3479f073f9a707c58bb226b97a7c552488e90c388b0a177e2",
+    "oracle_check_sha256": "372f075069b0d8f658e08886da0aebf479872da5026d0c7a54454393a11f044f",
+    "oracle_export_contract_sha256": "abc302302f63d861bc050f6bae0ea05bc00ec916fa7bf9df5624fac78c243526",
+    "qwen3_decoder_sha256": "f3d93105d39627b96b7a8164d657eeb535c0516628f8ae0b10e47f01d7bbcd7a",
+    "replay_case_sha256": "ca6c403f5a66b60bc04236586b21d222c5d583a3593985d174c532f21c637d22",
+    "replay_oracle_reference_sha256": "652852cca4ff519fa012a5eff3eba43aa7c07b98bd66a46c4787e26458075e26",
+    "replay_qwen3_sha256": "0eed2f4f930fc6160ae52323fb383cfde65fc016bb91fbc165f5e2cda722cf37",
+    "template_sha256": "sha256:87a2728cb8dc9fe424d624542f6060ec05a1d285ebbec578bb078900e33396b5",
+    "tokenizer_digest": "sha256:a92094af5d08ce58c286b3c214d74f8f7fef619a45465e118e25ab5d45cf6eca",
+    "tokenizer_vectors_sha256": "eaf77b11847366b956e39070e4e19378e163052e20e96dcc635f7bfc72857a2e"
+  },
+  "negative_test_followup": {
+    "checks": {
+      "T-M0-01.format": "PASS",
+      "T-M0-03.oracle_export_contract": "PASS (29 tests)",
+      "T-M1-10.bf16": "PASS"
+    },
+    "inputs": {
+      "oracle_export_contract_sha256": "17f0816b8da2594af7c26ed0530aa1fa04eb284c7447dd56050ff9b71975a40a",
+      "qwen3_decoder_sha256": "2d7e4ac24a2afbe893922a0e445ea874993ac29e11659957732ba3bf5553cc99"
+    },
+    "revision": "31f4094efed1c05b07b90934a9523591c9c6ebd7",
+    "scope": "second review follow-up: replay negative tests copy a complete valid oracle, assert it loads, then apply only the intended shortening or NaN mutation and check the specific rejection reason",
+    "status": "PASS"
+  },
+  "qualification": {
+    "inputs": {
+      "config_raw_sha256": "sha256:b5efdcf3b0035a3638e7228dad4d85f5c4a23f156eb7cdb0b44c8366a5d34d9b",
+      "config_semantic_digest": "sha256:d7f0811a4ce2947516e3c173c05eba5b612208d9b2ccad71d0ca4b03700fe23b",
+      "export_qwen_cli_sha256": "4f53a5aae7d254291a3c822ce4d7993bc2156e070eea4364ec7e6e8f249514b2",
+      "frozen_false_cli_sha256": "bd1a3ae2a2a444a2eed439a040a9dee8cc3e0ddf080334922afad682a344d93e",
+      "frozen_false_prompt_ids_sha256": "76e24ef158bf0b17aeaf50cffc594d6560919369843ddc9b1cc05b0544b2cca2",
+      "frozen_short_fixture_sha256": "76c357466c03608fee82c565fc6ca2f53caab508a1362636082aec5c048b1681",
+      "frozen_true_cli_sha256": "d7bb9d73d86543bf727fe4cfa83b9af021571c3c2ee69564472feb9507e12844",
+      "frozen_true_prompt_ids_sha256": "64514eba34dad856c8c0faaa4eb1f4383f32f028546ffa8a5b180f1f7307b134",
+      "inventory_sha256": "sha256:b6fc89cb5c7ce7c106c0c74820710e5234b361a5c4d45959dd63d28abf0759e9",
+      "lock_sha256": "8e2a5d39ac06659d5e05f5417cbde12495103e5cc122b673d9f708ec7b797685",
+      "manifest_sha256": "sha256:a1330f1670d98f8fc17bca3c5260cef1bb42b904f858de57ca31eeb5d74d2cf1",
+      "native_bench_sha256": "a1b6d413cab439918abd774715fd8f02dcb3ddd0f9f5b8fd364af3383bdc4adc",
+      "oracle_cases_sha256": "c80fb1a91ee86de3479f073f9a707c58bb226b97a7c552488e90c388b0a177e2",
+      "oracle_check_sha256": "372f075069b0d8f658e08886da0aebf479872da5026d0c7a54454393a11f044f",
+      "oracle_export_contract_sha256": "abc302302f63d861bc050f6bae0ea05bc00ec916fa7bf9df5624fac78c243526",
+      "qwen3_decoder_sha256": "f3d93105d39627b96b7a8164d657eeb535c0516628f8ae0b10e47f01d7bbcd7a",
+      "replay_case_sha256": "ca6c403f5a66b60bc04236586b21d222c5d583a3593985d174c532f21c637d22",
+      "replay_oracle_reference_sha256": "652852cca4ff519fa012a5eff3eba43aa7c07b98bd66a46c4787e26458075e26",
+      "replay_qwen3_sha256": "0eed2f4f930fc6160ae52323fb383cfde65fc016bb91fbc165f5e2cda722cf37",
+      "template_sha256": "sha256:87a2728cb8dc9fe424d624542f6060ec05a1d285ebbec578bb078900e33396b5",
+      "tokenizer_digest": "sha256:a92094af5d08ce58c286b3c214d74f8f7fef619a45465e118e25ab5d45cf6eca",
+      "tokenizer_vectors_sha256": "eaf77b11847366b956e39070e4e19378e163052e20e96dcc635f7bfc72857a2e"
+    },
+    "revision": "52ffed7ad5797933f36310c370f7f2d8dba4774e",
+    "scope": "original M1.10 qualification: four T-M1-10 Debug cases, Release installed controls, tests-disabled Release acceptance, memory bounds and summary evidence",
+    "status": "PASS"
+  },
+  "raw_evidence": "Raw logs, arrays, receipts and snapshot files are kept outside Git under the ignored local store .cache/m1.10-cases; no raw files were committed or pruned from this package.",
+  "schema": 1,
+  "tested_revision": "52ffed7ad5797933f36310c370f7f2d8dba4774e",
+  "work_package": "M1.10"
+}
