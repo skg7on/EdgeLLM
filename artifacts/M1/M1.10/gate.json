@@ -8,8 +8,11 @@
     "reproduction_commands": "artifacts/M1/M1.10/gate-inputs.json"
   },
   "generated": "2026-12-27",
+  "hardening_rerun_revision": "97fc95ba7b0246bc480686466dca744bee2edb77",
+  "negative_test_followup_revision": "31f4094efed1c05b07b90934a9523591c9c6ebd7",
+  "qualification_revision": "52ffed7ad5797933f36310c370f7f2d8dba4774e",
   "revision": "52ffed7ad5797933f36310c370f7f2d8dba4774e",
-  "revision_state": "Tested revision 52ffed7ad5797933f36310c370f7f2d8dba4774e (code, tests and fixtures); evidence commit follows separately. Summary evidence only; raw logs, model snapshot and full arrays remain outside Git under ignored local stores.",
+  "revision_state": "Original M1.10 qualification results are tied to revision 52ffed7ad5797933f36310c370f7f2d8dba4774e; first-review hardening checks were rerun on 97fc95ba7b0246bc480686466dca744bee2edb77; the second-review negative-test follow-up was rerun on 31f4094efed1c05b07b90934a9523591c9c6ebd7; the evidence commit follows separately. Summary evidence only; raw logs, model snapshot and full arrays remain outside Git under ignored local stores.",
   "rows": [
     {
       "evidence": "artifacts/M1/M1.10/README.md",
@@ -22,7 +25,7 @@
     {
       "evidence": "artifacts/M1/M1.10/divergence.json",
       "id": "bf16-divergence",
-      "reason": "T-M1-10.bf16: M1.07 schedule-induced near-tie frozen and reproduced; replayed case pinned to checked-in five-output descriptor with shortened/nonfinite negative tests; matched 15+1 replay exact IDs [804,198,16,13,3070] including tie 16/220 margin 0.0; native benchmark aligned to MLX-LM prefill boundaries",
+      "reason": "T-M1-10.bf16: M1.07 schedule-induced near-tie frozen and reproduced; replayed case pinned to checked-in five-output descriptor; shortened-replay and nonfinite-oracle negative tests start from complete valid oracle copies and assert specific rejection reasons; matched 15+1 replay exact IDs [804,198,16,13,3070] including tie 16/220 margin 0.0; native benchmark aligned to MLX-LM prefill boundaries",
       "required": true,
       "status": "PASS",
       "target": "apple-m5"

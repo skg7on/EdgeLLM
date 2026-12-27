@@ -9,6 +9,12 @@
     "hardening": {
       "candidate_scores_finite_checked": true,
       "descriptor_compared_to_checked_in_case": true,
+      "negative_test_rejection_reasons": [
+        "replay descriptor differs from the checked-in M1.10 case",
+        "replay raw logits must be finite"
+      ],
+      "negative_tests_assert_specific_rejection": true,
+      "negative_tests_use_complete_valid_oracle_copies": true,
       "nonfinite_actual_or_expected_logits_rejected_before_ranking": true,
       "nonfinite_reference_logit_negative_test_passed": true,
       "requires_all_five_historical_outputs": true,
@@ -170,6 +176,11 @@
     "validator_rejects_wrong_kv_width": true
   },
   "revision": "52ffed7ad5797933f36310c370f7f2d8dba4774e",
+  "revisions": {
+    "hardening_rerun": "97fc95ba7b0246bc480686466dca744bee2edb77",
+    "negative_test_followup": "31f4094efed1c05b07b90934a9523591c9c6ebd7",
+    "qualification": "52ffed7ad5797933f36310c370f7f2d8dba4774e"
+  },
   "schema": 1,
   "target": "apple-m5",
   "tests": {

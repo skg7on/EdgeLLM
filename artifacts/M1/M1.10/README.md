@@ -69,9 +69,14 @@ The replay descriptor and per-step candidates are in
 `T-M1-10.bf16` pins the replayed descriptor to the checked-in five-output case,
 requires the historical near-tie at output index 2, rejects nonfinite logits
 and candidate values before ranking/comparison, and includes negative tests for
-a shortened two-output replay and a NaN reference logit. The replay comparator
-rejects empty or truncated candidate lists. `edgellm-native-bench` rejects
-`--prompt-tokens 0` before model loading (CLI regression in T-M1-10.native).
+a shortened two-output replay and a NaN reference logit. Each negative test
+copies the complete valid oracle, asserts that it loads, applies only the
+intended mutation and checks the specific rejection reason. The replay
+comparator rejects empty or truncated candidate lists. `edgellm-native-bench`
+rejects `--prompt-tokens 0` before model loading (CLI regression in
+T-M1-10.native). The qualification revision is `52ffed7`; the first-review
+hardening rerun was on `97fc95b` and the second-review negative-test follow-up
+on `31f4094` (see [gate-inputs.json](gate-inputs.json)).
 
 ## Locks and frozen reference hashes
 
