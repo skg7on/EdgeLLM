@@ -5,6 +5,7 @@
 <p align="center">
   <a href="https://github.com/skg7on/EdgeLLM/actions/workflows/linux-arm64-ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/skg7on/EdgeLLM/linux-arm64-ci.yml?branch=main&amp;label=Linux%20ARM64%20CI" alt="Linux ARM64 CI on main"></a>
   <a href="https://github.com/skg7on/EdgeLLM/tree/5accef12537c648deeb4d93a7e952cfe54312503"><img src="https://img.shields.io/badge/line%20coverage-75.4%25%20%40%205accef1-green" alt="C++ line coverage at 5accef1 was 75.4%" title="macOS ARM64 Debug · 7,591 of 10,072 lines in apps, backends, include and src"></a>
+  <a href="https://skg7on.github.io/EdgeLLM/"><img src="https://img.shields.io/badge/docs-GitHub%20Pages-blue" alt="EdgeLLM documentation"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="Apache License 2.0"></a>
 </p>
 
