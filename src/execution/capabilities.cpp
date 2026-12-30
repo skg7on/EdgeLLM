@@ -471,12 +471,10 @@ BackendSession::validate_batch(const ellm_batch_desc &batch) const noexcept {
   return ok();
 }
 
-Result<BackendSession>
-BackendRegistry::open(std::string_view id, const ModelSource &source,
-                      std::span<const ProfileRequest> choices) const {
+Result<ProbedDevice> BackendRegistry::open_device(std::string_view id) const {
   auto found = find(id);
   if (!found) {
-    return fail<BackendSession>(found.error());
+    return fail<ProbedDevice>(found.error());
   }
   const ellm_backend_api api = found.value().api;
 
@@ -493,7 +491,7 @@ BackendRegistry::open(std::string_view id, const ModelSource &source,
     const ellm_status status =
         guard_thunk([&]() -> ellm_status { return api.open_device(&desc); });
     if (status != ELLM_STATUS_OK) {
-      return fail<BackendSession>(
+      return fail<ProbedDevice>(
           Error(to_status_code(status), "open_device failed"));
     }
   }
@@ -503,20 +501,20 @@ BackendRegistry::open(std::string_view id, const ModelSource &source,
   if (owner == 0 || owner >= (std::uint32_t{1} << ELLM_HANDLE_OWNER_BITS)) {
     // No domain can own the handle, so release it here rather than leaking it.
     release_raw(api, raw_device, HandleKind::device);
-    return fail<BackendSession>(
+    return fail<ProbedDevice>(
         Error(StatusCode::internal_invariant, "open_device owner"));
   }
   auto domain_result = BackendDomain::create(api, owner);
   if (!domain_result) {
     // Ownership construction failed before the device was adopted.
     release_raw(api, raw_device, HandleKind::device);
-    return fail<BackendSession>(domain_result.error());
+    return fail<ProbedDevice>(domain_result.error());
   }
   std::shared_ptr<BackendDomain> domain = std::move(domain_result).value();
 
   auto device_result = Device::adopt(domain, raw_device);
   if (!device_result) {
-    return fail<BackendSession>(device_result.error());
+    return fail<ProbedDevice>(device_result.error());
   }
   Device device = std::move(device_result).value();
 
@@ -535,17 +533,17 @@ BackendRegistry::open(std::string_view id, const ModelSource &source,
         return api.probe(&desc);
       });
   if (!device_rows) {
-    return fail<BackendSession>(device_rows.error());
+    return fail<ProbedDevice>(device_rows.error());
   }
   if (device_rows.value().empty()) {
-    return fail<BackendSession>(
+    return fail<ProbedDevice>(
         Error(StatusCode::unsupported_capability, "device has no profiles"));
   }
 
   // A row may only promise an operation the validated table provides. This
-  // covers the optional slots and the slot-less transaction extension. The
-  // check runs before the model is loaded and before any profile is exposed,
-  // so a lying device row costs nothing downstream.
+  // covers the optional slots and the slot-less extensions. The check runs
+  // before the model is loaded and before any profile is exposed, so a lying
+  // device row costs nothing downstream.
   const std::uint32_t provided_operations =
       api.provided_features & kTableBackedFeatureMask;
   for (std::size_t index = 0; index < device_rows.value().size(); ++index) {
@@ -553,9 +551,56 @@ BackendRegistry::open(std::string_view id, const ModelSource &source,
                                      kTableBackedFeatureMask &
                                      ~provided_operations;
     if (unprovided != 0) {
-      return fail<BackendSession>(unprovided_optional(index, "device"));
+      return fail<ProbedDevice>(unprovided_optional(index, "device"));
     }
   }
+  return ok(ProbedDevice(std::move(domain), std::move(device),
+                         std::move(device_rows).value()));
+}
+
+Result<BackendSession>
+BackendRegistry::open(std::string_view id, const ModelSource &source,
+                      std::span<const ProfileRequest> choices) const {
+  auto probed = open_device(id);
+  if (!probed) {
+    return fail<BackendSession>(probed.error());
+  }
+  return std::move(probed).value().load(source, choices);
+}
+
+ProbedDevice::ProbedDevice(std::shared_ptr<BackendDomain> domain, Device device,
+                           std::vector<ellm_model_caps> device_rows) noexcept
+    : domain_(std::move(domain)), device_(std::move(device)),
+      device_rows_(std::move(device_rows)) {}
+
+ProbedDevice::ProbedDevice(ProbedDevice &&other) noexcept
+    : domain_(std::move(other.domain_)), device_(std::move(other.device_)),
+      device_rows_(std::move(other.device_rows_)) {
+  other.domain_.reset();
+  other.device_rows_.clear();
+}
+
+ProbedDevice &ProbedDevice::operator=(ProbedDevice &&other) noexcept {
+  if (this != &other) {
+    domain_ = std::move(other.domain_);
+    device_ = std::move(other.device_);
+    device_rows_ = std::move(other.device_rows_);
+    other.domain_.reset();
+    other.device_rows_.clear();
+  }
+  return *this;
+}
+
+Result<BackendSession>
+ProbedDevice::load(const ModelSource &source,
+                   std::span<const ProfileRequest> choices) && {
+  if (!domain_ || !device_) {
+    return fail<BackendSession>(
+        Error(StatusCode::internal_invariant, "probed device is moved"));
+  }
+  const ellm_backend_api api = domain_->api();
+  const std::uint32_t provided_operations =
+      api.provided_features & kTableBackedFeatureMask;
 
   // A caller that requires a slot-reusing table-backed extension (for example
   // ELLM_FEATURE_MEMORY_REPORT for governed execution) is refused before the
@@ -585,7 +630,7 @@ BackendRegistry::open(std::string_view id, const ModelSource &source,
     desc.header.abi_version = ELLM_ABI_VERSION;
     desc.header.struct_size =
         static_cast<std::uint32_t>(sizeof(ellm_load_model_desc));
-    desc.device = device.get();
+    desc.device = device_.get();
     desc.source = &abi_source;
     desc.model_out = &raw_model;
     const ellm_status status =
@@ -595,7 +640,7 @@ BackendRegistry::open(std::string_view id, const ModelSource &source,
           Error(to_status_code(status), "load_model failed"));
     }
   }
-  auto model_result = Model::adopt(domain, raw_model);
+  auto model_result = Model::adopt(domain_, raw_model);
   if (!model_result) {
     return fail<BackendSession>(model_result.error());
   }
@@ -629,7 +674,7 @@ BackendRegistry::open(std::string_view id, const ModelSource &source,
   }
 
   auto profile = NegotiatedProfile::select(
-      std::span<const ellm_model_caps>(device_rows.value()),
+      std::span<const ellm_model_caps>(device_rows_),
       std::span<const ellm_profile_row>(model_rows.value()), choices);
   if (!profile) {
     return fail<BackendSession>(profile.error());
@@ -643,7 +688,7 @@ BackendRegistry::open(std::string_view id, const ModelSource &source,
         Error(StatusCode::resource_exhausted, "transfer store"));
   }
 
-  return ok(BackendSession(std::move(domain), std::move(device),
+  return ok(BackendSession(std::move(domain_), std::move(device_),
                            std::move(model), std::move(profile).value(),
                            std::move(transfers)));
 }
