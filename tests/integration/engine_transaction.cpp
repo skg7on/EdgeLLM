@@ -1015,6 +1015,36 @@ RawLimits test_limits() {
   return raw;
 }
 
+// Independently computed static host baseline H (documented components:
+// ingress prompts, retained history, mailbox tokens, control blocks, one
+// immutable plan, ledger tables and bounded report tables) and the mock
+// model's reported load allocation W = 64 bytes. Kept literal here so the
+// engine's breakdown is checked against an independent calculation.
+constexpr std::uint64_t kMockLoadBytes = 64;
+
+std::uint64_t host_baseline_bytes(const RawLimits &raw,
+                                  std::uint32_t query_limit) {
+  const std::uint64_t ingress =
+      static_cast<std::uint64_t>(raw.ingress_count) * raw.max_prompt_bytes;
+  const std::uint64_t history =
+      static_cast<std::uint64_t>(raw.slots) *
+      (static_cast<std::uint64_t>(raw.max_prompt_tokens) + raw.max_new_tokens) *
+      sizeof(TokenId);
+  const std::uint64_t mailbox = static_cast<std::uint64_t>(raw.slots) *
+                                raw.mailbox_tokens * sizeof(TokenId);
+  const std::uint64_t controls = static_cast<std::uint64_t>(raw.slots) * 256u;
+  const std::uint64_t plan = static_cast<std::uint64_t>(query_limit) *
+                                 (sizeof(TokenId) + sizeof(std::uint32_t)) +
+                             256u;
+  const std::uint64_t tables = 4096u + 256u * 88u + 96u + 4096u;
+  return ingress + history + mailbox + controls + plan + tables;
+}
+
+std::uint64_t total_resident(Engine &eng) {
+  return EngineAccess::ledger_snapshot(eng).resident +
+         EngineAccess::budget_resident_bytes(eng);
+}
+
 ProfileRequest dense_request() {
   ProfileRequest request;
   request.state_mode = ELLM_STATE_MODE_DENSE;
@@ -1121,7 +1151,15 @@ bool wait_for(const std::function<bool()> &predicate,
   return clean;
 }
 
-constexpr std::uint64_t kDefaultHostAllowance = 16 * sizeof(TokenId) + 256;
+// Static startup charge S = H + W for the default test limits and the default
+// query limit 16. The temporary step partition no longer prepays H locally;
+// H and W live on the startup ledger and this baseline names both together.
+const std::uint64_t kDefaultHostBaseline = [] {
+  const RawLimits raw = test_limits();
+  return host_baseline_bytes(raw, 16);
+}();
+const std::uint64_t kDefaultHostAllowance =
+    kDefaultHostBaseline + kMockLoadBytes;
 
 [[nodiscard]] std::uint64_t estimate_bytes(std::uint64_t kv_tokens) {
   return 2ull * 2ull * 8ull * kv_tokens * 2ull * sizeof(float);
@@ -1583,7 +1621,7 @@ void test_close_refusal_retries() {
 // acknowledges. The final prefix's charge is held the same way until its own
 // close is acknowledged.
 void test_replaced_charge_retained_until_close_ack() {
-  constexpr std::uint64_t kHostAllowance = 16 * sizeof(TokenId) + 256;
+  const std::uint64_t kHostAllowance = kDefaultHostAllowance;
   auto clock = std::make_shared<ManualClock>();
   Rig rig = make_wrapped_engine(clock);
   Engine &eng = *rig.engine;
@@ -1615,7 +1653,7 @@ void test_replaced_charge_retained_until_close_ack() {
     CHECK(first_estimate > 0 && second_estimate > 0);
     // Both the replaced prefix and the final prefix stay charged while their
     // closes are refused.
-    CHECK(EngineAccess::budget_resident_bytes(eng) ==
+    CHECK(total_resident(eng) ==
           kHostAllowance + first_estimate + second_estimate);
     CHECK(EngineAccess::residency(eng).retained_bytes > 0);
   }
@@ -1629,11 +1667,7 @@ void test_replaced_charge_retained_until_close_ack() {
         poll_terminal(eng, successor.value(), edgellm::EndReason::max_tokens));
   }
   rig.barrier->close_refuse_budget.store(0);
-  CHECK(wait_for(
-      [&] {
-        return EngineAccess::budget_resident_bytes(eng) == kHostAllowance;
-      },
-      5s));
+  CHECK(wait_for([&] { return total_resident(eng) == kHostAllowance; }, 5s));
   CHECK(eng.shutdown(10s).has_value());
 }
 
@@ -1641,12 +1675,12 @@ void test_replaced_charge_retained_until_close_ack() {
 // the committed backend estimate. The host allowance is not part of any
 // estimate, so subtracting it would under-charge by up to the allowance.
 void test_budget_charge_includes_host_allowance() {
-  constexpr std::uint64_t kHostAllowance = 16 * sizeof(TokenId) + 256;
+  const std::uint64_t kHostAllowance = kDefaultHostAllowance;
   auto clock = std::make_shared<ManualClock>();
   Rig rig = make_wrapped_engine(clock);
   Engine &eng = *rig.engine;
   rig.barrier->close_refuse_budget.store(1000);
-  CHECK(EngineAccess::budget_resident_bytes(eng) == kHostAllowance);
+  CHECK(total_resident(eng) == kHostAllowance);
   auto handle = eng.submit(make_spec({1, 2}, 1));
   CHECK(handle.has_value());
   if (!handle) {
@@ -1657,13 +1691,9 @@ void test_budget_charge_includes_host_allowance() {
   CHECK(wait_for([&] { return rig.barrier->close_refusals.load() >= 1; }, 5s));
   const std::uint64_t estimate = rig.barrier->last_estimate_resident.load();
   CHECK(estimate > 0);
-  CHECK(EngineAccess::budget_resident_bytes(eng) == kHostAllowance + estimate);
+  CHECK(total_resident(eng) == kHostAllowance + estimate);
   rig.barrier->close_refuse_budget.store(0);
-  CHECK(wait_for(
-      [&] {
-        return EngineAccess::budget_resident_bytes(eng) == kHostAllowance;
-      },
-      5s));
+  CHECK(wait_for([&] { return total_resident(eng) == kHostAllowance; }, 5s));
   CHECK(eng.shutdown(10s).has_value());
 }
 
@@ -2240,7 +2270,7 @@ void test_cancel_before_transfer_blocks_submit() {
   rig.barrier->release(MockBarrier::prepare);
   CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::cancelled));
   CHECK(rig.barrier->submit_calls.load() == 0);
-  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(total_resident(eng) == kDefaultHostAllowance);
   CHECK(eng.shutdown(10s).has_value());
   CHECK(final_telemetry_clean(eng));
   CHECK(barrier_telemetry_clean(*rig.barrier));
@@ -2262,7 +2292,7 @@ void test_deadline_before_transfer_blocks_submit() {
   rig.barrier->release(MockBarrier::prepare);
   CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::deadline));
   CHECK(rig.barrier->submit_calls.load() == 0);
-  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(total_resident(eng) == kDefaultHostAllowance);
   CHECK(eng.shutdown(10s).has_value());
   CHECK(final_telemetry_clean(eng));
 }
@@ -2318,7 +2348,7 @@ void test_live_control_after_sampling_engine(bool deadline_mode) {
   g_engine_sampler_hook = nullptr;
   CHECK(EngineAccess::diagnostics(eng).duplicate_terminals == 0);
   CHECK(EngineAccess::wait_owner_idle(eng, 5s));
-  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(total_resident(eng) == kDefaultHostAllowance);
   CHECK(EngineAccess::residency(eng).outstanding_leases == 0);
   CHECK(backend_is_clean(eng));
   CHECK(eng.shutdown(10s).has_value());
@@ -2339,7 +2369,7 @@ void test_estimate_growth_rejected_before_reserve() {
   CHECK(rig.barrier->estimate_calls.load() >= 2);
   CHECK(rig.barrier->reserve_calls.load() == 0);
   CHECK(rig.barrier->submit_calls.load() == 0);
-  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(total_resident(eng) == kDefaultHostAllowance);
   CHECK(backend_is_clean(eng));
   rig.barrier->grow_second_estimate.store(false);
   auto fresh = eng.submit(make_spec({1, 2}, 1));
@@ -2374,7 +2404,7 @@ void test_staged_budget_rejection() {
   CHECK(tracker.releases.load() == 1 && tracker.unmatched.load() == 0);
   CHECK(rig.barrier->reserve_calls.load() == 0);
   CHECK(rig.barrier->submit_calls.load() == 0);
-  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(total_resident(eng) == kDefaultHostAllowance);
   auto fresh = eng.submit(make_spec({1, 2}, 1));
   CHECK(fresh.has_value());
   if (fresh) {
@@ -2392,6 +2422,7 @@ void test_mailbox_overflow_retains_candidate_charge() {
   auto clock = std::make_shared<ManualClock>();
   RawLimits raw = test_limits();
   raw.mailbox_tokens = 1;
+  const std::uint64_t kStartup = host_baseline_bytes(raw, 16) + kMockLoadBytes;
   Rig rig = make_wrapped_engine(clock, raw);
   Engine &eng = *rig.engine;
   EngineAccess::set_record_transitions(eng, true);
@@ -2425,16 +2456,11 @@ void test_mailbox_overflow_retains_candidate_charge() {
   // The discarded overflow candidate's 768 bytes stay charged through the
   // refused close, together with the source prefix's 512 bytes.
   const std::uint64_t expected =
-      kDefaultHostAllowance + estimate_bytes(2) + estimate_bytes(3);
-  CHECK(EngineAccess::budget_resident_bytes(eng) == expected);
+      kStartup + estimate_bytes(2) + estimate_bytes(3);
+  CHECK(total_resident(eng) == expected);
   CHECK(EngineAccess::diagnostics(eng).duplicate_terminals == 0);
   rig.barrier->close_refuse_budget.store(0);
-  CHECK(wait_for(
-      [&] {
-        return EngineAccess::budget_resident_bytes(eng) ==
-               kDefaultHostAllowance;
-      },
-      5s));
+  CHECK(wait_for([&] { return total_resident(eng) == kStartup; }, 5s));
   CHECK(eng.shutdown(10s).has_value());
   CHECK(final_telemetry_clean(eng));
 }
@@ -2457,14 +2483,13 @@ void test_shutdown_sequence_close_refusal_retries() {
   if (!first) {
     CHECK(first.error().code() == StatusCode::timeout);
   }
-  CHECK(EngineAccess::budget_resident_bytes(eng) ==
-        kDefaultHostAllowance + estimate_bytes(2));
+  CHECK(total_resident(eng) == kDefaultHostAllowance + estimate_bytes(2));
   CHECK(EngineAccess::residency(eng).retained_bytes == estimate_bytes(2));
   CHECK(EngineAccess::residency(eng).outstanding_leases == 0);
   rig.barrier->close_refuse_budget.store(0);
   CHECK(eng.shutdown(10s).has_value());
   CHECK(EngineAccess::residency(eng).retained_bytes == 0);
-  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(total_resident(eng) == kDefaultHostBaseline);
   CHECK(final_telemetry_clean(eng));
 }
 
@@ -2489,17 +2514,12 @@ void test_result_close_refusal_blocks_reuse_and_shutdown() {
       CHECK(blocked.error().code() == StatusCode::timeout);
     }
     CHECK(!EngineAccess::diagnostics(eng).quarantined);
-    CHECK(EngineAccess::budget_resident_bytes(eng) ==
-          kDefaultHostAllowance + estimate_bytes(2));
+    CHECK(total_resident(eng) == kDefaultHostAllowance + estimate_bytes(2));
     rig.barrier->result_refuse_budget.store(0);
     CHECK(poll_token(eng, handle.value()).has_value());
     CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
-    CHECK(wait_for(
-        [&] {
-          return EngineAccess::budget_resident_bytes(eng) ==
-                 kDefaultHostAllowance;
-        },
-        5s));
+    CHECK(wait_for([&] { return total_resident(eng) == kDefaultHostAllowance; },
+                   5s));
     CHECK(eng.shutdown(10s).has_value());
     CHECK(final_telemetry_clean(eng));
   }
@@ -2524,10 +2544,10 @@ void test_result_close_refusal_blocks_reuse_and_shutdown() {
       CHECK(first.error().code() == StatusCode::timeout);
     }
     CHECK(EngineAccess::residency(eng).retained_bytes > 0);
-    CHECK(EngineAccess::budget_resident_bytes(eng) > kDefaultHostAllowance);
+    CHECK(total_resident(eng) > kDefaultHostAllowance);
     rig.barrier->result_refuse_budget.store(0);
     CHECK(eng.shutdown(10s).has_value());
-    CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+    CHECK(total_resident(eng) == kDefaultHostBaseline);
     CHECK(final_telemetry_clean(eng));
   }
 }
@@ -2545,7 +2565,7 @@ void test_prepare_failure_unwinds() {
   CHECK(poll_terminal(eng, bad.value(), edgellm::EndReason::failed));
   CHECK(rig.barrier->reserve_calls.load() == 1);
   CHECK(rig.barrier->submit_calls.load() == 0);
-  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(total_resident(eng) == kDefaultHostAllowance);
   CHECK(backend_is_clean(eng));
   auto fresh = eng.submit(make_spec({1, 2}, 1));
   CHECK(fresh.has_value());
@@ -2574,21 +2594,19 @@ void test_sequence_close_refusal_status_retained(ellm_status status) {
   CHECK(poll_token(eng, handle.value()).has_value());
   CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
   CHECK(wait_for([&] { return rig.barrier->close_refusals.load() >= 1; }, 5s));
-  CHECK(EngineAccess::budget_resident_bytes(eng) ==
-        kDefaultHostAllowance + estimate_bytes(2));
+  CHECK(total_resident(eng) == kDefaultHostAllowance + estimate_bytes(2));
   CHECK(EngineAccess::residency(eng).retained_bytes == estimate_bytes(2));
   auto first_shutdown = eng.shutdown(100ms);
   CHECK(!first_shutdown.has_value());
   if (!first_shutdown) {
     CHECK(first_shutdown.error().code() == StatusCode::timeout);
   }
-  CHECK(EngineAccess::budget_resident_bytes(eng) ==
-        kDefaultHostAllowance + estimate_bytes(2));
+  CHECK(total_resident(eng) == kDefaultHostAllowance + estimate_bytes(2));
   CHECK(EngineAccess::residency(eng).retained_bytes == estimate_bytes(2));
   CHECK(EngineAccess::residency(eng).outstanding_leases == 0);
   rig.barrier->close_refuse_budget.store(0);
   CHECK(eng.shutdown(10s).has_value());
-  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(total_resident(eng) == kDefaultHostBaseline);
   CHECK(EngineAccess::residency(eng).retained_bytes == 0);
   CHECK(final_telemetry_clean(eng));
   CHECK(barrier_telemetry_clean(*rig.barrier));
@@ -2614,13 +2632,12 @@ void test_unresolved_retirement_blocks_next_claim() {
     CHECK(blocked.error().code() == StatusCode::timeout);
   }
   CHECK(EngineAccess::residency(eng).outstanding_leases == 0);
-  CHECK(EngineAccess::budget_resident_bytes(eng) ==
-        kDefaultHostAllowance + estimate_bytes(2));
+  CHECK(total_resident(eng) == kDefaultHostAllowance + estimate_bytes(2));
   rig.barrier->close_refuse_budget.store(0);
   CHECK(poll_token(eng, handle.value()).has_value());
   CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
   CHECK(eng.shutdown(10s).has_value());
-  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(total_resident(eng) == kDefaultHostBaseline);
   CHECK(final_telemetry_clean(eng));
 }
 
@@ -2641,19 +2658,17 @@ void test_failed_prepare_retains_charge_until_cleanup() {
   CHECK(wait_for([&] { return rig.barrier->close_refusals.load() >= 1; }, 5s));
   CHECK(rig.barrier->reserve_calls.load() == 1);
   CHECK(rig.barrier->submit_calls.load() == 0);
-  CHECK(EngineAccess::budget_resident_bytes(eng) ==
-        kDefaultHostAllowance + estimate_bytes(2));
+  CHECK(total_resident(eng) == kDefaultHostAllowance + estimate_bytes(2));
   CHECK(EngineAccess::residency(eng).retained_bytes == estimate_bytes(2));
   auto first = eng.shutdown(100ms);
   CHECK(!first.has_value());
   if (!first) {
     CHECK(first.error().code() == StatusCode::timeout);
   }
-  CHECK(EngineAccess::budget_resident_bytes(eng) ==
-        kDefaultHostAllowance + estimate_bytes(2));
+  CHECK(total_resident(eng) == kDefaultHostAllowance + estimate_bytes(2));
   rig.barrier->close_refuse_budget.store(0);
   CHECK(eng.shutdown(10s).has_value());
-  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(total_resident(eng) == kDefaultHostBaseline);
   CHECK(EngineAccess::residency(eng).retained_bytes == 0);
   CHECK(final_telemetry_clean(eng));
 }
@@ -2677,8 +2692,7 @@ void test_abort_cleanup_refusal_retains_charge() {
   CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::cancelled));
   CHECK(wait_for([&] { return rig.barrier->close_refusals.load() >= 1; }, 5s));
   CHECK(rig.barrier->submit_calls.load() == 0);
-  CHECK(EngineAccess::budget_resident_bytes(eng) ==
-        kDefaultHostAllowance + estimate_bytes(2));
+  CHECK(total_resident(eng) == kDefaultHostAllowance + estimate_bytes(2));
   auto first = eng.shutdown(100ms);
   CHECK(!first.has_value());
   if (!first) {
@@ -2686,7 +2700,7 @@ void test_abort_cleanup_refusal_retains_charge() {
   }
   rig.barrier->close_refuse_budget.store(0);
   CHECK(eng.shutdown(10s).has_value());
-  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(total_resident(eng) == kDefaultHostBaseline);
   CHECK(EngineAccess::residency(eng).retained_bytes == 0);
   CHECK(final_telemetry_clean(eng));
 }
@@ -2706,8 +2720,7 @@ void test_no_result_abort_retains_candidate_charge() {
   }
   CHECK(poll_terminal(eng, bad.value(), edgellm::EndReason::failed));
   CHECK(wait_for([&] { return rig.barrier->close_refusals.load() >= 1; }, 5s));
-  CHECK(EngineAccess::budget_resident_bytes(eng) ==
-        kDefaultHostAllowance + estimate_bytes(2));
+  CHECK(total_resident(eng) == kDefaultHostAllowance + estimate_bytes(2));
   CHECK(EngineAccess::residency(eng).retained_bytes == estimate_bytes(2));
   auto first = eng.shutdown(100ms);
   CHECK(!first.has_value());
@@ -2716,7 +2729,7 @@ void test_no_result_abort_retains_candidate_charge() {
   }
   rig.barrier->close_refuse_budget.store(0);
   CHECK(eng.shutdown(10s).has_value());
-  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(total_resident(eng) == kDefaultHostBaseline);
   CHECK(EngineAccess::residency(eng).retained_bytes == 0);
   CHECK(final_telemetry_clean(eng));
 }
@@ -2743,8 +2756,7 @@ void test_quarantine_preserves_peak() {
   }
   CHECK(rig.barrier->wait_entered(MockBarrier::submit_after, 5s));
   const auto check_held = [&] {
-    CHECK(EngineAccess::budget_resident_bytes(eng) ==
-          kDefaultHostAllowance + kCandidate);
+    CHECK(total_resident(eng) == kDefaultHostAllowance + kCandidate);
     CHECK(EngineAccess::budget_reserved_peak_bytes(eng) == kScratch + kMargin);
     CHECK(EngineAccess::residency(eng).outstanding_leases == 1);
   };
@@ -2771,7 +2783,7 @@ void test_quarantine_preserves_peak() {
 
   rig.barrier->teardown_mode.store(1);
   CHECK(eng.shutdown(10s).has_value());
-  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(total_resident(eng) == kDefaultHostBaseline);
   CHECK(EngineAccess::budget_reserved_peak_bytes(eng) == 0);
   CHECK(EngineAccess::residency(eng).outstanding_leases == 0);
   CHECK(EngineAccess::residency(eng).retained_bytes == 0);
@@ -2806,7 +2818,7 @@ void test_quarantine_after_first_token() {
   CHECK(rig.barrier->submit_calls.load() == submits_at_quarantine);
 
   const auto check_held = [&] {
-    CHECK(EngineAccess::budget_resident_bytes(eng) ==
+    CHECK(total_resident(eng) ==
           kDefaultHostAllowance + estimate_bytes(2) + estimate_bytes(3));
     CHECK(EngineAccess::budget_reserved_peak_bytes(eng) == (260 + 32) * 4);
     CHECK(EngineAccess::residency(eng).outstanding_leases == 1);
@@ -2821,7 +2833,7 @@ void test_quarantine_after_first_token() {
 
   rig.barrier->teardown_mode.store(1);
   CHECK(eng.shutdown(10s).has_value());
-  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(total_resident(eng) == kDefaultHostBaseline);
   CHECK(EngineAccess::budget_reserved_peak_bytes(eng) == 0);
   CHECK(EngineAccess::residency(eng).outstanding_leases == 0);
   CHECK(EngineAccess::residency(eng).retained_bytes == 0);
@@ -2873,7 +2885,7 @@ void test_returned_candidate_without_event() {
   edgellm::execution::set_reply_hook_for_test(nullptr);
   CHECK(tracker.releases.load() == 1 && tracker.unmatched.load() == 0);
   CHECK(rig.barrier->candidate_close_attempts.load() >= 1);
-  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(total_resident(eng) == kDefaultHostBaseline);
   CHECK(EngineAccess::budget_reserved_peak_bytes(eng) == 0);
   CHECK(EngineAccess::residency(eng).retained_bytes == 0);
   CHECK(final_telemetry_clean(eng));
@@ -2911,7 +2923,7 @@ void test_long_pending_with_cancel() {
   eng.cancel(handle.value().id());
   CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::cancelled));
   CHECK(EngineAccess::residency(eng).outstanding_leases == 1);
-  CHECK(EngineAccess::budget_resident_bytes(eng) > kDefaultHostAllowance);
+  CHECK(total_resident(eng) > kDefaultHostAllowance);
   auto first_shutdown = eng.shutdown(100ms);
   CHECK(!first_shutdown.has_value());
   if (!first_shutdown) {
@@ -2948,8 +2960,7 @@ void run_inflight_control_through_poll_timeout(InflightControl kind) {
     return;
   }
   CHECK(rig.barrier->wait_entered(MockBarrier::poll, 5s));
-  const std::uint64_t charged_at_inflight =
-      EngineAccess::budget_resident_bytes(eng);
+  const std::uint64_t charged_at_inflight = total_resident(eng);
   const std::uint64_t peak_at_inflight =
       EngineAccess::budget_reserved_peak_bytes(eng);
   CHECK(charged_at_inflight > kDefaultHostAllowance);
@@ -3002,7 +3013,7 @@ void run_inflight_control_through_poll_timeout(InflightControl kind) {
   // After real call-status TIMEOUTs and before the matching fence, the lease,
   // charge and held peak stay unchanged.
   CHECK(EngineAccess::residency(eng).outstanding_leases == 1);
-  CHECK(EngineAccess::budget_resident_bytes(eng) == charged_at_inflight);
+  CHECK(total_resident(eng) == charged_at_inflight);
   CHECK(EngineAccess::budget_reserved_peak_bytes(eng) == peak_at_inflight);
   rig.barrier->release(MockBarrier::poll_after_timeout);
   if (kind != InflightControl::shutdown) {
@@ -3011,7 +3022,7 @@ void run_inflight_control_through_poll_timeout(InflightControl kind) {
   CHECK(eng.shutdown(10s).has_value());
   CHECK(EngineAccess::residency(eng).outstanding_leases == 0);
   CHECK(EngineAccess::residency(eng).retained_bytes == 0);
-  CHECK(EngineAccess::budget_resident_bytes(eng) == kDefaultHostAllowance);
+  CHECK(total_resident(eng) == kDefaultHostBaseline);
   CHECK(EngineAccess::budget_reserved_peak_bytes(eng) == 0);
   CHECK(EngineAccess::diagnostics(eng).duplicate_terminals == 0);
   {

@@ -31,6 +31,7 @@
 #include "runtime/event_loop.hpp"
 #include "runtime/queue.hpp"
 #include "runtime/request_table.hpp"
+#include "state/ledger.hpp"
 
 namespace edgellm {
 
@@ -225,6 +226,35 @@ using OwnerDecisionObserver = void (*)(
 void set_owner_decision_observer_for_test(OwnerDecisionObserver observer,
                                           void *context) noexcept;
 
+// Documented host-storage allowance constants (bytes) that form the static
+// host baseline H reserved on the ledger before any pool is constructed. Each
+// simultaneous copy is charged once: queued prompts, retained history, bounded
+// mailbox tokens, per-slot control blocks, one immutable plan (tokens,
+// positions and bounded overhead), the ledger tables and the bounded memory
+// report buffers.
+inline constexpr std::uint64_t kHostControlBlockBytes = 256;
+inline constexpr std::uint64_t kHostLedgerTableBytes = 4096;
+inline constexpr std::uint64_t kHostReportTableBytes = 256 * 88 + 96 + 4096;
+inline constexpr std::uint64_t kHostPlanOverheadBytes = 256;
+// Confidence margin reserved with the owner-approved model load grant.
+inline constexpr std::uint64_t kLoadMarginBytes = 256;
+
+struct HostStorageBreakdown {
+  std::uint64_t ingress_prompt_bytes = 0;
+  std::uint64_t retained_history_bytes = 0;
+  std::uint64_t mailbox_bytes = 0;
+  std::uint64_t control_blocks_bytes = 0;
+  std::uint64_t plan_storage_bytes = 0;
+  std::uint64_t ledger_table_bytes = 0;
+  std::uint64_t report_table_bytes = 0;
+  std::uint64_t total = 0;
+};
+
+// Sizes the bounded host storage from validated limits and the query limit
+// with checked arithmetic. Any overflow is resource_exhausted.
+[[nodiscard]] Result<HostStorageBreakdown>
+host_storage_breakdown(const EngineLimits &limits, std::uint32_t query_limit);
+
 // Private construction seam for the engine until M2.06 publishes the portable
 // embedding constructor. Binds a validated profile, a clock and a step source.
 class EngineAccess {
@@ -253,6 +283,10 @@ public:
   };
 
   static Residency residency(Engine &engine);
+
+  // Coherent, read-only accounting snapshot of the engine's reservation
+  // ledger. The scripted engine has no ledger and returns a zero snapshot.
+  static LedgerSnapshot ledger_snapshot(const Engine &engine);
 
   // Test-only: the budget's currently charged resident bytes, including the
   // prepaid host metadata allowance. Used to prove the total charge equals

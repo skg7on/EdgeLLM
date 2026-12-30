@@ -26,6 +26,9 @@
 
 #include <common/abi_guard.hpp>
 
+#include "execution/memory_report.hpp"
+#include "model/checked_arith.hpp"
+
 namespace edgellm::execution {
 namespace {
 
@@ -191,24 +194,60 @@ BackendConfig::BackendConfig(BackendRegistry registry, std::string backend_id,
       application_bytes_(application_bytes), query_limit_(query_limit),
       eos_(eos) {}
 
-Result<std::unique_ptr<DeviceWorker>> DeviceWorker::open(BackendConfig config) {
+Result<std::unique_ptr<DeviceWorker>>
+DeviceWorker::start(BackendConfig config) {
   std::unique_ptr<DeviceWorker> worker(new DeviceWorker(std::move(config)));
   DeviceWorker *raw = worker.get();
   raw->thread_ =
       std::jthread([raw](std::stop_token token) { raw->loop(token); });
   Error init_error;
+  bool quoted = false;
   {
     std::unique_lock<std::mutex> lock(raw->mutex_);
-    raw->init_cv_.wait(lock, [raw] { return raw->init_done_; });
+    raw->init_cv_.wait(lock,
+                       [raw] { return raw->quote_done_ || raw->init_done_; });
     init_error = raw->init_error_;
+    quoted = raw->quote_done_;
   }
-  if (!init_error.ok()) {
+  if (!init_error.ok() || !quoted) {
     if (raw->thread_.joinable()) {
       raw->thread_.join();
     }
     return fail<std::unique_ptr<DeviceWorker>>(std::move(init_error));
   }
   return ok(std::move(worker));
+}
+
+Result<void> DeviceWorker::approve_load() {
+  {
+    std::lock_guard<std::mutex> lock(decision_mutex_);
+    if (decision_ != LoadDecision::pending) {
+      return fail<void>(Error(StatusCode::internal_invariant,
+                              "worker: load decision already made"));
+    }
+    decision_ = LoadDecision::approved;
+  }
+  decision_cv_.notify_all();
+  std::unique_lock<std::mutex> lock(mutex_);
+  init_cv_.wait(lock, [this] { return init_done_; });
+  if (!init_error_.ok()) {
+    return fail<void>(init_error_);
+  }
+  return ok();
+}
+
+void DeviceWorker::reject_load(StatusCode status) noexcept {
+  {
+    std::lock_guard<std::mutex> lock(decision_mutex_);
+    if (decision_ != LoadDecision::pending) {
+      return;
+    }
+    rejection_ = status;
+    decision_ = LoadDecision::rejected;
+  }
+  decision_cv_.notify_all();
+  std::unique_lock<std::mutex> lock(mutex_);
+  init_cv_.wait(lock, [this] { return init_done_; });
 }
 
 DeviceWorker::DeviceWorker(BackendConfig config) : config_(std::move(config)) {}
@@ -500,34 +539,174 @@ void DeviceWorker::park_quarantined(AbandonPackage package) noexcept {
 }
 
 void DeviceWorker::loop(std::stop_token token) {
-  // The backend session is opened on the worker thread and released on it when
-  // the thread exits. Nothing here touches device resources from the owner.
+  // The backend device is opened and probed on the worker thread, a load quote
+  // is returned to the owner without materializing weights, and the weight
+  // payload is read only after the bootstrap owner approves the grant.
   Error init_error;
   {
+    auto probed = config_->registry().open_device(config_->backend_id());
+    if (!probed) {
+      init_error = probed.error();
+    } else {
+      const ellm_backend_api &api = probed.value().api();
+      constexpr std::uint32_t kGovernedFeatures =
+          ELLM_FEATURE_TRANSACTION | ELLM_FEATURE_MEMORY_REPORT;
+      if ((api.provided_features & kGovernedFeatures) != kGovernedFeatures) {
+        init_error =
+            Error(StatusCode::unsupported_capability,
+                  "worker: backend table lacks governed memory report or "
+                  "transaction feature");
+      } else {
+        ellm_model_source source = config_->model().to_abi();
+        ellm_memory_estimate estimate{};
+        estimate.header.abi_version = ELLM_ABI_VERSION;
+        estimate.header.struct_size =
+            static_cast<std::uint32_t>(sizeof(ellm_memory_estimate));
+        ellm_memory_report_desc report{};
+        report.base.header.abi_version = ELLM_ABI_VERSION;
+        report.base.header.struct_size =
+            static_cast<std::uint32_t>(sizeof(ellm_memory_report_desc));
+        report.base.device = probed.value().device();
+        report.base.telemetry_out = nullptr;
+        report.tag = ELLM_MEMORY_REPORT_QUOTE_LOAD;
+        report.reserved = 0;
+        report.source = &source;
+        report.estimate_out = &estimate;
+        const ellm_status status = guard_thunk(
+            [&]() -> ellm_status { return api.telemetry(&report.base); });
+        if (status != ELLM_STATUS_OK) {
+          init_error = Error(to_status_code(status), "worker: load quote");
+        } else {
+          auto parsed = MemoryReport::from(report);
+          if (!parsed) {
+            init_error = parsed.error();
+          } else if (parsed.value().manifest_path() !=
+                         config_->model().manifest_path() ||
+                     parsed.value().fixture_path() !=
+                         config_->model().fixture_path()) {
+            init_error = Error(StatusCode::internal_invariant,
+                               "worker: quoted source mismatch");
+          } else {
+            const MemoryEstimate quoted = parsed.value().quote();
+            auto sum = ::edgellm::detail::checked_add(
+                quoted.extra_resident_bytes, quoted.extra_peak_temp_bytes,
+                "worker: load quote");
+            if (sum) {
+              sum = ::edgellm::detail::checked_add(
+                  sum.value(), quoted.confidence_margin, "worker: load quote");
+            }
+            if (!sum) {
+              init_error = sum.error();
+            } else {
+              bool exceeds_ceiling = false;
+              for (const ellm_model_caps &row : probed.value().device_rows()) {
+                if (row.device_memory_limit != 0 &&
+                    sum.value() > row.device_memory_limit) {
+                  exceeds_ceiling = true;
+                }
+              }
+              if (exceeds_ceiling) {
+                init_error = Error(StatusCode::resource_exhausted,
+                                   "worker: load quote exceeds device ceiling");
+              } else {
+                quote_ = quoted;
+                probed_.emplace(std::move(probed).value());
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  if (!init_error.ok()) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      init_error_ = init_error;
+      init_done_ = true;
+    }
+    init_cv_.notify_all();
+    config_.reset();
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    quote_done_ = true;
+  }
+  init_cv_.notify_all();
+
+  // Wait for the owner's grant or rejection without holding a shared lock.
+  {
+    std::unique_lock<std::mutex> lock(decision_mutex_);
+    decision_cv_.wait(lock, [&] { return decision_ != LoadDecision::pending; });
+    if (decision_ == LoadDecision::rejected) {
+      init_error =
+          Error(rejection_ == StatusCode::ok ? StatusCode::resource_exhausted
+                                             : rejection_,
+                "worker: load rejected by owner");
+      probed_.reset();
+    }
+  }
+  if (init_error.ok()) {
     const std::array<ProfileRequest, 1> choices{config_->profile()};
-    auto opened = config_->registry().open(
-        config_->backend_id(), config_->model(),
-        std::span<const ProfileRequest>(choices.data(), choices.size()));
-    if (!opened) {
-      init_error = opened.error();
-    } else if ((opened.value().profile().actual.caps.feature_flags &
-                ELLM_FEATURE_TRANSACTION) == 0) {
+    auto loaded =
+        std::move(probed_.value())
+            .load(config_->model(), std::span<const ProfileRequest>(
+                                        choices.data(), choices.size()));
+    probed_.reset();
+    if (!loaded) {
+      init_error = loaded.error();
+    } else if ((loaded.value().profile().actual.caps.feature_flags &
+                (ELLM_FEATURE_TRANSACTION | ELLM_FEATURE_MEMORY_REPORT)) !=
+               (ELLM_FEATURE_TRANSACTION | ELLM_FEATURE_MEMORY_REPORT)) {
       // Reject a legacy profile at negotiation before any physical work.
       init_error =
           Error(StatusCode::unsupported_capability,
-                "worker: negotiated profile lacks transaction feature");
+                "worker: negotiated profile lacks transaction or memory "
+                "report feature");
     } else {
-      auto domain = BackendDomain::create(opened.value().domain().api(),
-                                          opened.value().domain().owner());
+      auto domain = BackendDomain::create(loaded.value().domain().api(),
+                                          loaded.value().domain().owner());
       if (!domain) {
         init_error = domain.error();
       } else {
-        negotiated_profile_ = opened.value().profile();
+        negotiated_profile_ = loaded.value().profile();
         negotiated_features_ = negotiated_profile_.actual.caps.feature_flags;
         domain_ = std::move(domain).value();
-        session_.emplace(std::move(opened).value());
+        session_.emplace(std::move(loaded).value());
+        ellm_memory_report_desc changes{};
+        changes.base.header.abi_version = ELLM_ABI_VERSION;
+        changes.base.header.struct_size =
+            static_cast<std::uint32_t>(sizeof(ellm_memory_report_desc));
+        changes.base.device = session_->device();
+        changes.tag = ELLM_MEMORY_REPORT_CHANGES;
+        changes.reserved = 0;
+        changes.acknowledged_serial = 0;
+        std::array<ellm_memory_change, 64> records{};
+        std::uint64_t count = 0;
+        changes.changes = records.data();
+        changes.change_capacity = records.size();
+        changes.change_count_out = &count;
+        const ellm_status status = guard_thunk([&]() -> ellm_status {
+          return session_->domain().api().telemetry(&changes.base);
+        });
+        if (status != ELLM_STATUS_OK) {
+          init_error =
+              Error(to_status_code(status), "worker: load changes query");
+        } else if (count > records.size()) {
+          init_error = Error(StatusCode::internal_invariant,
+                             "worker: load change count overflow");
+        } else {
+          load_changes_.assign(records.begin(),
+                               records.begin() +
+                                   static_cast<std::ptrdiff_t>(count));
+        }
       }
     }
+  }
+  if (!init_error.ok()) {
+    load_changes_.clear();
+    session_.reset();
+    domain_.reset();
   }
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -536,8 +715,9 @@ void DeviceWorker::loop(std::stop_token token) {
   }
   init_cv_.notify_all();
   if (!init_error.ok()) {
+    // A rejected or failed load leaves the worker alive only to receive the
+    // stop command that releases it; the session, if any, was released above.
     config_.reset();
-    return;
   }
 
   std::unique_lock<std::mutex> lock(mutex_);

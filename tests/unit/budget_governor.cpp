@@ -46,9 +46,9 @@ using edgellm::AllocationFact;
 using edgellm::AllocationId;
 using edgellm::ChargeSet;
 using edgellm::Ledger;
+using edgellm::LedgerReservation;
 using edgellm::LedgerSnapshot;
 using edgellm::MemoryEstimate;
-using edgellm::Reservation;
 using edgellm::StatusCode;
 
 struct CompetingLimits {
@@ -218,7 +218,7 @@ void test_exact_cap(const Profile &profile) {
 
 struct CompetingRequest {
   bool accepted = false;
-  std::optional<Reservation> reservation;
+  std::optional<LedgerReservation> reservation;
   std::optional<StatusCode> error;
 };
 
@@ -347,7 +347,7 @@ void test_amend(const Profile &profile) {
   if (!grant) {
     return;
   }
-  Reservation &reservation = grant.value();
+  LedgerReservation &reservation = grant.value();
   CHECK(ledger.snapshot().total == 99);
 
   // 29 -> 30 fits exactly at the cap; 30 -> 31 fails without changing either
@@ -628,7 +628,7 @@ void test_move_and_rollback(const Profile &profile) {
   if (!acquired) {
     return;
   }
-  Reservation first = std::move(acquired.value());
+  LedgerReservation first = std::move(acquired.value());
   CHECK(first.active());
   CHECK(!acquired.value().active());
   acquired.value().rollback();
@@ -637,7 +637,7 @@ void test_move_and_rollback(const Profile &profile) {
   // Destruction of the final owner rolls the grant back exactly once, and the
   // moved-from reservation never touches the successor.
   {
-    Reservation second = std::move(first);
+    LedgerReservation second = std::move(first);
     CHECK(!first.active());
     first.rollback();
     CHECK(ledger.snapshot().total == 90);

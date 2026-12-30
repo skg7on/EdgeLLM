@@ -41,6 +41,7 @@
 
 #include "decoder.hpp"
 #include "load_tiny.hpp"
+#include "model/checked_arith.hpp"
 #include "model/limits.hpp"
 #include "model/spec.hpp"
 
@@ -1071,7 +1072,12 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
         if (!bytes) {
           return ELLM_STATUS_RESOURCE_EXHAUSTED;
         }
-        return backend::write_quote(report.estimate_out, bytes.value(), 0, 0,
+        auto resident = detail::checked_add(bytes.value(), kModelMetadataBytes,
+                                            "cpu_ref: load quote");
+        if (!resident) {
+          return ELLM_STATUS_RESOURCE_EXHAUSTED;
+        }
+        return backend::write_quote(report.estimate_out, resident.value(), 0, 0,
                                     0);
       }
       case ELLM_MEMORY_REPORT_CHANGES:

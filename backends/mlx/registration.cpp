@@ -1243,6 +1243,11 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
           }
           resident += range.length;
         }
+        if (kModelMetadataBytes >
+            std::numeric_limits<std::uint64_t>::max() - resident) {
+          return ELLM_STATUS_RESOURCE_EXHAUSTED;
+        }
+        resident += kModelMetadataBytes;
         return backend::write_quote(report.estimate_out, resident, 0, 0, 0);
       }
       case ELLM_MEMORY_REPORT_CHANGES:

@@ -239,10 +239,34 @@ struct WorkerReply {
 // worker lock is dropped.
 class DeviceWorker {
 public:
-  // Opens the session synchronously; sequence creation and every later device
-  // operation run on the worker thread.
+  // Starts the worker thread, opens and probes the device and obtains the
+  // memory-report load quote without materializing weights. The owner must
+  // call `approve_load` or `reject_load` to resolve the startup handshake.
   [[nodiscard]] static Result<std::unique_ptr<DeviceWorker>>
-  open(BackendConfig config);
+  start(BackendConfig config);
+
+  // The validated load quote returned by the backend before materialization.
+  [[nodiscard]] const MemoryEstimate &load_quote() const noexcept {
+    return quote_;
+  }
+
+  // Approves the quoted load, waits for weight materialization and profile
+  // negotiation, and returns a typed error when the backend or negotiation
+  // fails. On success `load_changes` holds the backend's ordered allocation
+  // records for the model load.
+  [[nodiscard]] Result<void> approve_load();
+
+  // Rejects the load: the worker releases the probed device without reading
+  // any weight payload.
+  void reject_load(StatusCode status) noexcept;
+
+  [[nodiscard]] const std::vector<ellm_memory_change> &
+  load_changes() const noexcept {
+    return load_changes_;
+  }
+  [[nodiscard]] ellm_handle model_handle() const noexcept {
+    return session_ ? session_->model() : ELLM_HANDLE_INVALID;
+  }
 
   DeviceWorker(const DeviceWorker &) = delete;
   DeviceWorker &operator=(const DeviceWorker &) = delete;
@@ -368,6 +392,19 @@ private:
   std::condition_variable init_cv_;
 
   std::shared_ptr<WakeSignal> wake_;
+
+  // Startup handshake. The worker probes and quotes on its own thread, then
+  // waits without holding a shared lock until the bootstrap owner approves or
+  // rejects the load.
+  enum class LoadDecision : std::uint8_t { pending, approved, rejected };
+  std::mutex decision_mutex_;
+  std::condition_variable decision_cv_;
+  LoadDecision decision_ = LoadDecision::pending;
+  StatusCode rejection_ = StatusCode::ok;
+  bool quote_done_ = false;
+  MemoryEstimate quote_{};
+  std::optional<ProbedDevice> probed_;
+  std::vector<ellm_memory_change> load_changes_;
 
   std::optional<BackendConfig> config_;
   std::optional<BackendSession> session_;

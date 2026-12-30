@@ -79,14 +79,14 @@ struct PreparationEntry {
 // the materialized bytes move to resident and the remaining balance is held by
 // the returned PreparedCharges until publication or abort settles it. The
 // destructor only restores ledger counters and never calls a backend.
-class Reservation {
+class LedgerReservation {
 public:
-  Reservation() noexcept = default;
-  Reservation(Reservation &&other) noexcept;
-  Reservation &operator=(Reservation &&other) noexcept;
-  Reservation(const Reservation &) = delete;
-  Reservation &operator=(const Reservation &) = delete;
-  ~Reservation() noexcept;
+  LedgerReservation() noexcept = default;
+  LedgerReservation(LedgerReservation &&other) noexcept;
+  LedgerReservation &operator=(LedgerReservation &&other) noexcept;
+  LedgerReservation(const LedgerReservation &) = delete;
+  LedgerReservation &operator=(const LedgerReservation &) = delete;
+  ~LedgerReservation() noexcept;
 
   // Replace only this grant's outstanding balance with `estimate`. The whole
   // ledger is re-checked atomically: bytes and slots either both change or
@@ -106,8 +106,8 @@ public:
 private:
   friend class Ledger;
 
-  Reservation(Ledger *ledger, std::uint32_t slot, std::uint64_t generation,
-              MemoryEstimate estimate) noexcept;
+  LedgerReservation(Ledger *ledger, std::uint32_t slot,
+                    std::uint64_t generation, MemoryEstimate estimate) noexcept;
 
   Ledger *ledger_ = nullptr;
   std::uint32_t slot_ = 0;
@@ -179,7 +179,7 @@ public:
   // resident + pending + extra_resident + extra_peak_temp + confidence_margin
   // and the independent sum occupied + held + required_free_slots are checked
   // with overflow-safe arithmetic before either balance is published.
-  [[nodiscard]] Result<Reservation> try_reserve(MemoryEstimate estimate);
+  [[nodiscard]] Result<LedgerReservation> try_reserve(MemoryEstimate estimate);
 
   // Validate a whole allocation report against an active reservation and
   // materialize its new backing allocations. Materialized bytes move from
@@ -187,7 +187,8 @@ public:
   // pool slot each to occupied. Nothing is published and the reservation stays
   // active when validation fails. The reservation is consumed on success.
   [[nodiscard]] Result<PreparedCharges>
-  prepare(Reservation &reservation, std::span<const AllocationFact> facts);
+  prepare(LedgerReservation &reservation,
+          std::span<const AllocationFact> facts);
 
   // Release the logical references a ChargeSet owns. A charge whose references
   // reach zero becomes retiring (still resident), releases any pool slot it
@@ -217,7 +218,7 @@ public:
   }
 
 private:
-  friend class Reservation;
+  friend class LedgerReservation;
   friend class PreparedCharges;
   friend class ChargeSet;
 

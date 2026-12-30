@@ -567,17 +567,23 @@ void test_memory_reports() {
   CHECK(count > 0);
   std::uint64_t acknowledged = 0;
   bool saw_weights = false;
+  std::uint64_t load_bytes = 0;
   for (std::uint64_t index = 0; index < count; ++index) {
-    if (changes[index].kind == ELLM_MEMORY_CHANGE_ALLOCATION &&
-        changes[index].class_id == ELLM_MEMORY_CLASS_WEIGHTS) {
-      saw_weights = true;
-      CHECK(changes[index].capacity_bytes == quote.resident_delta);
+    if (changes[index].kind == ELLM_MEMORY_CHANGE_ALLOCATION) {
+      load_bytes += changes[index].capacity_bytes;
+      if (changes[index].class_id == ELLM_MEMORY_CLASS_WEIGHTS) {
+        saw_weights = true;
+        CHECK(changes[index].capacity_bytes > 0);
+      }
     }
     if (changes[index].serial > acknowledged) {
       acknowledged = changes[index].serial;
     }
   }
   CHECK(saw_weights);
+  // The quote covers every load allocation: checkpoint weights plus the
+  // bounded host metadata.
+  CHECK(load_bytes == quote.resident_delta);
   auto parsed_changes = edgellm::MemoryReport::from(report);
   CHECK(parsed_changes.has_value());
 

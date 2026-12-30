@@ -106,6 +106,21 @@ edgellm_use_json(edgellm_m2_04_budget)
 edgellm_add_fixture_test(edgellm_m2_04_identity T-M2-04.identity
   tests/unit/allocation_ledger.cpp edgellm_core "unit;conformance" 60)
 
+# The M2.04 model-load admission boundary: host baseline, worker quote, owner
+# grant before weight payload, load/negotiation failures and shutdown reclaim.
+add_executable(edgellm_m2_04_load tests/integration/memory_load.cpp)
+edgellm_configure_cxx(edgellm_m2_04_load PRIVATE)
+target_link_libraries(edgellm_m2_04_load PRIVATE edgellm_builtins_portable)
+target_include_directories(edgellm_m2_04_load PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_compile_definitions(edgellm_m2_04_load PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME T-M2-04.load COMMAND edgellm_m2_04_load)
+set_tests_properties(T-M2-04.load PROPERTIES
+  LABELS "integration;unit"
+  TIMEOUT 120)
+
 # The M2.04 memory-report extension: sized tagged queries through the telemetry
 # slot, validated owned facts, bounded change-log preservation and the
 # table-backed feature check before model load.

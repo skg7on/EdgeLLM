@@ -590,10 +590,17 @@ struct EngineImpl {
   // dependencies outlive it on destruction. One command can be quarantined at
   // a time; verified teardown rolls its grant back exactly once.
   std::optional<execution::QuarantinedStep> quarantined_step;
+  // Startup ledger and the static charges it owns: the host storage baseline
+  // and the model weight allocation. Charge sets are declared after the ledger
+  // so they are destroyed before it.
+  std::unique_ptr<Ledger> ledger;
+  ChargeSet host_charge;
+  ChargeSet weights_charge;
+  std::vector<AllocationId> weights_ids;
   std::unique_ptr<execution::CommandStream> commands;
   std::uint32_t query_limit = 0;
   std::optional<TokenId> eos;
-  std::uint64_t host_allowance = 0;
+  std::uint64_t host_storage = 0;
   bool cleanup_verified = false;
   bool worker_cleanup_pending = false;
   std::uint64_t cleanup_step_id = 0;
@@ -2362,6 +2369,19 @@ void drain_shutdown_device(EngineImpl &impl) {
     return;
   }
   impl.worker->shutdown();
+  // The worker released the model and destroyed its backend context on the
+  // worker thread. Retire and reclaim the model-weight charges with verified
+  // context destruction as the physical proof.
+  if (impl.ledger) {
+    impl.ledger->retire(std::move(impl.weights_charge));
+    for (const AllocationId &id : impl.weights_ids) {
+      auto proof =
+          ReleaseProof::from(id, ReleaseClaims{false, true, false, true});
+      if (proof) {
+        (void)impl.ledger->reclaim(proof.value());
+      }
+    }
+  }
 }
 
 void drain_shutdown(EngineImpl &impl) {
@@ -2502,6 +2522,80 @@ EngineAccess::start(EngineLimits limits, std::shared_ptr<Clock> clock,
   return ok(std::move(engine));
 }
 
+Result<HostStorageBreakdown> host_storage_breakdown(const EngineLimits &limits,
+                                                    std::uint32_t query_limit) {
+  HostStorageBreakdown out;
+  const std::uint64_t slots = static_cast<std::uint64_t>(limits.slots());
+  const std::uint64_t history_tokens = static_cast<std::uint64_t>(
+      detail::checked_add(limits.max_prompt_tokens(), limits.max_new_tokens(),
+                          "host: retained history tokens")
+          .value());
+  auto ingress = detail::checked_mul(
+      static_cast<std::uint64_t>(limits.ingress_count()),
+      limits.max_prompt_bytes(), "host: ingress prompt bytes");
+  if (!ingress) {
+    return fail<HostStorageBreakdown>(ingress.error());
+  }
+  out.ingress_prompt_bytes = ingress.value();
+  auto history = detail::checked_mul(slots, history_tokens,
+                                     "host: retained history tokens");
+  if (!history) {
+    return fail<HostStorageBreakdown>(history.error());
+  }
+  history = detail::checked_mul(history.value(), sizeof(TokenId),
+                                "host: retained history bytes");
+  if (!history) {
+    return fail<HostStorageBreakdown>(history.error());
+  }
+  out.retained_history_bytes = history.value();
+  auto mailbox = detail::checked_mul(
+      slots, static_cast<std::uint64_t>(limits.mailbox_tokens()),
+      "host: mailbox tokens");
+  if (!mailbox) {
+    return fail<HostStorageBreakdown>(mailbox.error());
+  }
+  mailbox = detail::checked_mul(mailbox.value(), sizeof(TokenId),
+                                "host: mailbox bytes");
+  if (!mailbox) {
+    return fail<HostStorageBreakdown>(mailbox.error());
+  }
+  out.mailbox_bytes = mailbox.value();
+  auto controls = detail::checked_mul(slots, kHostControlBlockBytes,
+                                      "host: control blocks");
+  if (!controls) {
+    return fail<HostStorageBreakdown>(controls.error());
+  }
+  out.control_blocks_bytes = controls.value();
+  auto plan = detail::checked_mul(
+      static_cast<std::uint64_t>(query_limit),
+      static_cast<std::uint64_t>(sizeof(TokenId) + sizeof(std::uint32_t)),
+      "host: plan storage");
+  if (!plan) {
+    return fail<HostStorageBreakdown>(plan.error());
+  }
+  plan = detail::checked_add(plan.value(), kHostPlanOverheadBytes,
+                             "host: plan overhead");
+  if (!plan) {
+    return fail<HostStorageBreakdown>(plan.error());
+  }
+  out.plan_storage_bytes = plan.value();
+  out.ledger_table_bytes = kHostLedgerTableBytes;
+  out.report_table_bytes = kHostReportTableBytes;
+  std::uint64_t total = 0;
+  for (const std::uint64_t part :
+       {out.ingress_prompt_bytes, out.retained_history_bytes, out.mailbox_bytes,
+        out.control_blocks_bytes, out.plan_storage_bytes,
+        out.ledger_table_bytes, out.report_table_bytes}) {
+    auto sum = detail::checked_add(total, part, "host: storage total");
+    if (!sum) {
+      return fail<HostStorageBreakdown>(sum.error());
+    }
+    total = sum.value();
+  }
+  out.total = total;
+  return ok(out);
+}
+
 Result<std::unique_ptr<Engine>>
 EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
                             execution::BackendConfig config) {
@@ -2509,39 +2603,122 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   const std::uint32_t query_limit = config.query_limit();
   const std::optional<TokenId> eos = config.eos();
 
-  auto worker = execution::DeviceWorker::open(std::move(config));
-  if (!worker) {
-    return fail<std::unique_ptr<Engine>>(worker.error());
-  }
-  auto ingress = Ingress::create(limits);
-  if (!ingress) {
-    return fail<std::unique_ptr<Engine>>(ingress.error());
-  }
-  const auto host =
-      detail::checked_mul(static_cast<std::uint64_t>(query_limit),
-                          sizeof(TokenId), "engine: host metadata allowance");
+  // 1. Size and reserve the static host baseline on the ledger before any
+  // bounded pool or worker is constructed.
+  auto host = host_storage_breakdown(limits, query_limit);
   if (!host) {
     return fail<std::unique_ptr<Engine>>(host.error());
   }
-  const auto host_sum =
-      detail::checked_add(host.value(), 256, "engine: host metadata allowance");
-  if (!host_sum) {
-    return fail<std::unique_ptr<Engine>>(host_sum.error());
+  Ledger::Limits ledger_limits;
+  ledger_limits.byte_limit = application_bytes;
+  ledger_limits.slot_limit = static_cast<std::uint64_t>(limits.slots());
+  ledger_limits.max_grants = 64;
+  ledger_limits.max_records = 64;
+  auto created_ledger = Ledger::create(ledger_limits);
+  if (!created_ledger) {
+    return fail<std::unique_ptr<Engine>>(created_ledger.error());
+  }
+  std::unique_ptr<Ledger> ledger = std::move(created_ledger).value();
+  auto host_reservation =
+      ledger->try_reserve(MemoryEstimate{host.value().total, 0, 0, 0});
+  if (!host_reservation) {
+    return fail<std::unique_ptr<Engine>>(host_reservation.error());
+  }
+  const AllocationFact host_fact{AllocationId{1, 0, 0, 1},
+                                 AllocationClass::host, host.value().total};
+  auto host_prepared = ledger->prepare(
+      host_reservation.value(), std::span<const AllocationFact>(&host_fact, 1));
+  if (!host_prepared) {
+    return fail<std::unique_ptr<Engine>>(host_prepared.error());
+  }
+  ChargeSet host_charge = host_prepared.value().publish();
+
+  // 2. Start the worker; it probes and quotes the load without materializing
+  // any weight payload.
+  auto started = execution::DeviceWorker::start(std::move(config));
+  if (!started) {
+    return fail<std::unique_ptr<Engine>>(started.error());
+  }
+  std::unique_ptr<execution::DeviceWorker> worker = std::move(started).value();
+  const MemoryEstimate quote = worker->load_quote();
+  MemoryEstimate load_estimate;
+  load_estimate.extra_resident_bytes = quote.extra_resident_bytes;
+  load_estimate.extra_peak_temp_bytes = quote.extra_peak_temp_bytes;
+  load_estimate.required_free_slots = 0;
+  load_estimate.confidence_margin = kLoadMarginBytes;
+  auto load_reservation = ledger->try_reserve(load_estimate);
+  if (!load_reservation) {
+    // Reject the quote before any weight payload is read.
+    worker->reject_load(StatusCode::resource_exhausted);
+    return fail<std::unique_ptr<Engine>>(load_reservation.error());
+  }
+  if (auto approved = worker->approve_load(); !approved) {
+    return fail<std::unique_ptr<Engine>>(approved.error());
+  }
+
+  // 3. Reconcile the backend's reported load allocations against the grant.
+  const ellm_handle model = worker->model_handle();
+  std::vector<AllocationFact> facts;
+  for (const ellm_memory_change &change : worker->load_changes()) {
+    if (change.kind != ELLM_MEMORY_CHANGE_ALLOCATION ||
+        change.subject != model) {
+      continue;
+    }
+    if (change.class_id >
+        static_cast<std::uint32_t>(AllocationClass::allocator_retained)) {
+      return fail<std::unique_ptr<Engine>>(Error(
+          StatusCode::internal_invariant, "engine: load allocation class"));
+    }
+    facts.push_back(AllocationFact{
+        AllocationId{change.domain, change.arena, change.index,
+                     change.generation},
+        static_cast<AllocationClass>(change.class_id), change.capacity_bytes});
+  }
+  auto load_prepared = ledger->prepare(
+      load_reservation.value(),
+      std::span<const AllocationFact>(facts.data(), facts.size()));
+  if (!load_prepared) {
+    return fail<std::unique_ptr<Engine>>(load_prepared.error());
+  }
+  ChargeSet weights_charge = load_prepared.value().publish();
+  std::vector<AllocationId> weights_ids;
+  weights_ids.reserve(facts.size());
+  for (const AllocationFact &fact : facts) {
+    weights_ids.push_back(fact.id);
+  }
+
+  auto ingress = Ingress::create(limits);
+  if (!ingress) {
+    return fail<std::unique_ptr<Engine>>(ingress.error());
   }
 
   std::unique_ptr<Engine> engine(new Engine());
   engine->impl_ = std::make_unique<EngineImpl>(limits);
   EngineImpl &impl = *engine->impl_;
   impl.clock = std::move(clock);
-  impl.worker = std::move(worker).value();
+  impl.worker = std::move(worker);
   impl.ingress = std::move(ingress.value());
   impl.table = impl.ingress->table();
-  impl.budget = std::make_unique<LocalBudget>(application_bytes);
+  impl.ledger = std::move(ledger);
+  impl.host_charge = std::move(host_charge);
+  impl.weights_charge = std::move(weights_charge);
+  impl.weights_ids = std::move(weights_ids);
+  const LedgerSnapshot startup = impl.ledger->snapshot();
+  if (startup.resident > application_bytes) {
+    return fail<std::unique_ptr<Engine>>(
+        Error(StatusCode::resource_exhausted,
+              "engine: startup charges exceed limit"));
+  }
+  // Temporary partition for this intermediate commit: the existing per-step
+  // budget is limited to the checked remainder after the static startup
+  // charges; Task 5 moves both paths onto the same ledger.
+  impl.budget =
+      std::make_unique<LocalBudget>(application_bytes - startup.resident);
   impl.writer = std::make_unique<execution::WriterSlot>();
   impl.commands = std::make_unique<execution::CommandStream>();
   impl.query_limit = query_limit;
   impl.eos = eos;
-  impl.host_allowance = host_sum.value();
+  impl.host_storage = host.value().total;
   // Initialize the owner wake state before any fallible construction step, so
   // an engine that fails here is destroyed cleanly (its destructor calls
   // request_shutdown, which needs `wake`) instead of dereferencing null.
@@ -2549,16 +2726,6 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   impl.controls.resize(limits.slots());
   impl.wake = std::make_shared<OwnerWake>();
   impl.wake_signal = std::make_shared<OwnerWakeSignal>(impl.wake);
-  // Prepay the host metadata allowance once, before any query is copied, so
-  // the byte bound is a real budget charge rather than a structural claim.
-  // Backend estimates describe only physical allocations and never include it,
-  // so the total charge is exactly this allowance plus the committed backend
-  // estimate.
-  MemoryEstimate host_estimate;
-  host_estimate.extra_resident_bytes = impl.host_allowance;
-  if (auto charged = impl.budget->reserve(host_estimate); !charged) {
-    return fail<std::unique_ptr<Engine>>(charged.error());
-  }
   impl.clock->set_wake_signal(impl.wake_signal);
   impl.worker->set_wake_signal(impl.wake_signal);
   impl.ingress->set_wake_signal(impl.wake_signal);
@@ -2602,6 +2769,13 @@ EngineAccess::Residency EngineAccess::residency(Engine &engine) {
     }
   }
   return residency;
+}
+
+LedgerSnapshot EngineAccess::ledger_snapshot(const Engine &engine) {
+  if (!engine.impl_ || !engine.impl_->ledger) {
+    return LedgerSnapshot{};
+  }
+  return engine.impl_->ledger->snapshot();
 }
 
 std::uint64_t EngineAccess::budget_resident_bytes(Engine &engine) noexcept {

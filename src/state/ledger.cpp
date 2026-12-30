@@ -153,17 +153,17 @@ void Ledger::observe_peak() noexcept {
   }
 }
 
-Result<Reservation> Ledger::try_reserve(MemoryEstimate estimate) {
+Result<LedgerReservation> Ledger::try_reserve(MemoryEstimate estimate) {
   const auto balance = balance_of(estimate);
   if (!balance) {
     ++rejections_;
-    return fail<Reservation>(balance.error());
+    return fail<LedgerReservation>(balance.error());
   }
   if (auto checked = admit(limits_, resident_, pending_, occupied_slots_,
                            held_slots_, estimate, balance.value());
       !checked) {
     ++rejections_;
-    return fail<Reservation>(checked.error());
+    return fail<LedgerReservation>(checked.error());
   }
   for (std::size_t index = 0; index < grants_.size(); ++index) {
     GrantSlot &slot = grants_[index];
@@ -183,11 +183,11 @@ Result<Reservation> Ledger::try_reserve(MemoryEstimate estimate) {
     held_slots_ += estimate.required_free_slots;
     ++active_grants_;
     observe_peak();
-    return ok(Reservation(this, static_cast<std::uint32_t>(index),
-                          slot.generation, estimate));
+    return ok(LedgerReservation(this, static_cast<std::uint32_t>(index),
+                                slot.generation, estimate));
   }
   ++rejections_;
-  return fail<Reservation>(
+  return fail<LedgerReservation>(
       Error(StatusCode::resource_exhausted, "ledger: no free grant record"));
 }
 
@@ -331,7 +331,7 @@ void Ledger::retire(ChargeSet &&charges) noexcept {
   charges.ledger_ = nullptr;
 }
 
-Result<PreparedCharges> Ledger::prepare(Reservation &reservation,
+Result<PreparedCharges> Ledger::prepare(LedgerReservation &reservation,
                                         std::span<const AllocationFact> facts) {
   if (!reservation.active_ || reservation.ledger_ != this) {
     return fail<PreparedCharges>(
@@ -712,18 +712,19 @@ LedgerSnapshot Ledger::snapshot() const noexcept {
   return view;
 }
 
-Reservation::Reservation(Ledger *ledger, std::uint32_t slot,
-                         std::uint64_t generation,
-                         MemoryEstimate estimate) noexcept
+LedgerReservation::LedgerReservation(Ledger *ledger, std::uint32_t slot,
+                                     std::uint64_t generation,
+                                     MemoryEstimate estimate) noexcept
     : ledger_(ledger), slot_(slot), generation_(generation),
       estimate_(estimate), active_(true) {}
 
-Reservation::Reservation(Reservation &&other) noexcept
+LedgerReservation::LedgerReservation(LedgerReservation &&other) noexcept
     : ledger_(std::exchange(other.ledger_, nullptr)), slot_(other.slot_),
       generation_(other.generation_), estimate_(other.estimate_),
       active_(std::exchange(other.active_, false)) {}
 
-Reservation &Reservation::operator=(Reservation &&other) noexcept {
+LedgerReservation &
+LedgerReservation::operator=(LedgerReservation &&other) noexcept {
   if (this != &other) {
     // The old grant is still owned here and has never transferred, so it is
     // settled exactly once before the new one is adopted.
@@ -737,9 +738,9 @@ Reservation &Reservation::operator=(Reservation &&other) noexcept {
   return *this;
 }
 
-Reservation::~Reservation() noexcept { rollback(); }
+LedgerReservation::~LedgerReservation() noexcept { rollback(); }
 
-Result<void> Reservation::amend(MemoryEstimate estimate) {
+Result<void> LedgerReservation::amend(MemoryEstimate estimate) {
   if (!active_ || ledger_ == nullptr) {
     return fail<void>(Error(StatusCode::invalid_argument,
                             "reservation: grant is not active"));
@@ -751,7 +752,7 @@ Result<void> Reservation::amend(MemoryEstimate estimate) {
   return amended;
 }
 
-void Reservation::rollback() noexcept {
+void LedgerReservation::rollback() noexcept {
   if (!active_) {
     return;
   }
