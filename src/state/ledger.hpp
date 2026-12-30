@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -54,6 +55,14 @@ struct LedgerSnapshot {
   std::uint64_t byte_limit = 0;
   std::uint64_t slot_limit = 0;
   std::uint64_t active_grants = 0;
+  // Resident (including retiring) bytes by allocation class, indexed by
+  // AllocationClass (W, K, X, H, A).
+  std::array<std::uint64_t, 5> class_resident_bytes{};
+  // Outstanding live-grant estimate components: resident growth, scratch and
+  // confidence margin held in `pending`.
+  std::uint64_t pending_resident_bytes = 0;
+  std::uint64_t pending_scratch_bytes = 0;
+  std::uint64_t pending_margin_bytes = 0;
 
   [[nodiscard]] bool
   operator==(const LedgerSnapshot &) const noexcept = default;

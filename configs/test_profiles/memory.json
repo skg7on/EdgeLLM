@@ -63,5 +63,18 @@
       true,
       false
     ]
+  },
+  "cycles": {
+    "count": 100,
+    "schedule": [
+      "success",
+      "prepare_failure",
+      "proven_rejection",
+      "delayed_fence"
+    ],
+    "application_bytes": 1048576,
+    "query_limit": 16,
+    "cancel_success_every": 5,
+    "delayed_pending_polls": 3
   }
 }

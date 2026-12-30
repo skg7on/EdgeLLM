@@ -222,6 +222,7 @@ struct WorkerReply {
     close_refused,  // live children pin the sequence; retry later
     teardown,       // drain/teardown result
     telemetry,      // backend telemetry snapshot
+    memory_sample,  // extension memory-report sample
     error,          // a typed local failure
     stopped,
   };
@@ -241,6 +242,8 @@ struct WorkerReply {
   TeardownReply teardown{};
   // telemetry
   ellm_telemetry telemetry{};
+  // memory_sample
+  ellm_memory_sample memory_sample{};
   // Ordered backend memory-change records emitted since the previous reply,
   // validated by the worker. The owner reconciles them against its grant.
   std::vector<ellm_memory_change> changes;
@@ -304,6 +307,7 @@ public:
   [[nodiscard]] bool post_teardown();
   [[nodiscard]] Result<void> post_plain_drain();
   [[nodiscard]] Result<void> post_telemetry();
+  [[nodiscard]] Result<void> post_memory_sample();
 
   // Waits at most `timeout` for the next reply. `nullopt` means the worker is
   // still busy; the caller may process owner controls and retry.
@@ -357,6 +361,7 @@ private:
     teardown,
     plain_drain,
     telemetry,
+    memory_sample,
     stop,
   };
 

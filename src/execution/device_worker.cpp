@@ -443,6 +443,19 @@ Result<void> DeviceWorker::post_telemetry() {
   return ok();
 }
 
+Result<void> DeviceWorker::post_memory_sample() {
+  Command command;
+  command.kind = CommandKind::memory_sample;
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (command_ || reply_ || stop_) {
+    return fail<void>(
+        Error(StatusCode::backpressure, "worker: command cell busy"));
+  }
+  command_ = std::move(command);
+  command_cv_.notify_one();
+  return ok();
+}
+
 bool DeviceWorker::post_close(SequenceHandle &sequence) {
   if (!sequence) {
     return true;
@@ -1003,6 +1016,35 @@ WorkerReply DeviceWorker::execute(Command command) {
     reply.status = to_status_code(status);
     if (status == ELLM_STATUS_OK) {
       reply.telemetry = out;
+    }
+    return reply;
+  }
+  case CommandKind::memory_sample: {
+    if (!session_) {
+      reply.kind = WorkerReply::Kind::memory_sample;
+      reply.status = StatusCode::internal_invariant;
+      return reply;
+    }
+    ellm_memory_sample sample{};
+    sample.header.abi_version = ELLM_ABI_VERSION;
+    sample.header.struct_size =
+        static_cast<std::uint32_t>(sizeof(ellm_memory_sample));
+    ellm_memory_report_desc report{};
+    report.base.header.abi_version = ELLM_ABI_VERSION;
+    report.base.header.struct_size =
+        static_cast<std::uint32_t>(sizeof(ellm_memory_report_desc));
+    report.base.device = session_->device();
+    report.base.telemetry_out = nullptr;
+    report.tag = ELLM_MEMORY_REPORT_SAMPLE;
+    report.reserved = 0;
+    report.sample_out = &sample;
+    const ellm_status status = guard_thunk([&]() -> ellm_status {
+      return session_->domain().api().telemetry(&report.base);
+    });
+    reply.kind = WorkerReply::Kind::memory_sample;
+    reply.status = to_status_code(status);
+    if (status == ELLM_STATUS_OK) {
+      reply.memory_sample = sample;
     }
     return reply;
   }

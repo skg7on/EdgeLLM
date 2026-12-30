@@ -3440,6 +3440,29 @@ Result<ellm_telemetry> EngineAccess::backend_telemetry(Engine &engine) {
   return ok(reply->telemetry);
 }
 
+Result<ellm_memory_sample> EngineAccess::backend_memory_sample(Engine &engine) {
+  if (!engine.impl_ || !engine.impl_->worker) {
+    return fail<ellm_memory_sample>(
+        Error(StatusCode::unsupported_capability,
+              "engine: no device worker for memory sample"));
+  }
+  EngineImpl &impl = *engine.impl_;
+  auto posted = impl.worker->post_memory_sample();
+  if (!posted) {
+    return fail<ellm_memory_sample>(posted.error());
+  }
+  auto reply = impl.worker->try_take_reply(std::chrono::seconds(2));
+  if (!reply || reply->kind != execution::WorkerReply::Kind::memory_sample) {
+    return fail<ellm_memory_sample>(
+        Error(StatusCode::timeout, "engine: memory sample did not answer"));
+  }
+  if (reply->status != StatusCode::ok) {
+    return fail<ellm_memory_sample>(
+        Error(reply->status, "engine: backend memory sample failed"));
+  }
+  return ok(reply->memory_sample);
+}
+
 Result<ellm_telemetry> EngineAccess::final_backend_telemetry(Engine &engine) {
   if (!engine.impl_ || !engine.impl_->worker) {
     return fail<ellm_telemetry>(

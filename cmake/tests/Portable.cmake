@@ -106,6 +106,22 @@ edgellm_use_json(edgellm_m2_04_budget)
 edgellm_add_fixture_test(edgellm_m2_04_identity T-M2-04.identity
   tests/unit/allocation_ledger.cpp edgellm_core "unit;conformance" 60)
 
+# The M2.04 bounded-cycle qualification: 100 fixed mock cycles across the
+# success/failure schedule with independent ledger and backend high-water checks.
+add_executable(edgellm_m2_04_cycles tests/integration/memory_cycles.cpp)
+edgellm_configure_cxx(edgellm_m2_04_cycles PRIVATE)
+target_link_libraries(edgellm_m2_04_cycles PRIVATE edgellm_builtins_portable)
+target_include_directories(edgellm_m2_04_cycles PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_compile_definitions(edgellm_m2_04_cycles PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+edgellm_use_json(edgellm_m2_04_cycles)
+add_test(NAME T-M2-04.cycles COMMAND edgellm_m2_04_cycles)
+set_tests_properties(T-M2-04.cycles PROPERTIES
+  LABELS "integration;unit"
+  TIMEOUT 180)
+
 # The M2.04 model-load admission boundary: host baseline, worker quote, owner
 # grant before weight payload, load/negotiation failures and shutdown reclaim.
 add_executable(edgellm_m2_04_load tests/integration/memory_load.cpp)

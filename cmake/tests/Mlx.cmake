@@ -121,6 +121,20 @@ set_tests_properties(T-M2-03.mlx_fence PROPERTIES
   LABELS "integration;mlx"
   TIMEOUT 300)
 
+# M2.04 Mac memory series: separate owner ledger, MLX allocator, native Metal
+# and macOS observation columns across warm-up and measured tiny dense cycles.
+edgellm_add_mlx_test(edgellm_m2_04_footprint edgellm-m2-04-footprint
+  tests/integration/footprint.cpp)
+edgellm_use_json(edgellm_m2_04_footprint)
+target_link_libraries(edgellm_m2_04_footprint PRIVATE edgellm_builtins_apple)
+target_include_directories(edgellm_m2_04_footprint PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+add_test(NAME T-M2-04.footprint COMMAND edgellm_m2_04_footprint)
+set_tests_properties(T-M2-04.footprint PROPERTIES
+  LABELS "integration;mlx"
+  TIMEOUT 600)
+
 function(edgellm_add_trace_test name target filename)
   add_test(NAME ${name}
     COMMAND ${target} --trace "${CMAKE_BINARY_DIR}/${filename}")

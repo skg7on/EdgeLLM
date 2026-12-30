@@ -709,6 +709,23 @@ LedgerSnapshot Ledger::snapshot() const noexcept {
   view.byte_limit = limits_.byte_limit;
   view.slot_limit = limits_.slot_limit;
   view.active_grants = active_grants_;
+  for (const AllocationRecord &record : allocations_) {
+    if (record.state == AllocationRecord::State::free) {
+      continue;
+    }
+    const auto index = static_cast<std::size_t>(record.cls);
+    if (index < view.class_resident_bytes.size()) {
+      view.class_resident_bytes[index] += record.capacity_bytes;
+    }
+  }
+  for (const GrantSlot &slot : grants_) {
+    if (!slot.live) {
+      continue;
+    }
+    view.pending_resident_bytes += slot.estimate.extra_resident_bytes;
+    view.pending_scratch_bytes += slot.estimate.extra_peak_temp_bytes;
+    view.pending_margin_bytes += slot.estimate.confidence_margin;
+  }
   return view;
 }
 

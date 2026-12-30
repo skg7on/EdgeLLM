@@ -1263,6 +1263,11 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
           return ELLM_STATUS_ABI_MISMATCH;
         }
         state->memory.fill_sample(sample);
+        // MLX manages every device buffer through its allocator; the backend
+        // creates no separately owned native Metal resources, so the verified
+        // owned-device capacity is zero.
+        sample.available |= ELLM_MEMORY_SAMPLE_OWNED_DEVICE;
+        sample.owned_device_bytes = 0;
         // The reserved execution envelope is a modeled MLX term, identified
         // separately from the tracked active bytes.
         sample.available |= ELLM_MEMORY_SAMPLE_RESERVED_ENVELOPE;

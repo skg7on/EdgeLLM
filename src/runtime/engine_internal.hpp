@@ -350,6 +350,10 @@ public:
   // authorizes release, so this must be false.
   static Result<bool> plain_drain(Engine &engine);
 
+  // Test-only extension memory-report sample, taken on the worker thread while
+  // the owner is idle (separate modeled and OS observation columns).
+  static Result<ellm_memory_sample> backend_memory_sample(Engine &engine);
+
   // Pressure policy owner seams. The owner observes either an injected sample
   // or the installed sample source at each turn and bounded idle deadline.
   static Result<void> inject_pressure_sample(Engine &engine,
