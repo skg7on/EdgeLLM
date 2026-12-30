@@ -26,6 +26,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -35,6 +36,7 @@
 #include <edgellm/backend/registry.hpp>
 
 #include <common/handle_table.hpp>
+#include <common/memory_report.hpp>
 #include <common/registration_support.hpp>
 
 #include "decoder.hpp"
@@ -122,16 +124,26 @@ struct Slot {
   std::unique_ptr<ResultState> result;
 };
 
+constexpr std::uint64_t kModelMetadataBytes = 64;
+constexpr std::uint64_t kPlanMetadataOverhead = 64;
+
+[[nodiscard]] std::uint64_t
+device_lifetime_of(const OwnerIdAllocator::Lease &lease) noexcept {
+  return (static_cast<std::uint64_t>(lease.owner) << 32) |
+         static_cast<std::uint64_t>(lease.generation_base);
+}
+
 struct DeviceState {
   OwnerIdAllocator::Lease lease;
   HandleTable table;
   std::vector<Slot> slots;
+  backend::MemoryTracker memory;
   std::uint64_t resident_bytes = 0;
   std::uint64_t peak_bytes = 0;
 
   explicit DeviceState(OwnerIdAllocator::Lease value)
       : lease(value), table(value.owner, value.generation_base, kHandleSlots),
-        slots(kHandleSlots) {}
+        slots(kHandleSlots), memory(device_lifetime_of(value)) {}
 };
 
 struct Instance {
@@ -180,6 +192,36 @@ void erase_device(std::uint32_t owner) {
   }
   for (const auto &entry : weights.vectors) {
     total += static_cast<std::uint64_t>(entry.second.size()) * sizeof(float);
+  }
+  return total;
+}
+
+// Conservative dequantized weight bytes derived from the validated recipe
+// metadata alone: every quantized weight expands to its logical FP32 shape and
+// every non-quantized tensor keeps its declared shape. This is the same sum
+// `weight_bytes` computes after materialization, without reading the blob.
+[[nodiscard]] std::optional<std::uint64_t>
+quoted_weight_bytes(const ModelSpec &spec) noexcept {
+  std::uint64_t total = 0;
+  for (const auto &requirement : spec.required_tensors) {
+    const auto &shape =
+        requirement.quantized ? requirement.logical_shape : requirement.shape;
+    std::uint64_t elements = 1;
+    for (const std::uint64_t dimension : shape) {
+      if (dimension != 0 &&
+          elements > std::numeric_limits<std::uint64_t>::max() / dimension) {
+        return std::nullopt;
+      }
+      elements *= dimension;
+    }
+    if (elements > std::numeric_limits<std::uint64_t>::max() / sizeof(float)) {
+      return std::nullopt;
+    }
+    const std::uint64_t bytes = elements * sizeof(float);
+    if (bytes > std::numeric_limits<std::uint64_t>::max() - total) {
+      return std::nullopt;
+    }
+    total += bytes;
   }
   return total;
 }
@@ -268,7 +310,8 @@ validate_dense_batch(DeviceState &state, ellm_handle model,
   caps.max_query = kMaxPositions;
   caps.max_context = kMaxPositions;
   caps.page_span = 0;
-  caps.feature_flags = ELLM_FEATURE_DENSE | ELLM_FEATURE_TRANSACTION;
+  caps.feature_flags = ELLM_FEATURE_DENSE | ELLM_FEATURE_TRANSACTION |
+                       ELLM_FEATURE_MEMORY_REPORT;
   caps.device_memory_limit = 0;
   return caps;
 }
@@ -399,15 +442,33 @@ ellm_status load_model_thunk(const ellm_load_model_desc *desc) noexcept {
       return abi_status(handle.error());
     }
     const std::uint32_t slot = ellm_handle_index(handle.value());
+    const std::uint64_t bytes = weight_bytes(weights.value());
+    const std::uint64_t load_serial = static_cast<std::uint64_t>(slot);
+    auto weight_charge = state->memory.allocate(
+        handle.value(), load_serial, ELLM_MEMORY_CLASS_WEIGHTS, bytes);
+    auto metadata_charge =
+        state->memory.allocate(handle.value(), load_serial,
+                               ELLM_MEMORY_CLASS_HOST, kModelMetadataBytes);
+    if (!weight_charge || !metadata_charge) {
+      if (weight_charge) {
+        (void)state->memory.release(handle.value(), load_serial,
+                                    *weight_charge);
+      }
+      (void)state->table.release(handle.value());
+      return ELLM_STATUS_RESOURCE_EXHAUSTED;
+    }
     try {
       auto record = std::make_unique<ModelState>();
       record->spec = std::move(spec).value();
       record->weights = std::move(weights).value();
-      record->resident_bytes = weight_bytes(record->weights);
+      record->resident_bytes = bytes;
       state->resident_bytes += record->resident_bytes;
       state->peak_bytes = std::max(state->peak_bytes, state->resident_bytes);
       state->slots[slot].model = std::move(record);
     } catch (...) {
+      (void)state->memory.release(handle.value(), load_serial,
+                                  *metadata_charge);
+      (void)state->memory.release(handle.value(), load_serial, *weight_charge);
       (void)state->table.release(handle.value());
       throw;
     }
@@ -596,6 +657,16 @@ ellm_status prepare_thunk(const ellm_prepare_desc *desc) noexcept {
       return abi_status(handle.error());
     }
     const std::uint32_t slot = ellm_handle_index(handle.value());
+    const std::uint64_t plan_bytes =
+        static_cast<std::uint64_t>(item.query_count) *
+            (sizeof(std::int32_t) + sizeof(std::uint32_t)) +
+        kPlanMetadataOverhead;
+    auto metadata_charge = state->memory.allocate(
+        handle.value(), desc->epoch, ELLM_MEMORY_CLASS_HOST, plan_bytes);
+    if (!metadata_charge) {
+      (void)state->table.release(handle.value());
+      return ELLM_STATUS_RESOURCE_EXHAUSTED;
+    }
     try {
       auto plan = std::make_unique<PlanState>();
       plan->model = desc->model;
@@ -612,6 +683,8 @@ ellm_status prepare_thunk(const ellm_prepare_desc *desc) noexcept {
           desc->batch->positions + item.position_range.offset + query);
       state->slots[slot].plan = std::move(plan);
     } catch (...) {
+      (void)state->memory.release(handle.value(), desc->epoch,
+                                  *metadata_charge);
       (void)state->table.release(handle.value());
       throw;
     }
@@ -722,6 +795,19 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
     // The new prefix is built from the source but never written back to it.
     cpuref::RefPast replacement =
         cpuref::extend_past(sequence.past, forward, query);
+    const std::uint64_t kv_tokens =
+        static_cast<std::uint64_t>(plan.item.prior_kv) + query;
+    const std::uint64_t kv_bytes =
+        static_cast<std::uint64_t>(model->spec.num_hidden_layers) *
+        model->spec.num_key_value_heads * model->spec.head_dim * kv_tokens *
+        2u * sizeof(float);
+    const std::uint64_t logits_bytes =
+        static_cast<std::uint64_t>(forward.logits.size()) * sizeof(float);
+    auto kv_identity = state->memory.allocate(tx.candidate, plan.epoch,
+                                              ELLM_MEMORY_CLASS_KV, kv_bytes);
+    if (!kv_identity) {
+      return reject_no_work(ELLM_STATUS_RESOURCE_EXHAUSTED);
+    }
 
     auto result = std::make_unique<ResultState>();
     result->model = plan.model;
@@ -745,13 +831,24 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
     auto event_handle =
         state->table.allocate(HandleKind::event, desc->plan, tx.candidate);
     if (!event_handle) {
+      (void)state->memory.release(tx.candidate, plan.epoch, *kv_identity);
       return abi_status(event_handle.error());
     }
     auto result_handle =
         state->table.allocate(HandleKind::result, event_handle.value());
     if (!result_handle) {
+      (void)state->memory.release(tx.candidate, plan.epoch, *kv_identity);
       (void)state->table.release(event_handle.value());
       return abi_status(result_handle.error());
+    }
+    auto logits_identity =
+        state->memory.allocate(result_handle.value(), plan.epoch,
+                               ELLM_MEMORY_CLASS_EXECUTION, logits_bytes);
+    if (!logits_identity) {
+      (void)state->memory.release(tx.candidate, plan.epoch, *kv_identity);
+      (void)state->table.release(result_handle.value());
+      (void)state->table.release(event_handle.value());
+      return reject_no_work(ELLM_STATUS_RESOURCE_EXHAUSTED);
     }
     result->rows[0].selected_data =
         emit ? result_handle.value() : ELLM_HANDLE_INVALID;
@@ -762,6 +859,9 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
       state->slots[ellm_handle_index(event_handle.value())].event =
           std::move(event);
     } catch (...) {
+      (void)state->memory.release(result_handle.value(), plan.epoch,
+                                  *logits_identity);
+      (void)state->memory.release(tx.candidate, plan.epoch, *kv_identity);
       (void)state->table.release(result_handle.value());
       (void)state->table.release(event_handle.value());
       throw;
@@ -917,6 +1017,11 @@ ellm_status release_thunk(const ellm_release_desc *desc) noexcept {
         state->resident_bytes -= model->resident_bytes;
       }
     }
+    if (kind == ELLM_HANDLE_DEVICE) {
+      (void)state->memory.release_all(desc->handle, 0);
+    } else {
+      (void)state->memory.release_subject(desc->handle, 0);
+    }
     state->slots[index] = Slot{};
     if (kind == ELLM_HANDLE_DEVICE) {
       const std::uint32_t high = state->table.generation_high_water();
@@ -929,7 +1034,9 @@ ellm_status release_thunk(const ellm_release_desc *desc) noexcept {
 
 ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
   return backend::guarded_thunk(desc, [&]() -> ellm_status {
-    if (desc->telemetry_out == nullptr) {
+    const backend::ReportExtensionStatus extension =
+        backend::report_extension_status(desc);
+    if (extension == backend::ReportExtensionStatus::invalid) {
       return ELLM_STATUS_INVALID_ARGUMENT;
     }
     const auto state = find_device(ellm_handle_owner(desc->device));
@@ -939,6 +1046,55 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
     if (auto valid = state->table.validate(desc->device, HandleKind::device);
         !valid) {
       return abi_status(valid.error());
+    }
+    if (extension == backend::ReportExtensionStatus::present) {
+      const ellm_memory_report_desc &report = *backend::memory_report_of(desc);
+      switch (report.tag) {
+      case ELLM_MEMORY_REPORT_QUOTE_LOAD: {
+        if (!backend::valid_quote_source(report.source)) {
+          return ELLM_STATUS_INVALID_ARGUMENT;
+        }
+        const std::string manifest_path = backend::sized_string(
+            report.source->manifest_path, report.source->manifest_path_size);
+        auto manifest = backend::read_whole_file(manifest_path);
+        if (!manifest) {
+          return abi_status(manifest.error());
+        }
+        auto spec = parse_model_spec(manifest.value(), Limits{});
+        if (!spec) {
+          return abi_status(spec.error());
+        }
+        if (!accepted_recipe(spec.value())) {
+          return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
+        }
+        auto bytes = quoted_weight_bytes(spec.value());
+        if (!bytes) {
+          return ELLM_STATUS_RESOURCE_EXHAUSTED;
+        }
+        return backend::write_quote(report.estimate_out, bytes.value(), 0, 0,
+                                    0);
+      }
+      case ELLM_MEMORY_REPORT_CHANGES:
+        return state->memory.copy_changes(report);
+      case ELLM_MEMORY_REPORT_SAMPLE: {
+        if (report.sample_out == nullptr) {
+          return ELLM_STATUS_INVALID_ARGUMENT;
+        }
+        ellm_memory_sample &sample = *report.sample_out;
+        if (ellm_check_header(&sample.header, static_cast<std::uint32_t>(sizeof(
+                                                  ellm_memory_sample))) !=
+            ELLM_STATUS_OK) {
+          return ELLM_STATUS_ABI_MISMATCH;
+        }
+        state->memory.fill_sample(sample);
+        return ELLM_STATUS_OK;
+      }
+      default:
+        return ELLM_STATUS_INVALID_ARGUMENT;
+      }
+    }
+    if (desc->telemetry_out == nullptr) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
     }
     ellm_telemetry &out = *desc->telemetry_out;
     if (ellm_check_header(&out.header,
@@ -961,8 +1117,8 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
       out.live_events += slot.event ? 1u : 0u;
       out.live_results += slot.result ? 1u : 0u;
     }
-    out.resident_bytes = state->resident_bytes;
-    out.peak_bytes = state->peak_bytes;
+    out.resident_bytes = state->memory.live_bytes();
+    out.peak_bytes = state->memory.peak_bytes();
     return ELLM_STATUS_OK;
   });
 }
@@ -995,7 +1151,7 @@ ellm_status drain_thunk(const ellm_drain_desc *desc) noexcept {
   ellm_backend_api api{};
   api.header.abi_version = ELLM_ABI_VERSION;
   api.header.struct_size = static_cast<std::uint32_t>(sizeof(ellm_backend_api));
-  api.provided_features = ELLM_FEATURE_TRANSACTION;
+  api.provided_features = ELLM_FEATURE_TRANSACTION | ELLM_FEATURE_MEMORY_REPORT;
   api.open_device = &open_device_thunk;
   api.probe = &probe_thunk;
   api.load_model = &load_model_thunk;

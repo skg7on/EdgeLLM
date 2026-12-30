@@ -466,7 +466,8 @@ void test_register_mock_supplies_complete_table() {
   const ellm_backend_api &api = found.value().api;
   CHECK(api.header.abi_version == ELLM_ABI_VERSION);
   CHECK(api.header.struct_size == sizeof(ellm_backend_api));
-  CHECK(api.provided_features == ELLM_FEATURE_TRANSACTION);
+  CHECK(api.provided_features ==
+        (ELLM_FEATURE_TRANSACTION | ELLM_FEATURE_MEMORY_REPORT));
   CHECK(api.open_device != nullptr);
   CHECK(api.probe != nullptr);
   CHECK(api.load_model != nullptr);

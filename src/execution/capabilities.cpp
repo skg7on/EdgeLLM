@@ -557,6 +557,26 @@ BackendRegistry::open(std::string_view id, const ModelSource &source,
     }
   }
 
+  // A caller that requires a slot-reusing table-backed extension (for example
+  // ELLM_FEATURE_MEMORY_REPORT for governed execution) is refused before the
+  // model is loaded when the validated table does not provide it. Legacy
+  // callers requiring only dense state are unaffected.
+  for (std::size_t index = 0; index < choices.size(); ++index) {
+    if (const char *what = request_violation(choices[index]); what != nullptr) {
+      return fail<BackendSession>(invalid_request(index, what));
+    }
+  }
+  for (const ProfileRequest &choice : choices) {
+    const std::uint32_t missing = choice.required_features &
+                                  kTableBackedFeatureMask &
+                                  ~provided_operations;
+    if (missing != 0) {
+      return fail<BackendSession>(
+          Error(StatusCode::unsupported_capability,
+                "requested extension feature is not provided by the backend"));
+    }
+  }
+
   // 3. Load the model from the owned sized views.
   const ellm_model_source abi_source = source.to_abi();
   ellm_handle raw_model = ELLM_HANDLE_INVALID;

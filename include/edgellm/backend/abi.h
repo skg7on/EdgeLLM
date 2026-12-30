@@ -90,7 +90,11 @@ enum {
   // transaction records below. It adds no dispatch-table slot, so a table
   // advertises it in `provided_features` only when it accepts the extended
   // descriptors.
-  ELLM_FEATURE_TRANSACTION = 1u << 9
+  ELLM_FEATURE_TRANSACTION = 1u << 9,
+  // Extends the existing telemetry operation with the sized memory-report
+  // queries below (load quote, ordered allocation changes and samples). It
+  // reuses the telemetry slot without changing any existing record or offset.
+  ELLM_FEATURE_MEMORY_REPORT = 1u << 10
 };
 
 // Element dtypes advertised by a model profile. A value the core does not
@@ -522,6 +526,106 @@ typedef struct ellm_tx_teardown_desc {
   uint32_t reserved;       /* zero */
   uint32_t *destroyed_out; /* zero until destruction is proven */
 } ellm_tx_teardown_desc;
+
+// ---------------------------------------------------------------------------
+// ELLM_FEATURE_MEMORY_REPORT extension. Reuses the existing telemetry dispatch
+// slot: the caller passes the address of `base` (an ellm_telemetry_desc) and
+// declares the full ellm_memory_report_desc size in base.header.struct_size.
+// A legacy telemetry call declares only sizeof(ellm_telemetry_desc) and keeps
+// the ordinary telemetry operation. A declared size between the two is a
+// malformed partial extension and is rejected.
+// ---------------------------------------------------------------------------
+
+// Memory-report query kinds carried in `ellm_memory_report_desc.tag`.
+enum {
+  ELLM_MEMORY_REPORT_QUOTE_LOAD = 1,
+  ELLM_MEMORY_REPORT_CHANGES = 2,
+  ELLM_MEMORY_REPORT_SAMPLE = 3
+};
+
+// Ordered change-record kinds reported by the `changes` query.
+enum {
+  ELLM_MEMORY_CHANGE_ALLOCATION = 1,
+  ELLM_MEMORY_CHANGE_ALIAS = 2,
+  ELLM_MEMORY_CHANGE_RETAIN = 3,
+  ELLM_MEMORY_CHANGE_RETIRE = 4,
+  ELLM_MEMORY_CHANGE_PHYSICAL_RELEASE = 5
+};
+
+// Allocation classes shared with the core ledger (W/K/X/H/A).
+enum {
+  ELLM_MEMORY_CLASS_WEIGHTS = 0,
+  ELLM_MEMORY_CLASS_KV = 1,
+  ELLM_MEMORY_CLASS_EXECUTION = 2,
+  ELLM_MEMORY_CLASS_HOST = 3,
+  ELLM_MEMORY_CLASS_ALLOCATOR_RETAINED = 4
+};
+
+// Availability bits for ellm_memory_sample. An unavailable observation keeps
+// its flag clear and its value zero and is never fabricated from an aggregate
+// counter.
+enum {
+  ELLM_MEMORY_SAMPLE_ACTIVE = 1u << 0,
+  ELLM_MEMORY_SAMPLE_CACHE = 1u << 1,
+  ELLM_MEMORY_SAMPLE_PEAK = 1u << 2,
+  ELLM_MEMORY_SAMPLE_OWNED_DEVICE = 1u << 3,
+  ELLM_MEMORY_SAMPLE_RETAINED = 1u << 4,
+  ELLM_MEMORY_SAMPLE_RESERVED_ENVELOPE = 1u << 5,
+  ELLM_MEMORY_SAMPLE_PROCESS_FOOTPRINT = 1u << 6,
+  ELLM_MEMORY_SAMPLE_PRESSURE = 1u << 7,
+  ELLM_MEMORY_SAMPLE_SWAP = 1u << 8
+};
+
+// One ordered allocation-lifecycle fact. `serial` is strictly increasing per
+// device lifetime. The backing identity `(domain, arena, index, generation)`
+// names the physical storage so aliases and mapped slices share one charge;
+// `subject` is the handle that owned the action and `subject_serial` its load
+// or step serial. `reserved` must be zero.
+typedef struct ellm_memory_change {
+  uint64_t serial;
+  uint64_t device_lifetime;
+  ellm_handle subject;
+  uint64_t subject_serial;
+  uint64_t domain;
+  uint64_t arena;
+  uint64_t index;
+  uint64_t generation;
+  uint64_t capacity_bytes;
+  uint32_t kind;
+  uint32_t class_id;
+  uint32_t reserved;
+} ellm_memory_change;
+
+// One observation sample with per-reading availability. Unavailable values are
+// zero and their availability bits are clear.
+typedef struct ellm_memory_sample {
+  ellm_header header;
+  uint64_t device_lifetime;
+  uint64_t serial;
+  uint32_t available;
+  uint32_t pressure_level;
+  uint64_t active_bytes;
+  uint64_t cache_bytes;
+  uint64_t peak_bytes;
+  uint64_t owned_device_bytes;
+  uint64_t retained_bytes;
+  uint64_t reserved_bytes;
+  uint64_t process_footprint_bytes;
+  uint64_t swap_bytes;
+} ellm_memory_sample;
+
+typedef struct ellm_memory_report_desc {
+  ellm_telemetry_desc base;
+  uint32_t tag;                       /* ELLM_MEMORY_REPORT_* */
+  uint32_t reserved;                  /* zero */
+  const ellm_model_source *source;    /* quote_load input */
+  ellm_memory_estimate *estimate_out; /* quote_load output */
+  uint64_t acknowledged_serial;       /* changes input */
+  ellm_memory_change *changes;        /* changes output buffer */
+  uint64_t change_capacity;           /* changes output capacity */
+  uint64_t *change_count_out;         /* changes output count */
+  ellm_memory_sample *sample_out;     /* sample output */
+} ellm_memory_report_desc;
 
 // Optional extension descriptors. Their dispatch slots are present only when
 // the corresponding feature bit is advertised and lies inside struct_size.

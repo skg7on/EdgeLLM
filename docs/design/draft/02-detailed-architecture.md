@@ -451,6 +451,16 @@ struct MemoryEstimate {
 
 Admission predicate: `charged_resident + reserved_incremental_peak + new_extra_resident + new_extra_peak_temp + margin <= configured_application_limit`. A backend may return a larger estimate before allocation; reject or reduce chunk, never knowingly exceed reservation. On successful completion update actual resident and release unused transient reservation; on abort release only physically freed charges. Retiring state remains charged until safe reclaim. Dense growth must include simultaneous old and new allocation. Load/unload uses same ledger. Reserve memory for plan buffers and optional overlap; compiled graph cache has independent byte/count cap and lease-aware eviction.
 
+M2.04 carries these facts across the backend boundary through the
+`ELLM_FEATURE_MEMORY_REPORT` extension of the telemetry operation (ADR 0004
+§4.3): `quote_load` returns a bounded estimate before materialization,
+`changes` reports ordered allocation/alias/retain/retire/physical-release
+records keyed by backing identity and preserved until acknowledged, and
+`sample` returns observations with explicit availability flags. Mock and
+`cpu_ref` maintain an independent bounded live-allocation table; MLX reports
+its modeled terms and a separately flagged reserved envelope for opaque
+internals. OS footprint, pressure and swap remain independent signals.
+
 MLX allocator counters describe MLX-managed allocations, not all OS memory. UMA footprint, pressure and swap observations are independent signals; do not naively sum counters with overlapping mappings. Separate native Metal resources tracked where outside MLX allocator. Internal hard cap is testable on mock; hardware process footprint threshold and pressure behavior separately measured. On pressure disable optional overlap/speculation, stop admission, evict inactive prefix, preempt safe low-priority session and replay if justified, else reject; use hysteresis to avoid thrashing. No silent swap/offload capacity claim on UMA or silent full-attention truncation.
 
 ### 14.4 Backend capability and typed ABI refinements

@@ -29,6 +29,7 @@ add_library(edgellm_core STATIC
   src/execution/completion.cpp
   src/execution/device_worker.cpp
   src/execution/descriptors.cpp
+  src/execution/memory_report.cpp
   src/execution/plan.cpp
   src/execution/reservation.cpp
   src/model/json.cpp
