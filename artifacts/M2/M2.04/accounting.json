@@ -1,0 +1,156 @@
+{
+  "schema": 1,
+  "work_package": "M2.04",
+  "units": "bytes",
+  "dense_overlap_timeline": [
+    {
+      "observation": "before replacement",
+      "resident": 60,
+      "pending": 10,
+      "retiring": 0,
+      "total": 70
+    },
+    {
+      "observation": "reserved",
+      "resident": 60,
+      "pending": 40,
+      "retiring": 0,
+      "total": 100
+    },
+    {
+      "observation": "20 materialized, staging and margin held",
+      "resident": 80,
+      "pending": 20,
+      "retiring": 0,
+      "total": 100
+    },
+    {
+      "observation": "published, old root awaiting close",
+      "resident": 80,
+      "pending": 10,
+      "retiring": 20,
+      "total": 90
+    },
+    {
+      "observation": "old storage physically released",
+      "resident": 60,
+      "pending": 10,
+      "retiring": 0,
+      "total": 70
+    }
+  ],
+  "exact_cap": {
+    "cap_bytes": 100,
+    "baseline": {
+      "resident": 60,
+      "pending": 10,
+      "slots": 1
+    },
+    "over_admit_101_bytes_rejected": true,
+    "missing_slot_rejected_at_same_bytes": true,
+    "rejected_attempts_snapshot_unchanged": true,
+    "replacement": {
+      "resident": 60,
+      "pending": 40,
+      "total": 100,
+      "slots": 2,
+      "peak": 100
+    }
+  },
+  "competing_grants": {
+    "baseline_total_bytes": 70,
+    "request_bytes": 30,
+    "service_orders": [
+      "fifo",
+      "lifo"
+    ],
+    "accepted_per_order": 1,
+    "peak_bytes": 100,
+    "retry_after_release_accepted": true
+  },
+  "amend": {
+    "start_bytes": 29,
+    "fit_bytes": 30,
+    "over_bytes": 31,
+    "over_rejected_unchanged": true,
+    "shrink_bytes": 10,
+    "refill_bytes": 20,
+    "shrink_restores_headroom": true,
+    "overflow_rejected": true
+  },
+  "identity": {
+    "alias": "two views share one charge (resident 20, refs 2)",
+    "shared_arena_occupancy": "preallocated arena charged once; KV view shares charge and occupies one slot; class change A->K moves same charge",
+    "mapped_slices": "two slices of one backing id produce one charge (resident 30)",
+    "identical_indices_different_devices": "distinct domain ids are two charges (resident 20); reclaim removes only one",
+    "contradictory_sizes_rejected": true,
+    "generation_reuse_delayed_duplicate_release": "stale proof for generation 1 rejected; successor generation 2 stays charged",
+    "actual_18_against_approved_20": {
+      "approved_resident": 20,
+      "materialized": 18,
+      "settled_unused_at_publish": 2
+    },
+    "growth_21_against_approved_20_rejected": true,
+    "abort_after_materialization": "survivor retired as retiring 20 with residual returned; reclaim frees once",
+    "delayed_scratch_release_with_lease": "lease blocks reclaim until dropped; release proof required"
+  },
+  "reclaim_proofs": {
+    "requires_zero_refs_and_leases": true,
+    "requires_fence_or_no_work": true,
+    "requires_physical_release_or_verified_context_destruction": true,
+    "missing_proof": "leaves charge retired and charged and requests containment",
+    "never_inferred_from_client_terminal_or_absent_report": true
+  },
+  "ledger_violation_control": {
+    "test": "T-M2-04.transaction",
+    "injected": "accepted 20-byte candidate reported as 21 bytes",
+    "ledger_violations": 1,
+    "recorded_exposure_bytes": 21,
+    "admission_open": false,
+    "emitted_delta": 0,
+    "bounded_reservation": "approved 20-byte resident + scratch + margin held pending; true exposure 21 recorded separately"
+  },
+  "bounded_cycles": {
+    "cycles": 100,
+    "schedule": [
+      "success",
+      "prepare_failure",
+      "proven_rejection",
+      "delayed_fence"
+    ],
+    "cancel_success_every": 5,
+    "phases_per_cycle": [
+      "load",
+      "prefill",
+      "replacement_decode",
+      "drain",
+      "unload"
+    ],
+    "macos_debug_observation_rows": 400,
+    "macos_release_observation_rows": 400,
+    "max_ledger_peak_bytes": 35808,
+    "max_backend_live_peak_bytes": 2968,
+    "max_slots_used": 1,
+    "cap_bytes": 1048576,
+    "slot_limit": 4,
+    "first_mismatch": null,
+    "drain_baseline": "resident == H + W + expected KV (exact idle) after every drain; unload resident == H host baseline",
+    "linux_ci_presets": [
+      "linux-arm64-debug",
+      "linux-arm64-release",
+      "linux-arm64-asan",
+      "linux-arm64-tsan"
+    ],
+    "linux_ci_result": "7/7 T-M2-04 tests passed in all four presets (run 52756636797, head a07a34b)"
+  },
+  "retained_pool": {
+    "pool_bytes": 512,
+    "temporary_per_cycle_bytes": 64,
+    "cycles": 100,
+    "max_live_bytes": 576,
+    "live_bytes_constant_after_warm_up": true,
+    "handles_and_record_states_constant": true,
+    "after_explicit_reclaim_bytes": 0
+  },
+  "raw_evidence": "raw/macos-arm64-{debug,release}/cycles.jsonl, acceptance.log, regression.log"
+}
