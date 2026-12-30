@@ -301,6 +301,12 @@ set_tests_properties(T-M2-03.quarantine PROPERTIES
   LABELS "integration;fault"
   TIMEOUT 180)
 
+add_test(NAME T-M2-04.transaction
+  COMMAND edgellm_m2_engine_transaction transaction)
+set_tests_properties(T-M2-04.transaction PROPERTIES
+  LABELS "integration;fault"
+  TIMEOUT 180)
+
 edgellm_add_fixture_test(edgellm_m1_tokenizer T-M1-06.tokenizer
   tests/golden/tokenizer.cpp edgellm_core "golden;unit" 60)
 edgellm_use_json(edgellm_m1_tokenizer)

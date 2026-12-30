@@ -36,6 +36,7 @@
 #include "execution/reservation.hpp"
 #include "runtime/event_loop.hpp"
 #include "runtime/request_table.hpp"
+#include "state/ledger.hpp"
 #include "state/local_budget.hpp"
 #include "state/sequence_cursor.hpp"
 
@@ -179,11 +180,13 @@ struct QuarantinedStep {
 
 // Forced-containment package moved from the owner through abandon/stop into
 // process-lifetime storage when no teardown proof exists. The extra handles,
-// budget and writer are declared before the optional hold so the grant's
-// dependencies outlive it.
+// ledger with its charges and writer are declared before the optional hold so
+// the grant's dependencies outlive it.
 struct AbandonPackage {
   std::vector<SequenceHandle> handles;
-  std::unique_ptr<LocalBudget> budget;
+  std::unique_ptr<Ledger> ledger;
+  std::vector<ChargeSet> charges;
+  std::vector<ChargeSet> held_charges;
   std::unique_ptr<WriterSlot> writer;
   std::optional<QuarantinedStep> hold;
 };
@@ -230,6 +233,10 @@ struct WorkerReply {
   TeardownReply teardown{};
   // telemetry
   ellm_telemetry telemetry{};
+  // Ordered backend memory-change records emitted since the previous reply,
+  // validated by the worker. The owner reconciles them against its grant.
+  std::vector<ellm_memory_change> changes;
+  bool changes_complete = true;
 };
 
 // One command/reply cell driven by a single std::jthread. The owner posts at
@@ -379,6 +386,7 @@ private:
   [[nodiscard]] WorkerControl
   control_snapshot(std::uint64_t serial) const noexcept;
   [[nodiscard]] Result<SequenceHandle> create_sequence();
+  void attach_changes(WorkerReply &reply);
 
   mutable std::mutex mutex_;
   std::condition_variable command_cv_;
@@ -405,6 +413,7 @@ private:
   MemoryEstimate quote_{};
   std::optional<ProbedDevice> probed_;
   std::vector<ellm_memory_change> load_changes_;
+  std::uint64_t change_serial_ = 0;
 
   std::optional<BackendConfig> config_;
   std::optional<BackendSession> session_;

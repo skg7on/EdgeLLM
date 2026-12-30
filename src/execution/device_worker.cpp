@@ -133,7 +133,9 @@ close_sequence_owned(std::optional<SequenceHandle> &handle) noexcept {
 // declared before the optional hold so the grant's dependencies outlive it.
 struct ParkedWorkerState {
   std::vector<SequenceHandle> extra;
-  std::unique_ptr<LocalBudget> budget;
+  std::unique_ptr<Ledger> ledger;
+  std::vector<ChargeSet> charges;
+  std::vector<ChargeSet> held_charges;
   std::unique_ptr<WriterSlot> writer;
   std::optional<SequenceHandle> candidate;
   std::optional<Plan> plan;
@@ -258,6 +260,43 @@ void DeviceWorker::set_wake_signal(
     std::shared_ptr<WakeSignal> signal) noexcept {
   std::lock_guard<std::mutex> lock(mutex_);
   wake_ = std::move(signal);
+}
+
+// Fetches ordered memory-change records since the previous reply so the owner
+// can reconcile them before publication. A bounded, incomplete or failed fetch
+// is reported as an incomplete report and fails closed at the owner.
+void DeviceWorker::attach_changes(WorkerReply &reply) {
+  if (!session_) {
+    return;
+  }
+  ellm_memory_report_desc changes{};
+  changes.base.header.abi_version = ELLM_ABI_VERSION;
+  changes.base.header.struct_size =
+      static_cast<std::uint32_t>(sizeof(ellm_memory_report_desc));
+  changes.base.device = session_->device();
+  changes.base.telemetry_out = nullptr;
+  changes.tag = ELLM_MEMORY_REPORT_CHANGES;
+  changes.reserved = 0;
+  changes.acknowledged_serial = change_serial_;
+  std::array<ellm_memory_change, 128> records{};
+  std::uint64_t count = 0;
+  changes.changes = records.data();
+  changes.change_capacity = records.size();
+  changes.change_count_out = &count;
+  const ellm_status status = guard_thunk([&]() -> ellm_status {
+    return session_->domain().api().telemetry(&changes.base);
+  });
+  if (status != ELLM_STATUS_OK || count > records.size()) {
+    reply.changes_complete = false;
+    return;
+  }
+  reply.changes.assign(records.begin(),
+                       records.begin() + static_cast<std::ptrdiff_t>(count));
+  for (const ellm_memory_change &change : reply.changes) {
+    if (change.serial > change_serial_) {
+      change_serial_ = change.serial;
+    }
+  }
 }
 
 Result<SequenceHandle> DeviceWorker::create_sequence() {
@@ -518,7 +557,9 @@ void DeviceWorker::stop_worker(AbandonPackage package, bool preserve) noexcept {
 void DeviceWorker::park_quarantined(AbandonPackage package) noexcept {
   auto parked = std::make_unique<ParkedWorkerState>();
   parked->extra = std::move(package.handles);
-  parked->budget = std::move(package.budget);
+  parked->ledger = std::move(package.ledger);
+  parked->charges = std::move(package.charges);
+  parked->held_charges = std::move(package.held_charges);
   parked->writer = std::move(package.writer);
   parked->hold = std::move(package.hold);
   parked->candidate = std::move(live_candidate_);
@@ -699,6 +740,11 @@ void DeviceWorker::loop(std::stop_token token) {
           load_changes_.assign(records.begin(),
                                records.begin() +
                                    static_cast<std::ptrdiff_t>(count));
+          for (const ellm_memory_change &change : load_changes_) {
+            if (change.serial > change_serial_) {
+              change_serial_ = change.serial;
+            }
+          }
         }
       }
     }
@@ -744,6 +790,7 @@ void DeviceWorker::loop(std::stop_token token) {
       result.kind = WorkerReply::Kind::error;
       result.status = StatusCode::internal_invariant;
     }
+    attach_changes(result);
     lock.lock();
     reply_ = std::move(result);
     lock.unlock();

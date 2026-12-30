@@ -280,6 +280,10 @@ struct MockBarrier {
   std::atomic<bool> inflate_first_estimate{false};
   // Test-only confidence margin reported by the backend estimate.
   std::atomic<std::uint64_t> estimate_margin{0};
+  // Test-only: force the reported resident estimate to this many bytes.
+  std::atomic<std::uint64_t> force_estimate_resident{0};
+  // Test-only: rewrite reported KV allocation capacity in change reports.
+  std::atomic<std::uint64_t> report_kv_capacity{0};
   // Only return device loss from poll once this many submits have happened
   // (zero = any poll).
   std::atomic<std::uint32_t> poll_device_lost_after_submits{0};
@@ -532,6 +536,10 @@ ellm_status wrap_estimate(const ellm_estimate_desc *desc) noexcept {
     const std::uint64_t margin = g_barrier->estimate_margin.load();
     if (margin != 0) {
       desc->estimate_out->margin = margin;
+    }
+    const std::uint64_t forced = g_barrier->force_estimate_resident.load();
+    if (forced != 0) {
+      desc->estimate_out->resident_delta = forced;
     }
     g_barrier->last_estimate_resident.store(desc->estimate_out->resident_delta);
   }
@@ -893,11 +901,30 @@ ellm_status wrap_release(const ellm_release_desc *desc) noexcept {
 
 ellm_status wrap_telemetry(const ellm_telemetry_desc *desc) noexcept {
   const ellm_status status = g_original.telemetry(desc);
-  if (status == ELLM_STATUS_OK && desc != nullptr &&
-      desc->telemetry_out != nullptr && g_barrier != nullptr) {
+  if (status != ELLM_STATUS_OK || desc == nullptr || g_barrier == nullptr) {
+    return status;
+  }
+  if (desc->telemetry_out != nullptr) {
     std::lock_guard<std::mutex> lock(g_barrier->telemetry_mutex);
     g_barrier->last_telemetry = *desc->telemetry_out;
     g_barrier->telemetry_seen = true;
+  }
+  if (desc->header.struct_size >=
+      static_cast<std::uint32_t>(sizeof(ellm_memory_report_desc))) {
+    const auto *report =
+        reinterpret_cast<const ellm_memory_report_desc *>(desc);
+    const std::uint64_t override_capacity =
+        g_barrier->report_kv_capacity.load();
+    if (report->tag == ELLM_MEMORY_REPORT_CHANGES && override_capacity != 0 &&
+        report->changes != nullptr && report->change_count_out != nullptr) {
+      for (std::uint64_t index = 0; index < *report->change_count_out;
+           ++index) {
+        if (report->changes[index].kind == ELLM_MEMORY_CHANGE_ALLOCATION &&
+            report->changes[index].class_id == ELLM_MEMORY_CLASS_KV) {
+          report->changes[index].capacity_bytes = override_capacity;
+        }
+      }
+    }
   }
   return status;
 }
@@ -2658,14 +2685,16 @@ void test_failed_prepare_retains_charge_until_cleanup() {
   CHECK(wait_for([&] { return rig.barrier->close_refusals.load() >= 1; }, 5s));
   CHECK(rig.barrier->reserve_calls.load() == 1);
   CHECK(rig.barrier->submit_calls.load() == 0);
-  CHECK(total_resident(eng) == kDefaultHostAllowance + estimate_bytes(2));
-  CHECK(EngineAccess::residency(eng).retained_bytes == estimate_bytes(2));
+  // Failed prepare materialized no resident allocation: the unused balance is
+  // refunded once even though pinned children await cleanup.
+  CHECK(total_resident(eng) == kDefaultHostAllowance);
+  CHECK(EngineAccess::residency(eng).retained_bytes == 0);
   auto first = eng.shutdown(100ms);
   CHECK(!first.has_value());
   if (!first) {
     CHECK(first.error().code() == StatusCode::timeout);
   }
-  CHECK(total_resident(eng) == kDefaultHostAllowance + estimate_bytes(2));
+  CHECK(total_resident(eng) == kDefaultHostAllowance);
   rig.barrier->close_refuse_budget.store(0);
   CHECK(eng.shutdown(10s).has_value());
   CHECK(total_resident(eng) == kDefaultHostBaseline);
@@ -2692,7 +2721,9 @@ void test_abort_cleanup_refusal_retains_charge() {
   CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::cancelled));
   CHECK(wait_for([&] { return rig.barrier->close_refusals.load() >= 1; }, 5s));
   CHECK(rig.barrier->submit_calls.load() == 0);
-  CHECK(total_resident(eng) == kDefaultHostAllowance + estimate_bytes(2));
+  // Pre-submit cancel materialized no KV root: the unused balance is refunded
+  // once and only the pinned children wait for cleanup.
+  CHECK(total_resident(eng) == kDefaultHostAllowance);
   auto first = eng.shutdown(100ms);
   CHECK(!first.has_value());
   if (!first) {
@@ -3170,6 +3201,59 @@ void test_destruction_after_quarantine_timeout() {
   check_destruction_without_proof(MockBarrier::completion_error_device_lost, 0);
 }
 
+// T-M2-04.transaction: an accepted 20-byte candidate whose backend change
+// report claims 21 bytes is a ledger reconciliation violation. It suppresses
+// emission, records the true exposure separately from bounded reservations,
+// keeps the unresolved grant pending for verified teardown and stops admission.
+void test_ledger_violation_contains() {
+  constexpr std::uint64_t kCandidateEstimate = 20;
+  constexpr std::uint64_t kReportedExposure = 21;
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->force_estimate_resident.store(kCandidateEstimate);
+  rig.barrier->report_kv_capacity.store(kReportedExposure);
+  auto handle = eng.submit(make_spec({1, 2}, 1));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  auto event = eng.poll(handle.value(), 5s);
+  CHECK(event.has_value());
+  if (event) {
+    CHECK(std::holds_alternative<TerminalEvent>(event.value()));
+    const auto *terminal = std::get_if<TerminalEvent>(&event.value());
+    if (terminal) {
+      CHECK(terminal->reason() == edgellm::EndReason::failed);
+    }
+  }
+  CHECK(
+      wait_for([&] { return EngineAccess::diagnostics(eng).quarantined; }, 5s));
+  (void)EngineAccess::wait_owner_idle(eng, 5s);
+  const EngineAccess::Diagnostics diagnostics = EngineAccess::diagnostics(eng);
+  CHECK(!diagnostics.admission_open);
+  CHECK(diagnostics.ledger_violations == 1);
+  CHECK(diagnostics.recorded_exposure_bytes == kReportedExposure);
+  // The bounded reservation holds only the approved grant pending; the true
+  // over-cap exposure is recorded separately and no root was published.
+  const edgellm::LedgerSnapshot snapshot = EngineAccess::ledger_snapshot(eng);
+  CHECK(snapshot.resident == kDefaultHostAllowance);
+  CHECK(snapshot.pending == kCandidateEstimate + (260 + 2 * 32) * 4);
+  CHECK(snapshot.held_slots == 1);
+  CHECK(snapshot.slots == 1);
+  CHECK(snapshot.retiring == 0);
+  // The rejected request emitted nothing and a successor is refused.
+  auto rejected = eng.submit(make_spec({3}, 1));
+  CHECK(!rejected.has_value());
+  // Verified teardown settles the held grant once and returns the baseline.
+  rig.barrier->teardown_mode.store(1);
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(EngineAccess::ledger_snapshot(eng).resident == kDefaultHostBaseline);
+  CHECK(EngineAccess::ledger_snapshot(eng).pending == 0);
+}
+
+void run_transaction_matrix() { test_ledger_violation_contains(); }
+
 void run_engine_matrix() {
   const auto run = [](const char *, void (*fn)()) { fn(); };
   test_real_backend_steps("mock", 258, 259, /*wrap=*/true);
@@ -3342,8 +3426,11 @@ int main(int argc, char **argv) {
     run_engine_matrix();
   } else if (mode == "quarantine") {
     run_quarantine_matrix();
+  } else if (mode == "transaction") {
+    run_transaction_matrix();
   } else {
-    std::fprintf(stderr, "usage: %s <engine|quarantine|--trace PATH>\n",
+    std::fprintf(stderr,
+                 "usage: %s <engine|quarantine|transaction|--trace PATH>\n",
                  argv[0]);
     return 2;
   }

@@ -322,6 +322,11 @@ public:
     std::uint32_t successful_restarts = 0;
     bool quarantined = false;
     StatusCode quarantine_status = StatusCode::ok;
+    // Ledger reconciliation discrepancies since startup, and the true
+    // allocated exposure recorded separately from bounded reservations.
+    std::uint32_t ledger_violations = 0;
+    std::uint64_t recorded_exposure_bytes = 0;
+    bool admission_open = true;
   };
 
   static Diagnostics diagnostics(Engine &engine);

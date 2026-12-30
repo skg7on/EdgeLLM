@@ -882,7 +882,6 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
         spec.num_key_value_heads * spec.head_dim * kv_tokens * 2u *
         sizeof(float);
     const std::uint64_t envelope_bytes =
-        static_cast<std::uint64_t>(spec.vocab_size) * sizeof(float) +
         static_cast<std::uint64_t>(query) * spec.hidden_size * sizeof(float);
     const std::uint64_t logits_bytes =
         emit ? static_cast<std::uint64_t>(spec.vocab_size) * sizeof(float) : 0;
