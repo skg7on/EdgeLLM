@@ -168,7 +168,8 @@ Result<BackendConfig>
 BackendConfig::make(BackendRegistry registry, std::string backend_id,
                     ModelSource model, ProfileRequest profile,
                     std::uint64_t application_bytes, std::uint32_t query_limit,
-                    std::optional<TokenId> eos) {
+                    std::optional<TokenId> eos,
+                    std::optional<PressureLimits> pressure_limits) {
   if (backend_id.empty()) {
     return fail<BackendConfig>(
         Error(StatusCode::invalid_argument, "backend config: empty id"));
@@ -181,20 +182,26 @@ BackendConfig::make(BackendRegistry registry, std::string backend_id,
     return fail<BackendConfig>(Error(StatusCode::invalid_argument,
                                      "backend config: zero query limit"));
   }
+  if (pressure_limits) {
+    if (auto valid = BudgetGovernor::from(*pressure_limits); !valid) {
+      return fail<BackendConfig>(valid.error());
+    }
+  }
   return ok(BackendConfig(std::move(registry), std::move(backend_id),
                           std::move(model), profile, application_bytes,
-                          query_limit, eos));
+                          query_limit, eos, pressure_limits));
 }
 
 BackendConfig::BackendConfig(BackendRegistry registry, std::string backend_id,
                              ModelSource model, ProfileRequest profile,
                              std::uint64_t application_bytes,
                              std::uint32_t query_limit,
-                             std::optional<TokenId> eos)
+                             std::optional<TokenId> eos,
+                             std::optional<PressureLimits> pressure_limits)
     : registry_(std::move(registry)), backend_id_(std::move(backend_id)),
       model_(std::move(model)), profile_(profile),
       application_bytes_(application_bytes), query_limit_(query_limit),
-      eos_(eos) {}
+      eos_(eos), pressure_limits_(pressure_limits) {}
 
 Result<std::unique_ptr<DeviceWorker>>
 DeviceWorker::start(BackendConfig config) {

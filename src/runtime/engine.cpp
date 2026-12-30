@@ -374,6 +374,10 @@ Result<RequestHandle> Ingress::accept(RequestSpec spec) {
   if (closed_) {
     return fail<RequestHandle>(Error(StatusCode::cancelled, "ingress: closed"));
   }
+  if (pressure_paused_.load(std::memory_order_acquire)) {
+    return fail<RequestHandle>(
+        Error(StatusCode::backpressure, "ingress: admission paused"));
+  }
   if (queue_.size() >= limits_.ingress_count()) {
     return fail<RequestHandle>(
         Error(StatusCode::backpressure, "ingress: command count full"));
@@ -460,6 +464,15 @@ void Ingress::close() noexcept {
 bool Ingress::closed() const noexcept {
   std::lock_guard<std::mutex> lock(mutex_);
   return closed_;
+}
+
+void Ingress::set_pressure_pause(bool paused) noexcept {
+  std::lock_guard<std::mutex> lock(mutex_);
+  pressure_paused_.store(paused, std::memory_order_release);
+}
+
+bool Ingress::pressure_paused() const noexcept {
+  return pressure_paused_.load(std::memory_order_acquire);
 }
 
 void Ingress::set_wake_signal(std::shared_ptr<WakeSignal> signal) noexcept {
@@ -605,6 +618,12 @@ struct EngineImpl {
   std::atomic<std::uint64_t> recorded_exposure_bytes{0};
   std::atomic<bool> containment_requested{false};
   std::uint32_t owner_violations_seen = 0;
+  // Pressure governor and owner-injected sample source.
+  std::unique_ptr<BudgetGovernor> governor;
+  mutable std::mutex pressure_mutex;
+  std::optional<PressureSample> injected_pressure;
+  std::function<PressureSample()> pressure_source;
+  EngineAccess::PressureDiagnostics pressure_info;
   // Declared after the ledger and writer so the unresolved grant's
   // dependencies outlive it on destruction. One command can be quarantined at
   // a time; verified teardown rolls its grant back exactly once.
@@ -940,6 +959,16 @@ void apply_result(EngineImpl &impl, const StepResult &result) {
 void drain_ingress(EngineImpl &impl) {
   while (auto accepted = impl.ingress->take()) {
     const std::size_t slot = accepted->key.slot;
+    if (impl.ingress->pressure_paused()) {
+      // A submit that raced the pause flag already has an ID; the owner
+      // rechecks before any allocation and rejects with typed backpressure.
+      set_control(impl, slot, accepted->control);
+      (void)impl.table->apply(
+          accepted->key, Action{ActionKind::Quarantine, 0, EndReason::failed});
+      publish_terminal(impl, slot, accepted->id, EndReason::failed,
+                       StatusCode::backpressure);
+      continue;
+    }
     EngineImpl::RequestState &state = impl.states[slot];
     if (impl.worker) {
       // The device path defers physical launch until the first dispatch. The
@@ -1160,6 +1189,20 @@ bool consume_release(EngineImpl &impl, const AllocationId &id) {
   }
   impl.released_allocations.erase(it);
   return true;
+}
+
+std::uint64_t charge_capacity(EngineImpl &impl, const ChargeSet &set) {
+  if (!impl.ledger) {
+    return 0;
+  }
+  std::uint64_t total = 0;
+  for (const ChargeSet::Entry &entry : set.entries()) {
+    const auto state = impl.ledger->allocation(entry.id);
+    if (state) {
+      total += state->capacity_bytes;
+    }
+  }
+  return total;
 }
 
 // Retires one charge set and reclaims each entry only with a matching
@@ -1537,6 +1580,143 @@ void close_all_sequences(EngineImpl &impl) {
     route_close(impl, slot, std::move(owner));
     retry_deferred_closes(impl, slot);
   }
+}
+
+bool preempt_session(EngineImpl &impl, std::size_t slot, bool &acked,
+                     std::uint64_t &reclaimed) {
+  auto control = control_at(impl, slot);
+  if (!control) {
+    return false;
+  }
+  auto phase = impl.table->phase_of(control->key);
+  if (!phase || phase.value() != Phase::Runnable) {
+    return false;
+  }
+  EngineImpl::RequestState &state = impl.states[slot];
+  if (!state.device || state.device_serial != 0 ||
+      !state.deferred_closes.empty() || !impl.worker) {
+    return false;
+  }
+  auto detached = state.device->preempt(*impl.table, control->key);
+  if (!detached) {
+    return false;
+  }
+  std::optional<ChargeSet> charge;
+  {
+    std::lock_guard<std::mutex> lock(impl.charge_mutex);
+    charge = std::move(state.retained_charge);
+    state.retained_charge.reset();
+  }
+  const std::uint64_t capacity = charge ? charge_capacity(impl, *charge) : 0;
+  // Retire the detached root through the Task 5 close path: the charge is
+  // reclaimed only after the worker acknowledges the physical release.
+  acked =
+      route_close(impl, slot, std::move(detached).value(), std::move(charge));
+  reclaimed = acked ? capacity : 0;
+  return true;
+}
+
+// Owner-side pressure observation: samples one reading, applies the governor
+// decision to ingress admission, records unavailable remediation stages and
+// preempts at most one eligible low-priority victim. Never holds the pressure
+// lock across a worker wait.
+void observe_pressure(EngineImpl &impl) {
+  if (!impl.governor || impl.quarantined.load(std::memory_order_acquire) ||
+      impl.shutdown_requested.load(std::memory_order_acquire)) {
+    return;
+  }
+  std::optional<PressureSample> sample;
+  std::function<PressureSample()> source;
+  {
+    std::lock_guard<std::mutex> lock(impl.pressure_mutex);
+    if (impl.injected_pressure) {
+      sample = *impl.injected_pressure;
+      impl.injected_pressure.reset();
+    } else {
+      source = impl.pressure_source;
+    }
+  }
+  if (!sample && source) {
+    sample = source();
+  }
+  if (!sample) {
+    return;
+  }
+  std::vector<PressureVictim> victims;
+  std::vector<std::size_t> victim_slots;
+  const bool quarantine = impl.quarantined.load(std::memory_order_acquire);
+  for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
+    auto control = control_at(impl, slot);
+    if (!control || !control->low_priority.load(std::memory_order_acquire)) {
+      continue;
+    }
+    auto phase = impl.table->phase_of(control->key);
+    if (!phase || is_terminal(phase.value()) || phase.value() == Phase::Free) {
+      continue;
+    }
+    EngineImpl::RequestState &state = impl.states[slot];
+    PressureVictim victim;
+    victim.low_priority = true;
+    victim.fenced_runnable =
+        phase.value() == Phase::Runnable && state.device_serial == 0;
+    victim.has_retained_history =
+        state.device.has_value() && state.device->cursor().history_len > 0;
+    victim.pending_close = !state.deferred_closes.empty();
+    victim.quarantined = quarantine;
+    victim.priority =
+        control->pressure_priority.load(std::memory_order_acquire);
+    victim.age = std::numeric_limits<std::uint64_t>::max() - control->id;
+    victims.push_back(victim);
+    victim_slots.push_back(slot);
+  }
+  const PressureDecision decision = impl.governor->observe(*sample, victims);
+  impl.ingress->set_pressure_pause(decision.paused);
+  std::array<std::uint8_t, 4> stages{};
+  bool preempted = false;
+  bool no_victim = false;
+  std::optional<RequestId> victim_id;
+  std::uint64_t reclaimed = 0;
+  if (decision.paused) {
+    // Optional overlap/speculation, idle scratch trimming and the prefix cache
+    // are not present in this build; record each as unavailable before
+    // considering a fenced low-priority victim.
+    stages[0] = 2;
+    stages[1] = 2;
+    stages[2] = 2;
+    if (decision.victim) {
+      const std::size_t slot = victim_slots[*decision.victim];
+      bool acked = false;
+      std::uint64_t bytes = 0;
+      if (preempt_session(impl, slot, acked, bytes)) {
+        preempted = true;
+        stages[3] = 1;
+        auto control = control_at(impl, slot);
+        if (control) {
+          victim_id = control->id;
+        }
+        reclaimed = bytes;
+      } else {
+        no_victim = true;
+        stages[3] = 3;
+      }
+    } else {
+      no_victim = true;
+      stages[3] = 3;
+    }
+  }
+  std::lock_guard<std::mutex> lock(impl.pressure_mutex);
+  impl.pressure_info.configured = true;
+  impl.pressure_info.paused = decision.paused;
+  ++impl.pressure_info.samples;
+  if (preempted) {
+    ++impl.pressure_info.preempted;
+  }
+  if (victim_id) {
+    impl.pressure_info.last_victim = victim_id;
+  }
+  impl.pressure_info.no_victim = no_victim;
+  impl.pressure_info.reclaimed_bytes += reclaimed;
+  impl.pressure_info.stage_outcomes = stages;
 }
 
 bool launch_device(EngineImpl &impl, std::size_t slot) {
@@ -2192,6 +2372,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
 bool run_turn_device(EngineImpl &impl) {
   bool progressed = false;
   while (!impl.shutdown_requested.load(std::memory_order_acquire)) {
+    observe_pressure(impl);
     drain_ingress(impl);
     process_controls(impl, impl.clock->now());
     if (impl.containment_requested.exchange(false, std::memory_order_acq_rel)) {
@@ -2239,6 +2420,40 @@ bool run_turn_device(EngineImpl &impl) {
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
       progressed = true;
       continue;
+    }
+    // Recovery: explicitly visit Phase::Preempted before the Runnable-only
+    // scan. A preempted session replays only once its closed root was
+    // acknowledged and admission pressure has cleared; cancellation and
+    // deadlines were already applied by process_controls above.
+    if (impl.governor == nullptr || !impl.governor->paused()) {
+      bool resumed = false;
+      for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
+        EngineImpl::RequestState &state = impl.states[slot];
+        auto control = control_at(impl, slot);
+        if (!control) {
+          continue;
+        }
+        auto phase = impl.table->phase_of(control->key);
+        if (!phase || phase.value() != Phase::Preempted) {
+          continue;
+        }
+        if (!state.device || !state.deferred_closes.empty() ||
+            !state.device->replay_pending()) {
+          continue;
+        }
+        if (control->cancel_requested.load(std::memory_order_acquire) ||
+            state.deadline <= impl.clock->now()) {
+          continue;
+        }
+        if (launch_replay(impl, slot)) {
+          resumed = true;
+          break;
+        }
+      }
+      if (resumed) {
+        progressed = true;
+        continue;
+      }
     }
     bool did = false;
     for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
@@ -2320,6 +2535,7 @@ void run_turn(EngineImpl &impl) {
     (void)run_turn_device(impl);
     return;
   }
+  observe_pressure(impl);
   std::unique_lock<std::mutex> lock(impl.wake->mutex);
   if (impl.wake->shutdown)
     return;
@@ -2673,6 +2889,14 @@ void owner_main(EngineImpl &impl) {
         if (deadline) {
           delay = impl.clock->real_delay_until(*deadline);
         }
+        if (impl.governor) {
+          // Bounded sampling deadline: wake even while completely idle so a
+          // pressure source is re-observed and recovery can be published.
+          const auto sample_interval = std::chrono::milliseconds(5);
+          if (!delay || sample_interval < *delay) {
+            delay = sample_interval;
+          }
+        }
         if (delay && *delay <= std::chrono::milliseconds::zero()) {
           // Already due: run a turn immediately rather than blocking on a
           // deadline the clock has reached.
@@ -2858,6 +3082,8 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   const std::uint64_t application_bytes = config.application_bytes();
   const std::uint32_t query_limit = config.query_limit();
   const std::optional<TokenId> eos = config.eos();
+  const std::optional<PressureLimits> pressure_limits =
+      config.pressure_limits();
 
   // 1. Size and reserve the static host baseline on the ledger before any
   // bounded pool or worker is constructed.
@@ -2972,6 +3198,15 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   impl.query_limit = query_limit;
   impl.eos = eos;
   impl.host_storage = host.value().total;
+  if (pressure_limits) {
+    auto governor = BudgetGovernor::from(*pressure_limits);
+    if (!governor) {
+      return fail<std::unique_ptr<Engine>>(governor.error());
+    }
+    impl.governor =
+        std::make_unique<BudgetGovernor>(std::move(governor).value());
+    impl.pressure_info.configured = true;
+  }
   // Initialize the owner wake state before any fallible construction step, so
   // an engine that fails here is destroyed cleanly (its destructor calls
   // request_shutdown, which needs `wake`) instead of dereferencing null.
@@ -3101,6 +3336,62 @@ EngineAccess::Diagnostics EngineAccess::diagnostics(Engine &engine) {
       !engine.impl_->quarantined.load(std::memory_order_acquire) &&
       !engine.impl_->ingress->closed();
   return diagnostics;
+}
+
+Result<void> EngineAccess::inject_pressure_sample(Engine &engine,
+                                                  PressureSample sample) {
+  if (!engine.impl_ || !engine.impl_->governor) {
+    return fail<void>(Error(StatusCode::invalid_argument,
+                            "engine: pressure policy is not configured"));
+  }
+  {
+    std::lock_guard<std::mutex> lock(engine.impl_->pressure_mutex);
+    engine.impl_->injected_pressure = sample;
+  }
+  wake_owner(*engine.impl_);
+  return ok();
+}
+
+void EngineAccess::set_pressure_sample_source(
+    Engine &engine, std::function<PressureSample()> source) {
+  if (!engine.impl_) {
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(engine.impl_->pressure_mutex);
+    engine.impl_->pressure_source = std::move(source);
+  }
+  wake_owner(*engine.impl_);
+}
+
+EngineAccess::PressureDiagnostics
+EngineAccess::pressure_diagnostics(Engine &engine) {
+  PressureDiagnostics out;
+  if (!engine.impl_) {
+    return out;
+  }
+  std::lock_guard<std::mutex> lock(engine.impl_->pressure_mutex);
+  out = engine.impl_->pressure_info;
+  out.configured = engine.impl_->governor != nullptr;
+  return out;
+}
+
+Result<void> EngineAccess::designate_low_priority(Engine &engine, RequestId id,
+                                                  std::uint32_t priority) {
+  if (!engine.impl_ || id == 0) {
+    return fail<void>(Error(StatusCode::invalid_argument,
+                            "engine: invalid request designation"));
+  }
+  std::lock_guard<std::mutex> lock(engine.impl_->controls_mutex);
+  for (auto &control : engine.impl_->controls) {
+    if (control && control->id == id) {
+      control->pressure_priority.store(priority, std::memory_order_release);
+      control->low_priority.store(true, std::memory_order_release);
+      return ok();
+    }
+  }
+  return fail<void>(Error(StatusCode::invalid_argument,
+                          "engine: no live request with that id"));
 }
 
 Result<bool> EngineAccess::plain_drain(Engine &engine) {

@@ -1095,17 +1095,19 @@ ModelSource make_source() {
   return std::move(source).value();
 }
 
-std::unique_ptr<Engine> start(BackendRegistry registry, std::string id,
-                              std::shared_ptr<ManualClock> clock,
-                              RawLimits raw = test_limits(),
-                              std::uint32_t query_limit = 16) {
+std::unique_ptr<Engine>
+start(BackendRegistry registry, std::string id,
+      std::shared_ptr<ManualClock> clock, RawLimits raw = test_limits(),
+      std::uint32_t query_limit = 16,
+      std::optional<edgellm::PressureLimits> pressure_limits = std::nullopt) {
   auto limits = edgellm::EngineLimits::from(raw);
   if (!limits) {
     std::terminate();
   }
   auto config = BackendConfig::make(
       std::move(registry), std::move(id), make_source(), dense_request(),
-      /*application_bytes=*/std::uint64_t{1} << 26, query_limit, std::nullopt);
+      /*application_bytes=*/std::uint64_t{1} << 26, query_limit, std::nullopt,
+      pressure_limits);
   if (!config) {
     std::terminate();
   }
@@ -1293,14 +1295,15 @@ struct Rig {
   MockBarrier *barrier = nullptr;
 };
 
-Rig make_wrapped_engine(std::shared_ptr<ManualClock> clock,
-                        RawLimits raw = test_limits()) {
+Rig make_wrapped_engine(
+    std::shared_ptr<ManualClock> clock, RawLimits raw = test_limits(),
+    std::optional<edgellm::PressureLimits> pressure_limits = std::nullopt) {
   BackendRegistry registry = builtins();
   auto barrier = std::make_unique<MockBarrier>();
   CHECK(register_wrapped_mock(registry, *barrier, "mock_wrapped").has_value());
   Rig rig;
-  rig.engine =
-      start(std::move(registry), "mock_wrapped", std::move(clock), raw);
+  rig.engine = start(std::move(registry), "mock_wrapped", std::move(clock), raw,
+                     16, pressure_limits);
   rig.barrier = barrier.get();
   rig.barrier_owner = std::move(barrier);
   return rig;
@@ -3254,6 +3257,318 @@ void test_ledger_violation_contains() {
 
 void run_transaction_matrix() { test_ledger_violation_contains(); }
 
+edgellm::PressureSample pressure_sample(std::uint64_t footprint) {
+  edgellm::PressureSample sample;
+  sample.fresh = true;
+  sample.footprint_available = true;
+  sample.footprint_bytes = footprint;
+  sample.pressure_available = true;
+  sample.pressure = edgellm::PressureLevel::normal;
+  return sample;
+}
+
+bool wait_pressure_paused(Engine &eng, bool paused) {
+  return wait_for(
+      [&] { return EngineAccess::pressure_diagnostics(eng).paused == paused; },
+      5s);
+}
+
+// T-M2-04.pressure: admission hysteresis (89/90/89/71/70/69), typed
+// backpressure before any ID, OS pressure below low and resume strictly below
+// the low watermark.
+void test_pressure_admission_hysteresis() {
+  const edgellm::PressureLimits limits{90, 70};
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock, test_limits(), limits);
+  Engine &eng = *rig.engine;
+  CHECK(EngineAccess::pressure_diagnostics(eng).configured);
+
+  const auto expect_paused = [&](const edgellm::PressureSample &sample,
+                                 bool paused) {
+    auto injected = EngineAccess::inject_pressure_sample(eng, sample);
+    CHECK(injected.has_value());
+    CHECK(wait_pressure_paused(eng, paused));
+    const auto diagnostics = EngineAccess::pressure_diagnostics(eng);
+    CHECK(diagnostics.paused == paused);
+    if (paused) {
+      auto refused = eng.submit(make_spec({1, 2}, 1));
+      CHECK(!refused.has_value());
+      if (!refused) {
+        CHECK(refused.error().code() == StatusCode::backpressure);
+      }
+    }
+  };
+
+  expect_paused(pressure_sample(89), false);
+  expect_paused(pressure_sample(90), true);
+  expect_paused(pressure_sample(89), true);
+  expect_paused(pressure_sample(71), true);
+  expect_paused(pressure_sample(70), true);
+  expect_paused(pressure_sample(69), false);
+
+  // OS warning pressure below the low watermark still pauses admission.
+  auto warning = pressure_sample(10);
+  warning.pressure = edgellm::PressureLevel::warning;
+  expect_paused(warning, true);
+  // Missing recovery data (stale or unavailable footprint) never resumes.
+  auto stale = pressure_sample(10);
+  stale.fresh = false;
+  expect_paused(stale, true);
+  auto unavailable = pressure_sample(10);
+  unavailable.footprint_available = false;
+  unavailable.footprint_bytes = 0;
+  expect_paused(unavailable, true);
+  expect_paused(pressure_sample(10), false);
+
+  // After recovery a normal request is admitted and completes.
+  auto handle = eng.submit(make_spec({1, 2}, 1));
+  CHECK(handle.has_value());
+  if (handle) {
+    CHECK(poll_token(eng, handle.value()).has_value());
+    CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
+  }
+  CHECK(eng.shutdown(10s).has_value());
+}
+
+// Preemption replay: interrupt after one token, replay the retained history,
+// and produce exactly the uninterrupted token stream with one terminal.
+void test_pressure_replay_preemption() {
+  std::vector<TokenId> uninterrupted;
+  {
+    auto clock = std::make_shared<ManualClock>();
+    Rig baseline = make_wrapped_engine(clock);
+    auto handle = baseline.engine->submit(make_spec({1, 2}, 2));
+    CHECK(handle.has_value());
+    if (!handle) {
+      return;
+    }
+    for (int i = 0; i < 2; ++i) {
+      auto token = poll_token(*baseline.engine, handle.value());
+      CHECK(token.has_value());
+      if (token) {
+        uninterrupted.push_back(*token);
+      }
+    }
+    CHECK(poll_terminal(*baseline.engine, handle.value(),
+                        edgellm::EndReason::max_tokens));
+    CHECK(baseline.engine->shutdown(10s).has_value());
+  }
+  CHECK(uninterrupted.size() == 2);
+
+  const edgellm::PressureLimits limits{90, 70};
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock, test_limits(), limits);
+  Engine &eng = *rig.engine;
+  rig.barrier->set_pause(MockBarrier::before_retire);
+  auto submitted = eng.submit(make_spec({1, 2}, 2));
+  CHECK(submitted.has_value());
+  if (!submitted) {
+    return;
+  }
+  RequestHandle &handle = submitted.value();
+  const RequestId id = handle.id();
+  CHECK(EngineAccess::designate_low_priority(eng, id, 3).has_value());
+  auto first = poll_token(eng, handle);
+  CHECK(first.has_value() && *first == uninterrupted[0]);
+  CHECK(rig.barrier->wait_entered(MockBarrier::before_retire, 5s));
+
+  // Inject high pressure while the owner will see the request Runnable after
+  // the retire reply.
+  CHECK(EngineAccess::inject_pressure_sample(eng, pressure_sample(95))
+            .has_value());
+  rig.barrier->release(MockBarrier::before_retire);
+  CHECK(wait_pressure_paused(eng, true));
+  CHECK(wait_for(
+      [&] { return EngineAccess::pressure_diagnostics(eng).preempted == 1; },
+      5s));
+  const auto diagnostics = EngineAccess::pressure_diagnostics(eng);
+  CHECK(diagnostics.last_victim == id);
+  CHECK(!diagnostics.no_victim);
+  CHECK(diagnostics.stage_outcomes[0] == 2);
+  CHECK(diagnostics.stage_outcomes[1] == 2);
+  CHECK(diagnostics.stage_outcomes[2] == 2);
+  CHECK(diagnostics.stage_outcomes[3] == 1);
+  CHECK(diagnostics.reclaimed_bytes > 0);
+  // Admission is paused and the preempted request emits no second token while
+  // pressure persists.
+  auto refused = eng.submit(make_spec({3}, 1));
+  CHECK(!refused.has_value());
+  if (!refused) {
+    CHECK(refused.error().code() == StatusCode::backpressure);
+  }
+  CHECK(!poll_token(eng, handle, 20ms).has_value());
+  // Repeated pressure samples do not preempt twice or emit output.
+  const std::uint64_t samples_before =
+      EngineAccess::pressure_diagnostics(eng).samples;
+  for (int i = 0; i < 3; ++i) {
+    CHECK(EngineAccess::inject_pressure_sample(eng, pressure_sample(95))
+              .has_value());
+    CHECK(wait_for(
+        [&] {
+          return EngineAccess::pressure_diagnostics(eng).samples >=
+                 samples_before + static_cast<std::uint64_t>(i + 1);
+        },
+        5s));
+    CHECK(!poll_token(eng, handle, 10ms).has_value());
+  }
+  CHECK(EngineAccess::pressure_diagnostics(eng).preempted == 1);
+
+  // Recovery strictly below low resumes admission and replays the retained
+  // history without repeating the first token.
+  CHECK(EngineAccess::inject_pressure_sample(eng, pressure_sample(50))
+            .has_value());
+  CHECK(wait_pressure_paused(eng, false));
+  auto second = poll_token(eng, handle);
+  CHECK(second.has_value() && *second == uninterrupted[1]);
+  CHECK(poll_terminal(eng, handle, edgellm::EndReason::max_tokens));
+  CHECK(EngineAccess::diagnostics(eng).duplicate_terminals == 0);
+  CHECK(eng.shutdown(10s).has_value());
+}
+
+// Cancellation while paused still publishes the control terminal, and no
+// victim is selected without an explicit low-priority designation.
+void test_pressure_cancel_while_paused_and_no_victim() {
+  const edgellm::PressureLimits limits{90, 70};
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock, test_limits(), limits);
+  Engine &eng = *rig.engine;
+  rig.barrier->set_pause(MockBarrier::before_retire);
+  auto submitted = eng.submit(make_spec({1, 2}, 2));
+  CHECK(submitted.has_value());
+  if (!submitted) {
+    return;
+  }
+  RequestHandle &handle = submitted.value();
+  CHECK(poll_token(eng, handle).has_value());
+  CHECK(rig.barrier->wait_entered(MockBarrier::before_retire, 5s));
+  CHECK(EngineAccess::inject_pressure_sample(eng, pressure_sample(95))
+            .has_value());
+  rig.barrier->release(MockBarrier::before_retire);
+  CHECK(wait_pressure_paused(eng, true));
+  CHECK(wait_for(
+      [&] { return EngineAccess::pressure_diagnostics(eng).samples >= 1; },
+      5s));
+  const auto diagnostics = EngineAccess::pressure_diagnostics(eng);
+  CHECK(diagnostics.no_victim);
+  CHECK(diagnostics.preempted == 0);
+  CHECK(diagnostics.stage_outcomes[3] == 3);
+  // The non-designated request continues and completes while admission stays
+  // paused for new work.
+  CHECK(poll_token(eng, handle).has_value());
+  CHECK(poll_terminal(eng, handle, edgellm::EndReason::max_tokens));
+
+  // Cancellation while paused publishes the control terminal: resume, then
+  // preempt a designated low-priority request on a pressure sample and cancel
+  // it while admission remains paused.
+  CHECK(EngineAccess::inject_pressure_sample(eng, pressure_sample(50))
+            .has_value());
+  CHECK(wait_pressure_paused(eng, false));
+  rig.barrier->rearm(MockBarrier::before_retire);
+  auto live = eng.submit(make_spec({1, 2}, 2));
+  CHECK(live.has_value());
+  if (!live) {
+    return;
+  }
+  RequestHandle second = std::move(live).value();
+  CHECK(EngineAccess::designate_low_priority(eng, second.id(), 1).has_value());
+  CHECK(poll_token(eng, second).has_value());
+  CHECK(rig.barrier->wait_entered(MockBarrier::before_retire, 5s));
+  CHECK(EngineAccess::inject_pressure_sample(eng, pressure_sample(95))
+            .has_value());
+  rig.barrier->release(MockBarrier::before_retire);
+  CHECK(wait_pressure_paused(eng, true));
+  CHECK(wait_for(
+      [&] { return EngineAccess::pressure_diagnostics(eng).preempted == 1; },
+      5s));
+  eng.cancel(second.id());
+  CHECK(poll_terminal(eng, second, edgellm::EndReason::cancelled));
+  CHECK(eng.shutdown(10s).has_value());
+}
+
+// A preempted victim does not resume before its closed root is acknowledged.
+void test_pressure_no_resume_before_close_ack() {
+  const edgellm::PressureLimits limits{90, 70};
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock, test_limits(), limits);
+  Engine &eng = *rig.engine;
+  rig.barrier->set_pause(MockBarrier::before_retire);
+  auto submitted = eng.submit(make_spec({1, 2}, 2));
+  CHECK(submitted.has_value());
+  if (!submitted) {
+    return;
+  }
+  RequestHandle &handle = submitted.value();
+  CHECK(EngineAccess::designate_low_priority(eng, handle.id(), 1).has_value());
+  CHECK(poll_token(eng, handle).has_value());
+  CHECK(rig.barrier->wait_entered(MockBarrier::before_retire, 5s));
+  // Arm the refusal before the first pressure observation: the first sample
+  // arrives after the first step's displaced close has completed, then every
+  // sample recovers below low while the preemption close is still refused.
+  auto once = std::make_shared<std::atomic<bool>>(false);
+  MockBarrier *barrier_ptr = rig.barrier;
+  EngineAccess::set_pressure_sample_source(eng, [once, barrier_ptr]() {
+    if (!once->exchange(true)) {
+      barrier_ptr->close_refuse_budget.store(1000);
+      return pressure_sample(95);
+    }
+    return pressure_sample(50);
+  });
+  rig.barrier->release(MockBarrier::before_retire);
+  CHECK(wait_pressure_paused(eng, true));
+  CHECK(wait_for(
+      [&] { return EngineAccess::pressure_diagnostics(eng).preempted == 1; },
+      5s));
+  // Recover pressure while the close is still refused: admission reopens but
+  // the preempted request does not resume until the close is acknowledged.
+  CHECK(wait_pressure_paused(eng, false));
+  CHECK(!poll_token(eng, handle, 30ms).has_value());
+  rig.barrier->close_refuse_budget.store(0);
+  auto second = poll_token(eng, handle, 5s);
+  CHECK(second.has_value());
+  CHECK(poll_terminal(eng, handle, edgellm::EndReason::max_tokens));
+  CHECK(eng.shutdown(10s).has_value());
+}
+
+// The owner wakes at the bounded sampling deadline while idle, observes the
+// source, and resumes admission once a fresh normal sample falls below low.
+void test_pressure_idle_wake() {
+  const edgellm::PressureLimits limits{90, 70};
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock, test_limits(), limits);
+  Engine &eng = *rig.engine;
+  auto calls = std::make_shared<std::atomic<int>>(0);
+  EngineAccess::set_pressure_sample_source(eng, [calls]() {
+    const int call = calls->fetch_add(1) + 1;
+    if (call <= 3) {
+      return pressure_sample(95);
+    }
+    return pressure_sample(40);
+  });
+  // No request exists: the owner still samples on the bounded idle deadline.
+  CHECK(wait_for(
+      [&] {
+        return EngineAccess::pressure_diagnostics(eng).samples >= 4 &&
+               !EngineAccess::pressure_diagnostics(eng).paused;
+      },
+      5s));
+  CHECK(calls->load() >= 4);
+  auto handle = eng.submit(make_spec({1, 2}, 1));
+  CHECK(handle.has_value());
+  if (handle) {
+    CHECK(poll_token(eng, handle.value()).has_value());
+    CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
+  }
+  CHECK(eng.shutdown(10s).has_value());
+}
+
+void run_pressure_matrix() {
+  test_pressure_admission_hysteresis();
+  test_pressure_replay_preemption();
+  test_pressure_cancel_while_paused_and_no_victim();
+  test_pressure_no_resume_before_close_ack();
+  test_pressure_idle_wake();
+}
+
 void run_engine_matrix() {
   const auto run = [](const char *, void (*fn)()) { fn(); };
   test_real_backend_steps("mock", 258, 259, /*wrap=*/true);
@@ -3428,10 +3743,13 @@ int main(int argc, char **argv) {
     run_quarantine_matrix();
   } else if (mode == "transaction") {
     run_transaction_matrix();
+  } else if (mode == "pressure") {
+    run_pressure_matrix();
   } else {
-    std::fprintf(stderr,
-                 "usage: %s <engine|quarantine|transaction|--trace PATH>\n",
-                 argv[0]);
+    std::fprintf(
+        stderr,
+        "usage: %s <engine|quarantine|transaction|pressure|--trace PATH>\n",
+        argv[0]);
     return 2;
   }
   if (failures == 0) {

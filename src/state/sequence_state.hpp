@@ -253,6 +253,13 @@ public:
   [[nodiscard]] Result<void> begin_replay(SequenceHandle fresh,
                                           RequestTable &table, RequestKey key);
 
+  // Pressure preemption of a fenced Runnable session with retained history:
+  // rewinds committed_kv to 0 while preserving history_len, emitted and the
+  // RNG, applies ActionKind::Preempt and detaches the current root so the
+  // caller can close it and retire its charge before any replay.
+  [[nodiscard]] Result<SequenceHandle> preempt(RequestTable &table,
+                                               RequestKey key);
+
 private:
   friend class PreparedPublication;
 

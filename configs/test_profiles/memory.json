@@ -42,5 +42,26 @@
       "baseline_pending_bytes": 10,
       "request_bytes": 30
     }
+  },
+  "pressure": {
+    "high_footprint_bytes": 90,
+    "low_footprint_bytes": 70,
+    "victim_priority": 1,
+    "synthetic_series": [
+      89,
+      90,
+      89,
+      71,
+      70,
+      69
+    ],
+    "expected_paused": [
+      false,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
   }
 }

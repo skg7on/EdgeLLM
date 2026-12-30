@@ -36,6 +36,7 @@
 #include "execution/reservation.hpp"
 #include "runtime/event_loop.hpp"
 #include "runtime/request_table.hpp"
+#include "state/budget_governor.hpp"
 #include "state/ledger.hpp"
 #include "state/local_budget.hpp"
 #include "state/sequence_cursor.hpp"
@@ -66,7 +67,8 @@ public:
   [[nodiscard]] static Result<BackendConfig>
   make(BackendRegistry registry, std::string backend_id, ModelSource model,
        ProfileRequest profile, std::uint64_t application_bytes,
-       std::uint32_t query_limit, std::optional<TokenId> eos);
+       std::uint32_t query_limit, std::optional<TokenId> eos,
+       std::optional<PressureLimits> pressure_limits = std::nullopt);
 
   BackendConfig(BackendConfig &&) noexcept = default;
   BackendConfig &operator=(BackendConfig &&) noexcept = default;
@@ -90,6 +92,10 @@ public:
   [[nodiscard]] const std::optional<TokenId> &eos() const noexcept {
     return eos_;
   }
+  [[nodiscard]] const std::optional<PressureLimits> &
+  pressure_limits() const noexcept {
+    return pressure_limits_;
+  }
   [[nodiscard]] BackendRegistry &registry() noexcept { return registry_; }
   [[nodiscard]] const BackendRegistry &registry() const noexcept {
     return registry_;
@@ -99,7 +105,8 @@ private:
   BackendConfig(BackendRegistry registry, std::string backend_id,
                 ModelSource model, ProfileRequest profile,
                 std::uint64_t application_bytes, std::uint32_t query_limit,
-                std::optional<TokenId> eos);
+                std::optional<TokenId> eos,
+                std::optional<PressureLimits> pressure_limits);
 
   BackendRegistry registry_;
   std::string backend_id_;
@@ -108,6 +115,7 @@ private:
   std::uint64_t application_bytes_ = 0;
   std::uint32_t query_limit_ = 0;
   std::optional<TokenId> eos_;
+  std::optional<PressureLimits> pressure_limits_;
 };
 
 // The typed control that won before a physical submit. The worker reports it

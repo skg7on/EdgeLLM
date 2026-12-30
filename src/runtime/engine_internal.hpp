@@ -14,12 +14,14 @@
 
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -31,6 +33,7 @@
 #include "runtime/event_loop.hpp"
 #include "runtime/queue.hpp"
 #include "runtime/request_table.hpp"
+#include "state/budget_governor.hpp"
 #include "state/ledger.hpp"
 
 namespace edgellm {
@@ -142,6 +145,10 @@ struct RequestControl {
       std::make_shared<execution::ControlGate>();
   std::shared_ptr<RequestTable> table;
   std::shared_ptr<MailboxControl> mailbox;
+  // Explicit low-priority designation for pressure victim eligibility. Zero
+  // or absent designation never makes a session preemptible.
+  std::atomic<bool> low_priority{false};
+  std::atomic<std::uint32_t> pressure_priority{0};
   // Wakes the owner after the last reader reference drains. Weak so a handle
   // that outlives the engine can still be destroyed safely.
   std::weak_ptr<WakeSignal> wake;
@@ -184,6 +191,12 @@ public:
   void close() noexcept;
   bool closed() const noexcept;
 
+  // Admission pause from the pressure governor. `accept` rechecks the flag
+  // under the ingress mutex before assigning any ID and rejects with typed
+  // backpressure; the owner rechecks it before allocating for a raced request.
+  void set_pressure_pause(bool paused) noexcept;
+  bool pressure_paused() const noexcept;
+
   // Wires the owner wake handle into each subsequently accepted request, so a
   // dropped reader can ask an idle owner to recycle the slot.
   void set_wake_signal(std::shared_ptr<WakeSignal> signal) noexcept;
@@ -206,6 +219,7 @@ private:
   std::deque<Accepted> queue_;
   std::uint64_t queued_bytes_ = 0;
   bool closed_ = false;
+  std::atomic<bool> pressure_paused_{false};
   bool fail_next_storage_ = false;
   std::weak_ptr<WakeSignal> wake_signal_;
 };
@@ -335,6 +349,31 @@ public:
   // reports whether any device lease was released. A plain drain never
   // authorizes release, so this must be false.
   static Result<bool> plain_drain(Engine &engine);
+
+  // Pressure policy owner seams. The owner observes either an injected sample
+  // or the installed sample source at each turn and bounded idle deadline.
+  static Result<void> inject_pressure_sample(Engine &engine,
+                                             PressureSample sample);
+  static void
+  set_pressure_sample_source(Engine &engine,
+                             std::function<PressureSample()> source);
+  struct PressureDiagnostics {
+    bool configured = false;
+    bool paused = false;
+    std::uint64_t samples = 0;
+    std::uint32_t preempted = 0;
+    std::optional<RequestId> last_victim;
+    bool no_victim = false;
+    std::uint64_t reclaimed_bytes = 0;
+    // Per remediation stage in kPressureRemediationOrder:
+    // 0 none, 1 applied, 2 unavailable, 3 no victim.
+    std::array<std::uint8_t, 4> stage_outcomes{};
+  };
+  static PressureDiagnostics pressure_diagnostics(Engine &engine);
+  // Explicitly designates one live request as low priority for pressure
+  // victim eligibility. Non-designated sessions are never victims.
+  static Result<void> designate_low_priority(Engine &engine, RequestId id,
+                                             std::uint32_t priority = 1);
 
   // Test-only backend telemetry snapshot, taken on the worker thread while the
   // owner is idle. It detects backend-side double releases and leaks that the
