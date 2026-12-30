@@ -154,6 +154,7 @@ void Ledger::observe_peak() noexcept {
 }
 
 Result<LedgerReservation> Ledger::try_reserve(MemoryEstimate estimate) {
+  std::lock_guard<std::mutex> lock(mutex_);
   const auto balance = balance_of(estimate);
   if (!balance) {
     ++rejections_;
@@ -193,6 +194,7 @@ Result<LedgerReservation> Ledger::try_reserve(MemoryEstimate estimate) {
 
 Result<void> Ledger::amend_grant(std::uint32_t index, std::uint64_t generation,
                                  MemoryEstimate estimate) {
+  std::lock_guard<std::mutex> lock(mutex_);
   if (index >= grants_.size()) {
     return fail<void>(
         Error(StatusCode::invalid_argument, "ledger: grant record range"));
@@ -235,6 +237,7 @@ Result<void> Ledger::amend_grant(std::uint32_t index, std::uint64_t generation,
 
 void Ledger::settle_grant(std::uint32_t index,
                           std::uint64_t generation) noexcept {
+  std::lock_guard<std::mutex> lock(mutex_);
   if (index >= grants_.size()) {
     return;
   }
@@ -306,6 +309,7 @@ void Ledger::transition_to_retiring(std::size_t index) noexcept {
 
 void Ledger::retire_entries(
     std::span<const ChargeSet::Entry> entries) noexcept {
+  std::lock_guard<std::mutex> lock(mutex_);
   for (const ChargeSet::Entry &entry : entries) {
     const std::size_t index = find_record(entry.id);
     if (index == kNoRecord) {
@@ -333,6 +337,7 @@ void Ledger::retire(ChargeSet &&charges) noexcept {
 
 Result<PreparedCharges> Ledger::prepare(LedgerReservation &reservation,
                                         std::span<const AllocationFact> facts) {
+  std::lock_guard<std::mutex> lock(mutex_);
   if (!reservation.active_ || reservation.ledger_ != this) {
     return fail<PreparedCharges>(
         Error(StatusCode::invalid_argument,
@@ -555,6 +560,7 @@ Result<PreparedCharges> Ledger::prepare(LedgerReservation &reservation,
 void Ledger::complete_publication(
     std::size_t publication,
     std::span<const PreparationEntry> entries) noexcept {
+  std::lock_guard<std::mutex> lock(mutex_);
   if (publication >= publications_.size() || !publications_[publication].used) {
     return;
   }
@@ -592,6 +598,7 @@ void Ledger::complete_publication(
 void Ledger::abort_publication(
     std::size_t publication,
     std::span<const PreparationEntry> entries) noexcept {
+  std::lock_guard<std::mutex> lock(mutex_);
   if (publication >= publications_.size() || !publications_[publication].used) {
     return;
   }
@@ -615,6 +622,7 @@ void Ledger::abort_publication(
 }
 
 Result<void> Ledger::reclaim(ReleaseProof proof) {
+  std::lock_guard<std::mutex> lock(mutex_);
   const std::size_t index = find_record(proof.id());
   if (index == kNoRecord) {
     return fail<void>(Error(StatusCode::invalid_argument,
@@ -644,6 +652,7 @@ Result<void> Ledger::reclaim(ReleaseProof proof) {
 }
 
 Result<void> Ledger::add_lease(const AllocationId &id) {
+  std::lock_guard<std::mutex> lock(mutex_);
   const std::size_t index = find_record(id);
   if (index == kNoRecord) {
     return fail<void>(Error(StatusCode::invalid_argument,
@@ -663,6 +672,7 @@ Result<void> Ledger::add_lease(const AllocationId &id) {
 }
 
 Result<void> Ledger::drop_lease(const AllocationId &id) {
+  std::lock_guard<std::mutex> lock(mutex_);
   const std::size_t index = find_record(id);
   if (index == kNoRecord) {
     return fail<void>(Error(StatusCode::invalid_argument,
@@ -679,6 +689,7 @@ Result<void> Ledger::drop_lease(const AllocationId &id) {
 
 std::optional<AllocationState>
 Ledger::allocation(const AllocationId &id) const noexcept {
+  std::lock_guard<std::mutex> lock(mutex_);
   const std::size_t index = find_record(id);
   if (index == kNoRecord) {
     return std::nullopt;
@@ -697,6 +708,7 @@ Ledger::allocation(const AllocationId &id) const noexcept {
 }
 
 LedgerSnapshot Ledger::snapshot() const noexcept {
+  std::lock_guard<std::mutex> lock(mutex_);
   LedgerSnapshot view;
   view.resident = resident_;
   view.pending = pending_;

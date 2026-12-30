@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <vector>
@@ -164,8 +165,10 @@ private:
 // materializes actual backing allocations by identity, `publish` settles the
 // unused balance, `retire` releases the logical reference held by a ChargeSet
 // and `reclaim` removes the charge only on a validated physical release proof.
-// The owner serializes calls; the ledger has no internal lock and must never
-// be called while holding an ingress or table lock.
+// The owner serializes every mutation; a leaf mutex keeps diagnostic snapshot,
+// inspection and settlement calls coherent with the owner and is never held
+// across a backend wait. Never call the ledger while holding an ingress or
+// table lock.
 class Ledger {
 public:
   // Validated limits, checked before any table is allocated. Byte and slot
@@ -285,6 +288,7 @@ private:
   void abort_publication(std::size_t publication,
                          std::span<const PreparationEntry> entries) noexcept;
 
+  mutable std::mutex mutex_;
   Limits limits_{};
   std::uint64_t resident_ = 0;
   std::uint64_t pending_ = 0;
