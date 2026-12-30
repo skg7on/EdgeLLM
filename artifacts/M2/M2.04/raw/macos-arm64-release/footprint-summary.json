@@ -1,0 +1,460 @@
+{
+  "phases": {
+    "decode": {
+      "cycles": 10,
+      "macos.phys_footprint_bytes": {
+        "first": 57295496,
+        "first_to_last_delta": 344064,
+        "last": 57639560,
+        "max": 57639560,
+        "min": 57295496
+      },
+      "macos.swap_used_bytes": {
+        "first": 262144,
+        "first_to_last_delta": 0,
+        "last": 262144,
+        "max": 262144,
+        "min": 262144
+      },
+      "mlx.active_bytes": {
+        "first": 74080,
+        "first_to_last_delta": 0,
+        "last": 74080,
+        "max": 74080,
+        "min": 74080
+      },
+      "mlx.cache_bytes": {
+        "first": 35880,
+        "first_to_last_delta": 0,
+        "last": 35880,
+        "max": 35880,
+        "min": 35880
+      },
+      "mlx.peak_bytes": {
+        "first": 106540,
+        "first_to_last_delta": 0,
+        "last": 106540,
+        "max": 106540,
+        "min": 106540
+      },
+      "owner.peak": {
+        "first": 62976,
+        "first_to_last_delta": 0,
+        "last": 62976,
+        "max": 62976,
+        "min": 62976
+      },
+      "owner.pending": {
+        "first": 0,
+        "first_to_last_delta": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0
+      },
+      "owner.resident": {
+        "first": 59760,
+        "first_to_last_delta": 0,
+        "last": 59760,
+        "max": 59760,
+        "min": 59760
+      },
+      "owner.retiring": {
+        "first": 0,
+        "first_to_last_delta": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0
+      },
+      "owner.slots": {
+        "first": 1,
+        "first_to_last_delta": 0,
+        "last": 1,
+        "max": 1,
+        "min": 1
+      }
+    },
+    "idle": {
+      "cycles": 10,
+      "macos.phys_footprint_bytes": {
+        "first": 57098888,
+        "first_to_last_delta": 409600,
+        "last": 57508488,
+        "max": 57508488,
+        "min": 57098888
+      },
+      "macos.swap_used_bytes": {
+        "first": 262144,
+        "first_to_last_delta": 0,
+        "last": 262144,
+        "max": 262144,
+        "min": 262144
+      },
+      "mlx.active_bytes": {
+        "first": 0,
+        "first_to_last_delta": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0
+      },
+      "mlx.cache_bytes": {
+        "first": 0,
+        "first_to_last_delta": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0
+      },
+      "mlx.peak_bytes": {
+        "first": 0,
+        "first_to_last_delta": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0
+      }
+    },
+    "load": {
+      "cycles": 10,
+      "macos.phys_footprint_bytes": {
+        "first": 57311880,
+        "first_to_last_delta": 344064,
+        "last": 57655944,
+        "max": 57655944,
+        "min": 57279112
+      },
+      "macos.swap_used_bytes": {
+        "first": 262144,
+        "first_to_last_delta": 0,
+        "last": 262144,
+        "max": 262144,
+        "min": 262144
+      },
+      "mlx.active_bytes": {
+        "first": 20832,
+        "first_to_last_delta": 0,
+        "last": 20832,
+        "max": 20832,
+        "min": 20832
+      },
+      "mlx.cache_bytes": {
+        "first": 16,
+        "first_to_last_delta": 0,
+        "last": 16,
+        "max": 16,
+        "min": 8
+      },
+      "mlx.peak_bytes": {
+        "first": 20832,
+        "first_to_last_delta": 0,
+        "last": 20832,
+        "max": 20832,
+        "min": 20832
+      },
+      "owner.peak": {
+        "first": 57712,
+        "first_to_last_delta": 0,
+        "last": 57712,
+        "max": 57712,
+        "min": 57712
+      },
+      "owner.pending": {
+        "first": 0,
+        "first_to_last_delta": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0
+      },
+      "owner.resident": {
+        "first": 57456,
+        "first_to_last_delta": 0,
+        "last": 57456,
+        "max": 57456,
+        "min": 57456
+      },
+      "owner.retiring": {
+        "first": 0,
+        "first_to_last_delta": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0
+      },
+      "owner.slots": {
+        "first": 0,
+        "first_to_last_delta": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0
+      }
+    },
+    "prefill": {
+      "cycles": 10,
+      "macos.phys_footprint_bytes": {
+        "first": 57279112,
+        "first_to_last_delta": 360448,
+        "last": 57639560,
+        "max": 57639560,
+        "min": 57279112
+      },
+      "macos.swap_used_bytes": {
+        "first": 262144,
+        "first_to_last_delta": 0,
+        "last": 262144,
+        "max": 262144,
+        "min": 262144
+      },
+      "mlx.active_bytes": {
+        "first": 72032,
+        "first_to_last_delta": 0,
+        "last": 72032,
+        "max": 72032,
+        "min": 72032
+      },
+      "mlx.cache_bytes": {
+        "first": 34508,
+        "first_to_last_delta": 0,
+        "last": 34508,
+        "max": 34508,
+        "min": 34508
+      },
+      "mlx.peak_bytes": {
+        "first": 106540,
+        "first_to_last_delta": 0,
+        "last": 106540,
+        "max": 106540,
+        "min": 106540
+      },
+      "owner.peak": {
+        "first": 61568,
+        "first_to_last_delta": 0,
+        "last": 61568,
+        "max": 61568,
+        "min": 61568
+      },
+      "owner.pending": {
+        "first": 0,
+        "first_to_last_delta": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0
+      },
+      "owner.resident": {
+        "first": 59504,
+        "first_to_last_delta": 0,
+        "last": 59504,
+        "max": 59504,
+        "min": 59504
+      },
+      "owner.retiring": {
+        "first": 0,
+        "first_to_last_delta": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0
+      },
+      "owner.slots": {
+        "first": 1,
+        "first_to_last_delta": 0,
+        "last": 1,
+        "max": 1,
+        "min": 1
+      }
+    },
+    "release": {
+      "cycles": 10,
+      "macos.phys_footprint_bytes": {
+        "first": 57311880,
+        "first_to_last_delta": 344064,
+        "last": 57655944,
+        "max": 57655944,
+        "min": 57311880
+      },
+      "macos.swap_used_bytes": {
+        "first": 262144,
+        "first_to_last_delta": 0,
+        "last": 262144,
+        "max": 262144,
+        "min": 262144
+      },
+      "mlx.active_bytes": {
+        "first": 69984,
+        "first_to_last_delta": 0,
+        "last": 69984,
+        "max": 69984,
+        "min": 69984
+      },
+      "mlx.cache_bytes": {
+        "first": 40360,
+        "first_to_last_delta": 0,
+        "last": 40360,
+        "max": 40360,
+        "min": 40360
+      },
+      "mlx.peak_bytes": {
+        "first": 106540,
+        "first_to_last_delta": 0,
+        "last": 106540,
+        "max": 106540,
+        "min": 106540
+      },
+      "owner.peak": {
+        "first": 63488,
+        "first_to_last_delta": 0,
+        "last": 63488,
+        "max": 63488,
+        "min": 63488
+      },
+      "owner.pending": {
+        "first": 0,
+        "first_to_last_delta": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0
+      },
+      "owner.resident": {
+        "first": 57456,
+        "first_to_last_delta": 0,
+        "last": 57456,
+        "max": 57456,
+        "min": 57456
+      },
+      "owner.retiring": {
+        "first": 0,
+        "first_to_last_delta": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0
+      },
+      "owner.slots": {
+        "first": 0,
+        "first_to_last_delta": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0
+      }
+    },
+    "trim": {
+      "cycles": 10,
+      "macos.phys_footprint_bytes": {
+        "first": 57180808,
+        "first_to_last_delta": 344064,
+        "last": 57524872,
+        "max": 57524872,
+        "min": 57180808
+      },
+      "macos.swap_used_bytes": {
+        "first": 262144,
+        "first_to_last_delta": 0,
+        "last": 262144,
+        "max": 262144,
+        "min": 262144
+      },
+      "mlx.active_bytes": {
+        "first": 0,
+        "first_to_last_delta": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0
+      },
+      "mlx.cache_bytes": {
+        "first": 0,
+        "first_to_last_delta": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0
+      },
+      "mlx.peak_bytes": {
+        "first": 106540,
+        "first_to_last_delta": 0,
+        "last": 106540,
+        "max": 106540,
+        "min": 106540
+      }
+    },
+    "unload": {
+      "cycles": 10,
+      "macos.phys_footprint_bytes": {
+        "first": 57180808,
+        "first_to_last_delta": 344064,
+        "last": 57524872,
+        "max": 57524872,
+        "min": 57180808
+      },
+      "macos.swap_used_bytes": {
+        "first": 262144,
+        "first_to_last_delta": 0,
+        "last": 262144,
+        "max": 262144,
+        "min": 262144
+      },
+      "mlx.active_bytes": {
+        "first": 0,
+        "first_to_last_delta": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0
+      },
+      "mlx.cache_bytes": {
+        "first": 110344,
+        "first_to_last_delta": 0,
+        "last": 110344,
+        "max": 110344,
+        "min": 110344
+      },
+      "mlx.peak_bytes": {
+        "first": 106540,
+        "first_to_last_delta": 0,
+        "last": 106540,
+        "max": 106540,
+        "min": 106540
+      },
+      "owner.peak": {
+        "first": 63488,
+        "first_to_last_delta": 0,
+        "last": 63488,
+        "max": 63488,
+        "min": 63488
+      },
+      "owner.pending": {
+        "first": 0,
+        "first_to_last_delta": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0
+      },
+      "owner.resident": {
+        "first": 36560,
+        "first_to_last_delta": 0,
+        "last": 36560,
+        "max": 36560,
+        "min": 36560
+      },
+      "owner.retiring": {
+        "first": 0,
+        "first_to_last_delta": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0
+      },
+      "owner.slots": {
+        "first": 0,
+        "first_to_last_delta": 0,
+        "last": 0,
+        "max": 0,
+        "min": 0
+      }
+    }
+  },
+  "rows": 87,
+  "simulated_pressure": [
+    {
+      "admission_backpressure": true,
+      "configured": true,
+      "configured_high_bytes": 2,
+      "configured_low_bytes": 1,
+      "high_sample_footprint_bytes": 1000,
+      "kind": "simulated_pressure_admission",
+      "label": "owner-injected synthetic footprint sample; not a real macOS pressure reading",
+      "low_sample_footprint_bytes": 0,
+      "paused": true,
+      "resumed": true
+    }
+  ]
+}

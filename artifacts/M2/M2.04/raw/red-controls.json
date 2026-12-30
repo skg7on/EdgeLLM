@@ -1,0 +1,117 @@
+{
+  "schema": 1,
+  "work_package": "M2.04",
+  "note": "Each red control temporarily modified compiled code or the test fixture, was rebuilt and run, its failing assertion recorded here, and was then reverted. Revisions name the tested tree before the corresponding green commit.",
+  "controls": [
+    {
+      "task": 1,
+      "revision": "062c0fc",
+      "mutation": "admission predicate omits prior pending bytes",
+      "command": "ctest --preset macos-arm64-debug -R '^T-M2-04[.]budget$'",
+      "observed": [
+        "FAIL line 166: !ledger.try_reserve(profile.over_admit)",
+        "FAIL line 168: ledger.snapshot() == before",
+        "FAIL line 169: ledger.rejections() == 2",
+        "FAIL line 176: ledger.snapshot().peak == 100",
+        "FAIL line 250: accepted == 1"
+      ],
+      "reverted": true
+    },
+    {
+      "task": 1,
+      "revision": "062c0fc",
+      "mutation": "admission predicate omits charged resident bytes (old root)",
+      "command": "ctest --preset macos-arm64-debug -R '^T-M2-04[.]budget$'",
+      "observed": [
+        "FAIL line 166: !ledger.try_reserve(profile.over_admit)",
+        "FAIL line 168: ledger.snapshot() == before",
+        "FAIL line 384: !sum_overflow.has_value()",
+        "FAIL line 400: ledger.snapshot() == before"
+      ],
+      "reverted": true
+    },
+    {
+      "task": 2,
+      "revision": "ccc6a62",
+      "mutation": "one charge per view (no alias grouping or lookup)",
+      "command": "ctest --preset macos-arm64-debug -R '^T-M2-04[.]identity$'",
+      "observed": [
+        "FAIL line 122: two_views.resident == one_view.resident",
+        "FAIL line 123: two_views.resident == 20"
+      ],
+      "reverted": true
+    },
+    {
+      "task": 3,
+      "revision": "ed610d7",
+      "mutation": "aggregate-only allocation identity in memory reports",
+      "command": "ctest --preset macos-arm64-debug -R '^T-M2-04[.]report$'",
+      "observed": [
+        "FAIL line 419: old_root_record.id != replacement_root_record.id && old_root_record.capacity_bytes == replacement_root_record.capacity_bytes",
+        "FAIL line 452: old_released"
+      ],
+      "reverted": true
+    },
+    {
+      "task": 5,
+      "revision": "2a1c3c7",
+      "mutation": "live negative control injected in T-M2-04.transaction: accepted 20-byte candidate reports 21 bytes",
+      "command": "ctest --preset macos-arm64-debug -R '^T-M2-04[.]transaction$'",
+      "observed": [
+        "ledger_violations == 1",
+        "recorded_exposure_bytes == 21",
+        "admission_open == false",
+        "zero emission",
+        "resident == H + W with held pending grant"
+      ],
+      "reverted": false,
+      "note": "permanent injected-fault regression in tests/integration/engine_transaction.cpp"
+    },
+    {
+      "task": 6,
+      "revision": "cc9d1db",
+      "mutation": "single-threshold admission (resume below high instead of low)",
+      "command": "ctest --preset macos-arm64-debug -R '^T-M2-04[.]budget$'",
+      "observed": [
+        "FAIL line 717: decision.resumed && !decision.paused",
+        "FAIL line 720: states == expected"
+      ],
+      "reverted": true
+    },
+    {
+      "task": 7,
+      "revision": "5cb0f4b",
+      "mutation": "retain released step charges per cycle (skip non-destroyed reclaim)",
+      "command": "./build/macos-arm64-debug/edgellm_m2_04_cycles",
+      "observed": [
+        "FAIL first mismatch: cycle 0 replacement_decode: ledger resident != independent expected",
+        "FAIL line 356: false"
+      ],
+      "reverted": true
+    },
+    {
+      "task": 7,
+      "revision": "5cb0f4b",
+      "mutation": "remove required sample column phys_footprint_bytes from the Mac fixture",
+      "command": "./build/macos-arm64-debug/edgellm-m2-04-footprint",
+      "observed": [
+        "FAIL missing required sample column: phys_footprint_bytes",
+        "FAIL line 424: false"
+      ],
+      "reverted": true
+    },
+    {
+      "task": "ci",
+      "revision": "a07a34b",
+      "mutation": "pre-fix Ledger snapshot read concurrently with owner mutation under TSan (GitHub Actions run 52752323167)",
+      "command": "GitHub Actions Linux ARM64 CI TSan preset, T-M2-03.engine",
+      "observed": [
+        "SUMMARY: ThreadSanitizer: data race src/state/ledger.cpp:711 in edgellm::Ledger::snapshot() const",
+        "ThreadSanitizer: reported 21 warnings"
+      ],
+      "fixed_in": "a07a34baca0909cc4053ee10880bc8d875f198ed",
+      "post_fix_ci_run": 52756636797,
+      "reverted": true
+    }
+  ]
+}
