@@ -41,6 +41,7 @@ add_library(edgellm_core STATIC
   src/state/sequence_cursor.cpp
   src/state/sequence_state.cpp
   src/state/allocator.cpp
+  src/state/budget_governor.cpp
   src/state/ledger.cpp
   src/weights/manifest.cpp
   src/weights/safetensors.cpp

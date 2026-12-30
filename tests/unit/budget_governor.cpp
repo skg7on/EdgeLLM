@@ -36,6 +36,7 @@
 
 #include <edgellm/types.hpp>
 
+#include "state/budget_governor.hpp"
 #include "state/ledger.hpp"
 #include "test_support.hpp"
 
@@ -44,11 +45,17 @@ namespace {
 using edgellm::AllocationClass;
 using edgellm::AllocationFact;
 using edgellm::AllocationId;
+using edgellm::BudgetGovernor;
 using edgellm::ChargeSet;
 using edgellm::Ledger;
 using edgellm::LedgerReservation;
 using edgellm::LedgerSnapshot;
 using edgellm::MemoryEstimate;
+using edgellm::PressureDecision;
+using edgellm::PressureLevel;
+using edgellm::PressureLimits;
+using edgellm::PressureSample;
+using edgellm::PressureVictim;
 using edgellm::StatusCode;
 
 struct CompetingLimits {
@@ -671,6 +678,159 @@ void test_move_and_rollback(const Profile &profile) {
   CHECK(ledger.snapshot().active_grants == 1);
 }
 
+void test_governor_hysteresis() {
+  auto invalid = BudgetGovernor::from(PressureLimits{90, 90});
+  CHECK(!invalid.has_value());
+  if (!invalid) {
+    CHECK(invalid.error().code() == StatusCode::invalid_argument);
+  }
+  auto inverted = BudgetGovernor::from(PressureLimits{70, 90});
+  CHECK(!inverted.has_value());
+  auto broken = BudgetGovernor::from(PressureLimits{0, 0});
+  CHECK(!broken.has_value());
+
+  auto created = BudgetGovernor::from(PressureLimits{90, 70});
+  CHECK(created.has_value());
+  if (!created) {
+    return;
+  }
+  BudgetGovernor &governor = created.value();
+  const std::array<std::uint64_t, 6> series{89, 90, 89, 71, 70, 69};
+  const std::array<bool, 6> expected{false, true, true, true, true, false};
+  std::array<bool, 6> states{};
+  for (std::size_t index = 0; index < series.size(); ++index) {
+    PressureSample sample;
+    sample.fresh = true;
+    sample.footprint_available = true;
+    sample.footprint_bytes = series[index];
+    sample.pressure_available = true;
+    sample.pressure = PressureLevel::normal;
+    const PressureDecision decision = governor.observe(sample, {});
+    states[index] = decision.paused;
+    if (index == 0) {
+      CHECK(!decision.triggered && !decision.resumed && !decision.paused);
+    }
+    if (index == 1) {
+      CHECK(decision.triggered && !decision.resumed);
+    }
+    if (index == 5) {
+      CHECK(decision.resumed && !decision.paused);
+    }
+  }
+  CHECK(states == expected);
+}
+
+void test_governor_pressure_and_blocks() {
+  auto created = BudgetGovernor::from(PressureLimits{90, 70});
+  CHECK(created.has_value());
+  if (!created) {
+    return;
+  }
+  BudgetGovernor &governor = created.value();
+  const auto normal_below = [](std::uint64_t bytes) {
+    PressureSample sample;
+    sample.fresh = true;
+    sample.footprint_available = true;
+    sample.footprint_bytes = bytes;
+    sample.pressure_available = true;
+    sample.pressure = PressureLevel::normal;
+    return sample;
+  };
+
+  // OS warning or critical pressure pauses even below the low watermark.
+  PressureSample warning = normal_below(50);
+  warning.pressure = PressureLevel::warning;
+  PressureDecision decision = governor.observe(warning, {});
+  CHECK(decision.paused && decision.triggered);
+  decision = governor.observe(warning, {});
+  CHECK(decision.paused);
+  PressureSample critical = normal_below(50);
+  critical.pressure = PressureLevel::critical;
+  decision = governor.observe(critical, {});
+  CHECK(decision.paused);
+
+  // Missing recovery data never resumes: a stale sample, an unavailable
+  // footprint, or an unavailable pressure reading with no recovery evidence.
+  PressureSample stale = normal_below(50);
+  stale.fresh = false;
+  decision = governor.observe(stale, {});
+  CHECK(decision.paused && !decision.resumed);
+  PressureSample no_footprint = normal_below(50);
+  no_footprint.footprint_available = false;
+  no_footprint.footprint_bytes = 0;
+  decision = governor.observe(no_footprint, {});
+  CHECK(decision.paused && !decision.resumed);
+
+  // A safety block (quarantine) keeps admission paused during recovery.
+  PressureSample blocked = normal_below(50);
+  blocked.safety_blocked = true;
+  decision = governor.observe(blocked, {});
+  CHECK(decision.paused && !decision.resumed);
+  CHECK(decision.resume_blocked_by_safety);
+
+  // With the block cleared, a fresh normal sample below low resumes.
+  decision = governor.observe(normal_below(50), {});
+  CHECK(!decision.paused && decision.resumed);
+}
+
+void test_governor_victim_selection() {
+  auto created = BudgetGovernor::from(PressureLimits{90, 70});
+  CHECK(created.has_value());
+  if (!created) {
+    return;
+  }
+  BudgetGovernor &governor = created.value();
+  PressureSample high;
+  high.fresh = true;
+  high.footprint_available = true;
+  high.footprint_bytes = 95;
+
+  const auto base_victim = [] {
+    PressureVictim v;
+    v.low_priority = true;
+    v.fenced_runnable = true;
+    v.has_retained_history = true;
+    return v;
+  };
+  std::array<PressureVictim, 7> victims{};
+  victims[0] = base_victim();
+  victims[0].low_priority = false;
+  victims[1] = base_victim();
+  victims[1].priority = 2;
+  victims[1].age = 10;
+  victims[2] = base_victim();
+  victims[2].priority = 1;
+  victims[2].age = 100;
+  victims[3] = base_victim();
+  victims[3].quarantined = true;
+  victims[3].priority = 9;
+  victims[4] = base_victim();
+  victims[4].fenced_runnable = false;
+  victims[4].priority = 9;
+  victims[5] = base_victim();
+  victims[5].pending_close = true;
+  victims[5].priority = 9;
+  victims[6] = base_victim();
+  victims[6].priority = 2;
+  victims[6].age = 50;
+
+  PressureDecision decision = governor.observe(high, victims);
+  CHECK(decision.paused && decision.triggered);
+  CHECK(decision.victim.has_value());
+  if (decision.victim) {
+    // Among eligible victims the largest priority value wins; the priority-2
+    // tie breaks toward the older age 50 (index 6).
+    CHECK(*decision.victim == 6);
+  }
+  CHECK(!decision.no_victim);
+
+  // No eligible victim: ineligible sessions are never chosen.
+  std::array<PressureVictim, 2> ineligible{victims[3], victims[4]};
+  decision = governor.observe(high, ineligible);
+  CHECK(decision.paused && !decision.victim.has_value());
+  CHECK(decision.no_victim);
+}
+
 } // namespace
 
 int main() {
@@ -682,5 +842,8 @@ int main() {
   test_zero_byte_slots_and_table_limits(profile);
   test_create_validates_limits();
   test_move_and_rollback(profile);
+  test_governor_hysteresis();
+  test_governor_pressure_and_blocks();
+  test_governor_victim_selection();
   return edgellm::test::failures == 0 ? 0 : 1;
 }
