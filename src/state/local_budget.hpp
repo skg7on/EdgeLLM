@@ -20,18 +20,9 @@
 #include <edgellm/types.hpp>
 
 #include "model/checked_arith.hpp"
+#include "state/memory_estimate.hpp"
 
 namespace edgellm {
-
-// Incremental cost of one admission, mirroring RFC §14.3 / ADR 0005 §2. M1.02
-// keeps `required_free_slots` at zero; M2.04 replaces this single-request
-// budget with the engine-wide ledger and slot occupancy.
-struct MemoryEstimate {
-  std::uint64_t extra_resident_bytes = 0;
-  std::uint64_t extra_peak_temp_bytes = 0;
-  std::uint64_t required_free_slots = 0;
-  std::uint64_t confidence_margin = 0;
-};
 
 // A single-request byte budget over tracked allocations, not a promise that OS
 // process footprint is bounded. `reserve` runs the checked-addition admission

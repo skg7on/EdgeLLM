@@ -95,6 +95,12 @@ edgellm_add_fixture_test(edgellm_m1_local_budget T-M1-02.budget
 edgellm_add_fixture_test(edgellm_m1_sequence_cursor T-M1-05.cursor
   tests/unit/sequence_cursor.cpp edgellm_core unit 60)
 
+# The M2.04 reservation ledger admits bytes and logical slots atomically from
+# the frozen memory test profile.
+edgellm_add_fixture_test(edgellm_m2_04_budget T-M2-04.budget
+  tests/unit/budget_governor.cpp edgellm_core "unit;conformance" 60)
+edgellm_use_json(edgellm_m2_04_budget)
+
 # The immutable plan and private-write reservation run against the portable
 # built-ins; the translation unit also compiles the engine, model, cursor and
 # descriptor headers together so a name collision fails here.
