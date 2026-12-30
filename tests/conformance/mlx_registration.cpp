@@ -597,8 +597,13 @@ void test_memory_reports() {
   CHECK((sample.available & ELLM_MEMORY_SAMPLE_ACTIVE) != 0);
   CHECK((sample.available & ELLM_MEMORY_SAMPLE_PEAK) != 0);
   CHECK((sample.available & ELLM_MEMORY_SAMPLE_RESERVED_ENVELOPE) != 0);
-  CHECK((sample.available & ELLM_MEMORY_SAMPLE_SWAP) == 0);
-  CHECK(sample.swap_bytes == 0 && sample.cache_bytes == 0);
+  CHECK((sample.available & ELLM_MEMORY_SAMPLE_PROCESS_FOOTPRINT) != 0);
+  CHECK(sample.process_footprint_bytes > 0);
+  CHECK((sample.available & ELLM_MEMORY_SAMPLE_PRESSURE) != 0);
+  if ((sample.available & ELLM_MEMORY_SAMPLE_SWAP) == 0) {
+    CHECK(sample.swap_bytes == 0);
+  }
+  CHECK(sample.cache_bytes == 0);
   CHECK(sample.active_bytes >= quote.resident_delta);
   CHECK(sample.peak_bytes >= sample.active_bytes);
   const std::uint64_t baseline_active = sample.active_bytes;

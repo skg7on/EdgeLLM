@@ -52,6 +52,7 @@
 #include "runtime/context.hpp"
 #include "runtime/events.hpp"
 #include "runtime/executor.hpp"
+#include "runtime/memory.hpp"
 #include "state/local_budget.hpp"
 #include "weights/loader.hpp"
 #include "weights/manifest.hpp"
@@ -1268,6 +1269,23 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
         sample.available |= ELLM_MEMORY_SAMPLE_RESERVED_ENVELOPE;
         sample.reserved_bytes =
             state->memory.live_class_bytes(ELLM_MEMORY_CLASS_EXECUTION);
+        // OS footprint, pressure and swap are independent observations with
+        // their own availability; unavailable readings stay zero.
+        auto host = mlx_backend::sample_memory();
+        if (host) {
+          if (host.value().footprint_available) {
+            sample.available |= ELLM_MEMORY_SAMPLE_PROCESS_FOOTPRINT;
+            sample.process_footprint_bytes = host.value().phys_footprint_bytes;
+          }
+          if (host.value().pressure_available) {
+            sample.available |= ELLM_MEMORY_SAMPLE_PRESSURE;
+            sample.pressure_level = host.value().pressure_level;
+          }
+          if (host.value().swap_available) {
+            sample.available |= ELLM_MEMORY_SAMPLE_SWAP;
+            sample.swap_bytes = host.value().swap_used_bytes;
+          }
+        }
         return ELLM_STATUS_OK;
       }
       default:
