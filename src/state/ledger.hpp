@@ -14,13 +14,17 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <span>
 #include <vector>
 
 #include <edgellm/types.hpp>
 
+#include "state/allocator.hpp"
 #include "state/memory_estimate.hpp"
 
 namespace edgellm {
@@ -33,7 +37,7 @@ struct LedgerSnapshot {
   // Charged resident bytes, including the `retiring` subset.
   std::uint64_t resident = 0;
   // Sum of every outstanding grant balance: resident, peak and margin terms
-  // that have not been materialized or settled yet.
+  // not yet materialized or settled.
   std::uint64_t pending = 0;
   // Resident bytes whose physical release is not yet proven; a subset of
   // `resident`, never a second charge.
@@ -55,11 +59,26 @@ struct LedgerSnapshot {
   operator==(const LedgerSnapshot &) const noexcept = default;
 };
 
+// One charge record's planned transition inside an unpublished preparation.
+struct PreparationEntry {
+  AllocationId id{};
+  std::size_t record = 0;
+  std::uint64_t refs = 0;
+  std::uint64_t capacity_bytes = 0;
+  AllocationClass cls = AllocationClass::host;
+  bool created = false;
+  // Set when an existing live record changes to KV and claims a held pool slot
+  // at publication.
+  bool slot_transfer = false;
+};
+
 // Owner of one outstanding grant in a Ledger. A reservation holds the sole
 // right to settle its grant: destroying a live reservation rolls the balance
 // back once, moving transfers that obligation, and an already-settled or
-// moved-from reservation is inert. The destructor only restores ledger
-// counters and never calls a backend.
+// moved-from reservation is inert. `Ledger::prepare` consumes the reservation:
+// the materialized bytes move to resident and the remaining balance is held by
+// the returned PreparedCharges until publication or abort settles it. The
+// destructor only restores ledger counters and never calls a backend.
 class Reservation {
 public:
   Reservation() noexcept = default;
@@ -97,12 +116,47 @@ private:
   bool active_ = false;
 };
 
+// One validated, validated-but-not-yet-published charge reconciliation. The
+// whole report has been checked and its records planned before `prepare`
+// returns. `publish` performs only noexcept state assignments and moves the
+// preallocated storage into a ChargeSet; destroying an unpublished
+// PreparedCharges retires any surviving materialized allocations and settles
+// the residual balance.
+class PreparedCharges {
+public:
+  PreparedCharges() noexcept = default;
+  PreparedCharges(PreparedCharges &&other) noexcept;
+  PreparedCharges &operator=(PreparedCharges &&other) noexcept;
+  PreparedCharges(const PreparedCharges &) = delete;
+  PreparedCharges &operator=(const PreparedCharges &) = delete;
+  ~PreparedCharges() noexcept;
+
+  [[nodiscard]] ChargeSet publish() noexcept;
+  [[nodiscard]] bool pending() const noexcept { return ledger_ != nullptr; }
+
+private:
+  friend class Ledger;
+
+  PreparedCharges(Ledger *ledger, std::size_t publication,
+                  std::vector<PreparationEntry> entries,
+                  std::vector<ChargeSet::Entry> set_entries) noexcept;
+
+  void abort() noexcept;
+
+  Ledger *ledger_ = nullptr;
+  std::size_t publication_ = 0;
+  std::vector<PreparationEntry> entries_;
+  std::vector<ChargeSet::Entry> set_entries_;
+};
+
 // One logical owner's bounded reservation ledger. Every engine allocation
 // carries a single charge: `try_reserve` admits bytes and logical slots
-// atomically into a bounded table of generation-tagged grants, `amend`
-// replaces a caller's outstanding balance, and grant settlement returns the
-// pending balance once. The owner serializes calls; the ledger has no internal
-// lock and must never be called while holding an ingress or table lock.
+// atomically into a bounded table of generation-tagged grants, `prepare`
+// materializes actual backing allocations by identity, `publish` settles the
+// unused balance, `retire` releases the logical reference held by a ChargeSet
+// and `reclaim` removes the charge only on a validated physical release proof.
+// The owner serializes calls; the ledger has no internal lock and must never
+// be called while holding an ingress or table lock.
 class Ledger {
 public:
   // Validated limits, checked before any table is allocated. Byte and slot
@@ -127,22 +181,45 @@ public:
   // with overflow-safe arithmetic before either balance is published.
   [[nodiscard]] Result<Reservation> try_reserve(MemoryEstimate estimate);
 
+  // Validate a whole allocation report against an active reservation and
+  // materialize its new backing allocations. Materialized bytes move from
+  // pending to resident exactly once; new KV allocations transfer one held
+  // pool slot each to occupied. Nothing is published and the reservation stays
+  // active when validation fails. The reservation is consumed on success.
+  [[nodiscard]] Result<PreparedCharges>
+  prepare(Reservation &reservation, std::span<const AllocationFact> facts);
+
+  // Release the logical references a ChargeSet owns. A charge whose references
+  // reach zero becomes retiring (still resident), releases any pool slot it
+  // held and awaits a validated ReleaseProof.
+  void retire(ChargeSet &&charges) noexcept;
+
+  // Remove one retiring charge after proving completion and physical release.
+  // Requires zero references, zero in-flight leases and a validated proof; a
+  // duplicate or stale proof never affects a successor allocation.
+  [[nodiscard]] Result<void> reclaim(ReleaseProof proof);
+
+  // In-flight command leases on a live or retiring charge. Reclaim refuses
+  // while any lease is outstanding.
+  [[nodiscard]] Result<void> add_lease(const AllocationId &id);
+  [[nodiscard]] Result<void> drop_lease(const AllocationId &id);
+
   [[nodiscard]] LedgerSnapshot snapshot() const noexcept;
 
-  // Diagnostic count of rejected admissions, amendments and exhausted grant
-  // lookups. Excluded from snapshot equality.
+  // Diagnostic inspection of one tracked allocation identity.
+  [[nodiscard]] std::optional<AllocationState>
+  allocation(const AllocationId &id) const noexcept;
+
+  // Diagnostic count of rejected admissions, amendments, preparations and
+  // exhausted grant lookups. Excluded from snapshot equality.
   [[nodiscard]] std::uint64_t rejections() const noexcept {
     return rejections_;
   }
 
-  // Fixture seeding for the pre-record tests: charge `resident_bytes` and
-  // `occupied_slots` directly. Task 2 replaces callers with physical records
-  // and this entry point is removed.
-  [[nodiscard]] Result<void> seed_resident(std::uint64_t resident_bytes,
-                                           std::uint64_t occupied_slots);
-
 private:
   friend class Reservation;
+  friend class PreparedCharges;
+  friend class ChargeSet;
 
   struct GrantSlot {
     std::uint64_t generation = 0;
@@ -151,14 +228,32 @@ private:
     bool retired = false;
   };
 
-  // Publication and retirement records are preallocated from `max_records`
-  // when reconciliation lands; the bounded table exists from creation so a
-  // later publication can never fail for lack of capacity.
-  struct RecordSlot {
-    std::uint64_t generation = 0;
-    std::uint32_t kind = 0;
-    bool live = false;
+  struct AllocationRecord {
+    enum class State : std::uint8_t { free, prepared, live, retiring };
+
+    AllocationId id{};
+    AllocationClass cls = AllocationClass::host;
+    std::uint64_t capacity_bytes = 0;
+    std::uint64_t refs = 0;
+    std::uint64_t leases = 0;
+    std::uint64_t slots = 0;
+    std::size_t retirement = 0;
+    State state = State::free;
   };
+
+  struct PublicationRecord {
+    bool used = false;
+    std::uint64_t residual_pending = 0;
+    std::uint64_t residual_slots = 0;
+    std::uint64_t publish_transfer_slots = 0;
+  };
+
+  struct RetirementRecord {
+    bool used = false;
+    std::size_t record = 0;
+  };
+
+  static constexpr std::size_t kNoRecord = static_cast<std::size_t>(-1);
 
   explicit Ledger(Limits limits) noexcept : limits_(limits) {}
 
@@ -171,6 +266,15 @@ private:
   }
   void observe_peak() noexcept;
 
+  [[nodiscard]] std::size_t find_record(const AllocationId &id) const noexcept;
+  [[nodiscard]] bool slot_conflict(const AllocationId &id) const noexcept;
+  void transition_to_retiring(std::size_t index) noexcept;
+  void retire_entries(std::span<const ChargeSet::Entry> entries) noexcept;
+  void complete_publication(std::size_t publication,
+                            std::span<const PreparationEntry> entries) noexcept;
+  void abort_publication(std::size_t publication,
+                         std::span<const PreparationEntry> entries) noexcept;
+
   Limits limits_{};
   std::uint64_t resident_ = 0;
   std::uint64_t pending_ = 0;
@@ -181,7 +285,9 @@ private:
   std::uint64_t rejections_ = 0;
   std::uint64_t active_grants_ = 0;
   std::vector<GrantSlot> grants_;
-  std::vector<RecordSlot> records_;
+  std::vector<AllocationRecord> allocations_;
+  std::vector<PublicationRecord> publications_;
+  std::vector<RetirementRecord> retirements_;
 };
 
 } // namespace edgellm

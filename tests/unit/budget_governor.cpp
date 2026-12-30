@@ -41,6 +41,10 @@
 
 namespace {
 
+using edgellm::AllocationClass;
+using edgellm::AllocationFact;
+using edgellm::AllocationId;
+using edgellm::ChargeSet;
 using edgellm::Ledger;
 using edgellm::LedgerSnapshot;
 using edgellm::MemoryEstimate;
@@ -146,6 +150,24 @@ make_ledger(std::uint64_t byte_limit, std::uint64_t slot_limit,
   return Ledger::create(limits);
 }
 
+[[nodiscard]] AllocationId alloc_id(std::uint64_t index) {
+  return AllocationId{1, 1, index, 1};
+}
+
+[[nodiscard]] edgellm::Result<ChargeSet>
+publish_single(Ledger &ledger, MemoryEstimate estimate, AllocationFact fact) {
+  auto reservation = ledger.try_reserve(estimate);
+  if (!reservation) {
+    return edgellm::fail<ChargeSet>(reservation.error());
+  }
+  const std::array<AllocationFact, 1> facts{fact};
+  auto prepared = ledger.prepare(reservation.value(), facts);
+  if (!prepared) {
+    return edgellm::fail<ChargeSet>(prepared.error());
+  }
+  return edgellm::ok(prepared.value().publish());
+}
+
 void test_exact_cap(const Profile &profile) {
   auto created = make_ledger(profile.byte_limit, profile.slot_limit,
                              profile.max_grants, profile.max_records);
@@ -154,11 +176,18 @@ void test_exact_cap(const Profile &profile) {
     return;
   }
   Ledger &ledger = *created.value();
-  // 40 bytes of weights and a 20-byte old root, a pool of two slots with one
-  // occupied, and another live grant for 10 temporary bytes.
-  CHECK(ledger.seed_resident(profile.weights_bytes, 0).has_value());
-  CHECK(ledger.seed_resident(profile.old_root_bytes, profile.occupied_slots)
-            .has_value());
+  // 40 bytes of weights and a 20-byte old root (real records), a pool of two
+  // slots with one occupied, and another live grant for 10 temporary bytes.
+  auto weights =
+      publish_single(ledger, MemoryEstimate{profile.weights_bytes, 0, 0, 0},
+                     AllocationFact{alloc_id(1), AllocationClass::weights,
+                                    profile.weights_bytes});
+  CHECK(weights.has_value());
+  auto old_root = publish_single(
+      ledger,
+      MemoryEstimate{profile.old_root_bytes, 0, profile.occupied_slots, 0},
+      AllocationFact{alloc_id(2), AllocationClass::kv, profile.old_root_bytes});
+  CHECK(old_root.has_value());
   auto live =
       ledger.try_reserve(MemoryEstimate{0, profile.pending_bytes, 0, 0});
   CHECK(live.has_value());
@@ -201,7 +230,16 @@ void run_competing(const CompetingLimits &limits, bool reverse) {
     return;
   }
   Ledger &ledger = *created.value();
-  CHECK(ledger.seed_resident(limits.baseline_resident, 0).has_value());
+  const std::uint64_t half = limits.baseline_resident / 2;
+  auto weights = publish_single(
+      ledger, MemoryEstimate{half, 0, 0, 0},
+      AllocationFact{alloc_id(1), AllocationClass::weights, half});
+  CHECK(weights.has_value());
+  auto host = publish_single(
+      ledger, MemoryEstimate{limits.baseline_resident - half, 0, 0, 0},
+      AllocationFact{alloc_id(2), AllocationClass::host,
+                     limits.baseline_resident - half});
+  CHECK(host.has_value());
   auto baseline =
       ledger.try_reserve(MemoryEstimate{0, limits.baseline_pending, 0, 0});
   CHECK(baseline.has_value());
@@ -291,10 +329,16 @@ void test_amend(const Profile &profile) {
     return;
   }
   Ledger &ledger = *created.value();
-  CHECK(ledger
-            .seed_resident(profile.weights_bytes + profile.old_root_bytes,
-                           profile.occupied_slots)
-            .has_value());
+  auto weights =
+      publish_single(ledger, MemoryEstimate{profile.weights_bytes, 0, 0, 0},
+                     AllocationFact{alloc_id(1), AllocationClass::weights,
+                                    profile.weights_bytes});
+  CHECK(weights.has_value());
+  auto old_root = publish_single(
+      ledger,
+      MemoryEstimate{profile.old_root_bytes, 0, profile.occupied_slots, 0},
+      AllocationFact{alloc_id(2), AllocationClass::kv, profile.old_root_bytes});
+  CHECK(old_root.has_value());
   auto other =
       ledger.try_reserve(MemoryEstimate{0, profile.pending_bytes, 0, 0});
   CHECK(other.has_value());
@@ -381,8 +425,22 @@ void test_overflow() {
     return;
   }
   Ledger &ledger = *created.value();
-  CHECK(ledger.seed_resident(std::numeric_limits<std::uint64_t>::max() - 5, 1)
-            .has_value());
+  const std::uint64_t near_max = std::numeric_limits<std::uint64_t>::max() - 5;
+  auto reservation = ledger.try_reserve(MemoryEstimate{near_max, 0, 1, 0});
+  CHECK(reservation.has_value());
+  if (!reservation) {
+    return;
+  }
+  const std::array<AllocationFact, 1> huge_facts{
+      AllocationFact{alloc_id(1), AllocationClass::kv, near_max}};
+  auto prepared = ledger.prepare(reservation.value(), huge_facts);
+  CHECK(prepared.has_value());
+  if (!prepared) {
+    return;
+  }
+  auto huge_set = prepared.value().publish();
+  CHECK(ledger.snapshot().resident == near_max);
+  CHECK(ledger.snapshot().occupied_slots == 1);
   const LedgerSnapshot before = ledger.snapshot();
 
   auto sum_overflow = ledger.try_reserve(MemoryEstimate{10, 0, 0, 0});
@@ -553,8 +611,16 @@ void test_move_and_rollback(const Profile &profile) {
     return;
   }
   Ledger &ledger = *created.value();
-  CHECK(ledger.seed_resident(profile.weights_bytes + profile.old_root_bytes, 0)
-            .has_value());
+  auto weights =
+      publish_single(ledger, MemoryEstimate{profile.weights_bytes, 0, 0, 0},
+                     AllocationFact{alloc_id(1), AllocationClass::weights,
+                                    profile.weights_bytes});
+  CHECK(weights.has_value());
+  auto host =
+      publish_single(ledger, MemoryEstimate{profile.old_root_bytes, 0, 0, 0},
+                     AllocationFact{alloc_id(2), AllocationClass::host,
+                                    profile.old_root_bytes});
+  CHECK(host.has_value());
   CHECK(ledger.snapshot().total == 60);
 
   auto acquired = ledger.try_reserve(profile.replacement);

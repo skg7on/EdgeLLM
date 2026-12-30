@@ -101,6 +101,11 @@ edgellm_add_fixture_test(edgellm_m2_04_budget T-M2-04.budget
   tests/unit/budget_governor.cpp edgellm_core "unit;conformance" 60)
 edgellm_use_json(edgellm_m2_04_budget)
 
+# The M2.04 allocation identity and reclaim test: backing-storage keying,
+# aliases, shared arenas, generation reuse, dense overlap and graph-cache caps.
+edgellm_add_fixture_test(edgellm_m2_04_identity T-M2-04.identity
+  tests/unit/allocation_ledger.cpp edgellm_core "unit;conformance" 60)
+
 # The immutable plan and private-write reservation run against the portable
 # built-ins; the translation unit also compiles the engine, model, cursor and
 # descriptor headers together so a name collision fails here.
