@@ -128,7 +128,7 @@
     ],
     "macos_debug_observation_rows": 400,
     "macos_release_observation_rows": 400,
-    "max_ledger_peak_bytes": 35808,
+    "max_ledger_peak_bytes": 40192,
     "max_backend_live_peak_bytes": 2968,
     "max_slots_used": 1,
     "cap_bytes": 1048576,
@@ -141,7 +141,7 @@
       "linux-arm64-asan",
       "linux-arm64-tsan"
     ],
-    "linux_ci_result": "7/7 T-M2-04 tests passed in all four presets (run 52756636797, head a07a34b)"
+    "linux_ci_result": "7/7 T-M2-04 tests passed in all four presets (run 52977881914, head 717d4bf9c1352277cb5cfdb5932c7a737ddec385)"
   },
   "retained_pool": {
     "pool_bytes": 512,
@@ -152,5 +152,5 @@
     "handles_and_record_states_constant": true,
     "after_explicit_reclaim_bytes": 0
   },
-  "raw_evidence": "raw/macos-arm64-{debug,release}/cycles.jsonl, acceptance.log, regression.log"
+  "raw_evidence": "raw/macos-arm64-{debug,release}/cycles.jsonl, acceptance.log, regression.log, raw/linux-arm64-ci-m2.04.log"
 }

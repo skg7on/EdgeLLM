@@ -7,12 +7,12 @@
     "apple-m5",
     "linux-arm64"
   ],
-  "revision": "a07a34baca0909cc4053ee10880bc8d875f198ed",
-  "code_revision": "a07a34baca0909cc4053ee10880bc8d875f198ed",
-  "evidence_revision": "5552d8abf38c10e713c1373f5a5a5abeb0d6abe4",
-  "revision_state": "`revision` and `code_revision` are the tested tree a07a34baca0909cc4053ee10880bc8d875f198ed, containing Tasks 1-7 of the M2.04 plan and the leaf-mutex fix for the TSan ledger-snapshot race. `evidence_revision` is the raw snapshot commit 5552d8abf38c10e713c1373f5a5a5abeb0d6abe4 whose tree holds the complete raw logs, JSONL observations, inventories, environment and red controls; the working tree keeps summary evidence only (README.md, gate.json, gate-inputs.json, accounting.json, pressure.json, footprint.json, capacity.json), with raw[] digests and reproduction commands in gate-inputs.json. A later metadata commit pins this value.",
-  "generated": "2026-12-30T13:19:41Z",
-  "reviewer": "Backend-owner review of M2.04 revision a07a34baca0909cc4053ee10880bc8d875f198ed is requested and not yet recorded. Evidence was self-verified on 2026-12-30 against the raw snapshot, local macOS ARM64 debug and release runs and fixed-head GitHub Actions Linux ARM64 CI run 52756636797 at the same head.",
+  "revision": "717d4bf9c1352277cb5cfdb5932c7a737ddec385",
+  "code_revision": "717d4bf9c1352277cb5cfdb5932c7a737ddec385",
+  "evidence_revision": "d20f2f2d900e32e388b2ed4814b8b2ca01a87ab7",
+  "revision_state": "`revision` and `code_revision` are the tested tree 717d4bf9c1352277cb5cfdb5932c7a737ddec385, containing Tasks 1-7 of the M2.04 plan, the leaf-mutex TSan fix and the review-fix wave for replay/preemption charge identity, slot/table sizing, step and load report reconciliation, worker report validation and stop handshake, teardown reclaim sweep, startup wake ordering, MLX staging quote and first-fit negotiation. `evidence_revision` is the raw snapshot commit d20f2f2d900e32e388b2ed4814b8b2ca01a87ab7 whose tree holds the complete raw logs, JSONL observations, inventories, environment and red controls; the working tree keeps summary evidence only (README.md, gate.json, gate-inputs.json, accounting.json, pressure.json, footprint.json, capacity.json), with raw[] digests and reproduction commands in gate-inputs.json. A later metadata commit pins this value.",
+  "generated": "2026-12-31T14:12:06Z",
+  "reviewer": "Backend-owner review of M2.04 revision 717d4bf9c1352277cb5cfdb5932c7a737ddec385 is requested and not yet recorded. Evidence was self-verified on 2026-12-31 against the raw snapshot, local macOS ARM64 debug and release runs and fixed-head GitHub Actions Linux ARM64 CI run 52977881914 at the same head.",
   "resolved_issues": [
     {
       "id": "tsan-ledger-snapshot-race",
@@ -23,7 +23,18 @@
         "artifacts/M2/M2.04/README.md",
         "artifacts/M2/M2.04/gate-inputs.json"
       ],
-      "reason": "Linux ARM64 TSan reported a data race between owner ledger mutations and EngineAccess::ledger_snapshot reads from the test thread (run 52752323167, ledger.cpp snapshot). Every public ledger mutation and diagnostic read now holds one leaf mutex that is never taken across a backend wait; fixed-head run 52756636797 passed all four Linux presets with 7/7 T-M2-04 cases and no sanitizer findings."
+      "reason": "Linux ARM64 TSan reported a data race between owner ledger mutations and EngineAccess::ledger_snapshot reads from the test thread (run 52752323167, ledger.cpp snapshot). Every public ledger mutation and diagnostic read now holds one leaf mutex that is never taken across a backend wait; later fixed-head runs 52756636797 and 52977881914 passed all four Linux presets with 7/7 T-M2-04 cases and no sanitizer findings."
+    },
+    {
+      "id": "pr111-max-review-wave",
+      "severity": "resolved-important-review-findings",
+      "target": "apple-m5,linux-arm64",
+      "fix": "717d4bf9c1352277cb5cfdb5932c7a737ddec385",
+      "evidence": [
+        "artifacts/M2/M2.04/README.md",
+        "artifacts/M2/M2.04/gate-inputs.json"
+      ],
+      "reason": "All 13 important and 2 minor findings from the max code review are fixed with regressions: non-committed displaced-root charge release and immediate proofed reclaim on close, slot limit slots+1 and record/grant tables sized from slots with matching host-baseline mailbox/ledger-table accounting, mandatory KV step fact and model-attributed load facts, MemoryReport::from validation of worker CHANGES/SAMPLE responses with 256-record buffers, malformed-record suppression before publication, ALLOCATOR_RETAINED and bounded HOST handling, pending-decision stop resolution, same-batch slot conflict rejection, reclaim result checking plus verified-teardown retiring sweep, wake installation before fallible startup, MLX staging temporary in quote_load, and first-fit profile alternatives. Fixed-head CI run 52977881914 passed all four presets at this revision."
     }
   ],
   "pins": {
@@ -33,9 +44,9 @@
     "gate_inputs": "artifacts/M2/M2.04/gate-inputs.json",
     "profile": "configs/test_profiles/memory.json",
     "workflow": ".github/workflows/linux-arm64-ci.yml",
-    "linux_ci_run": "https://github.com/skg7on/EdgeLLM/actions/runs/52756636797 (success at head a07a34baca0909cc4053ee10880bc8d875f198ed)",
-    "raw_snapshot": "5552d8abf38c10e713c1373f5a5a5abeb0d6abe4",
-    "red_controls": "5552d8abf38c10e713c1373f5a5a5abeb0d6abe4:artifacts/M2/M2.04/raw/red-controls.json"
+    "linux_ci_run": "https://github.com/skg7on/EdgeLLM/actions/runs/52977881914 (success at head 717d4bf9c1352277cb5cfdb5932c7a737ddec385)",
+    "raw_snapshot": "d20f2f2d900e32e388b2ed4814b8b2ca01a87ab7",
+    "red_controls": "d20f2f2d900e32e388b2ed4814b8b2ca01a87ab7:artifacts/M2/M2.04/raw/red-controls.json"
   },
   "rows": [
     {
@@ -316,7 +327,7 @@
     "withheld_footprint_row_status": "NOT_RUN",
     "withheld_package_status": "NOT_RUN",
     "withheld_package_cannot_pass": true,
-    "checked": "2026-12-30T13:19:41Z"
+    "checked": "2026-12-31T14:12:06Z"
   },
   "review_state": "Self-verified against the raw snapshot; backend-owner review requested and not yet recorded. Issue #21 stays open until the required evidence and implementation have been reviewed. Milestone rollup is left to M2 exit."
 }
