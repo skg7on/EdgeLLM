@@ -159,8 +159,9 @@ rather than reporting zero.
 - The max code review of PR #111 found 13 important and 2 minor issues in replay /
   preemption charge identity, slot and table sizing, report reconciliation and
   validation, teardown reclaim, startup wake ordering, MLX staging quote and
-  first-fit negotiation; all are fixed in `717d4bf9c1352277cb5cfdb5932c7a737ddec385` with regressions and their
-  red/green observations are recorded in `resolved_issues` and the raw snapshot.
+  first-fit negotiation; all are fixed in `717d4bf9c1352277cb5cfdb5932c7a737ddec385` with
+  regression coverage in the refreshed raw acceptance logs (the earlier task
+  red controls remain preserved in `raw/red-controls.json`).
 - The Mac footprint series uses the tiny dense MLX fixture, not an installed
   Qwen checkpoint; `capacity.json` marks installed Qwen rows `NOT_RUN` and tiny
   fixture rows do not qualify them.
