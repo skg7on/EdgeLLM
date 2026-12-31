@@ -990,6 +990,23 @@ void test_feature_bits_and_legacy_telemetry() {
       CHECK(governed.error().code() == StatusCode::unsupported_capability);
     }
     CHECK(fake::g_load_calls == before);
+
+    // First-fit negotiation skips an alternative whose required extension the
+    // table cannot provide and selects a later compatible choice after load.
+    auto probed = registry.open_device("unextended");
+    CHECK(probed.has_value());
+    if (probed) {
+      const std::array<ProfileRequest, 2> alternatives{
+          dense_request(ELLM_FEATURE_DENSE | ELLM_FEATURE_MEMORY_REPORT),
+          dense_request(ELLM_FEATURE_DENSE)};
+      const ModelSource load_source = make_source();
+      auto selected = std::move(probed.value()).load(load_source, alternatives);
+      CHECK(selected.has_value());
+      if (selected) {
+        CHECK(selected.value().profile().choice_index == 1);
+      }
+      CHECK(fake::g_load_calls == before + 1);
+    }
   }
 
   // A profile row advertising an extension the table does not provide fails

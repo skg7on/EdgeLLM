@@ -285,7 +285,7 @@ void DeviceWorker::attach_changes(WorkerReply &reply) {
   changes.tag = ELLM_MEMORY_REPORT_CHANGES;
   changes.reserved = 0;
   changes.acknowledged_serial = change_serial_;
-  std::array<ellm_memory_change, 128> records{};
+  std::array<ellm_memory_change, MemoryReport::kMaxChanges> records{};
   std::uint64_t count = 0;
   changes.changes = records.data();
   changes.change_capacity = records.size();
@@ -294,6 +294,13 @@ void DeviceWorker::attach_changes(WorkerReply &reply) {
     return session_->domain().api().telemetry(&changes.base);
   });
   if (status != ELLM_STATUS_OK || count > records.size()) {
+    reply.changes_complete = false;
+    return;
+  }
+  auto parsed = MemoryReport::from(changes);
+  if (!parsed) {
+    // A malformed batch is never copied or acknowledged; the owner enters
+    // containment instead of adopting forged records.
     reply.changes_complete = false;
     return;
   }
@@ -552,6 +559,17 @@ void DeviceWorker::stop_worker(AbandonPackage package, bool preserve) noexcept {
       return;
     }
     stopping_ = true;
+    // A worker still waiting for the owner's load decision can never process
+    // the stop command; reject the pending handshake so it reaches the command
+    // loop instead of hanging destruction.
+    {
+      std::lock_guard<std::mutex> decision_lock(decision_mutex_);
+      if (decision_ == LoadDecision::pending) {
+        rejection_ = StatusCode::cancelled;
+        decision_ = LoadDecision::rejected;
+      }
+    }
+    decision_cv_.notify_all();
     // Wait for any in-flight command and its unpublished reply to clear, then
     // hand the worker one explicit stop command so every retained handle is
     // released on the worker thread.
@@ -742,7 +760,7 @@ void DeviceWorker::loop(std::stop_token token) {
         changes.tag = ELLM_MEMORY_REPORT_CHANGES;
         changes.reserved = 0;
         changes.acknowledged_serial = 0;
-        std::array<ellm_memory_change, 64> records{};
+        std::array<ellm_memory_change, MemoryReport::kMaxChanges> records{};
         std::uint64_t count = 0;
         changes.changes = records.data();
         changes.change_capacity = records.size();
@@ -756,6 +774,8 @@ void DeviceWorker::loop(std::stop_token token) {
         } else if (count > records.size()) {
           init_error = Error(StatusCode::internal_invariant,
                              "worker: load change count overflow");
+        } else if (auto parsed = MemoryReport::from(changes); !parsed) {
+          init_error = parsed.error();
         } else {
           load_changes_.assign(records.begin(),
                                records.begin() +
@@ -1044,7 +1064,12 @@ WorkerReply DeviceWorker::execute(Command command) {
     reply.kind = WorkerReply::Kind::memory_sample;
     reply.status = to_status_code(status);
     if (status == ELLM_STATUS_OK) {
-      reply.memory_sample = sample;
+      auto parsed = MemoryReport::from(report);
+      if (!parsed) {
+        reply.status = parsed.error().code();
+      } else {
+        reply.memory_sample = sample;
+      }
     }
     return reply;
   }

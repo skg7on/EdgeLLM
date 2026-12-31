@@ -423,6 +423,19 @@ Result<PreparedCharges> Ledger::prepare(LedgerReservation &reservation,
       if (planned) {
         continue;
       }
+      // Two facts in one report must not describe the same physical backing
+      // slot under different generations: the second would publish a second
+      // live charge for one allocation.
+      for (const PreparationEntry &entry : entries) {
+        if (entry.id.domain == fact.id.domain &&
+            entry.id.arena == fact.id.arena &&
+            entry.id.index == fact.id.index &&
+            entry.id.generation != fact.id.generation) {
+          return fail<PreparedCharges>(
+              Error(StatusCode::invalid_argument,
+                    "ledger: allocation generation conflict"));
+        }
+      }
 
       const std::size_t existing = find_record(fact.id);
       if (existing != kNoRecord) {
@@ -649,6 +662,29 @@ Result<void> Ledger::reclaim(ReleaseProof proof) {
   }
   record = AllocationRecord{};
   return ok();
+}
+
+std::uint64_t Ledger::reclaim_retiring_on_teardown() noexcept {
+  std::lock_guard<std::mutex> lock(mutex_);
+  std::uint64_t reclaimed = 0;
+  for (AllocationRecord &record : allocations_) {
+    if (record.state != AllocationRecord::State::retiring || record.refs != 0 ||
+        record.leases != 0) {
+      continue;
+    }
+    if (resident_ < record.capacity_bytes ||
+        retiring_ < record.capacity_bytes) {
+      continue;
+    }
+    resident_ -= record.capacity_bytes;
+    retiring_ -= record.capacity_bytes;
+    if (record.retirement < retirements_.size()) {
+      retirements_[record.retirement] = RetirementRecord{};
+    }
+    record = AllocationRecord{};
+    ++reclaimed;
+  }
+  return reclaimed;
 }
 
 Result<void> Ledger::add_lease(const AllocationId &id) {

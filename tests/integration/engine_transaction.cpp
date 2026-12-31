@@ -287,6 +287,13 @@ struct MockBarrier {
   // Only return device loss from poll once this many submits have happened
   // (zero = any poll).
   std::atomic<std::uint32_t> poll_device_lost_after_submits{0};
+  // Return the recoverable invalid-source result only after this many submits
+  // (zero = first read).
+  std::atomic<std::uint32_t> result_invalid_source_after_submits{0};
+  // One-shot tampering with the next CHANGES response: 1 drop all records,
+  // 2 append reserved!=0, 3 append foreign-owner subject, 4 append an oversized
+  // HOST allocation.
+  std::atomic<int> report_fault{0};
   // Count backend sequence release attempts and attempts to close one
   // recorded candidate handle.
   std::atomic<std::uint32_t> sequence_release_attempts{0};
@@ -750,9 +757,15 @@ ellm_status wrap_poll(const ellm_poll_desc *desc) noexcept {
     completion.result = ELLM_HANDLE_INVALID;
     return status;
   }
+  const bool delayed_invalid_source =
+      fault_is(MockBarrier::result_invalid_source) && g_barrier != nullptr &&
+      g_barrier->result_invalid_source_after_submits.load() != 0 &&
+      g_barrier->submit_calls.load() <
+          g_barrier->result_invalid_source_after_submits.load();
   if (completion.completion_state == ELLM_COMPLETION_OK &&
       (fault_is(MockBarrier::result_io_error_partial) ||
-       fault_is(MockBarrier::result_invalid_source) ||
+       (fault_is(MockBarrier::result_invalid_source) &&
+        !delayed_invalid_source) ||
        fault_is(MockBarrier::result_invalid_source_always))) {
     // The readback wrapper will spoof the disposition; record the operation
     // error now so the owner sees a failed operation, not a bad success.
@@ -812,6 +825,10 @@ ellm_status wrap_read_result(const ellm_read_result_desc *desc) noexcept {
     row.processed_count = 0;
     row.state_disposition = ELLM_STATE_REPLACED;
   } else if (fault_is(MockBarrier::result_invalid_source) &&
+             (g_barrier == nullptr ||
+              g_barrier->result_invalid_source_after_submits.load() == 0 ||
+              g_barrier->submit_calls.load() >=
+                  g_barrier->result_invalid_source_after_submits.load()) &&
              consume_fault(MockBarrier::result_invalid_source)) {
     row.state_disposition = ELLM_STATE_INVALID;
   } else if (fault_is(MockBarrier::result_invalid_source_always)) {
@@ -923,6 +940,34 @@ ellm_status wrap_telemetry(const ellm_telemetry_desc *desc) noexcept {
             report->changes[index].class_id == ELLM_MEMORY_CLASS_KV) {
           report->changes[index].capacity_bytes = override_capacity;
         }
+      }
+    }
+    const int fault = g_barrier->report_fault.load();
+    if (fault != 0 && report->tag == ELLM_MEMORY_REPORT_CHANGES &&
+        report->changes != nullptr && report->change_count_out != nullptr &&
+        report->change_capacity != 0) {
+      std::uint64_t &count = *report->change_count_out;
+      if (fault == 1 && count > 0) {
+        g_barrier->report_fault.store(0);
+        count = 0;
+      } else if (fault >= 2 && count > 0 && count < report->change_capacity) {
+        g_barrier->report_fault.store(0);
+        ellm_memory_change extra = report->changes[count - 1];
+        extra.serial = extra.serial + 1;
+        extra.reserved = 0;
+        if (fault == 2) {
+          extra.reserved = 42;
+        } else if (fault == 3) {
+          extra.subject =
+              ellm_handle_make(ellm_handle_kind(extra.subject),
+                               ellm_handle_owner(extra.subject) + 1u, 1, 0);
+        } else if (fault == 4) {
+          extra.kind = ELLM_MEMORY_CHANGE_ALLOCATION;
+          extra.class_id = ELLM_MEMORY_CLASS_HOST;
+          extra.capacity_bytes = 1ull << 20;
+        }
+        report->changes[count] = extra;
+        count += 1;
       }
     }
   }
@@ -1057,13 +1102,18 @@ std::uint64_t host_baseline_bytes(const RawLimits &raw,
       static_cast<std::uint64_t>(raw.slots) *
       (static_cast<std::uint64_t>(raw.max_prompt_tokens) + raw.max_new_tokens) *
       sizeof(TokenId);
-  const std::uint64_t mailbox = static_cast<std::uint64_t>(raw.slots) *
-                                raw.mailbox_tokens * sizeof(TokenId);
+  const std::uint64_t mailbox =
+      static_cast<std::uint64_t>(raw.slots) *
+      (static_cast<std::uint64_t>(raw.mailbox_tokens) *
+           sizeof(edgellm::TokenEvent) +
+       sizeof(edgellm::TerminalEvent));
   const std::uint64_t controls = static_cast<std::uint64_t>(raw.slots) * 256u;
   const std::uint64_t plan = static_cast<std::uint64_t>(query_limit) *
                                  (sizeof(TokenId) + sizeof(std::uint32_t)) +
                              256u;
-  const std::uint64_t tables = 4096u + 256u * 88u + 96u + 4096u;
+  const std::uint64_t slots = static_cast<std::uint64_t>(raw.slots);
+  const std::uint64_t ledger_rows = (slots + 4u) + 3u * (slots * 2u + 8u);
+  const std::uint64_t tables = ledger_rows * 128u + 256u * 88u + 96u + 4096u;
   return ingress + history + mailbox + controls + plan + tables;
 }
 
@@ -3255,7 +3305,103 @@ void test_ledger_violation_contains() {
   CHECK(EngineAccess::ledger_snapshot(eng).pending == 0);
 }
 
-void run_transaction_matrix() { test_ledger_violation_contains(); }
+// A recoverable Retry after a committed prefix releases the displaced root's
+// charge with its physical close, so the replay's replacement allocation can
+// reuse the freed backend slot under a new generation without a ledger
+// generation conflict.
+void test_recoverable_replay_after_committed_prefix() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->result_invalid_source_after_submits.store(2);
+  rig.barrier->fault.store(MockBarrier::result_invalid_source);
+  auto handle = eng.submit(
+      make_spec(std::vector<TokenId>(kCanonical.begin(), kCanonical.end()), 2));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  const auto first = poll_token(eng, handle.value());
+  const auto second = poll_token(eng, handle.value());
+  CHECK(first.has_value() && *first == 258);
+  CHECK(second.has_value() && *second == 259);
+  CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
+  const EngineAccess::Diagnostics diagnostics = EngineAccess::diagnostics(eng);
+  CHECK(diagnostics.successful_restarts == 1);
+  CHECK(diagnostics.ledger_violations == 0);
+  CHECK(!diagnostics.quarantined);
+  CHECK(diagnostics.admission_open);
+  CHECK(backend_is_clean(eng));
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(EngineAccess::ledger_snapshot(eng).resident == kDefaultHostBaseline);
+}
+
+// A single-request-slot engine must be able to decode past its first token:
+// the ledger slot limit covers retained roots plus one transient candidate.
+void test_single_slot_engine_decodes() {
+  auto clock = std::make_shared<ManualClock>();
+  RawLimits raw = test_limits();
+  raw.slots = 1;
+  Rig rig = make_wrapped_engine(clock, raw);
+  Engine &eng = *rig.engine;
+  auto handle = eng.submit(
+      make_spec(std::vector<TokenId>(kCanonical.begin(), kCanonical.end()), 2));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  const auto first = poll_token(eng, handle.value());
+  const auto second = poll_token(eng, handle.value());
+  CHECK(first.has_value() && *first == 258);
+  CHECK(second.has_value() && *second == 259);
+  CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
+  CHECK(backend_is_clean(eng));
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(EngineAccess::ledger_snapshot(eng).resident ==
+        host_baseline_bytes(raw, 16));
+}
+
+// A missing KV allocation fact or a malformed/misattributed/oversized change
+// record in an accepted step reply is a reconciliation violation: output is
+// suppressed before publication and the engine enters containment.
+void test_step_report_violations_suppress_output() {
+  for (int mode = 1; mode <= 4; ++mode) {
+    auto clock = std::make_shared<ManualClock>();
+    Rig rig = make_wrapped_engine(clock);
+    Engine &eng = *rig.engine;
+    rig.barrier->report_fault.store(mode);
+    auto handle = eng.submit(make_spec({1, 2}, 1));
+    CHECK(handle.has_value());
+    if (!handle) {
+      return;
+    }
+    auto event = eng.poll(handle.value(), 5s);
+    CHECK(event.has_value());
+    if (event) {
+      CHECK(std::holds_alternative<TerminalEvent>(event.value()));
+      const auto *terminal = std::get_if<TerminalEvent>(&event.value());
+      if (terminal) {
+        CHECK(terminal->reason() == edgellm::EndReason::failed);
+      }
+    }
+    CHECK(wait_for([&] { return EngineAccess::diagnostics(eng).quarantined; },
+                   5s));
+    (void)EngineAccess::wait_owner_idle(eng, 5s);
+    const EngineAccess::Diagnostics diagnostics =
+        EngineAccess::diagnostics(eng);
+    CHECK(!diagnostics.admission_open);
+    CHECK(diagnostics.ledger_violations == 1);
+    rig.barrier->teardown_mode.store(1);
+    CHECK(eng.shutdown(10s).has_value());
+    CHECK(EngineAccess::ledger_snapshot(eng).resident == kDefaultHostBaseline);
+    CHECK(EngineAccess::ledger_snapshot(eng).pending == 0);
+  }
+}
+
+void run_transaction_matrix() {
+  test_ledger_violation_contains();
+  test_step_report_violations_suppress_output();
+}
 
 edgellm::PressureSample pressure_sample(std::uint64_t footprint) {
   edgellm::PressureSample sample;
@@ -3600,6 +3746,9 @@ void run_engine_matrix() {
       &test_budget_charge_includes_host_allowance);
   run("test_recoverable_invalid_source_replays",
       &test_recoverable_invalid_source_replays);
+  run("test_recoverable_replay_after_committed_prefix",
+      &test_recoverable_replay_after_committed_prefix);
+  run("test_single_slot_engine_decodes", &test_single_slot_engine_decodes);
   run("test_small_application_limit_fails_typed",
       &test_small_application_limit_fails_typed);
   run("test_shutdown_during_pending", &test_shutdown_during_pending);

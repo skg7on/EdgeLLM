@@ -1248,7 +1248,17 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
           return ELLM_STATUS_RESOURCE_EXHAUSTED;
         }
         resident += kModelMetadataBytes;
-        return backend::write_quote(report.estimate_out, resident, 0, 0, 0);
+        // Staging bound: while a shard is materialized the loader admits that
+        // shard's resident arrays plus the bounded JSON header frame
+        // (`data_start`) into its shard budget. The largest shard header is the
+        // conservative simultaneous temporary bound approved by the load grant.
+        std::uint64_t staging = 0;
+        for (const ValidatedCheckpoint::ShardExpectation &shard :
+             checkpoint.value().shards) {
+          staging = std::max(staging, shard.data_start);
+        }
+        return backend::write_quote(report.estimate_out, resident, staging, 0,
+                                    0);
       }
       case ELLM_MEMORY_REPORT_CHANGES:
         return state->memory.copy_changes(report);

@@ -212,6 +212,12 @@ public:
   // duplicate or stale proof never affects a successor allocation.
   [[nodiscard]] Result<void> reclaim(ReleaseProof proof);
 
+  // Verified teardown only: release every retiring charge whose references and
+  // leases have reached zero under the context-destruction proof. Returns the
+  // number of reclaimed records; records still referenced or leased stay
+  // charged.
+  [[nodiscard]] std::uint64_t reclaim_retiring_on_teardown() noexcept;
+
   // In-flight command leases on a live or retiring charge. Reclaim refuses
   // while any lease is outstanding.
   [[nodiscard]] Result<void> add_lease(const AllocationId &id);

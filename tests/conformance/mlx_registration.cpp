@@ -545,6 +545,7 @@ void test_memory_reports() {
   report.estimate_out = &quote;
   CHECK(api.telemetry(&report.base) == ELLM_STATUS_OK);
   CHECK(quote.resident_delta > 0);
+  CHECK(quote.temporary_peak > 0);
   CHECK(quote.slots == 0 && quote.margin == 0);
   auto parsed_quote = edgellm::MemoryReport::from(report);
   CHECK(parsed_quote.has_value());

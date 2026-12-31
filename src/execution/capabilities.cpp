@@ -611,15 +611,22 @@ ProbedDevice::load(const ModelSource &source,
       return fail<BackendSession>(invalid_request(index, what));
     }
   }
+  // Reject before loading only when no caller-supplied alternative can fit
+  // the validated table; a later alternative that fits still negotiates.
+  bool any_compatible = false;
   for (const ProfileRequest &choice : choices) {
     const std::uint32_t missing = choice.required_features &
                                   kTableBackedFeatureMask &
                                   ~provided_operations;
-    if (missing != 0) {
-      return fail<BackendSession>(
-          Error(StatusCode::unsupported_capability,
-                "requested extension feature is not provided by the backend"));
+    if (missing == 0) {
+      any_compatible = true;
+      break;
     }
+  }
+  if (!any_compatible) {
+    return fail<BackendSession>(
+        Error(StatusCode::unsupported_capability,
+              "requested extension feature is not provided by the backend"));
   }
 
   // 3. Load the model from the owned sized views.

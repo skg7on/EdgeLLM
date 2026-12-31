@@ -614,6 +614,9 @@ struct EngineImpl {
   // Owner-thread only: physical release identities absorbed from worker
   // change reports, awaiting a matching retire proof.
   std::vector<AllocationId> released_allocations;
+  // Owner-thread only: set by absorb_worker_changes when the latest reply
+  // carried an invalid, malformed or misattributed change report.
+  bool last_reply_violation = false;
   std::atomic<std::uint32_t> ledger_violations{0};
   std::atomic<std::uint64_t> recorded_exposure_bytes{0};
   std::atomic<bool> containment_requested{false};
@@ -1151,6 +1154,7 @@ void set_inflight(EngineImpl &impl, const MemoryEstimate &estimate) {
 void absorb_worker_changes(EngineImpl &impl,
                            const execution::WorkerReply &reply) {
   if (!impl.worker) {
+    impl.last_reply_violation = false;
     return;
   }
   const ellm_handle model = impl.worker->model_handle();
@@ -1175,6 +1179,7 @@ void absorb_worker_changes(EngineImpl &impl,
       }
     }
   }
+  impl.last_reply_violation = bad;
   if (bad) {
     impl.ledger_violations.fetch_add(1, std::memory_order_acq_rel);
     impl.containment_requested.store(true, std::memory_order_release);
@@ -1206,8 +1211,9 @@ std::uint64_t charge_capacity(EngineImpl &impl, const ChargeSet &set) {
 }
 
 // Retires one charge set and reclaims each entry only with a matching
-// physical-release record or verified context destruction. A missing proof
-// leaves the entry charged and records a discrepancy.
+// physical-release record or verified context destruction. A missing proof or
+// a refused reclaim leaves the record retiring and charged, records a
+// discrepancy and is retried by the verified-teardown sweep.
 void reclaim_charge(EngineImpl &impl, ChargeSet &&set, bool context_destroyed) {
   if (!impl.ledger || set.empty()) {
     return;
@@ -1230,9 +1236,43 @@ void reclaim_charge(EngineImpl &impl, ChargeSet &&set, bool context_destroyed) {
       continue;
     }
     auto proof = ReleaseProof::from(id, claims);
-    if (proof) {
-      (void)impl.ledger->reclaim(proof.value());
+    if (!proof) {
+      impl.ledger_violations.fetch_add(1, std::memory_order_acq_rel);
+      impl.containment_requested.store(true, std::memory_order_release);
+      continue;
     }
+    if (auto reclaimed = impl.ledger->reclaim(proof.value()); !reclaimed) {
+      impl.ledger_violations.fetch_add(1, std::memory_order_acq_rel);
+      impl.containment_requested.store(true, std::memory_order_release);
+    }
+  }
+}
+
+// True when every entry of `set` already has an absorbed physical-release
+// record. Used to release a charge immediately on a successful close even
+// while another request's worker cleanup is still pending.
+bool has_release_proofs(EngineImpl &impl, const ChargeSet &set) {
+  for (const ChargeSet::Entry &entry : set.entries()) {
+    if (std::find(impl.released_allocations.begin(),
+                  impl.released_allocations.end(),
+                  entry.id) == impl.released_allocations.end()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Verified teardown sweep: reclaims every retiring record whose references
+// and leases reached zero under the context-destruction proof and reports any
+// charge that still cannot be reclaimed.
+void sweep_retiring_charges(EngineImpl &impl) {
+  if (!impl.ledger) {
+    return;
+  }
+  (void)impl.ledger->reclaim_retiring_on_teardown();
+  if (impl.ledger->snapshot().retiring != 0) {
+    impl.ledger_violations.fetch_add(1, std::memory_order_acq_rel);
+    impl.containment_requested.store(true, std::memory_order_release);
   }
 }
 
@@ -1483,7 +1523,8 @@ bool route_close(EngineImpl &impl, std::size_t slot,
   // an empty close would otherwise wait for a reply that never comes.
   if (!sequence || !*sequence) {
     if (release_on_ack) {
-      if (impl.worker_cleanup_pending) {
+      if (impl.worker_cleanup_pending &&
+          !has_release_proofs(impl, *release_on_ack)) {
         retain_worker_charge(impl, slot, std::move(release_on_ack));
       } else {
         reclaim_charge(impl, std::move(*release_on_ack), false);
@@ -1508,7 +1549,8 @@ bool route_close(EngineImpl &impl, std::size_t slot,
     return false;
   }
   if (release_on_ack) {
-    if (impl.worker_cleanup_pending) {
+    if (impl.worker_cleanup_pending &&
+        !has_release_proofs(impl, *release_on_ack)) {
       retain_worker_charge(impl, slot, std::move(release_on_ack));
     } else {
       reclaim_charge(impl, std::move(*release_on_ack), false);
@@ -1814,19 +1856,23 @@ struct StepChargeOutcome {
 StepChargeOutcome materialize_step(EngineImpl &impl,
                                    execution::StepReservation &reservation,
                                    const execution::WorkerReply &reply,
-                                   ellm_handle candidate_handle) {
+                                   ellm_handle candidate_handle,
+                                   bool reply_violation) {
   StepChargeOutcome out;
   if (!impl.ledger) {
     return out;
   }
   const MemoryEstimate &estimate = reservation.estimate();
-  if (!reply.changes_complete) {
+  if (!reply.changes_complete || reply_violation) {
     out.violation = true;
     return out;
   }
   std::vector<AllocationFact> facts;
-  std::uint64_t kv_bytes = 0;
+  std::uint64_t resident_bytes = 0;
   std::uint64_t execution_bytes = 0;
+  std::uint64_t host_bytes = 0;
+  std::uint64_t kv_facts = 0;
+  bool has_kv = false;
   const auto add_checked = [](std::uint64_t &target, std::uint64_t value) {
     const auto sum =
         detail::checked_add(target, value, "engine: step allocation bytes");
@@ -1848,16 +1894,18 @@ StepChargeOutcome materialize_step(EngineImpl &impl,
       // command, so only a returned candidate must match its subject.
       if ((candidate_handle != ELLM_HANDLE_INVALID &&
            change.subject != candidate_handle) ||
-          facts.size() >= estimate.required_free_slots) {
+          kv_facts >= estimate.required_free_slots) {
         out.violation = true;
         return out;
       }
-      if (!add_checked(kv_bytes, change.capacity_bytes) ||
-          kv_bytes > estimate.extra_resident_bytes) {
+      if (!add_checked(resident_bytes, change.capacity_bytes) ||
+          resident_bytes > estimate.extra_resident_bytes) {
         out.violation = true;
-        out.exposure_bytes = kv_bytes;
+        out.exposure_bytes = resident_bytes;
         return out;
       }
+      ++kv_facts;
+      has_kv = true;
       facts.push_back(
           AllocationFact{AllocationId{change.domain, change.arena, change.index,
                                       change.generation},
@@ -1872,16 +1920,39 @@ StepChargeOutcome materialize_step(EngineImpl &impl,
       }
       break;
     case ELLM_MEMORY_CLASS_HOST:
+      // Host plan/control metadata is covered by the static baseline H. A
+      // reply claiming more host growth than the whole baseline is rejected.
+      if (!add_checked(host_bytes, change.capacity_bytes) ||
+          host_bytes > impl.host_storage) {
+        out.violation = true;
+        out.exposure_bytes = host_bytes;
+        return out;
+      }
+      break;
+    case ELLM_MEMORY_CLASS_ALLOCATOR_RETAINED:
+      // Retained allocator capacity is charged once as resident bytes against
+      // the approved resident estimate; it does not transfer a private slot.
+      if (!add_checked(resident_bytes, change.capacity_bytes) ||
+          resident_bytes > estimate.extra_resident_bytes) {
+        out.violation = true;
+        out.exposure_bytes = resident_bytes;
+        return out;
+      }
+      facts.push_back(AllocationFact{
+          AllocationId{change.domain, change.arena, change.index,
+                       change.generation},
+          AllocationClass::allocator_retained, change.capacity_bytes});
       break;
     default:
       out.violation = true;
       return out;
     }
   }
-  if (facts.empty()) {
-    // Nothing resident materialized: settle the unused balance once.
-    reservation.rollback();
-    clear_inflight(impl);
+  if (!has_kv || facts.empty()) {
+    // Every accepted dense step materializes its candidate KV root; a reply
+    // without that fact is a reconciliation violation, never an empty charge.
+    out.violation = true;
+    out.exposure_bytes = resident_bytes;
     return out;
   }
   auto prepared = impl.ledger->prepare(
@@ -1889,7 +1960,7 @@ StepChargeOutcome materialize_step(EngineImpl &impl,
       std::span<const AllocationFact>(facts.data(), facts.size()));
   if (!prepared) {
     out.violation = true;
-    out.exposure_bytes = kv_bytes;
+    out.exposure_bytes = resident_bytes;
     return out;
   }
   out.charge = prepared.value().publish();
@@ -1905,8 +1976,10 @@ void hold_violation(EngineImpl &impl, std::size_t slot,
                     execution::StepReservation &reservation,
                     std::optional<execution::ExecutionPlan> plan,
                     std::optional<SequenceHandle> candidate,
-                    std::uint64_t exposure_bytes) {
-  impl.ledger_violations.fetch_add(1, std::memory_order_acq_rel);
+                    std::uint64_t exposure_bytes, bool count_violation = true) {
+  if (count_violation) {
+    impl.ledger_violations.fetch_add(1, std::memory_order_acq_rel);
+  }
   if (exposure_bytes != 0) {
     impl.recorded_exposure_bytes.fetch_add(exposure_bytes,
                                            std::memory_order_acq_rel);
@@ -2035,6 +2108,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     return;
   }
   execution::WorkerReply reply = wait_worker(impl);
+  const bool reply_violation = impl.last_reply_violation;
 
   const auto retire = [&](bool commit) {
     return retire_worker(impl, step_id, commit);
@@ -2196,8 +2270,8 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   const ellm_handle candidate_raw = (fenced.candidate && *fenced.candidate)
                                         ? fenced.candidate->get()
                                         : ELLM_HANDLE_INVALID;
-  StepChargeOutcome charge_out =
-      materialize_step(impl, reservation, reply, candidate_raw);
+  StepChargeOutcome charge_out = materialize_step(
+      impl, reservation, reply, candidate_raw, reply_violation);
   if (charge_out.violation) {
     (void)lease.observe(
         execution::Observation{execution::ObservationKind::AbortCompletion,
@@ -2206,7 +2280,8 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
                           ticket.prior_kv, ticket.prior_kv + ticket.query_count,
                           false);
     hold_violation(impl, slot, reservation, std::move(fenced.plan),
-                   std::move(fenced.candidate), charge_out.exposure_bytes);
+                   std::move(fenced.candidate), charge_out.exposure_bytes,
+                   !reply_violation);
     return;
   }
   std::optional<ChargeSet> step_charge = std::move(charge_out.charge);
@@ -2355,9 +2430,19 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
       // it in the deferred entry.
       route_close(impl, slot, std::move(displaced), std::move(previous));
     } else {
-      // A replay keeps the logical prefix charge; a terminal close releases it
-      // through close_if_terminal once the physical source is gone.
-      route_close(impl, slot, std::move(displaced));
+      // The displaced physical root is closed while the old prefix charge is
+      // released on its close acknowledgment. Retaining the old charge past
+      // the close would leave a live ledger record for a freed backend slot
+      // and make a replay's replacement allocation fail as a generation
+      // conflict.
+      std::optional<ChargeSet> displaced_charge;
+      {
+        std::lock_guard<std::mutex> lock(impl.charge_mutex);
+        displaced_charge = std::move(state.retained_charge);
+        state.retained_charge.reset();
+      }
+      route_close(impl, slot, std::move(displaced),
+                  std::move(displaced_charge));
     }
   } else if (committed && previous) {
     reclaim_charge(impl, std::move(*previous), false);
@@ -2746,6 +2831,7 @@ void drain_shutdown_device(EngineImpl &impl) {
           telemetry_reply.telemetry.live_results == 0 &&
           telemetry_reply.telemetry.live_reservations == 0 &&
           telemetry_reply.telemetry.live_sequences == 0) {
+        sweep_retiring_charges(impl);
         impl.cleanup_verified = true;
         break;
       }
@@ -2785,6 +2871,7 @@ void drain_shutdown_device(EngineImpl &impl) {
       auto reply = wait_worker(impl);
       if (reply.kind == execution::WorkerReply::Kind::teardown &&
           reply.teardown.drained && reply.teardown.clean) {
+        sweep_retiring_charges(impl);
         impl.cleanup_verified = true;
         break;
       }
@@ -2941,6 +3028,9 @@ void wake_owner(EngineImpl &impl) {
 
 // Close admission and stop new claims at a single owner decision boundary.
 void request_shutdown(EngineImpl &impl) {
+  if (!impl.wake || !impl.ingress) {
+    return;
+  }
   {
     std::lock_guard<std::mutex> lock(impl.wake->mutex);
     impl.ingress->close();
@@ -2978,9 +3068,15 @@ EngineAccess::start(EngineLimits limits, std::shared_ptr<Clock> clock,
   if (!ingress) {
     return fail<std::unique_ptr<Engine>>(ingress.error());
   }
+  auto wake = std::make_shared<OwnerWake>();
+  auto wake_signal = std::make_shared<OwnerWakeSignal>(wake);
   std::unique_ptr<Engine> engine(new Engine());
   engine->impl_ = std::make_unique<EngineImpl>(limits);
   EngineImpl &impl = *engine->impl_;
+  // Install the wake state before any fallible construction so a partially
+  // built engine destroys cleanly through request_shutdown.
+  impl.wake = std::move(wake);
+  impl.wake_signal = std::move(wake_signal);
   impl.clock = std::move(clock);
   impl.source = std::move(source);
   impl.ingress = std::move(ingress.value());
@@ -2990,8 +3086,6 @@ EngineAccess::start(EngineLimits limits, std::shared_ptr<Clock> clock,
   impl.commands = std::make_unique<execution::CommandStream>();
   impl.states.resize(limits.slots());
   impl.controls.resize(limits.slots());
-  impl.wake = std::make_shared<OwnerWake>();
-  impl.wake_signal = std::make_shared<OwnerWakeSignal>(impl.wake);
   // Bind the wake handle before the owner starts so no completion or clock
   // advance can be missed.
   impl.clock->set_wake_signal(impl.wake_signal);
@@ -3028,14 +3122,20 @@ Result<HostStorageBreakdown> host_storage_breakdown(const EngineLimits &limits,
     return fail<HostStorageBreakdown>(history.error());
   }
   out.retained_history_bytes = history.value();
-  auto mailbox = detail::checked_mul(
-      slots, static_cast<std::uint64_t>(limits.mailbox_tokens()),
-      "host: mailbox tokens");
+  auto mailbox =
+      detail::checked_mul(static_cast<std::uint64_t>(limits.mailbox_tokens()),
+                          static_cast<std::uint64_t>(sizeof(TokenEvent)),
+                          "host: mailbox token ring bytes");
   if (!mailbox) {
     return fail<HostStorageBreakdown>(mailbox.error());
   }
-  mailbox = detail::checked_mul(mailbox.value(), sizeof(TokenId),
-                                "host: mailbox bytes");
+  mailbox = detail::checked_add(
+      mailbox.value(), static_cast<std::uint64_t>(sizeof(TerminalEvent)),
+      "host: mailbox terminal bytes");
+  if (!mailbox) {
+    return fail<HostStorageBreakdown>(mailbox.error());
+  }
+  mailbox = detail::checked_mul(slots, mailbox.value(), "host: mailbox bytes");
   if (!mailbox) {
     return fail<HostStorageBreakdown>(mailbox.error());
   }
@@ -3059,7 +3159,14 @@ Result<HostStorageBreakdown> host_storage_breakdown(const EngineLimits &limits,
     return fail<HostStorageBreakdown>(plan.error());
   }
   out.plan_storage_bytes = plan.value();
-  out.ledger_table_bytes = kHostLedgerTableBytes;
+  const std::uint64_t ledger_rows =
+      host_ledger_grants(slots) + host_ledger_records(slots) * 3;
+  auto ledger_table = detail::checked_mul(ledger_rows, kHostLedgerRowBytes,
+                                          "host: ledger table bytes");
+  if (!ledger_table) {
+    return fail<HostStorageBreakdown>(ledger_table.error());
+  }
+  out.ledger_table_bytes = ledger_table.value();
   out.report_table_bytes = kHostReportTableBytes;
   std::uint64_t total = 0;
   for (const std::uint64_t part :
@@ -3091,11 +3198,15 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   if (!host) {
     return fail<std::unique_ptr<Engine>>(host.error());
   }
+  const std::uint64_t slots = static_cast<std::uint64_t>(limits.slots());
   Ledger::Limits ledger_limits;
   ledger_limits.byte_limit = application_bytes;
-  ledger_limits.slot_limit = static_cast<std::uint64_t>(limits.slots());
-  ledger_limits.max_grants = 64;
-  ledger_limits.max_records = 64;
+  // Retained roots occupy up to `slots` occupied slots; every step reserves
+  // one additional private candidate slot. Grant and record tables are sized
+  // for the same live roots plus transient candidates.
+  ledger_limits.slot_limit = slots + 1;
+  ledger_limits.max_grants = host_ledger_grants(slots);
+  ledger_limits.max_records = host_ledger_records(slots);
   auto created_ledger = Ledger::create(ledger_limits);
   if (!created_ledger) {
     return fail<std::unique_ptr<Engine>>(created_ledger.error());
@@ -3142,9 +3253,13 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   const ellm_handle model = worker->model_handle();
   std::vector<AllocationFact> facts;
   for (const ellm_memory_change &change : worker->load_changes()) {
-    if (change.kind != ELLM_MEMORY_CHANGE_ALLOCATION ||
-        change.subject != model) {
+    if (change.kind != ELLM_MEMORY_CHANGE_ALLOCATION) {
       continue;
+    }
+    if (change.subject != model) {
+      return fail<std::unique_ptr<Engine>>(Error(
+          StatusCode::internal_invariant,
+          "engine: load allocation is not attributed to the loaded model"));
     }
     if (change.class_id >
         static_cast<std::uint32_t>(AllocationClass::allocator_retained)) {
@@ -3155,6 +3270,11 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
         AllocationId{change.domain, change.arena, change.index,
                      change.generation},
         static_cast<AllocationClass>(change.class_id), change.capacity_bytes});
+  }
+  if (facts.empty()) {
+    return fail<std::unique_ptr<Engine>>(
+        Error(StatusCode::internal_invariant,
+              "engine: load report has no model allocation record"));
   }
   auto load_prepared = ledger->prepare(
       load_reservation.value(),
@@ -3174,9 +3294,15 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
     return fail<std::unique_ptr<Engine>>(ingress.error());
   }
 
+  auto wake = std::make_shared<OwnerWake>();
+  auto wake_signal = std::make_shared<OwnerWakeSignal>(wake);
   std::unique_ptr<Engine> engine(new Engine());
   engine->impl_ = std::make_unique<EngineImpl>(limits);
   EngineImpl &impl = *engine->impl_;
+  // Install the wake state before any fallible construction so an engine that
+  // fails here is destroyed cleanly through request_shutdown.
+  impl.wake = std::move(wake);
+  impl.wake_signal = std::move(wake_signal);
   impl.clock = std::move(clock);
   impl.worker = std::move(worker);
   impl.ingress = std::move(ingress.value());
@@ -3207,13 +3333,8 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
         std::make_unique<BudgetGovernor>(std::move(governor).value());
     impl.pressure_info.configured = true;
   }
-  // Initialize the owner wake state before any fallible construction step, so
-  // an engine that fails here is destroyed cleanly (its destructor calls
-  // request_shutdown, which needs `wake`) instead of dereferencing null.
   impl.states.resize(limits.slots());
   impl.controls.resize(limits.slots());
-  impl.wake = std::make_shared<OwnerWake>();
-  impl.wake_signal = std::make_shared<OwnerWakeSignal>(impl.wake);
   impl.clock->set_wake_signal(impl.wake_signal);
   impl.worker->set_wake_signal(impl.wake_signal);
   impl.ingress->set_wake_signal(impl.wake_signal);

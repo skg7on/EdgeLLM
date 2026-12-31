@@ -1014,6 +1014,61 @@ void test_graph_cache_limits_and_reuse() {
   CHECK(!cache.unlease(a).has_value());
 }
 
+void test_same_batch_slot_conflict() {
+  // Two facts in one report naming the same physical slot under different
+  // generations must be rejected atomically: no second live charge.
+  auto created = make_ledger(200, 4, 16, 16);
+  CHECK(created.has_value());
+  if (!created) {
+    return;
+  }
+  Ledger &ledger = *created.value();
+  auto reservation = ledger.try_reserve(MemoryEstimate{40, 0, 2, 0});
+  CHECK(reservation.has_value());
+  if (!reservation) {
+    return;
+  }
+  const std::array<AllocationFact, 2> facts{
+      AllocationFact{make_id(1, 1, 7, 1), AllocationClass::kv, 20},
+      AllocationFact{make_id(1, 1, 7, 2), AllocationClass::kv, 20}};
+  auto prepared = ledger.prepare(reservation.value(), facts);
+  CHECK(!prepared.has_value());
+  if (!prepared) {
+    CHECK(prepared.error().code() == StatusCode::invalid_argument);
+  }
+  reservation.value().rollback();
+  CHECK(ledger.snapshot().resident == 0);
+  CHECK(ledger.snapshot().pending == 0);
+  CHECK(ledger.snapshot().retiring == 0);
+  CHECK(ledger.snapshot().slots == 0);
+}
+
+void test_teardown_sweeps_retiring() {
+  // A charge retired without a physical-release proof stays retiring and
+  // charged until verified teardown sweeps it under the context proof.
+  auto created = make_ledger(200, 4, 16, 16);
+  CHECK(created.has_value());
+  if (!created) {
+    return;
+  }
+  Ledger &ledger = *created.value();
+  const std::array<AllocationFact, 1> facts{
+      AllocationFact{make_id(1, 1, 3, 1), AllocationClass::kv, 20}};
+  auto charge = publish_facts(ledger, MemoryEstimate{20, 0, 1, 0}, facts);
+  CHECK(charge.has_value());
+  if (!charge) {
+    return;
+  }
+  ledger.retire(std::move(charge).value());
+  CHECK(ledger.snapshot().resident == 20);
+  CHECK(ledger.snapshot().retiring == 20);
+  CHECK(ledger.snapshot().slots == 0);
+  CHECK(ledger.reclaim_retiring_on_teardown() == 1);
+  CHECK(ledger.snapshot().resident == 0);
+  CHECK(ledger.snapshot().retiring == 0);
+  CHECK(ledger.reclaim_retiring_on_teardown() == 0);
+}
+
 } // namespace
 
 int main() {
@@ -1033,5 +1088,7 @@ int main() {
   test_release_proof_validation();
   test_graph_cache_validation_and_disabled();
   test_graph_cache_limits_and_reuse();
+  test_same_batch_slot_conflict();
+  test_teardown_sweeps_retiring();
   return edgellm::test::failures == 0 ? 0 : 1;
 }

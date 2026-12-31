@@ -120,13 +120,18 @@ std::uint64_t host_baseline(const RawLimits &raw, std::uint32_t query_limit) {
       static_cast<std::uint64_t>(raw.slots) *
       (static_cast<std::uint64_t>(raw.max_prompt_tokens) + raw.max_new_tokens) *
       sizeof(TokenId);
-  const std::uint64_t mailbox = static_cast<std::uint64_t>(raw.slots) *
-                                raw.mailbox_tokens * sizeof(TokenId);
+  const std::uint64_t mailbox =
+      static_cast<std::uint64_t>(raw.slots) *
+      (static_cast<std::uint64_t>(raw.mailbox_tokens) *
+           sizeof(edgellm::TokenEvent) +
+       sizeof(edgellm::TerminalEvent));
   const std::uint64_t controls = static_cast<std::uint64_t>(raw.slots) * 256u;
   const std::uint64_t plan = static_cast<std::uint64_t>(query_limit) *
                                  (sizeof(TokenId) + sizeof(std::uint32_t)) +
                              256u;
-  const std::uint64_t tables = 4096u + 256u * 88u + 96u + 4096u;
+  const std::uint64_t slots = static_cast<std::uint64_t>(raw.slots);
+  const std::uint64_t ledger_rows = (slots + 4u) + 3u * (slots * 2u + 8u);
+  const std::uint64_t tables = ledger_rows * 128u + 256u * 88u + 96u + 4096u;
   return ingress + history + mailbox + controls + plan + tables;
 }
 

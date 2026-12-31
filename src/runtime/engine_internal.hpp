@@ -247,7 +247,16 @@ void set_owner_decision_observer_for_test(OwnerDecisionObserver observer,
 // positions and bounded overhead), the ledger tables and the bounded memory
 // report buffers.
 inline constexpr std::uint64_t kHostControlBlockBytes = 256;
-inline constexpr std::uint64_t kHostLedgerTableBytes = 4096;
+// Conservative per-row allowance for the grant, allocation, publication and
+// retirement tables; sized from the validated request slots so every live
+// request root plus one transient candidate fits.
+inline constexpr std::uint64_t kHostLedgerRowBytes = 128;
+inline constexpr std::uint64_t host_ledger_grants(std::uint64_t slots) {
+  return slots + 4;
+}
+inline constexpr std::uint64_t host_ledger_records(std::uint64_t slots) {
+  return slots * 2 + 8;
+}
 inline constexpr std::uint64_t kHostReportTableBytes = 256 * 88 + 96 + 4096;
 inline constexpr std::uint64_t kHostPlanOverheadBytes = 256;
 // Confidence margin reserved with the owner-approved model load grant.
@@ -265,7 +274,10 @@ struct HostStorageBreakdown {
 };
 
 // Sizes the bounded host storage from validated limits and the query limit
-// with checked arithmetic. Any overflow is resource_exhausted.
+// with checked arithmetic. Any overflow is resource_exhausted. The mailbox
+// charge covers the actual TokenEvent ring cells plus the terminal cell per
+// slot; the ledger table charge covers grants plus allocation, publication and
+// retirement rows.
 [[nodiscard]] Result<HostStorageBreakdown>
 host_storage_breakdown(const EngineLimits &limits, std::uint32_t query_limit);
 

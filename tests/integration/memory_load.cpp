@@ -121,14 +121,19 @@ std::uint64_t host_baseline(const RawLimits &raw, std::uint32_t query_limit) {
       static_cast<std::uint64_t>(raw.slots) *
       (static_cast<std::uint64_t>(raw.max_prompt_tokens) + raw.max_new_tokens) *
       sizeof(edgellm::TokenId);
-  const std::uint64_t mailbox = static_cast<std::uint64_t>(raw.slots) *
-                                raw.mailbox_tokens * sizeof(edgellm::TokenId);
+  const std::uint64_t mailbox =
+      static_cast<std::uint64_t>(raw.slots) *
+      (static_cast<std::uint64_t>(raw.mailbox_tokens) *
+           sizeof(edgellm::TokenEvent) +
+       sizeof(edgellm::TerminalEvent));
   const std::uint64_t controls = static_cast<std::uint64_t>(raw.slots) * 256u;
   const std::uint64_t plan =
       static_cast<std::uint64_t>(query_limit) *
           (sizeof(edgellm::TokenId) + sizeof(std::uint32_t)) +
       256u;
-  const std::uint64_t tables = 4096u + 256u * 88u + 96u + 4096u;
+  const std::uint64_t slots = static_cast<std::uint64_t>(raw.slots);
+  const std::uint64_t ledger_rows = (slots + 4u) + 3u * (slots * 2u + 8u);
+  const std::uint64_t tables = ledger_rows * 128u + 256u * 88u + 96u + 4096u;
   return ingress + history + mailbox + controls + plan + tables;
 }
 
@@ -174,7 +179,14 @@ std::optional<MemoryEstimate> query_quote(const BackendRegistry &registry,
 
 // Test-only wrappers over a registered table. They count model payload loads
 // and inject deterministic failures at each startup phase.
-enum class Fault { none, load_error, negotiation_error, shrunk_quote };
+enum class Fault {
+  none,
+  load_error,
+  negotiation_error,
+  shrunk_quote,
+  empty_load_changes,
+  misattributed_load_subject
+};
 Fault g_fault = Fault::none;
 std::atomic<int> g_load_calls{0};
 ellm_backend_api g_base{};
@@ -201,15 +213,27 @@ ellm_status wrap_model_caps(const ellm_model_caps_desc *desc) noexcept {
 
 ellm_status wrap_telemetry(const ellm_telemetry_desc *desc) noexcept {
   const ellm_status status = g_base.telemetry(desc);
-  if (status == ELLM_STATUS_OK && g_fault == Fault::shrunk_quote &&
-      desc != nullptr &&
+  if (status == ELLM_STATUS_OK && g_fault != Fault::none && desc != nullptr &&
       desc->header.struct_size >=
           static_cast<std::uint32_t>(sizeof(ellm_memory_report_desc))) {
     const auto *report =
         reinterpret_cast<const ellm_memory_report_desc *>(desc);
-    if (report->tag == ELLM_MEMORY_REPORT_QUOTE_LOAD &&
+    if (g_fault == Fault::shrunk_quote &&
+        report->tag == ELLM_MEMORY_REPORT_QUOTE_LOAD &&
         report->estimate_out != nullptr) {
       report->estimate_out->resident_delta /= 2;
+    }
+    if (report->tag == ELLM_MEMORY_REPORT_CHANGES &&
+        report->change_count_out != nullptr && report->changes != nullptr) {
+      if (g_fault == Fault::empty_load_changes) {
+        *report->change_count_out = 0;
+      } else if (g_fault == Fault::misattributed_load_subject &&
+                 *report->change_count_out > 0) {
+        for (std::uint64_t index = 0; index < *report->change_count_out;
+             ++index) {
+          report->changes[index].subject = report->base.device;
+        }
+      }
     }
   }
   return status;
@@ -371,6 +395,44 @@ void test_load_failure_paths(const std::string &base_id) {
     CHECK(g_load_calls.load() == 1);
     g_fault = Fault::none;
   }
+
+  // A load report without any model allocation fact, or with its allocation
+  // attributed to the device instead of the loaded model, fails reconciliation.
+  for (const Fault fault :
+       {Fault::empty_load_changes, Fault::misattributed_load_subject}) {
+    BackendRegistry registry = builtins();
+    install_wrapped(registry, base_id, wrapped);
+    g_fault = fault;
+    auto failed = start_engine(std::move(registry), wrapped, source, raw,
+                               boundary + 4096);
+    CHECK(!failed.has_value());
+    if (!failed) {
+      CHECK(failed.error().code() == StatusCode::internal_invariant);
+    }
+    CHECK(g_load_calls.load() == 1);
+    g_fault = Fault::none;
+  }
+}
+
+// Destroying a started worker whose load handshake was never approved or
+// rejected must resolve the pending decision and stop cleanly.
+void test_pending_decision_destroy() {
+  BackendRegistry registry = builtins();
+  auto config =
+      BackendConfig::make(registry, "mock", make_source(), dense_request(),
+                          1ull << 26, kQueryLimit, std::nullopt);
+  CHECK(config.has_value());
+  if (!config) {
+    return;
+  }
+  auto started =
+      edgellm::execution::DeviceWorker::start(std::move(config).value());
+  CHECK(started.has_value());
+  if (!started) {
+    return;
+  }
+  started.value().reset();
+  CHECK(true);
 }
 
 } // namespace
@@ -380,5 +442,6 @@ int main() {
   test_load_boundary("cpu_ref");
   test_load_failure_paths("mock");
   test_load_failure_paths("cpu_ref");
+  test_pending_decision_destroy();
   return failures == 0 ? 0 : 1;
 }
