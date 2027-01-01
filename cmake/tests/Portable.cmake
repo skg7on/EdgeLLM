@@ -329,6 +329,33 @@ set_tests_properties(T-M2-04.pressure PROPERTIES
   LABELS "integration;fault"
   TIMEOUT 180)
 
+# M2.05 test-only replay library: the transition stream, the independent
+# lifecycle invariant checker and the deterministic mock/replay controls.
+add_library(edgellm_replay STATIC
+  tools/trace_replay/invariants.cpp)
+edgellm_configure_cxx(edgellm_replay PUBLIC)
+target_include_directories(edgellm_replay PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/tools")
+target_link_libraries(edgellm_replay PUBLIC edgellm_builtins_portable)
+
+# One driver with a mode per T-M2-05 case. Each mode exits non-zero on any
+# failed check, so a missing or skipped case is visible to CTest.
+add_executable(edgellm_m2_properties tests/property/lifecycle.cpp)
+edgellm_configure_cxx(edgellm_m2_properties PRIVATE)
+target_link_libraries(edgellm_m2_properties PRIVATE edgellm_replay)
+target_include_directories(edgellm_m2_properties PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tools")
+target_compile_definitions(edgellm_m2_properties PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+edgellm_use_json(edgellm_m2_properties)
+
+add_test(NAME T-M2-05.invariants
+  COMMAND edgellm_m2_properties invariants)
+set_tests_properties(T-M2-05.invariants PROPERTIES
+  LABELS "property;fault"
+  TIMEOUT 60)
+
 edgellm_add_fixture_test(edgellm_m1_tokenizer T-M1-06.tokenizer
   tests/golden/tokenizer.cpp edgellm_core "golden;unit" 60)
 edgellm_use_json(edgellm_m1_tokenizer)

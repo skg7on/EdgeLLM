@@ -1,0 +1,580 @@
+// Copyright 2026 EdgeLLM contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// T-M2-05 property driver. One binary, one mode per case:
+//   invariants     illegal reclaim detection and lifecycle mutations
+// Later tasks register clock, faults, replay, minimize, qualification and
+// stress modes on this same driver.
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <limits>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "test_support.hpp"
+#include "trace_replay/invariants.hpp"
+#include "trace_replay/transition.hpp"
+
+namespace {
+
+using edgellm::StatusCode;
+using edgellm::replay::Checker;
+using edgellm::replay::Code;
+using edgellm::replay::proof_context_destroyed;
+using edgellm::replay::proof_fenced;
+using edgellm::replay::proof_none;
+using edgellm::replay::proof_physical_release;
+using edgellm::replay::proof_proven_no_work;
+using edgellm::replay::TerminalReason;
+using edgellm::replay::Transition;
+using edgellm::replay::TransitionKind;
+using edgellm::replay::Violation;
+
+constexpr Checker::Limits kWitnessLimits{100, 4};
+
+Transition base_row(std::uint64_t seq, TransitionKind kind) {
+  Transition row;
+  row.seq = seq;
+  row.kind = kind;
+  return row;
+}
+
+// The valid 9-row witness: one admitted request (generation 3, epoch 7,
+// allocation A = 1, generation 1, device 9), a 20-byte/one-slot grant, a
+// cancelled terminal while the backend still owns KV, then the matching fence,
+// charge discard, acknowledged physical close and grant settlement.
+std::vector<Transition> valid_witness() {
+  std::vector<Transition> rows;
+  {
+    Transition row = base_row(1, TransitionKind::admit);
+    row.request = 1;
+    row.slot = 0;
+    row.generation = 3;
+    row.cursor_after = {5, 5, 0, 0};
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(2, TransitionKind::reserve);
+    row.request = 1;
+    row.epoch = 7;
+    row.bytes = 20;
+    row.slots = 1;
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(3, TransitionKind::submit_accepted);
+    row.request = 1;
+    row.slot = 0;
+    row.generation = 3;
+    row.epoch = 7;
+    row.command = 1;
+    row.device = 9;
+    row.allocation = 1;
+    row.allocation_generation = 1;
+    row.capacity_bytes = 20;
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(4, TransitionKind::cancel);
+    row.request = 1;
+    row.epoch = 7;
+    row.command = 1;
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(5, TransitionKind::publish_terminal);
+    row.request = 1;
+    row.epoch = 7;
+    row.reason = TerminalReason::cancelled;
+    row.status = StatusCode::cancelled;
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(6, TransitionKind::fence);
+    row.request = 1;
+    row.epoch = 7;
+    row.command = 1;
+    row.allocation = 1;
+    row.proof = proof_fenced;
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(7, TransitionKind::discard);
+    row.request = 1;
+    row.allocation = 1;
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(8, TransitionKind::physical_close);
+    row.request = 1;
+    row.allocation = 1;
+    row.proof = proof_physical_release;
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(9, TransitionKind::settle_grant);
+    row.request = 1;
+    row.epoch = 7;
+    row.command = 1;
+    rows.push_back(row);
+  }
+  return rows;
+}
+
+// A valid trace with two equal token values at distinct positions, a queued
+// delivery after both publications, a matching fence, a terminal, a discarded
+// charge, a proof-carrying reclaim and one grant settlement.
+std::vector<Transition> valid_emit_trace() {
+  std::vector<Transition> rows;
+  {
+    Transition row = base_row(1, TransitionKind::admit);
+    row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
+    row.cursor_after = {2, 2, 0, 0};
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(2, TransitionKind::reserve);
+    row.request = 1;
+    row.epoch = 1;
+    row.bytes = 20;
+    row.slots = 1;
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(3, TransitionKind::submit_accepted);
+    row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
+    row.epoch = 1;
+    row.command = 1;
+    row.device = 9;
+    row.allocation = 10;
+    row.allocation_generation = 1;
+    row.capacity_bytes = 20;
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(4, TransitionKind::progress);
+    row.request = 1;
+    row.epoch = 1;
+    row.command = 1;
+    row.cursor_before = {2, 2, 0, 0};
+    row.cursor_after = {2, 2, 2, 0};
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(5, TransitionKind::fence);
+    row.request = 1;
+    row.epoch = 1;
+    row.command = 1;
+    row.allocation = 10;
+    row.proof = proof_fenced;
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(6, TransitionKind::complete);
+    row.request = 1;
+    row.epoch = 1;
+    row.command = 1;
+    row.status = StatusCode::ok;
+    row.committed = true;
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(7, TransitionKind::emit);
+    row.request = 1;
+    row.epoch = 1;
+    row.command = 1;
+    row.position = 2;
+    row.token = 42;
+    row.cursor_before = {2, 2, 2, 0};
+    row.cursor_after = {2, 3, 2, 1};
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(8, TransitionKind::emit);
+    row.request = 1;
+    row.epoch = 1;
+    row.command = 1;
+    row.position = 3;
+    row.token = 42;
+    row.cursor_before = {2, 3, 2, 1};
+    row.cursor_after = {2, 4, 3, 2};
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(9, TransitionKind::deliver);
+    row.request = 1;
+    row.position = 2;
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(10, TransitionKind::publish_terminal);
+    row.request = 1;
+    row.epoch = 1;
+    row.reason = TerminalReason::max_tokens;
+    row.status = StatusCode::ok;
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(11, TransitionKind::discard);
+    row.request = 1;
+    row.allocation = 10;
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(12, TransitionKind::reclaim);
+    row.request = 1;
+    row.allocation = 10;
+    row.proof = proof_fenced | proof_physical_release;
+    row.proof_device = 9;
+    row.proof_allocation = 10;
+    row.proof_generation = 1;
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(13, TransitionKind::settle_grant);
+    row.request = 1;
+    row.epoch = 1;
+    row.command = 1;
+    rows.push_back(row);
+  }
+  return rows;
+}
+
+// The same trace with a refused physical close followed by a successful retry
+// acknowledgement instead of a direct reclaim.
+std::vector<Transition> valid_refused_retry_trace() {
+  std::vector<Transition> rows;
+  const std::vector<Transition> base = valid_emit_trace();
+  rows.insert(rows.end(), base.begin(), base.begin() + 11); // rows 1..11
+  {
+    Transition row = base_row(12, TransitionKind::refused_close);
+    row.request = 1;
+    row.allocation = 10;
+    row.status = StatusCode::resource_exhausted;
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(13, TransitionKind::physical_close);
+    row.request = 1;
+    row.allocation = 10;
+    row.proof = proof_physical_release;
+    rows.push_back(row);
+  }
+  {
+    Transition row = base_row(14, TransitionKind::settle_grant);
+    row.request = 1;
+    row.epoch = 1;
+    row.command = 1;
+    rows.push_back(row);
+  }
+  return rows;
+}
+
+std::optional<Violation> run_checker(const std::vector<Transition> &rows,
+                                     Checker::Limits limits = kWitnessLimits) {
+  Checker checker(limits);
+  for (const Transition &row : rows) {
+    if (auto violation = checker.observe(row)) {
+      return violation;
+    }
+  }
+  return checker.finish();
+}
+
+void test_illegal_reclaim() {
+  // Valid witness first: the exact same stream with a matching fence at row 6
+  // must drain cleanly.
+  const std::vector<Transition> valid = valid_witness();
+  Checker valid_checker(kWitnessLimits);
+  std::optional<Violation> first_invalid;
+  for (const Transition &row : valid) {
+    if (!first_invalid) {
+      first_invalid = valid_checker.observe(row);
+    }
+  }
+  const std::optional<Violation> valid_failure =
+      first_invalid ? first_invalid : valid_checker.finish();
+  CHECK(!valid_failure);
+
+  // Mutation: row 6 reclaims allocation A immediately instead of observing the
+  // fence. The command still holds its lease on A, so the reclaim is illegal
+  // even though every byte balance would balance at drain.
+  const std::uint64_t a = 1;
+  std::vector<Transition> mutated = valid;
+  {
+    Transition row = base_row(6, TransitionKind::reclaim);
+    row.request = 1;
+    row.epoch = 7;
+    row.command = 1;
+    row.allocation = a;
+    row.proof = proof_fenced | proof_physical_release;
+    row.proof_device = 9;
+    row.proof_allocation = a;
+    row.proof_generation = 1;
+    mutated[5] = row;
+  }
+  std::optional<Violation> bad;
+  Checker checker(kWitnessLimits);
+  for (const Transition &row : mutated) {
+    if (!bad) {
+      bad = checker.observe(row);
+    }
+  }
+  CHECK(!valid_failure);
+  CHECK(bad && bad->code == Code::reclaim_while_leased);
+  CHECK(bad && bad->seq == 6 && bad->allocation == a);
+}
+
+// Runs `rows` and requires the first violation to be `expected` at `seq`.
+bool expect_violation(const std::vector<Transition> &rows, Code expected,
+                      std::uint64_t seq,
+                      Checker::Limits limits = kWitnessLimits) {
+  const std::optional<Violation> first = run_checker(rows, limits);
+  if (!first) {
+    std::fprintf(stderr, "FAIL: expected %s at seq %llu, stream accepted\n",
+                 std::string(edgellm::replay::code_name(expected)).c_str(),
+                 static_cast<unsigned long long>(seq));
+    return false;
+  }
+  if (first->code != expected || first->seq != seq) {
+    std::fprintf(stderr,
+                 "FAIL: expected %s at seq %llu, observed %s at seq %llu\n",
+                 std::string(edgellm::replay::code_name(expected)).c_str(),
+                 static_cast<unsigned long long>(seq),
+                 std::string(edgellm::replay::code_name(first->code)).c_str(),
+                 static_cast<unsigned long long>(first->seq));
+    return false;
+  }
+  return true;
+}
+
+void test_mutations() {
+  unsigned detected = 0;
+
+  // 1. Repeated terminal in another epoch: a second publication for the same
+  // request is illegal even though it names a different epoch.
+  {
+    std::vector<Transition> rows = valid_emit_trace();
+    Transition row = base_row(14, TransitionKind::publish_terminal);
+    row.request = 1;
+    row.epoch = 2;
+    row.reason = TerminalReason::cancelled;
+    row.status = StatusCode::cancelled;
+    rows.push_back(row);
+    CHECK(expect_violation(rows, Code::duplicate_terminal, 14));
+    ++detected;
+  }
+
+  // 2. Duplicate emitted position.
+  {
+    std::vector<Transition> rows = valid_emit_trace();
+    rows[7].position = 2;
+    CHECK(expect_violation(rows, Code::duplicate_emitted_position, 8));
+    ++detected;
+  }
+
+  // 3. Emission after the logical terminal.
+  {
+    std::vector<Transition> rows = valid_emit_trace();
+    rows.resize(10); // through publish_terminal at seq 10
+    Transition row = base_row(11, TransitionKind::emit);
+    row.request = 1;
+    row.position = 4;
+    row.token = 42;
+    row.cursor_before = {2, 4, 3, 2};
+    row.cursor_after = {2, 5, 3, 3};
+    rows.push_back(row);
+    CHECK(expect_violation(rows, Code::emission_after_terminal, 11));
+    ++detected;
+  }
+
+  // 4. Cursor gap: position 4 is emitted when position 3 is next.
+  {
+    std::vector<Transition> rows = valid_emit_trace();
+    rows[7].position = 4;
+    CHECK(expect_violation(rows, Code::cursor_gap, 8));
+    ++detected;
+  }
+
+  // 5. Wrong proof identity: the reclaim proof names another allocation.
+  {
+    std::vector<Transition> rows = valid_emit_trace();
+    rows[11].proof_allocation = 11;
+    CHECK(expect_violation(rows, Code::wrong_proof_identity, 12));
+    ++detected;
+  }
+
+  // 6. Charge dropped after a refused close: a proof-carrying reclaim cannot
+  // free a charge whose physical close was refused and not acknowledged.
+  {
+    const std::vector<Transition> valid_refused = valid_refused_retry_trace();
+    CHECK(!run_checker(valid_refused));
+    std::vector<Transition> rows = valid_refused;
+    Transition row = base_row(13, TransitionKind::reclaim);
+    row.request = 1;
+    row.allocation = 10;
+    row.proof = proof_fenced | proof_physical_release;
+    row.proof_device = 9;
+    row.proof_allocation = 10;
+    row.proof_generation = 1;
+    rows[12] = row;
+    CHECK(expect_violation(rows, Code::charge_dropped_on_refused_close, 13));
+    ++detected;
+  }
+
+  // 7. Duplicate free: a second physical close of the same allocation.
+  {
+    std::vector<Transition> rows = valid_emit_trace();
+    Transition row = base_row(14, TransitionKind::physical_close);
+    row.request = 1;
+    row.allocation = 10;
+    row.proof = proof_physical_release;
+    rows.push_back(row);
+    CHECK(expect_violation(rows, Code::duplicate_free, 14));
+    ++detected;
+  }
+
+  // 8. Cap 101/100.
+  {
+    std::vector<Transition> rows = valid_witness();
+    rows[1].bytes = 101;
+    CHECK(expect_violation(rows, Code::cap_exceeded, 2));
+    ++detected;
+  }
+
+  // 9. Slot exhaustion: five slots against a four-slot limit.
+  {
+    std::vector<Transition> rows = valid_witness();
+    rows[1].slots = 5;
+    CHECK(expect_violation(rows, Code::slot_exhausted, 2));
+    ++detected;
+  }
+
+  // 10. Checked-add overflow on a second reservation.
+  {
+    std::vector<Transition> rows = valid_witness();
+    Transition second = base_row(3, TransitionKind::reserve);
+    second.request = 1;
+    second.epoch = 7;
+    second.bytes = std::numeric_limits<std::uint64_t>::max();
+    second.slots = 0;
+    rows[2] = second;
+    CHECK(expect_violation(rows, Code::arithmetic_overflow, 3));
+    ++detected;
+  }
+
+  // Finish obligations: an accepted request with no terminal.
+  {
+    std::vector<Transition> rows = valid_witness();
+    rows.resize(4); // admit, reserve, submit, cancel; no terminal published
+    const std::optional<Violation> first = run_checker(rows, kWitnessLimits);
+    CHECK(first && first->code == Code::missing_terminal &&
+          first->request == 1);
+    ++detected;
+  }
+
+  // Finish obligations: a terminal published while the allocation survives.
+  {
+    std::vector<Transition> rows = valid_witness();
+    rows.erase(rows.begin() + 7); // drop the physical close (seq 8)
+    for (std::size_t i = 7; i < rows.size(); ++i) {
+      rows[i].seq = i + 1;
+    }
+    const std::optional<Violation> first = run_checker(rows, kWitnessLimits);
+    CHECK(first && first->code == Code::surviving_handle && first->seq == 0);
+    ++detected;
+  }
+
+  // Permitted: two equal token values at distinct positions and a queued
+  // delivery after later publications.
+  {
+    const std::vector<Transition> rows = valid_emit_trace();
+    CHECK(!run_checker(rows, kWitnessLimits));
+    std::vector<Transition> delivered = rows;
+    Transition row = base_row(14, TransitionKind::deliver);
+    row.request = 1;
+    row.position = 3;
+    delivered.push_back(row);
+    CHECK(!run_checker(delivered, kWitnessLimits));
+  }
+
+  // Permitted: reuse after a safe generation advance.
+  {
+    std::vector<Transition> rows = valid_emit_trace();
+    {
+      Transition row = base_row(14, TransitionKind::admit);
+      row.request = 2;
+      row.slot = 0;
+      row.generation = 2;
+      row.cursor_after = {3, 3, 0, 0};
+      rows.push_back(row);
+    }
+    {
+      Transition row = base_row(15, TransitionKind::publish_terminal);
+      row.request = 2;
+      row.reason = TerminalReason::cancelled;
+      row.status = StatusCode::cancelled;
+      rows.push_back(row);
+    }
+    CHECK(!run_checker(rows, kWitnessLimits));
+
+    // Reuse with a generation that does not advance is rejected.
+    std::vector<Transition> stale = rows;
+    stale[13].generation = 1;
+    CHECK(expect_violation(stale, Code::stale_generation, 14));
+    ++detected;
+
+    // Reuse while the prior request still holds its grant is rejected.
+    std::vector<Transition> early = valid_witness();
+    Transition admit = base_row(6, TransitionKind::admit);
+    admit.request = 2;
+    admit.slot = 0;
+    admit.generation = 4;
+    admit.cursor_after = {2, 2, 0, 0};
+    early[5] = admit;
+    CHECK(expect_violation(early, Code::slot_reuse_while_live, 6));
+    ++detected;
+  }
+
+  CHECK(detected > 0);
+  std::printf("T-M2-05.invariants mutations_detected=%u\n", detected);
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+  const std::string_view mode =
+      argc > 1 ? std::string_view(argv[1]) : std::string_view("invariants");
+  if (mode == "invariants") {
+    test_illegal_reclaim();
+    test_mutations();
+  } else {
+    std::fprintf(stderr, "unknown mode: %.*s\n", static_cast<int>(mode.size()),
+                 mode.data());
+    return 2;
+  }
+  if (edgellm::test::failures != 0) {
+    std::fprintf(stderr, "%d check(s) failed\n", edgellm::test::failures);
+    return 1;
+  }
+  return 0;
+}
