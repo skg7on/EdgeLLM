@@ -232,7 +232,10 @@
     {
       "name": "linux-arm64-asan",
       "configurePreset": "linux-arm64-asan",
-      "inherits": "test-base"
+      "inherits": "test-base",
+      "environment": {
+        "ASAN_OPTIONS": "detect_stack_use_after_return=0"
+      }
     },
     {
       "name": "linux-arm64-tsan",

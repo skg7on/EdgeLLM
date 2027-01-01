@@ -196,6 +196,49 @@ whether a quarantined context was destroyed. The C++ core maps these to
 `execution::SubmitOutcome = std::variant<RejectedNoWork, AcceptedEvent,
 Unproven>`; only `AcceptedEvent` owns a validated event handle.
 
+### 4.3 M2.04 memory-report extension
+
+`ELLM_FEATURE_MEMORY_REPORT` (`1u << 10`) extends the existing telemetry slot
+without adding a dispatch-table slot or changing any existing record or offset.
+The caller passes the address of `ellm_memory_report_desc.base` (an
+`ellm_telemetry_desc`) and declares the full `ellm_memory_report_desc` size in
+`base.header.struct_size`. A legacy telemetry call declares exactly
+`sizeof(ellm_telemetry_desc)` and reaches the original operation unchanged; a
+declared size between the two is a malformed partial extension and is rejected.
+The tag selects one of three queries, and `reserved` must be zero.
+
+| Query | Inputs | Output |
+|---|---|---|
+| `quote_load` | the sized model source on an open device | an `ellm_memory_estimate` before materialization |
+| `changes` | an acknowledged serial and an output buffer/capacity | ordered allocation lifecycle records since that serial |
+| `sample` | none | one observation record with availability flags |
+
+Every change record carries a strictly increasing per-device `serial`, the
+device lifetime, the owning subject handle and its load or step serial, the
+physical backing identity `(domain, arena, index, generation)`, the class
+(W/K/X/H/A), the byte capacity and a zero `reserved` word. Kind is one of
+allocation, alias, retain, retire or physical release. A backend preserves
+changes across failed calls and after a subject handle closes until the caller
+acknowledges them; `changes` preflights the output capacity, refuses
+truncation without modifying the log, and fails closed if bounded-log overflow
+dropped an unacknowledged serial. `sample` marks each observation available
+only when that backend actually maintains it; unavailable values are zero and
+never fabricated from aggregate counters. The built-in mock and CPU reference
+backends maintain an independent live-allocation table with bounded
+high-water counters; MLX reports its modeled weights/KV/logits terms and
+exposes the opaque execution envelope separately through the
+reserved-envelope availability bit.
+
+A profile row may advertise the feature only when the validated table provides
+it. A caller that requires it for governed execution is refused with
+`unsupported_capability` before `load_model` when the table lacks the bit;
+legacy registration and plain telemetry remain unchanged. The portable
+`MemoryReport::from(const ellm_memory_report_desc&)` validates the descriptor
+size, tag, reserved fields, pointer/count pairs, device owner, backing
+generation and monotonic serial order before copying effects into bounded
+owned storage. LP64 sizes are `ellm_memory_change` 88, `ellm_memory_sample`
+96 and `ellm_memory_report_desc` 88 bytes.
+
 ### 5. M2 and M6 ownership
 
 | Item | M0.06 locks | M2 may change | M6 freezes |

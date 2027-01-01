@@ -40,6 +40,7 @@
 #include "model/limits.hpp"
 #include "model/spec.hpp"
 #include "runtime/engine_internal.hpp"
+#include "state/ledger.hpp"
 #include "state/local_budget.hpp"
 #include "state/sequence_cursor.hpp"
 #include "test_support.hpp"
@@ -346,11 +347,115 @@ void test_rollback_once() {
         budget.reserved_peak_bytes() == 0);
 }
 
+void test_ledger_step_reservation() {
+  using edgellm::AllocationClass;
+  using edgellm::AllocationFact;
+  using edgellm::AllocationId;
+  using edgellm::ChargeSet;
+  using edgellm::Ledger;
+  using edgellm::LedgerSnapshot;
+  Ledger::Limits limits;
+  limits.byte_limit = 100;
+  limits.slot_limit = 2;
+  limits.max_grants = 8;
+  limits.max_records = 8;
+  auto created = Ledger::create(limits);
+  CHECK(created.has_value());
+  if (!created) {
+    return;
+  }
+  Ledger &ledger = *created.value();
+  auto baseline_reservation = ledger.try_reserve(MemoryEstimate{60, 0, 0, 0});
+  CHECK(baseline_reservation.has_value());
+  const AllocationFact baseline_fact{AllocationId{1, 0, 0, 1},
+                                     AllocationClass::host, 60};
+  auto baseline_prepared =
+      ledger.prepare(baseline_reservation.value(),
+                     std::span<const AllocationFact>(&baseline_fact, 1));
+  CHECK(baseline_prepared.has_value());
+  if (!baseline_prepared) {
+    return;
+  }
+  ChargeSet baseline = baseline_prepared.value().publish();
+  CHECK(ledger.snapshot().resident == 60);
+
+  WriterSlot writer;
+  const MemoryEstimate fit{20, 16, 1, 4};
+  auto over =
+      StepReservation::acquire(ledger, MemoryEstimate{21, 16, 1, 4}, writer);
+  CHECK(!over.has_value());
+  if (!over) {
+    CHECK(over.error().code() == StatusCode::resource_exhausted);
+  }
+  CHECK(!writer.occupied());
+  CHECK(ledger.snapshot().resident == 60 && ledger.snapshot().pending == 0);
+
+  auto acquired = StepReservation::acquire(ledger, fit, writer);
+  CHECK(acquired.has_value());
+  if (!acquired) {
+    return;
+  }
+  CHECK(writer.occupied());
+  CHECK(acquired.value().ledger_backed());
+  CHECK(acquired.value().grant().active());
+  LedgerSnapshot snapshot = ledger.snapshot();
+  CHECK(snapshot.resident == 60 && snapshot.pending == 40 &&
+        snapshot.total == 100 && snapshot.slots == 1);
+
+  // The capacity-one writer slot refuses a second owner even when the other
+  // ledger has ample room, and takes nothing from it.
+  auto ample = Ledger::create(Ledger::Limits{1000, 4, 8, 8});
+  CHECK(ample.has_value());
+  if (ample) {
+    auto second = StepReservation::acquire(*ample.value(), fit, writer);
+    CHECK(!second.has_value());
+    CHECK((*ample.value()).snapshot().total == 0);
+  }
+
+  StepReservation moved = std::move(acquired.value());
+  CHECK(moved.active() && !acquired.value().active());
+  CHECK(writer.occupied());
+
+  // Reconcile a materialized 20-byte KV root through the owned grant. The
+  // published ChargeSet owns the charge; commit only releases the writer.
+  const AllocationFact kv_fact{AllocationId{1, 1, 2, 1}, AllocationClass::kv,
+                               20};
+  auto prepared = ledger.prepare(moved.grant(),
+                                 std::span<const AllocationFact>(&kv_fact, 1));
+  CHECK(prepared.has_value());
+  if (!prepared) {
+    return;
+  }
+  ChargeSet published = prepared.value().publish();
+  snapshot = ledger.snapshot();
+  CHECK(snapshot.resident == 80 && snapshot.pending == 0 &&
+        snapshot.total == 80 && snapshot.slots == 1);
+  CHECK(!moved.grant().active());
+  auto committed = moved.commit();
+  CHECK(!committed.has_value());
+  CHECK(!writer.occupied());
+
+  // An unconsumed ledger grant rolls back exactly once on destruction.
+  {
+    auto again =
+        StepReservation::acquire(ledger, MemoryEstimate{10, 0, 0, 0}, writer);
+    CHECK(again.has_value());
+    CHECK(ledger.snapshot().total == 90);
+  }
+  snapshot = ledger.snapshot();
+  CHECK(snapshot.resident == 80 && snapshot.pending == 0 &&
+        snapshot.total == 80 && snapshot.slots == 1);
+  CHECK(!writer.occupied());
+  (void)published;
+  (void)baseline;
+}
+
 } // namespace
 
 int main() {
   test_owned_query_at_nonzero_offset();
   test_plan_rejects_bad_input();
   test_rollback_once();
+  test_ledger_step_reservation();
   return edgellm::test::failures == 0 ? 0 : 1;
 }

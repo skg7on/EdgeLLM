@@ -28,7 +28,8 @@ namespace edgellm {
 // model contract: it lets the engine recognize the scripted fault authority
 // without matching a literal backend id, so a wrapped mock still exercises the
 // recoverable-fault path. It backs no dispatch slot and needs no table entry.
-inline constexpr std::uint32_t kScriptedFaultFeature = 1u << 10;
+// The highest bit keeps it clear of the public feature bits allocated above.
+inline constexpr std::uint32_t kScriptedFaultFeature = 1u << 31;
 
 // Every negotiated feature bit the core understands. Anything else is an
 // invented value and fails closed rather than being ignored. Shared by the
@@ -39,7 +40,7 @@ inline constexpr std::uint32_t kKnownFeatureMask =
     ELLM_FEATURE_RAGGED_BATCH | ELLM_FEATURE_SNAPSHOT |
     ELLM_FEATURE_DEVICE_SAMPLING | ELLM_FEATURE_PREFIX_SHARING |
     ELLM_FEATURE_COPY | ELLM_FEATURE_ROLLBACK | ELLM_FEATURE_TRANSACTION |
-    kScriptedFaultFeature;
+    ELLM_FEATURE_MEMORY_REPORT | kScriptedFaultFeature;
 
 // Feature bits that require a matching optional dispatch entry. A caps row may
 // advertise one of these only when the validated table provides it.
@@ -51,7 +52,7 @@ inline constexpr std::uint32_t kOptionalFeatureMask =
 // still require the dispatch table to advertise the bit before a profile row
 // or a caller may rely on them.
 inline constexpr std::uint32_t kTransactionFeatureMask =
-    ELLM_FEATURE_TRANSACTION;
+    ELLM_FEATURE_TRANSACTION | ELLM_FEATURE_MEMORY_REPORT;
 
 inline constexpr std::uint32_t kTableBackedFeatureMask =
     kOptionalFeatureMask | kTransactionFeatureMask;

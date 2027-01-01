@@ -32,6 +32,7 @@
 #include <edgellm/backend/registry.hpp>
 
 #include <common/handle_table.hpp>
+#include <common/memory_report.hpp>
 #include <common/registration_support.hpp>
 
 namespace edgellm {
@@ -49,6 +50,18 @@ constexpr std::uint32_t kKvHeads = 2;
 constexpr std::uint32_t kHeadDim = 8;
 constexpr std::uint32_t kHidden = 32;
 constexpr std::size_t kHandleSlots = 64;
+// Host metadata the mock charges for a loaded model and a prepared plan, and
+// the synthetic selected logits row it reports as output readback.
+constexpr std::uint64_t kModelMetadataBytes = 64;
+constexpr std::uint64_t kPlanMetadataOverhead = 64;
+constexpr std::uint64_t kLogitsBytes =
+    static_cast<std::uint64_t>(kVocabSize) * sizeof(float);
+
+[[nodiscard]] std::uint64_t
+device_lifetime_of(const OwnerIdAllocator::Lease &lease) noexcept {
+  return (static_cast<std::uint64_t>(lease.owner) << 32) |
+         static_cast<std::uint64_t>(lease.generation_base);
+}
 
 [[nodiscard]] ellm_status abi_status(const Error &error) noexcept {
   return to_abi_status(error.code());
@@ -115,10 +128,11 @@ struct DeviceState {
   OwnerIdAllocator::Lease lease;
   HandleTable table;
   std::vector<Slot> slots;
+  backend::MemoryTracker memory;
 
   explicit DeviceState(OwnerIdAllocator::Lease value)
       : lease(value), table(value.owner, value.generation_base, kHandleSlots),
-        slots(kHandleSlots) {}
+        slots(kHandleSlots), memory(device_lifetime_of(value)) {}
 };
 
 struct Instance {
@@ -226,8 +240,8 @@ validate_dense_batch(DeviceState &state, ellm_handle model,
   caps.page_span = 0;
   // The scripted-fault capability is test-only and does not add an ABI slot; it
   // identifies this backend to the engine even behind a test wrapper.
-  caps.feature_flags =
-      ELLM_FEATURE_DENSE | ELLM_FEATURE_TRANSACTION | kScriptedFaultFeature;
+  caps.feature_flags = ELLM_FEATURE_DENSE | ELLM_FEATURE_TRANSACTION |
+                       ELLM_FEATURE_MEMORY_REPORT | kScriptedFaultFeature;
   caps.device_memory_limit = 0;
   return caps;
 }
@@ -325,10 +339,17 @@ ellm_status load_model_thunk(const ellm_load_model_desc *desc) noexcept {
     if (!handle) {
       return abi_status(handle.error());
     }
+    const auto metadata = state->memory.allocate(
+        handle.value(), 0, ELLM_MEMORY_CLASS_HOST, kModelMetadataBytes);
+    if (!metadata) {
+      (void)state->table.release(handle.value());
+      return ELLM_STATUS_RESOURCE_EXHAUSTED;
+    }
     const std::uint32_t slot = ellm_handle_index(handle.value());
     try {
       state->slots[slot].model = std::make_unique<ModelState>();
     } catch (...) {
+      (void)state->memory.release(handle.value(), 0, *metadata);
       (void)state->table.release(handle.value());
       throw;
     }
@@ -502,6 +523,16 @@ ellm_status prepare_thunk(const ellm_prepare_desc *desc) noexcept {
     if (!handle) {
       return abi_status(handle.error());
     }
+    const std::uint64_t plan_bytes =
+        static_cast<std::uint64_t>(item.query_count) *
+            (sizeof(std::int32_t) + sizeof(std::uint32_t)) +
+        kPlanMetadataOverhead;
+    const auto metadata = state->memory.allocate(
+        handle.value(), desc->epoch, ELLM_MEMORY_CLASS_HOST, plan_bytes);
+    if (!metadata) {
+      (void)state->table.release(handle.value());
+      return ELLM_STATUS_RESOURCE_EXHAUSTED;
+    }
     const std::uint32_t slot = ellm_handle_index(handle.value());
     try {
       auto plan = std::make_unique<PlanState>();
@@ -519,6 +550,7 @@ ellm_status prepare_thunk(const ellm_prepare_desc *desc) noexcept {
           desc->batch->positions + item.position_range.offset + query);
       state->slots[slot].plan = std::move(plan);
     } catch (...) {
+      (void)state->memory.release(handle.value(), desc->epoch, *metadata);
       (void)state->table.release(handle.value());
       throw;
     }
@@ -634,12 +666,33 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
       }
     }
 
+    // The full replacement prefix is the physical KV allocation the candidate
+    // receives on acceptance; a terminal error leaves it unallocated.
+    const std::uint64_t kv_tokens =
+        static_cast<std::uint64_t>(plan.item.prior_kv) + plan.item.query_count;
+    const std::uint64_t kv_bytes = static_cast<std::uint64_t>(kLayers) *
+                                   kKvHeads * kHeadDim * kv_tokens * 2u *
+                                   sizeof(float);
+
     // The destination is pinned through the event as a second parent, so neither
     // the empty candidate nor its new state can be released while the command
     // is outstanding.
+    std::optional<backend::MemoryTracker::Identity> kv_identity;
+    std::optional<backend::MemoryTracker::Identity> logits_identity;
+    if (!terminal_error) {
+      auto kv = state->memory.allocate(tx.candidate, plan.epoch,
+                                       ELLM_MEMORY_CLASS_KV, kv_bytes);
+      if (!kv) {
+        return reject_no_work(ELLM_STATUS_RESOURCE_EXHAUSTED);
+      }
+      kv_identity = *kv;
+    }
     auto event_handle =
         state->table.allocate(HandleKind::event, desc->plan, tx.candidate);
     if (!event_handle) {
+      if (kv_identity) {
+        (void)state->memory.release(tx.candidate, plan.epoch, *kv_identity);
+      }
       return abi_status(event_handle.error());
     }
     std::unique_ptr<ResultState> result;
@@ -665,12 +718,18 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
         result->rows.push_back(row);
         result->logits = synthetic_logits(plan.tokens.back());
       } catch (...) {
+        if (kv_identity) {
+          (void)state->memory.release(tx.candidate, plan.epoch, *kv_identity);
+        }
         (void)state->table.release(event_handle.value());
         throw;
       }
       auto allocated =
           state->table.allocate(HandleKind::result, event_handle.value());
       if (!allocated) {
+        if (kv_identity) {
+          (void)state->memory.release(tx.candidate, plan.epoch, *kv_identity);
+        }
         (void)state->table.release(event_handle.value());
         return abi_status(allocated.error());
       }
@@ -678,6 +737,17 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
       result->rows[0].selected_data =
           result->selection_mode == ELLM_SELECTION_LOGITS ? result_handle
                                                           : ELLM_HANDLE_INVALID;
+      auto logits = state->memory.allocate(
+          result_handle, plan.epoch, ELLM_MEMORY_CLASS_EXECUTION, kLogitsBytes);
+      if (!logits) {
+        if (kv_identity) {
+          (void)state->memory.release(tx.candidate, plan.epoch, *kv_identity);
+        }
+        (void)state->table.release(result_handle);
+        (void)state->table.release(event_handle.value());
+        return reject_no_work(ELLM_STATUS_RESOURCE_EXHAUSTED);
+      }
+      logits_identity = *logits;
     }
 
     try {
@@ -698,6 +768,13 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
       state->slots[ellm_handle_index(event_handle.value())].event =
           std::move(event);
     } catch (...) {
+      if (logits_identity && result_handle != ELLM_HANDLE_INVALID) {
+        (void)state->memory.release(result_handle, plan.epoch,
+                                    *logits_identity);
+      }
+      if (kv_identity) {
+        (void)state->memory.release(tx.candidate, plan.epoch, *kv_identity);
+      }
       if (result_handle != ELLM_HANDLE_INVALID) {
         (void)state->table.release(result_handle);
       }
@@ -866,6 +943,11 @@ ellm_status release_thunk(const ellm_release_desc *desc) noexcept {
     if (!released) {
       return abi_status(released.error());
     }
+    if (kind == ELLM_HANDLE_DEVICE) {
+      (void)state->memory.release_all(desc->handle, 0);
+    } else {
+      (void)state->memory.release_subject(desc->handle, 0);
+    }
     state->slots[index] = Slot{};
     if (kind == ELLM_HANDLE_DEVICE) {
       const std::uint32_t high = state->table.generation_high_water();
@@ -878,7 +960,9 @@ ellm_status release_thunk(const ellm_release_desc *desc) noexcept {
 
 ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
   return backend::guarded_thunk(desc, [&]() -> ellm_status {
-    if (desc->telemetry_out == nullptr) {
+    const backend::ReportExtensionStatus extension =
+        backend::report_extension_status(desc);
+    if (extension == backend::ReportExtensionStatus::invalid) {
       return ELLM_STATUS_INVALID_ARGUMENT;
     }
     const auto state = find_device(ellm_handle_owner(desc->device));
@@ -888,6 +972,38 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
     if (auto valid = state->table.validate(desc->device, HandleKind::device);
         !valid) {
       return abi_status(valid.error());
+    }
+    if (extension == backend::ReportExtensionStatus::present) {
+      const ellm_memory_report_desc &report = *backend::memory_report_of(desc);
+      switch (report.tag) {
+      case ELLM_MEMORY_REPORT_QUOTE_LOAD: {
+        if (!backend::valid_quote_source(report.source)) {
+          return ELLM_STATUS_INVALID_ARGUMENT;
+        }
+        return backend::write_quote(report.estimate_out, kModelMetadataBytes, 0,
+                                    0, 0);
+      }
+      case ELLM_MEMORY_REPORT_CHANGES:
+        return state->memory.copy_changes(report);
+      case ELLM_MEMORY_REPORT_SAMPLE: {
+        if (report.sample_out == nullptr) {
+          return ELLM_STATUS_INVALID_ARGUMENT;
+        }
+        ellm_memory_sample &sample = *report.sample_out;
+        if (ellm_check_header(&sample.header, static_cast<std::uint32_t>(sizeof(
+                                                  ellm_memory_sample))) !=
+            ELLM_STATUS_OK) {
+          return ELLM_STATUS_ABI_MISMATCH;
+        }
+        state->memory.fill_sample(sample);
+        return ELLM_STATUS_OK;
+      }
+      default:
+        return ELLM_STATUS_INVALID_ARGUMENT;
+      }
+    }
+    if (desc->telemetry_out == nullptr) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
     }
     ellm_telemetry &out = *desc->telemetry_out;
     if (ellm_check_header(&out.header,
@@ -910,8 +1026,8 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
       out.live_events += slot.event ? 1u : 0u;
       out.live_results += slot.result ? 1u : 0u;
     }
-    out.resident_bytes = 0;
-    out.peak_bytes = 0;
+    out.resident_bytes = state->memory.live_bytes();
+    out.peak_bytes = state->memory.peak_bytes();
     return ELLM_STATUS_OK;
   });
 }
@@ -959,7 +1075,7 @@ ellm_status drain_thunk(const ellm_drain_desc *desc) noexcept {
   ellm_backend_api api{};
   api.header.abi_version = ELLM_ABI_VERSION;
   api.header.struct_size = static_cast<std::uint32_t>(sizeof(ellm_backend_api));
-  api.provided_features = ELLM_FEATURE_TRANSACTION;
+  api.provided_features = ELLM_FEATURE_TRANSACTION | ELLM_FEATURE_MEMORY_REPORT;
   api.open_device = &open_device_thunk;
   api.probe = &probe_thunk;
   api.load_model = &load_model_thunk;

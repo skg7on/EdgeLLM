@@ -114,6 +114,12 @@ public:
   [[nodiscard]] ellm_handle device() const noexcept { return device_.get(); }
   [[nodiscard]] ellm_handle model() const noexcept { return model_.get(); }
 
+  // Releases the model and then the device explicitly through the backend and
+  // reports whether both closures were acknowledged. A refused release keeps
+  // the handle owned so a later call can retry; the destructor still attempts
+  // a best-effort close of anything left as a last resort.
+  [[nodiscard]] Result<void> close() noexcept;
+
   // Profile-level revalidation only: header, model identity, mode/layout,
   // batch/query ceilings and cursor bounds. Full descriptor validation is
   // `CheckedBatch::from`. No dispatch may occur before this check succeeds.
@@ -143,6 +149,7 @@ public:
 
 private:
   friend class BackendRegistry;
+  friend class ProbedDevice;
   friend class ExecutionResult;
 
   // Lifetime-tied transfer state shared with the release observers attached to
@@ -157,6 +164,48 @@ private:
   Model model_;
   NegotiatedProfile profile_;
   std::shared_ptr<detail::TransferStore> transfers_;
+};
+
+// One opened and probed device before any model payload is materialized. The
+// backend lookup, device open, probe and device-row feature checks run here so
+// an owner can approve load bounds before calling `load`. Destroying an
+// unloaded ProbedDevice releases only the device through the allocating
+// backend.
+class ProbedDevice {
+public:
+  ProbedDevice(ProbedDevice &&other) noexcept;
+  ProbedDevice &operator=(ProbedDevice &&other) noexcept;
+  ProbedDevice(const ProbedDevice &) = delete;
+  ProbedDevice &operator=(const ProbedDevice &) = delete;
+  ~ProbedDevice() noexcept = default;
+
+  [[nodiscard]] const BackendDomain &domain() const noexcept {
+    return *domain_;
+  }
+  [[nodiscard]] ellm_handle device() const noexcept { return device_.get(); }
+  [[nodiscard]] std::span<const ellm_model_caps> device_rows() const noexcept {
+    return device_rows_;
+  }
+  [[nodiscard]] const ellm_backend_api &api() const noexcept {
+    return domain_->api();
+  }
+
+  // Validates the caller choices, enforces the table-backed extension feature
+  // requirement before loading, loads the model from `source`, queries model
+  // rows and negotiates the first compatible profile. Consumes the probed
+  // device on success; on failure the device is released with no model left.
+  [[nodiscard]] Result<BackendSession>
+  load(const ModelSource &source, std::span<const ProfileRequest> choices) &&;
+
+private:
+  friend class BackendRegistry;
+
+  ProbedDevice(std::shared_ptr<BackendDomain> domain, Device device,
+               std::vector<ellm_model_caps> device_rows) noexcept;
+
+  std::shared_ptr<BackendDomain> domain_;
+  Device device_;
+  std::vector<ellm_model_caps> device_rows_;
 };
 
 } // namespace edgellm

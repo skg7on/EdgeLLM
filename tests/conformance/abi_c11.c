@@ -56,6 +56,54 @@ _Static_assert((uint32_t)ELLM_TX_ACCEPTED == 2, "tx accepted outcome");
 _Static_assert(sizeof(ellm_tx_submit_desc) == 48, "ellm_tx_submit_desc layout");
 _Static_assert(sizeof(ellm_tx_teardown_desc) == 40,
                "ellm_tx_teardown_desc layout");
+_Static_assert((uint32_t)ELLM_FEATURE_MEMORY_REPORT == (1u << 10),
+               "memory report feature bit");
+_Static_assert((uint32_t)ELLM_MEMORY_REPORT_QUOTE_LOAD == 1, "quote load tag");
+_Static_assert((uint32_t)ELLM_MEMORY_REPORT_CHANGES == 2, "changes tag");
+_Static_assert((uint32_t)ELLM_MEMORY_REPORT_SAMPLE == 3, "sample tag");
+_Static_assert((uint32_t)ELLM_MEMORY_CHANGE_ALLOCATION == 1, "allocation kind");
+_Static_assert((uint32_t)ELLM_MEMORY_CHANGE_PHYSICAL_RELEASE == 5,
+               "physical release kind");
+_Static_assert((uint32_t)ELLM_MEMORY_CLASS_ALLOCATOR_RETAINED == 4,
+               "allocator retained class");
+_Static_assert(sizeof(ellm_memory_change) == 88, "ellm_memory_change layout");
+_Static_assert(offsetof(ellm_memory_change, serial) == 0, "change serial");
+_Static_assert(offsetof(ellm_memory_change, device_lifetime) == 8,
+               "change device lifetime");
+_Static_assert(offsetof(ellm_memory_change, subject) == 16, "change subject");
+_Static_assert(offsetof(ellm_memory_change, subject_serial) == 24,
+               "change subject serial");
+_Static_assert(offsetof(ellm_memory_change, generation) == 56,
+               "change generation");
+_Static_assert(offsetof(ellm_memory_change, capacity_bytes) == 64,
+               "change capacity");
+_Static_assert(offsetof(ellm_memory_change, kind) == 72, "change kind");
+_Static_assert(offsetof(ellm_memory_change, reserved) == 80, "change reserved");
+_Static_assert(sizeof(ellm_memory_sample) == 96, "ellm_memory_sample layout");
+_Static_assert(offsetof(ellm_memory_sample, available) == 24,
+               "sample available offset");
+_Static_assert(sizeof(ellm_memory_report_desc) == 88,
+               "ellm_memory_report_desc layout");
+_Static_assert(offsetof(ellm_memory_report_desc, base) == 0,
+               "memory report base must be first");
+_Static_assert(offsetof(ellm_memory_report_desc, tag) == 24,
+               "memory report tag offset");
+_Static_assert(offsetof(ellm_memory_report_desc, reserved) == 28,
+               "memory report reserved offset");
+_Static_assert(offsetof(ellm_memory_report_desc, source) == 32,
+               "memory report source offset");
+_Static_assert(offsetof(ellm_memory_report_desc, estimate_out) == 40,
+               "memory report estimate offset");
+_Static_assert(offsetof(ellm_memory_report_desc, acknowledged_serial) == 48,
+               "memory report acknowledged offset");
+_Static_assert(offsetof(ellm_memory_report_desc, changes) == 56,
+               "memory report changes offset");
+_Static_assert(offsetof(ellm_memory_report_desc, change_capacity) == 64,
+               "memory report capacity offset");
+_Static_assert(offsetof(ellm_memory_report_desc, change_count_out) == 72,
+               "memory report count offset");
+_Static_assert(offsetof(ellm_memory_report_desc, sample_out) == 80,
+               "memory report sample offset");
 _Static_assert(offsetof(ellm_tx_submit_desc, base) == 0,
                "tx submit base must be first");
 _Static_assert(offsetof(ellm_tx_submit_desc, tag) == 24,

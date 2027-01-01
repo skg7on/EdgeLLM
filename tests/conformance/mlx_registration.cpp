@@ -34,6 +34,8 @@
 #include <edgellm/backend/registry.hpp>
 #include <edgellm/types.hpp>
 
+#include "execution/memory_report.hpp"
+
 namespace {
 
 int failures = 0;
@@ -508,12 +510,216 @@ void test_registration_and_rejection() {
   CHECK(domain->release(session.device(), HandleKind::device).has_value());
 }
 
+// Real MLX memory reports through the telemetry-slot extension: a bounded load
+// quote before materialization, per-allocation changes with surviving plan
+// metadata released on close, and a sample whose tracked and reserved-envelope
+// observations are flagged separately.
+void test_memory_reports() {
+  BackendRegistry registry;
+  CHECK(edgellm::register_builtins(registry).has_value());
+  const ModelSource source = make_source();
+  const std::array<ProfileRequest, 1> choices{dense_request()};
+  auto opened =
+      registry.open("mlx", source, std::span<const ProfileRequest>(choices));
+  CHECK(opened.has_value());
+  if (!opened) {
+    return;
+  }
+  BackendSession session = std::move(opened).value();
+  const ellm_backend_api &api = session.domain().api();
+  const ellm_handle device = session.device();
+
+  ellm_memory_report_desc report{};
+  report.base.header.abi_version = ELLM_ABI_VERSION;
+  report.base.header.struct_size =
+      static_cast<std::uint32_t>(sizeof(ellm_memory_report_desc));
+  report.base.device = device;
+  report.tag = ELLM_MEMORY_REPORT_QUOTE_LOAD;
+  report.reserved = 0;
+
+  // quote_load before materialization.
+  ellm_model_source abi_source = source.to_abi();
+  ellm_memory_estimate quote{};
+  init_output_header(quote);
+  report.source = &abi_source;
+  report.estimate_out = &quote;
+  CHECK(api.telemetry(&report.base) == ELLM_STATUS_OK);
+  CHECK(quote.resident_delta > 0);
+  CHECK(quote.temporary_peak > 0);
+  CHECK(quote.slots == 0 && quote.margin == 0);
+  auto parsed_quote = edgellm::MemoryReport::from(report);
+  CHECK(parsed_quote.has_value());
+
+  // Changes: the loaded model owns a WEIGHTS allocation matching the quote and
+  // a bounded HOST metadata allocation.
+  std::uint64_t count = 0;
+  report.tag = ELLM_MEMORY_REPORT_CHANGES;
+  report.acknowledged_serial = 0;
+  report.changes = nullptr;
+  report.change_capacity = 0;
+  report.change_count_out = &count;
+  const ellm_status required = api.telemetry(&report.base);
+  CHECK(required == ELLM_STATUS_RESOURCE_EXHAUSTED);
+  CHECK(count > 0 && count <= 64);
+  std::array<ellm_memory_change, 64> changes{};
+  report.changes = changes.data();
+  report.change_capacity = changes.size();
+  CHECK(api.telemetry(&report.base) == ELLM_STATUS_OK);
+  CHECK(count > 0);
+  std::uint64_t acknowledged = 0;
+  bool saw_weights = false;
+  std::uint64_t load_bytes = 0;
+  for (std::uint64_t index = 0; index < count; ++index) {
+    if (changes[index].kind == ELLM_MEMORY_CHANGE_ALLOCATION) {
+      load_bytes += changes[index].capacity_bytes;
+      if (changes[index].class_id == ELLM_MEMORY_CLASS_WEIGHTS) {
+        saw_weights = true;
+        CHECK(changes[index].capacity_bytes > 0);
+      }
+    }
+    if (changes[index].serial > acknowledged) {
+      acknowledged = changes[index].serial;
+    }
+  }
+  CHECK(saw_weights);
+  // The quote covers every load allocation: checkpoint weights plus the
+  // bounded host metadata.
+  CHECK(load_bytes == quote.resident_delta);
+  auto parsed_changes = edgellm::MemoryReport::from(report);
+  CHECK(parsed_changes.has_value());
+
+  // Sample: tracked active/peak are available; the modeled reserved envelope
+  // is flagged separately and the OS-level series stay unavailable and zero.
+  ellm_memory_sample sample{};
+  init_output_header(sample);
+  report.tag = ELLM_MEMORY_REPORT_SAMPLE;
+  report.sample_out = &sample;
+  CHECK(api.telemetry(&report.base) == ELLM_STATUS_OK);
+  CHECK((sample.available & ELLM_MEMORY_SAMPLE_ACTIVE) != 0);
+  CHECK((sample.available & ELLM_MEMORY_SAMPLE_PEAK) != 0);
+  CHECK((sample.available & ELLM_MEMORY_SAMPLE_RESERVED_ENVELOPE) != 0);
+  CHECK((sample.available & ELLM_MEMORY_SAMPLE_PROCESS_FOOTPRINT) != 0);
+  CHECK(sample.process_footprint_bytes > 0);
+  CHECK((sample.available & ELLM_MEMORY_SAMPLE_PRESSURE) != 0);
+  if ((sample.available & ELLM_MEMORY_SAMPLE_SWAP) == 0) {
+    CHECK(sample.swap_bytes == 0);
+  }
+  CHECK(sample.cache_bytes == 0);
+  CHECK(sample.active_bytes >= quote.resident_delta);
+  CHECK(sample.peak_bytes >= sample.active_bytes);
+  const std::uint64_t baseline_active = sample.active_bytes;
+  auto parsed_sample = edgellm::MemoryReport::from(report);
+  CHECK(parsed_sample.has_value());
+
+  // Prepare a plan: its host metadata survives in the change stream and is
+  // physically released when the plan closes.
+  ellm_create_sequence_desc create = make_desc<ellm_create_sequence_desc>();
+  create.model = session.model();
+  ellm_profile_row profile = session.profile().actual;
+  create.profile = &profile;
+  ellm_handle sequence = ELLM_HANDLE_INVALID;
+  create.sequence_out = &sequence;
+  CHECK(api.create_sequence(&create) == ELLM_STATUS_OK);
+  CHECK(sequence != ELLM_HANDLE_INVALID);
+
+  const std::vector<std::int32_t> tokens{104};
+  const std::vector<std::uint32_t> positions{0};
+  ellm_batch_item item{};
+  item.request.slot = 1;
+  item.request.generation = 1;
+  item.epoch = 1;
+  item.prior_kv = 0;
+  item.query_count = 1;
+  item.emit_policy = ELLM_EMIT_NEXT_TOKEN;
+  item.token_range = {0, 1};
+  item.position_range = {0, 1};
+  item.sequence_state = sequence;
+  ellm_batch_desc batch = make_desc<ellm_batch_desc>();
+  batch.model = session.model();
+  batch.layout_id = ELLM_LAYOUT_DENSE;
+  batch.mode = ELLM_STATE_MODE_DENSE;
+  batch.items = &item;
+  batch.item_count = 1;
+  batch.tokens = tokens.data();
+  batch.token_count = tokens.size();
+  batch.positions = positions.data();
+  batch.position_count = positions.size();
+
+  ellm_memory_estimate estimate{};
+  init_output_header(estimate);
+  ellm_estimate_desc estimate_desc = make_desc<ellm_estimate_desc>();
+  estimate_desc.model = session.model();
+  estimate_desc.batch = &batch;
+  estimate_desc.estimate_out = &estimate;
+  CHECK(api.estimate(&estimate_desc) == ELLM_STATUS_OK);
+
+  ellm_handle reservation = ELLM_HANDLE_INVALID;
+  ellm_reserve_desc reserve = make_desc<ellm_reserve_desc>();
+  reserve.model = session.model();
+  reserve.batch = &batch;
+  reserve.estimate = &estimate;
+  reserve.reservation_out = &reservation;
+  CHECK(api.reserve(&reserve) == ELLM_STATUS_OK);
+
+  ellm_handle plan = ELLM_HANDLE_INVALID;
+  ellm_prepare_desc prepare = make_desc<ellm_prepare_desc>();
+  prepare.model = session.model();
+  prepare.reservation = reservation;
+  prepare.batch = &batch;
+  prepare.epoch = 1;
+  prepare.plan_out = &plan;
+  CHECK(api.prepare(&prepare) == ELLM_STATUS_OK);
+  CHECK(plan != ELLM_HANDLE_INVALID);
+
+  report.tag = ELLM_MEMORY_REPORT_CHANGES;
+  report.acknowledged_serial = acknowledged;
+  report.changes = nullptr;
+  report.change_capacity = 0;
+  report.change_count_out = &count;
+  CHECK(api.telemetry(&report.base) == ELLM_STATUS_RESOURCE_EXHAUSTED);
+  std::vector<ellm_memory_change> plan_records(static_cast<std::size_t>(count));
+  report.changes = plan_records.data();
+  report.change_capacity = plan_records.size();
+  report.change_count_out = &count;
+  CHECK(api.telemetry(&report.base) == ELLM_STATUS_OK);
+  plan_records.resize(static_cast<std::size_t>(count));
+  bool saw_plan = false;
+  for (const ellm_memory_change &change : plan_records) {
+    if (change.kind == ELLM_MEMORY_CHANGE_ALLOCATION &&
+        change.subject == plan && change.class_id == ELLM_MEMORY_CLASS_HOST) {
+      saw_plan = true;
+    }
+  }
+  CHECK(saw_plan);
+
+  ellm_release_desc release_plan = make_desc<ellm_release_desc>();
+  release_plan.handle = plan;
+  release_plan.kind = ELLM_HANDLE_PLAN;
+  CHECK(api.release(&release_plan) == ELLM_STATUS_OK);
+  ellm_release_desc release_reservation = make_desc<ellm_release_desc>();
+  release_reservation.handle = reservation;
+  release_reservation.kind = ELLM_HANDLE_RESERVATION;
+  CHECK(api.release(&release_reservation) == ELLM_STATUS_OK);
+  ellm_release_desc release_sequence = make_desc<ellm_release_desc>();
+  release_sequence.handle = sequence;
+  release_sequence.kind = ELLM_HANDLE_SEQUENCE;
+  CHECK(api.release(&release_sequence) == ELLM_STATUS_OK);
+
+  ellm_memory_sample settled{};
+  init_output_header(settled);
+  report.tag = ELLM_MEMORY_REPORT_SAMPLE;
+  report.sample_out = &settled;
+  CHECK(api.telemetry(&report.base) == ELLM_STATUS_OK);
+  CHECK(settled.active_bytes == baseline_active);
+}
+
 } // namespace
 
 int main() {
   test_composition();
   test_unsupported_profile_rejection();
   test_registration_and_rejection();
+  test_memory_reports();
   if (failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", failures);
     return 1;

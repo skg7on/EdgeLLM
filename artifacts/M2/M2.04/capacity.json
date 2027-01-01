@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "work_package": "M2.04",
+  "status": "draft",
+  "note": "Draft M7 capacity rows. Tiny mock and tiny dense MLX fixture results do not qualify installed Qwen models; unmeasured combinations are NOT_RUN and require M2.06/M7 installed-model evidence.",
+  "rows": [
+    {
+      "id": "tiny-dense-mlx-fp32",
+      "model_lock": "fixtures/m1-02 manifest lock (tiny dense MLX fixture)",
+      "kv_format": "FP32",
+      "context": 64,
+      "active_requests": 1,
+      "physical_ram_bytes": 34359738368,
+      "persistent_weights_bytes": 20832,
+      "kv_live_peak_bytes": 2304,
+      "scratch_peak_bytes": 67872,
+      "retired_bytes_at_measured_phases": 0,
+      "process_footprint_bytes": {
+        "min": 56722056,
+        "max": 57541256,
+        "post_unload_5s": 12534408
+      },
+      "status": "MEASURED_TINY_FIXTURE",
+      "qualifies_installed_models": false,
+      "evidence": "footprint.json"
+    },
+    {
+      "id": "tiny-mock-cycles",
+      "model_lock": "mock synthetic tiny-gqa shape (no weights)",
+      "kv_format": "abstract (mock tracker)",
+      "context": 32,
+      "active_requests": 1,
+      "physical_ram_bytes": 34359738368,
+      "persistent_weights_bytes": 64,
+      "kv_live_peak_bytes": 1024,
+      "scratch_peak_bytes": 40192,
+      "retired_bytes_at_measured_phases": 0,
+      "status": "MEASURED_TINY_FIXTURE",
+      "qualifies_installed_models": false,
+      "evidence": "accounting.json"
+    },
+    {
+      "id": "qwen25-1.5b-fp16kv-16k",
+      "model_lock": "Qwen2.5-1.5B Q4 affine lock (ADR 0007 / M1.09)",
+      "kv_format": "FP16",
+      "context": 16384,
+      "active_requests": "1..8",
+      "physical_ram_bytes": "unmeasured tiers (16 GiB / 32 GiB)",
+      "expected_kv_bytes_per_session": 469762048,
+      "status": "NOT_RUN",
+      "reason": "No installed-model M2.04 ledger/footprint qualification; tiny fixture results do not qualify installed Qwen models (M2.06, M7)."
+    },
+    {
+      "id": "qwen3-4b-bf16kv-16k",
+      "model_lock": "Qwen3-4B BF16 lock (ADR 0007 / M1.10)",
+      "kv_format": "BF16",
+      "context": 16384,
+      "active_requests": "1..8",
+      "physical_ram_bytes": "unmeasured tiers (16 GiB / 32 GiB)",
+      "expected_kv_bytes_per_session": 2415919104,
+      "status": "NOT_RUN",
+      "reason": "No installed-model M2.04 ledger/footprint qualification; tiny fixture results do not qualify installed Qwen models (M2.06, M7)."
+    }
+  ]
+}

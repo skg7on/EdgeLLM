@@ -14,12 +14,14 @@
 
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -28,9 +30,12 @@
 
 #include "execution/control_gate.hpp"
 #include "execution/device_worker.hpp"
+#include "execution/memory_report.hpp"
 #include "runtime/event_loop.hpp"
 #include "runtime/queue.hpp"
 #include "runtime/request_table.hpp"
+#include "state/budget_governor.hpp"
+#include "state/ledger.hpp"
 
 namespace edgellm {
 
@@ -141,6 +146,10 @@ struct RequestControl {
       std::make_shared<execution::ControlGate>();
   std::shared_ptr<RequestTable> table;
   std::shared_ptr<MailboxControl> mailbox;
+  // Explicit low-priority designation for pressure victim eligibility. Zero
+  // or absent designation never makes a session preemptible.
+  std::atomic<bool> low_priority{false};
+  std::atomic<std::uint32_t> pressure_priority{0};
   // Wakes the owner after the last reader reference drains. Weak so a handle
   // that outlives the engine can still be destroyed safely.
   std::weak_ptr<WakeSignal> wake;
@@ -183,6 +192,12 @@ public:
   void close() noexcept;
   bool closed() const noexcept;
 
+  // Admission pause from the pressure governor. `accept` rechecks the flag
+  // under the ingress mutex before assigning any ID and rejects with typed
+  // backpressure; the owner rechecks it before allocating for a raced request.
+  void set_pressure_pause(bool paused) noexcept;
+  bool pressure_paused() const noexcept;
+
   // Wires the owner wake handle into each subsequently accepted request, so a
   // dropped reader can ask an idle owner to recycle the slot.
   void set_wake_signal(std::shared_ptr<WakeSignal> signal) noexcept;
@@ -205,6 +220,7 @@ private:
   std::deque<Accepted> queue_;
   std::uint64_t queued_bytes_ = 0;
   bool closed_ = false;
+  std::atomic<bool> pressure_paused_{false};
   bool fail_next_storage_ = false;
   std::weak_ptr<WakeSignal> wake_signal_;
 };
@@ -224,6 +240,57 @@ using OwnerDecisionObserver = void (*)(
     void *context, const OwnerDecisionObservation &observation) noexcept;
 void set_owner_decision_observer_for_test(OwnerDecisionObserver observer,
                                           void *context) noexcept;
+
+// Documented host-storage allowance constants (bytes) that form the static
+// host baseline H reserved on the ledger before any pool is constructed. Each
+// simultaneous copy is charged once: queued prompts, retained history, bounded
+// mailbox tokens, per-slot control blocks, one immutable plan (tokens,
+// positions and bounded overhead), the ledger tables and the bounded memory
+// report buffers.
+inline constexpr std::uint64_t kHostControlBlockBytes = 256;
+// Conservative per-row allowance for the grant, allocation, publication and
+// retirement tables; sized from the validated request slots so every live
+// request root plus one transient candidate fits.
+inline constexpr std::uint64_t kHostLedgerRowBytes = 128;
+inline constexpr std::uint64_t host_ledger_grants(std::uint64_t slots) {
+  return slots + 4;
+}
+inline constexpr std::uint64_t host_ledger_records(std::uint64_t slots) {
+  return slots * 2 + 8;
+}
+// Report storage: the per-device backend MemoryTracker (allocation table,
+// change log and counters) plus the worker's simultaneous report buffers: the
+// retained load change batch, the in-flight reply batch, the raw attach
+// buffer, the validated parse copy, the bounded model-path strings and a
+// fixed allowance covering the report object across standard libraries.
+inline constexpr std::uint64_t kHostReportObjectBytes = 256;
+inline constexpr std::uint64_t kHostReportTableBytes =
+    memory_tracker_storage_bytes() +
+    3u * MemoryReport::kMaxChanges * sizeof(ellm_memory_change) +
+    MemoryReport::kMaxChanges * sizeof(MemoryReport::Change) +
+    2u * MemoryReport::kMaxPathBytes + kHostReportObjectBytes;
+inline constexpr std::uint64_t kHostPlanOverheadBytes = 256;
+// Confidence margin reserved with the owner-approved model load grant.
+inline constexpr std::uint64_t kLoadMarginBytes = 256;
+
+struct HostStorageBreakdown {
+  std::uint64_t ingress_prompt_bytes = 0;
+  std::uint64_t retained_history_bytes = 0;
+  std::uint64_t mailbox_bytes = 0;
+  std::uint64_t control_blocks_bytes = 0;
+  std::uint64_t plan_storage_bytes = 0;
+  std::uint64_t ledger_table_bytes = 0;
+  std::uint64_t report_table_bytes = 0;
+  std::uint64_t total = 0;
+};
+
+// Sizes the bounded host storage from validated limits and the query limit
+// with checked arithmetic. Any overflow is resource_exhausted. The mailbox
+// charge covers the actual TokenEvent ring cells plus the terminal cell per
+// slot; the ledger table charge covers grants plus allocation, publication and
+// retirement rows.
+[[nodiscard]] Result<HostStorageBreakdown>
+host_storage_breakdown(const EngineLimits &limits, std::uint32_t query_limit);
 
 // Private construction seam for the engine until M2.06 publishes the portable
 // embedding constructor. Binds a validated profile, a clock and a step source.
@@ -253,6 +320,10 @@ public:
   };
 
   static Residency residency(Engine &engine);
+
+  // Coherent, read-only accounting snapshot of the engine's reservation
+  // ledger. The scripted engine has no ledger and returns a zero snapshot.
+  static LedgerSnapshot ledger_snapshot(const Engine &engine);
 
   // Test-only: the budget's currently charged resident bytes, including the
   // prepaid host metadata allowance. Used to prove the total charge equals
@@ -288,6 +359,11 @@ public:
     std::uint32_t successful_restarts = 0;
     bool quarantined = false;
     StatusCode quarantine_status = StatusCode::ok;
+    // Ledger reconciliation discrepancies since startup, and the true
+    // allocated exposure recorded separately from bounded reservations.
+    std::uint32_t ledger_violations = 0;
+    std::uint64_t recorded_exposure_bytes = 0;
+    bool admission_open = true;
   };
 
   static Diagnostics diagnostics(Engine &engine);
@@ -296,6 +372,35 @@ public:
   // reports whether any device lease was released. A plain drain never
   // authorizes release, so this must be false.
   static Result<bool> plain_drain(Engine &engine);
+
+  // Test-only extension memory-report sample, taken on the worker thread while
+  // the owner is idle (separate modeled and OS observation columns).
+  static Result<ellm_memory_sample> backend_memory_sample(Engine &engine);
+
+  // Pressure policy owner seams. The owner observes either an injected sample
+  // or the installed sample source at each turn and bounded idle deadline.
+  static Result<void> inject_pressure_sample(Engine &engine,
+                                             PressureSample sample);
+  static void
+  set_pressure_sample_source(Engine &engine,
+                             std::function<PressureSample()> source);
+  struct PressureDiagnostics {
+    bool configured = false;
+    bool paused = false;
+    std::uint64_t samples = 0;
+    std::uint32_t preempted = 0;
+    std::optional<RequestId> last_victim;
+    bool no_victim = false;
+    std::uint64_t reclaimed_bytes = 0;
+    // Per remediation stage in kPressureRemediationOrder:
+    // 0 none, 1 applied, 2 unavailable, 3 no victim.
+    std::array<std::uint8_t, 4> stage_outcomes{};
+  };
+  static PressureDiagnostics pressure_diagnostics(Engine &engine);
+  // Explicitly designates one live request as low priority for pressure
+  // victim eligibility. Non-designated sessions are never victims.
+  static Result<void> designate_low_priority(Engine &engine, RequestId id,
+                                             std::uint32_t priority = 1);
 
   // Test-only backend telemetry snapshot, taken on the worker thread while the
   // owner is idle. It detects backend-side double releases and leaks that the

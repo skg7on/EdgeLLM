@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "work_package": "M2.04",
+  "units": "synthetic footprint bytes",
+  "policy": {
+    "high_bytes": 90,
+    "low_bytes": 70,
+    "validation": "positive thresholds with low < high; invalid_argument otherwise",
+    "pause_triggers": [
+      "footprint_bytes >= high",
+      "OS pressure warning",
+      "OS pressure critical"
+    ],
+    "resume_rule": "fresh normal sample strictly below low after unresolved safety blocks clear; stale sample, unavailable footprint or blocked state never resumes",
+    "victim_rule": "explicitly designated low-priority sessions only: fenced Runnable, retained history, no pending close, not quarantined; lowest priority then oldest",
+    "remediation_order": [
+      {
+        "stage": "disable_overlap",
+        "outcome": "unavailable in this build"
+      },
+      {
+        "stage": "trim_scratch",
+        "outcome": "unavailable in this build"
+      },
+      {
+        "stage": "evict_cache",
+        "outcome": "unavailable in this build"
+      },
+      {
+        "stage": "preempt_session",
+        "outcome": "applied when an eligible victim exists, otherwise no_victim recorded"
+      }
+    ]
+  },
+  "hysteresis": {
+    "series": [
+      89,
+      90,
+      89,
+      71,
+      70,
+      69
+    ],
+    "expected": [
+      "open",
+      "paused",
+      "paused",
+      "paused",
+      "paused",
+      "open"
+    ],
+    "observed": "states == expected",
+    "lower_value_at_70_stays_paused": true
+  },
+  "pressure_below_low": {
+    "os_warning_at_footprint_10": "paused",
+    "os_critical": "paused",
+    "stale_recovery_sample": "remains paused",
+    "unavailable_footprint_recovery": "remains paused",
+    "safety_block_during_recovery": "remains paused (resume_blocked_by_safety)",
+    "fresh_normal_below_low_after_block_clear": "resumed"
+  },
+  "engine_vectors": {
+    "admission_backpressure_before_id": "submit returns StatusCode::backpressure while paused; raced request rechecked on owner fails with backpressure before allocation",
+    "preemption_replay": "interrupt after one token: tokens == uninterrupted, terminal_count == 1, history/emitted preserved, no resumption while paused or before close ack",
+    "cancellation_while_paused": "control terminal cancelled published while admission stays paused",
+    "no_victim_without_designation": true,
+    "stage_outcomes_on_entry": {
+      "disable_overlap": "unavailable",
+      "trim_scratch": "unavailable",
+      "evict_cache": "unavailable",
+      "preempt_session": "applied or no_victim"
+    },
+    "idle_wake": "owner samples installed source at bounded 5 ms deadline while idle and resumes on fresh normal sample below low",
+    "repeated_samples_without_progress": "no second preemption and no output emission"
+  },
+  "mac_simulated_pressure": {
+    "label": "owner-injected synthetic footprint sample; not a real macOS pressure reading",
+    "configured_high_bytes": 2,
+    "configured_low_bytes": 1,
+    "high_sample_footprint_bytes": 1000,
+    "low_sample_footprint_bytes": 0,
+    "paused": true,
+    "resumed": true,
+    "admission_backpressure": true,
+    "evidence": "raw/macos-arm64-debug/footprint-summary.json, raw/macos-arm64-release/footprint-summary.json (simulated_pressure)"
+  },
+  "raw_evidence": "T-M2-04.pressure engine fixture mode and T-M2-04.budget governor vectors"
+}

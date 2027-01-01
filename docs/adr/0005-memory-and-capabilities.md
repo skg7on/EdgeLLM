@@ -93,6 +93,7 @@ M0.06 feature bits are:
 | `ELLM_FEATURE_DEVICE_SAMPLING` | on-device sampling | off |
 | `ELLM_FEATURE_PREFIX_SHARING` | snapshot-based prefix reuse | off |
 | `ELLM_FEATURE_TRANSACTION` | private destination and submit proof | off |
+| `ELLM_FEATURE_MEMORY_REPORT` | scoped allocation/release reporting through the telemetry slot | off |
 
 Dense, paged and opaque state are distinct tagged alternatives. They cannot be
 swapped mid-session without a validated migration or replay. A required feature
@@ -163,6 +164,31 @@ through the allocating backend. The move-only `BackendSession` revalidates a
 batch's model identity, mode/layout, batch/query ceilings and cursor
 (`prior_kv + query_count <= max_context`) before any estimate, reservation or
 prepare; full descriptor validation remains M2.03.
+
+### 8. M2.04 memory-report extension and built-in support
+
+`ELLM_FEATURE_MEMORY_REPORT` (`1u << 10`) reuses the telemetry slot to carry
+three sized, tagged queries: `quote_load` (a bounded load estimate before
+materialization), `changes` (ordered allocation, alias, retain, retire and
+physical-release facts keyed by backing identity, preserved across failed
+calls and handle close until acknowledged) and `sample` (observations with
+explicit availability bits). The complete record layout, validation rules and
+fail-closed rules are specified in ADR 0004 §4.3. A profile row may advertise
+the bit only when the validated table provides it, and a caller requiring it
+for governed execution is refused before model load when the table lacks it;
+legacy registration and plain telemetry behaviour are unchanged.
+
+Built-in support (M2.04):
+
+| Backend | Provides | Reported facts | Observations |
+|---|---|---|---|
+| `mock` | `TRANSACTION`, `MEMORY_REPORT` | independent bounded live-allocation table: model/plan metadata, full replacement KV prefix, output readback, with bounded high-water counters | tracked active and peak bytes available; OS-level series unavailable |
+| `cpu_ref` | `TRANSACTION`, `MEMORY_REPORT` | weights, model/plan host metadata, full replacement KV prefix, output logits, with physical release records | tracked active and peak bytes available; OS-level series unavailable |
+| `mlx` | `TRANSACTION`, `MEMORY_REPORT` | modeled checkpoint weights, plan metadata, replacement KV prefix and selected logits row; opaque MLX internals are a conservative documented reserved envelope | tracked active and peak bytes plus the reserved-envelope value flagged separately; OS footprint/pressure/swap unavailable in M2.04 |
+
+`Ledger::prepare` consumes the validated change stream into physical charges;
+unavailable or fabricated readings are never counted as capacity and OS
+footprint, pressure and swap remain independent observations in M2.04.
 
 ## Consequences
 

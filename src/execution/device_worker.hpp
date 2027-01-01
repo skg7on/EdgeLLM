@@ -36,6 +36,8 @@
 #include "execution/reservation.hpp"
 #include "runtime/event_loop.hpp"
 #include "runtime/request_table.hpp"
+#include "state/budget_governor.hpp"
+#include "state/ledger.hpp"
 #include "state/local_budget.hpp"
 #include "state/sequence_cursor.hpp"
 
@@ -65,7 +67,8 @@ public:
   [[nodiscard]] static Result<BackendConfig>
   make(BackendRegistry registry, std::string backend_id, ModelSource model,
        ProfileRequest profile, std::uint64_t application_bytes,
-       std::uint32_t query_limit, std::optional<TokenId> eos);
+       std::uint32_t query_limit, std::optional<TokenId> eos,
+       std::optional<PressureLimits> pressure_limits = std::nullopt);
 
   BackendConfig(BackendConfig &&) noexcept = default;
   BackendConfig &operator=(BackendConfig &&) noexcept = default;
@@ -89,6 +92,10 @@ public:
   [[nodiscard]] const std::optional<TokenId> &eos() const noexcept {
     return eos_;
   }
+  [[nodiscard]] const std::optional<PressureLimits> &
+  pressure_limits() const noexcept {
+    return pressure_limits_;
+  }
   [[nodiscard]] BackendRegistry &registry() noexcept { return registry_; }
   [[nodiscard]] const BackendRegistry &registry() const noexcept {
     return registry_;
@@ -98,7 +105,8 @@ private:
   BackendConfig(BackendRegistry registry, std::string backend_id,
                 ModelSource model, ProfileRequest profile,
                 std::uint64_t application_bytes, std::uint32_t query_limit,
-                std::optional<TokenId> eos);
+                std::optional<TokenId> eos,
+                std::optional<PressureLimits> pressure_limits);
 
   BackendRegistry registry_;
   std::string backend_id_;
@@ -107,6 +115,7 @@ private:
   std::uint64_t application_bytes_ = 0;
   std::uint32_t query_limit_ = 0;
   std::optional<TokenId> eos_;
+  std::optional<PressureLimits> pressure_limits_;
 };
 
 // The typed control that won before a physical submit. The worker reports it
@@ -179,11 +188,14 @@ struct QuarantinedStep {
 
 // Forced-containment package moved from the owner through abandon/stop into
 // process-lifetime storage when no teardown proof exists. The extra handles,
-// budget and writer are declared before the optional hold so the grant's
-// dependencies outlive it.
+// ledger with its charges and writer are declared before the optional hold so
+// the grant's dependencies outlive it.
 struct AbandonPackage {
   std::vector<SequenceHandle> handles;
-  std::unique_ptr<LocalBudget> budget;
+  std::unique_ptr<Ledger> ledger;
+  std::vector<LedgerReservation> reservations;
+  std::vector<ChargeSet> charges;
+  std::vector<ChargeSet> held_charges;
   std::unique_ptr<WriterSlot> writer;
   std::optional<QuarantinedStep> hold;
 };
@@ -211,6 +223,8 @@ struct WorkerReply {
     close_refused,  // live children pin the sequence; retry later
     teardown,       // drain/teardown result
     telemetry,      // backend telemetry snapshot
+    memory_sample,  // extension memory-report sample
+    session_closed, // the model and device release outcome of a shutdown close
     error,          // a typed local failure
     stopped,
   };
@@ -230,6 +244,12 @@ struct WorkerReply {
   TeardownReply teardown{};
   // telemetry
   ellm_telemetry telemetry{};
+  // memory_sample
+  ellm_memory_sample memory_sample{};
+  // Ordered backend memory-change records emitted since the previous reply,
+  // validated by the worker. The owner reconciles them against its grant.
+  std::vector<ellm_memory_change> changes;
+  bool changes_complete = true;
 };
 
 // One command/reply cell driven by a single std::jthread. The owner posts at
@@ -239,10 +259,40 @@ struct WorkerReply {
 // worker lock is dropped.
 class DeviceWorker {
 public:
-  // Opens the session synchronously; sequence creation and every later device
-  // operation run on the worker thread.
+  // Starts the worker thread, opens and probes the device and obtains the
+  // memory-report load quote without materializing weights. The owner must
+  // call `approve_load` or `reject_load` to resolve the startup handshake.
   [[nodiscard]] static Result<std::unique_ptr<DeviceWorker>>
-  open(BackendConfig config);
+  start(BackendConfig config);
+
+  // The validated load quote returned by the backend before materialization.
+  [[nodiscard]] const MemoryEstimate &load_quote() const noexcept {
+    return quote_;
+  }
+
+  // Approves the quoted load, waits for weight materialization and profile
+  // negotiation, and returns a typed error when the backend or negotiation
+  // fails. On success `load_changes` holds the backend's ordered allocation
+  // records for the model load.
+  [[nodiscard]] Result<void> approve_load();
+
+  // Rejects the load: the worker releases the probed device without reading
+  // any weight payload.
+  void reject_load(StatusCode status) noexcept;
+
+  [[nodiscard]] const std::vector<ellm_memory_change> &
+  load_changes() const noexcept {
+    return load_changes_;
+  }
+  [[nodiscard]] ellm_handle model_handle() const noexcept {
+    return session_ ? session_->model() : ELLM_HANDLE_INVALID;
+  }
+  // Owner id of the opened device, preserved across model/device closure
+  // retries so a report emitted while the model handle is already closed still
+  // validates its owner against the device instead of owner zero.
+  [[nodiscard]] std::uint32_t device_owner() const noexcept {
+    return device_owner_.load(std::memory_order_acquire);
+  }
 
   DeviceWorker(const DeviceWorker &) = delete;
   DeviceWorker &operator=(const DeviceWorker &) = delete;
@@ -265,6 +315,11 @@ public:
   [[nodiscard]] bool post_teardown();
   [[nodiscard]] Result<void> post_plain_drain();
   [[nodiscard]] Result<void> post_telemetry();
+  [[nodiscard]] Result<void> post_memory_sample();
+  // Attempts to release the loaded model and then the device on the worker
+  // thread. The reply reports whether both closures were acknowledged; a
+  // refusal keeps the session and its handles alive for a later retry.
+  [[nodiscard]] Result<void> post_close_session();
 
   // Waits at most `timeout` for the next reply. `nullopt` means the worker is
   // still busy; the caller may process owner controls and retry.
@@ -318,6 +373,8 @@ private:
     teardown,
     plain_drain,
     telemetry,
+    memory_sample,
+    close_session,
     stop,
   };
 
@@ -355,6 +412,7 @@ private:
   [[nodiscard]] WorkerControl
   control_snapshot(std::uint64_t serial) const noexcept;
   [[nodiscard]] Result<SequenceHandle> create_sequence();
+  void attach_changes(WorkerReply &reply);
 
   mutable std::mutex mutex_;
   std::condition_variable command_cv_;
@@ -369,11 +427,26 @@ private:
 
   std::shared_ptr<WakeSignal> wake_;
 
+  // Startup handshake. The worker probes and quotes on its own thread, then
+  // waits without holding a shared lock until the bootstrap owner approves or
+  // rejects the load.
+  enum class LoadDecision : std::uint8_t { pending, approved, rejected };
+  std::mutex decision_mutex_;
+  std::condition_variable decision_cv_;
+  LoadDecision decision_ = LoadDecision::pending;
+  StatusCode rejection_ = StatusCode::ok;
+  bool quote_done_ = false;
+  MemoryEstimate quote_{};
+  std::optional<ProbedDevice> probed_;
+  std::vector<ellm_memory_change> load_changes_;
+  std::uint64_t change_serial_ = 0;
+
   std::optional<BackendConfig> config_;
   std::optional<BackendSession> session_;
   std::shared_ptr<BackendDomain> domain_;
   NegotiatedProfile negotiated_profile_{};
   std::uint32_t negotiated_features_ = 0;
+  std::atomic<std::uint32_t> device_owner_{0};
 
   // Worker-thread-only state.
   std::optional<Staged> staged_;

@@ -18,8 +18,9 @@
 #include <cstdint>
 #include <fstream>
 #include <functional>
-#include <iterator>
+#include <limits>
 #include <new>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -137,25 +138,72 @@ tx_teardown_of(const ellm_drain_desc *desc) noexcept {
   return reinterpret_cast<const ellm_tx_teardown_desc *>(desc);
 }
 
-// Reads a whole file into memory. The caller owns the resulting string.
+// A string returned by read_whole_file is pre-sized to the exact file length;
+// the standard library may still round the allocation's capacity (plus its
+// terminator) beyond the logical size. A load quote reserves this slack per
+// staged input so the quoted temporary peak covers the real backing storage.
+inline constexpr std::uint64_t kReadBufferCapacitySlack = 64;
+
+// Reads a whole regular file into memory with a bounded, pre-sized read: the
+// length is known before allocation, no growth factor applies, and a short or
+// failed read reports an error instead of returning a truncated buffer.
 inline Result<std::string> read_whole_file(const std::string &path) {
-  std::ifstream input(path, std::ios::binary);
+  std::ifstream input(path, std::ios::binary | std::ios::ate);
   if (!input) {
     return fail<std::string>(
         Error(StatusCode::io_error, "cannot open " + path));
   }
+  const std::streampos end = input.tellg();
+  if (end < 0) {
+    return fail<std::string>(
+        Error(StatusCode::io_error, "cannot stat " + path));
+  }
+  const auto size = static_cast<std::uint64_t>(end);
+  if (size > static_cast<std::uint64_t>(
+                 std::numeric_limits<std::streamsize>::max()) ||
+      size >
+          static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max())) {
+    return fail<std::string>(
+        Error(StatusCode::resource_exhausted, "file too large " + path));
+  }
+  input.seekg(0, std::ios::beg);
+  if (!input) {
+    return fail<std::string>(
+        Error(StatusCode::io_error, "cannot seek " + path));
+  }
   try {
-    std::string bytes((std::istreambuf_iterator<char>(input)),
-                      std::istreambuf_iterator<char>());
-    if (!input.eof() && input.fail()) {
-      return fail<std::string>(
-          Error(StatusCode::io_error, "cannot read " + path));
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    if (size != 0) {
+      input.read(bytes.data(), static_cast<std::streamsize>(size));
+      if (input.gcount() != static_cast<std::streamsize>(size)) {
+        return fail<std::string>(
+            Error(StatusCode::io_error, "cannot read " + path));
+      }
     }
     return ok(std::move(bytes));
   } catch (const std::bad_alloc &) {
     return fail<std::string>(
         Error(StatusCode::resource_exhausted, "cannot read " + path));
+  } catch (const std::length_error &) {
+    return fail<std::string>(
+        Error(StatusCode::resource_exhausted, "cannot read " + path));
   }
+}
+
+// Returns the byte size of a regular file without materializing its contents,
+// so a load quote can account for simultaneous staging inputs.
+inline Result<std::uint64_t> file_size(const std::string &path) {
+  std::ifstream input(path, std::ios::binary | std::ios::ate);
+  if (!input) {
+    return fail<std::uint64_t>(
+        Error(StatusCode::io_error, "cannot open " + path));
+  }
+  const std::streampos size = input.tellg();
+  if (size < 0) {
+    return fail<std::uint64_t>(
+        Error(StatusCode::io_error, "cannot stat " + path));
+  }
+  return ok(static_cast<std::uint64_t>(size));
 }
 
 } // namespace edgellm::backend

@@ -95,6 +95,64 @@ edgellm_add_fixture_test(edgellm_m1_local_budget T-M1-02.budget
 edgellm_add_fixture_test(edgellm_m1_sequence_cursor T-M1-05.cursor
   tests/unit/sequence_cursor.cpp edgellm_core unit 60)
 
+# The M2.04 reservation ledger admits bytes and logical slots atomically from
+# the frozen memory test profile.
+edgellm_add_fixture_test(edgellm_m2_04_budget T-M2-04.budget
+  tests/unit/budget_governor.cpp edgellm_core "unit;conformance" 60)
+edgellm_use_json(edgellm_m2_04_budget)
+
+# The M2.04 allocation identity and reclaim test: backing-storage keying,
+# aliases, shared arenas, generation reuse, dense overlap and graph-cache caps.
+edgellm_add_fixture_test(edgellm_m2_04_identity T-M2-04.identity
+  tests/unit/allocation_ledger.cpp edgellm_core "unit;conformance" 60)
+
+# The M2.04 bounded-cycle qualification: 100 fixed mock cycles across the
+# success/failure schedule with independent ledger and backend high-water checks.
+add_executable(edgellm_m2_04_cycles tests/integration/memory_cycles.cpp)
+edgellm_configure_cxx(edgellm_m2_04_cycles PRIVATE)
+target_link_libraries(edgellm_m2_04_cycles PRIVATE edgellm_builtins_portable)
+target_include_directories(edgellm_m2_04_cycles PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_compile_definitions(edgellm_m2_04_cycles PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+edgellm_use_json(edgellm_m2_04_cycles)
+add_test(NAME T-M2-04.cycles COMMAND edgellm_m2_04_cycles)
+set_tests_properties(T-M2-04.cycles PROPERTIES
+  LABELS "integration;unit"
+  TIMEOUT 180)
+
+# The M2.04 model-load admission boundary: host baseline, worker quote, owner
+# grant before weight payload, load/negotiation failures and shutdown reclaim.
+add_executable(edgellm_m2_04_load tests/integration/memory_load.cpp)
+edgellm_configure_cxx(edgellm_m2_04_load PRIVATE)
+target_link_libraries(edgellm_m2_04_load PRIVATE edgellm_builtins_portable)
+target_include_directories(edgellm_m2_04_load PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_compile_definitions(edgellm_m2_04_load PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME T-M2-04.load COMMAND edgellm_m2_04_load)
+set_tests_properties(T-M2-04.load PROPERTIES
+  LABELS "integration;unit"
+  TIMEOUT 120)
+
+# The M2.04 memory-report extension: sized tagged queries through the telemetry
+# slot, validated owned facts, bounded change-log preservation and the
+# table-backed feature check before model load.
+add_executable(edgellm_m2_04_report tests/conformance/memory_report.cpp)
+edgellm_configure_cxx(edgellm_m2_04_report PRIVATE)
+target_link_libraries(edgellm_m2_04_report PRIVATE edgellm_builtins_portable)
+target_include_directories(edgellm_m2_04_report PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_compile_definitions(edgellm_m2_04_report PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME T-M2-04.report COMMAND edgellm_m2_04_report)
+set_tests_properties(T-M2-04.report PROPERTIES
+  LABELS "conformance;unit"
+  TIMEOUT 120)
+
 # The immutable plan and private-write reservation run against the portable
 # built-ins; the translation unit also compiles the engine, model, cursor and
 # descriptor headers together so a name collision fails here.
@@ -256,6 +314,18 @@ set_tests_properties(T-M2-03.engine PROPERTIES
 add_test(NAME T-M2-03.quarantine
   COMMAND edgellm_m2_engine_transaction quarantine)
 set_tests_properties(T-M2-03.quarantine PROPERTIES
+  LABELS "integration;fault"
+  TIMEOUT 180)
+
+add_test(NAME T-M2-04.transaction
+  COMMAND edgellm_m2_engine_transaction transaction)
+set_tests_properties(T-M2-04.transaction PROPERTIES
+  LABELS "integration;fault"
+  TIMEOUT 180)
+
+add_test(NAME T-M2-04.pressure
+  COMMAND edgellm_m2_engine_transaction pressure)
+set_tests_properties(T-M2-04.pressure PROPERTIES
   LABELS "integration;fault"
   TIMEOUT 180)
 

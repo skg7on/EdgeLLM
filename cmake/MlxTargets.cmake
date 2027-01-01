@@ -54,7 +54,8 @@ add_library(edgellm_mlx_registration STATIC
   backends/mlx/model/weights.cpp
   backends/mlx/runtime/context.cpp
   backends/mlx/runtime/events.cpp
-  backends/mlx/runtime/executor.cpp)
+  backends/mlx/runtime/executor.cpp
+  backends/mlx/runtime/memory.cpp)
 edgellm_configure_cxx(edgellm_mlx_registration PUBLIC)
 target_include_directories(edgellm_mlx_registration SYSTEM PRIVATE
   "${EDGELLM_MLX_INCLUDE_DIR}"

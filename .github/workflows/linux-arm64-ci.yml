@@ -134,6 +134,44 @@ jobs:
             fi
           done
 
+      - name: Run T-M2-04 reservation, pressure and cycle cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=$'T-M2-04.budget\nT-M2-04.cycles\nT-M2-04.identity\nT-M2-04.load\nT-M2-04.pressure\nT-M2-04.report\nT-M2-04.transaction'
+          for preset in \
+            linux-arm64-debug \
+            linux-arm64-release \
+            linux-arm64-asan \
+            linux-arm64-tsan; do
+            ctest --preset "$preset" -N -R '^T-M2-04[.]' \
+              2>&1 | tee "artifacts/ci/${preset}-m2.04-inventory.log"
+            observed=$(ctest --preset "$preset" -N -R '^T-M2-04[.]' \
+              | sed -n 's/^ *Test *#[0-9]*: \(T-M2-04[^ ]*\).*/\1/p' | sort)
+            count=$(printf '%s\n' "$observed" | sed '/^$/d' | wc -l)
+            if [ "$count" -ne 7 ]; then
+              echo "expected 7 portable T-M2-04 cases on $preset, found $count" >&2
+              exit 1
+            fi
+            if [ "$observed" != "$expected" ]; then
+              echo "unexpected T-M2-04 inventory on $preset" >&2
+              printf 'expected:\n%s\nobserved:\n%s\n' "$expected" "$observed" >&2
+              exit 1
+            fi
+            if printf '%s\n' "$observed" | grep -q 'footprint\|mlx'; then
+              echo "an Apple-only case is registered on Linux $preset" >&2
+              exit 1
+            fi
+            ctest --preset "$preset" --no-tests=error --output-on-failure -V \
+              -R '^T-M2-04[.]' \
+              2>&1 | tee "artifacts/ci/${preset}-m2.04.log"
+            if ! grep -q '100% tests passed, 0 tests failed out of 7' \
+              "artifacts/ci/${preset}-m2.04.log"; then
+              echo "a T-M2-04 case was missing or skipped on $preset" >&2
+              exit 1
+            fi
+          done
+
       - name: Repeat debug preset with cached inputs
         shell: bash
         run: |

@@ -1,0 +1,80 @@
+{
+  "ledger": {
+    "byte_limit": 100,
+    "slot_limit": 2,
+    "max_grants": 8,
+    "max_records": 8,
+    "baseline_weights_bytes": 40,
+    "baseline_old_root_bytes": 20,
+    "baseline_occupied_slots": 1,
+    "baseline_pending_bytes": 10,
+    "replacement": {
+      "extra_resident_bytes": 20,
+      "extra_peak_temp_bytes": 6,
+      "required_free_slots": 1,
+      "confidence_margin": 4
+    },
+    "over_admit": {
+      "extra_resident_bytes": 21,
+      "extra_peak_temp_bytes": 6,
+      "required_free_slots": 1,
+      "confidence_margin": 4
+    },
+    "missing_slot": {
+      "extra_resident_bytes": 20,
+      "extra_peak_temp_bytes": 6,
+      "required_free_slots": 2,
+      "confidence_margin": 4
+    },
+    "amend": {
+      "start_bytes": 29,
+      "fit_bytes": 30,
+      "over_bytes": 31,
+      "shrink_bytes": 10,
+      "refill_bytes": 20
+    },
+    "competing": {
+      "byte_limit": 100,
+      "slot_limit": 4,
+      "max_grants": 8,
+      "max_records": 8,
+      "baseline_resident_bytes": 60,
+      "baseline_pending_bytes": 10,
+      "request_bytes": 30
+    }
+  },
+  "pressure": {
+    "high_footprint_bytes": 90,
+    "low_footprint_bytes": 70,
+    "victim_priority": 1,
+    "synthetic_series": [
+      89,
+      90,
+      89,
+      71,
+      70,
+      69
+    ],
+    "expected_paused": [
+      false,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "cycles": {
+    "count": 100,
+    "schedule": [
+      "success",
+      "prepare_failure",
+      "proven_rejection",
+      "delayed_fence"
+    ],
+    "application_bytes": 1048576,
+    "query_limit": 16,
+    "cancel_success_every": 5,
+    "delayed_pending_polls": 3
+  }
+}

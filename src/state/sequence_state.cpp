@@ -741,6 +741,46 @@ Result<void> SequenceState::begin_replay(SequenceHandle fresh,
   return ok();
 }
 
+Result<SequenceHandle> SequenceState::preempt(RequestTable &table,
+                                              RequestKey key) {
+  if (finished_ || replay_pending_ || sequence_.terminal()) {
+    return fail<SequenceHandle>(
+        invalid("sequence state: request cannot be preempted"));
+  }
+  if (!owner_ || !*owner_) {
+    return fail<SequenceHandle>(
+        invalid("sequence state: no live source to preempt"));
+  }
+  if (sequence_.cursor().history_len == 0) {
+    return fail<SequenceHandle>(
+        invalid("sequence state: no retained history to preempt"));
+  }
+  auto phase = table.phase_of(key);
+  if (!phase) {
+    return fail<SequenceHandle>(phase.error());
+  }
+  if (phase.value() != edgellm::Phase::Runnable) {
+    return fail<SequenceHandle>(invalid(
+        "sequence state: preemption requires a fenced Runnable session"));
+  }
+  // Validate the KV rewind before the reducer transition; the rewind itself
+  // preserves emitted/history_len so replay never repeats an output token.
+  auto invalidated = sequence_.prepare_invalidate_kv(0);
+  if (!invalidated) {
+    return fail<SequenceHandle>(invalidated.error());
+  }
+  auto applied =
+      table.apply(key, Action{ActionKind::Preempt, 0, EndReason::max_tokens});
+  if (!applied) {
+    return fail<SequenceHandle>(applied.error());
+  }
+  std::move(invalidated).value().publish();
+  replay_pending_ = true;
+  SequenceHandle detached = std::move(*owner_);
+  owner_.reset();
+  return ok(std::move(detached));
+}
+
 Result<PreparedPublication> apply_completion(SequenceState &owner,
                                              ExecutionPlan &plan,
                                              ExecutionResult result,

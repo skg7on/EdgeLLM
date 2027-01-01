@@ -54,6 +54,28 @@ namespace {
 
 } // namespace
 
+Result<StepReservation> StepReservation::acquire(Ledger &ledger,
+                                                 MemoryEstimate estimate,
+                                                 WriterSlot &writer) {
+  if (writer.occupied_) {
+    return fail<StepReservation>(
+        Error(StatusCode::resource_exhausted, "writer slot is occupied"));
+  }
+  auto grant = ledger.try_reserve(estimate);
+  if (!grant) {
+    return fail<StepReservation>(grant.error());
+  }
+  writer.occupied_ = true;
+  return ok(
+      StepReservation(&ledger, std::move(grant).value(), &writer, estimate));
+}
+
+StepReservation::StepReservation(Ledger *ledger, LedgerReservation grant,
+                                 WriterSlot *writer,
+                                 MemoryEstimate estimate) noexcept
+    : ledger_(ledger), grant_(std::move(grant)), writer_(writer),
+      estimate_(estimate), active_(true) {}
+
 Result<StepReservation> StepReservation::acquire(LocalBudget &budget,
                                                  MemoryEstimate estimate,
                                                  WriterSlot &writer) {
@@ -77,6 +99,8 @@ StepReservation::StepReservation(LocalBudget *budget, WriterSlot *writer,
 
 StepReservation::StepReservation(StepReservation &&other) noexcept
     : budget_(std::exchange(other.budget_, nullptr)),
+      ledger_(std::exchange(other.ledger_, nullptr)),
+      grant_(std::move(other.grant_)),
       writer_(std::exchange(other.writer_, nullptr)),
       estimate_(other.estimate_), active_(std::exchange(other.active_, false)) {
 }
@@ -87,6 +111,8 @@ StepReservation &StepReservation::operator=(StepReservation &&other) noexcept {
     // charge must be returned before the new one is adopted.
     rollback();
     budget_ = std::exchange(other.budget_, nullptr);
+    ledger_ = std::exchange(other.ledger_, nullptr);
+    grant_ = std::move(other.grant_);
     writer_ = std::exchange(other.writer_, nullptr);
     estimate_ = other.estimate_;
     active_ = std::exchange(other.active_, false);
@@ -102,17 +128,25 @@ std::optional<MemoryEstimate> StepReservation::commit() noexcept {
   }
   active_ = false;
   const MemoryEstimate retained = estimate_;
+  const bool ledger_owned = ledger_ != nullptr;
   // The resident delta stays charged for the published prefix; only the held
   // peak and the exclusive writer slot are returned here.
   if (budget_ != nullptr) {
     budget_->commit(estimate_);
+  }
+  if (ledger_ != nullptr) {
+    // A published grant was already consumed by `Ledger::prepare`; an
+    // unconsumed one is settled so no pending balance is left behind. The
+    // published ChargeSet, not this reservation, owns the resident charge.
+    grant_.rollback();
+    ledger_ = nullptr;
   }
   if (writer_ != nullptr) {
     writer_->occupied_ = false;
   }
   budget_ = nullptr;
   writer_ = nullptr;
-  return retained;
+  return ledger_owned ? std::nullopt : std::optional<MemoryEstimate>{retained};
 }
 
 void StepReservation::rollback() noexcept {
@@ -124,6 +158,10 @@ void StepReservation::rollback() noexcept {
   // this path performs only logical accounting and never calls a backend.
   if (budget_ != nullptr) {
     budget_->rollback(estimate_);
+  }
+  if (ledger_ != nullptr) {
+    grant_.rollback();
+    ledger_ = nullptr;
   }
   if (writer_ != nullptr) {
     writer_->occupied_ = false;

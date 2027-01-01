@@ -29,6 +29,7 @@ add_library(edgellm_core STATIC
   src/execution/completion.cpp
   src/execution/device_worker.cpp
   src/execution/descriptors.cpp
+  src/execution/memory_report.cpp
   src/execution/plan.cpp
   src/execution/reservation.cpp
   src/model/json.cpp
@@ -39,6 +40,9 @@ add_library(edgellm_core STATIC
   src/model/local_recipe.cpp
   src/state/sequence_cursor.cpp
   src/state/sequence_state.cpp
+  src/state/allocator.cpp
+  src/state/budget_governor.cpp
+  src/state/ledger.cpp
   src/weights/manifest.cpp
   src/weights/safetensors.cpp
   src/weights/weight_manifest.cpp
