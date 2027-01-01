@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -205,6 +206,15 @@ private:
   std::unordered_map<std::uint64_t, AllocationState> allocations_;
   std::unordered_map<std::uint64_t, std::uint64_t> slot_owner_;
   std::unordered_map<std::uint64_t, std::uint64_t> slot_generation_;
+  // Snapshot consistency state for engine-derived traces.
+  bool has_snapshot_ = false;
+  std::uint64_t prev_resident_ = 0;
+  std::uint64_t prev_pending_ = 0;
+  std::uint64_t prev_retiring_ = 0;
+  std::uint64_t prev_slots_ = 0;
+  std::uint64_t prev_leases_ = 0;
+  bool have_handles_ = false;
+  std::array<std::uint64_t, 7> last_handles_{};
 };
 
 } // namespace edgellm::replay

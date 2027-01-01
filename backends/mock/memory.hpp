@@ -199,6 +199,9 @@ private:
 };
 
 namespace detail {
+// Installs the thread-local binding consumed by the next `open_device` call on
+// this thread. Used by the replay worker-start hook; a failed open clears it.
+void bind_thread_simulation(std::shared_ptr<Simulation> simulation) noexcept;
 // Consumes the thread-local binding, if any. Called once by `open_device`.
 [[nodiscard]] std::optional<std::shared_ptr<Simulation>>
 take_bound_simulation() noexcept;

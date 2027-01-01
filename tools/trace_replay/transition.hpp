@@ -20,6 +20,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 #include <edgellm/types.hpp>
@@ -68,6 +69,22 @@ enum class TransitionKind : std::uint8_t {
   release_lease,
   // One reservation grant was settled (once per grant).
   settle_grant,
+  // Engine-derived rows. A physical backing allocation was acquired (from the
+  // backend memory report) with its class, capacity and generation.
+  allocate,
+  // A command acquired a lease on its materialized allocation.
+  lease_acquire,
+  // A quiescent accounting snapshot: ledger balances, limits, physical bytes
+  // and handle counts after one ordered handoff.
+  snapshot,
+  // A client detached its reader handle; the request still owes a terminal.
+  detach,
+  // A submit was rejected; no request lifetime or terminal obligation exists.
+  arrival_rejected,
+  // A pressure sample was injected by the driver.
+  pressure,
+  // One device-ready permit completed a pending poll.
+  device_ready,
 };
 
 // Terminal outcomes, mirroring `edgellm::EndReason`. `none` is only valid for
@@ -146,6 +163,39 @@ struct Transition {
   TerminalReason reason = TerminalReason::none;
   StatusCode status = StatusCode::ok;
   bool committed = false;
+
+  // Ordering: run-local action serial (0 for non-action rows) and session.
+  std::uint64_t action = 0;
+  std::uint64_t session = 1;
+
+  // Accounting snapshot and deltas from the previous snapshot.
+  std::int64_t resident_delta = 0;
+  std::int64_t pending_delta = 0;
+  std::int64_t retiring_delta = 0;
+  std::int64_t slot_delta = 0;
+  std::int64_t lease_delta = 0;
+  std::uint64_t resident_balance = 0;
+  std::uint64_t pending_balance = 0;
+  std::uint64_t retiring_balance = 0;
+  std::uint64_t slot_balance = 0;
+  std::uint64_t lease_balance = 0;
+  std::uint64_t cap_bytes = 0;
+  std::uint64_t slot_limit_bytes = 0;
+  std::uint64_t ledger_peak = 0;
+  std::uint64_t active_grants = 0;
+  std::array<std::uint64_t, 5> class_resident{};
+  std::uint64_t physical_live = 0;
+  std::uint64_t physical_peak = 0;
+  std::uint64_t physical_limit = 0;
+  std::array<std::uint64_t, 7> handles{};
+  std::uint8_t allocation_class = 0;
+
+  // Progress and virtual timing.
+  std::uint64_t query_len = 0;
+  std::uint64_t context_len = 0;
+  std::uint64_t batch = 0;
+  std::uint64_t predicted_ns = 0;
+  std::uint64_t actual_ns = 0;
 };
 
 } // namespace edgellm::replay

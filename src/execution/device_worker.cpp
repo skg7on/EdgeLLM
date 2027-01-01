@@ -170,7 +170,8 @@ BackendConfig::make(BackendRegistry registry, std::string backend_id,
                     ModelSource model, ProfileRequest profile,
                     std::uint64_t application_bytes, std::uint32_t query_limit,
                     std::optional<TokenId> eos,
-                    std::optional<PressureLimits> pressure_limits) {
+                    std::optional<PressureLimits> pressure_limits,
+                    std::shared_ptr<ReplayControl> replay) {
   if (backend_id.empty()) {
     return fail<BackendConfig>(
         Error(StatusCode::invalid_argument, "backend config: empty id"));
@@ -188,9 +189,9 @@ BackendConfig::make(BackendRegistry registry, std::string backend_id,
       return fail<BackendConfig>(valid.error());
     }
   }
-  return ok(BackendConfig(std::move(registry), std::move(backend_id),
-                          std::move(model), profile, application_bytes,
-                          query_limit, eos, pressure_limits));
+  return ok(BackendConfig(
+      std::move(registry), std::move(backend_id), std::move(model), profile,
+      application_bytes, query_limit, eos, pressure_limits, std::move(replay)));
 }
 
 BackendConfig::BackendConfig(BackendRegistry registry, std::string backend_id,
@@ -198,11 +199,13 @@ BackendConfig::BackendConfig(BackendRegistry registry, std::string backend_id,
                              std::uint64_t application_bytes,
                              std::uint32_t query_limit,
                              std::optional<TokenId> eos,
-                             std::optional<PressureLimits> pressure_limits)
+                             std::optional<PressureLimits> pressure_limits,
+                             std::shared_ptr<ReplayControl> replay)
     : registry_(std::move(registry)), backend_id_(std::move(backend_id)),
       model_(std::move(model)), profile_(profile),
       application_bytes_(application_bytes), query_limit_(query_limit),
-      eos_(eos), pressure_limits_(pressure_limits) {}
+      eos_(eos), pressure_limits_(pressure_limits), replay_(std::move(replay)) {
+}
 
 Result<std::unique_ptr<DeviceWorker>>
 DeviceWorker::start(BackendConfig config) {
@@ -260,7 +263,8 @@ void DeviceWorker::reject_load(StatusCode status) noexcept {
   init_cv_.wait(lock, [this] { return init_done_; });
 }
 
-DeviceWorker::DeviceWorker(BackendConfig config) : config_(std::move(config)) {}
+DeviceWorker::DeviceWorker(BackendConfig config)
+    : replay_(config.replay()), config_(std::move(config)) {}
 
 DeviceWorker::~DeviceWorker() { shutdown(); }
 
@@ -636,6 +640,9 @@ void DeviceWorker::loop(std::stop_token token) {
   // The backend device is opened and probed on the worker thread, a load quote
   // is returned to the owner without materializing weights, and the weight
   // payload is read only after the bootstrap owner approves the grant.
+  if (replay_) {
+    replay_->worker_start();
+  }
   Error init_error;
   {
     auto probed = config_->registry().open_device(config_->backend_id());
@@ -829,6 +836,9 @@ void DeviceWorker::loop(std::stop_token token) {
 
   std::unique_lock<std::mutex> lock(mutex_);
   while (true) {
+    if (replay_ && !command_.has_value() && !stop_ && !token.stop_requested()) {
+      replay_->checkpoint(ReplayPhase::worker_idle, ReplayCommandKey{});
+    }
     command_cv_.wait(lock, [&] {
       return stop_ || token.stop_requested() || command_.has_value();
     });
@@ -841,6 +851,10 @@ void DeviceWorker::loop(std::stop_token token) {
     Command command = std::move(*command_);
     command_.reset();
     lock.unlock();
+    if (replay_) {
+      replay_->checkpoint(ReplayPhase::worker_command_begin,
+                          ReplayCommandKey{});
+    }
     WorkerReply result;
     try {
       result = execute(std::move(command));
@@ -859,6 +873,9 @@ void DeviceWorker::loop(std::stop_token token) {
     lock.unlock();
     // Publish the reply before the wake signal, and never while holding the
     // worker lock, so an idle owner cannot observe the signal first.
+    if (replay_) {
+      replay_->checkpoint(ReplayPhase::worker_command_end, ReplayCommandKey{});
+    }
     if (wake_) {
       wake_->signal();
     }
@@ -1431,6 +1448,21 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
     }
     const ellm_completion completion = polled.value();
     if (completion.completion_state == ELLM_COMPLETION_PENDING) {
+      if (request.replay != nullptr) {
+        const StepIntent &intent = staged_->plan.intent();
+        request.replay->checkpoint(
+            ReplayPhase::worker_poll_pending,
+            ReplayCommandKey{intent.key.slot, intent.key.generation,
+                             intent.epoch, request.serial});
+        if (request.replay->abort_pending_poll()) {
+          reply.fenced.submission = SubmissionKind::device_lost;
+          reply.fenced.status = StatusCode::device_lost;
+          reply.fenced.read_status = StatusCode::device_lost;
+          reply.fenced.pinned = has_pinned();
+          return reply;
+        }
+        continue;
+      }
       std::this_thread::sleep_for(kPollSlice);
       continue;
     }

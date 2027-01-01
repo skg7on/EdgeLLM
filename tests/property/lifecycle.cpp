@@ -21,6 +21,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -39,6 +40,8 @@
 #include "test_support.hpp"
 #include "trace_replay/invariants.hpp"
 #include "trace_replay/profile.hpp"
+#include "trace_replay/runner.hpp"
+#include "trace_replay/trace.hpp"
 #include "trace_replay/transition.hpp"
 
 namespace {
@@ -898,6 +901,657 @@ void test_invalid_script() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Task 4: drive the real engine under virtual time and compare transitions.
+// ---------------------------------------------------------------------------
+
+using edgellm::replay::MemorySink;
+using edgellm::replay::Profile;
+using edgellm::replay::RowMismatch;
+using edgellm::replay::RunOptions;
+using edgellm::replay::RunSummary;
+
+ScheduledAction make_action(Tick tick, Action action) {
+  ScheduledAction scheduled;
+  scheduled.tick = tick;
+  scheduled.event_class = edgellm::mock::class_of(action);
+  scheduled.action = std::move(action);
+  return scheduled;
+}
+
+edgellm::Result<RunSummary>
+run_episode(const Profile &profile, const std::vector<ScheduledAction> &actions,
+            MemorySink &sink, const RunOptions &options = {}) {
+  return edgellm::replay::run(
+      profile, std::span<const ScheduledAction>(actions.data(), actions.size()),
+      sink, options);
+}
+
+std::vector<ScheduledAction> deadline_scenario() {
+  std::vector<ScheduledAction> actions;
+  // Request 1 (ordinal 1): prompt 2, four new tokens, deadline at tick 1000.
+  actions.push_back(make_action(0, ArrivalAction{1, 2, 4, 1000, false}));
+  // Request 2 (ordinal 2): prompt 2, four new tokens, cancelled at tick 1000.
+  actions.push_back(make_action(500, ArrivalAction{2, 2, 4, 0, false}));
+  // At tick 1000: cancel request 2, expire request 1's deadline, release the
+  // pending fence of request 1, and arrive request 3.
+  actions.push_back(make_action(1000, CancelAction{2, 1, false}));
+  actions.push_back(make_action(1000, DeviceReadyAction{1, 1, 1}));
+  actions.push_back(make_action(1000, ArrivalAction{3, 2, 1, 0, false}));
+  actions.push_back(make_action(1001, DeviceReadyAction{3, 1, 1}));
+  return actions;
+}
+
+void test_deadline_at_fence() {
+  auto loaded = load_profile();
+  CHECK(loaded.has_value());
+  if (!loaded) {
+    return;
+  }
+  const Profile &profile = loaded.value();
+  const std::vector<ScheduledAction> actions = deadline_scenario();
+  MemorySink first;
+  MemorySink second;
+  auto first_run = run_episode(profile, actions, first);
+  RunOptions perturbed;
+  perturbed.perturb_scheduling = true;
+  perturbed.id_start = 900001;
+  perturbed.perturb_seed = 5;
+  auto second_run = run_episode(profile, actions, second, perturbed);
+  CHECK(first_run.has_value());
+  CHECK(second_run.has_value());
+  if (!first_run || !second_run) {
+    return;
+  }
+  CHECK(first_run.value().ok);
+  CHECK(first_run.value().invariants_ok);
+  CHECK(first_run.value().violations == 0);
+  CHECK(first_run.value().dropped == 0);
+
+  // The expired request published one deadline terminal and emitted nothing:
+  // the tied deadline's control sweep ran before the fence was released.
+  std::uint64_t expired_emits = 0;
+  std::uint64_t expired_terminals = 0;
+  bool expired_deadline = false;
+  std::uint64_t deadline_row_seq = 0;
+  for (const Transition &row : first.rows()) {
+    if (row.request == 1 && row.kind == TransitionKind::emit) {
+      ++expired_emits;
+    }
+    if (row.request == 1 && row.kind == TransitionKind::publish_terminal) {
+      ++expired_terminals;
+      if (row.reason == TerminalReason::deadline) {
+        expired_deadline = true;
+      }
+    }
+    if (row.request == 1 && row.kind == TransitionKind::deadline) {
+      deadline_row_seq = row.seq;
+    }
+  }
+  CHECK(expired_emits == 0);
+  CHECK(expired_terminals == 1);
+  CHECK(expired_deadline);
+  (void)deadline_row_seq;
+
+  // Two independent replays produce byte-identical ordered transitions.
+  CHECK(first.jsonl() == second.jsonl());
+  CHECK(first.digest() == second.digest());
+  const RowMismatch clean =
+      edgellm::replay::compare_traces(first.rows(), second.rows());
+  CHECK(clean.equal);
+
+  // Corrupt a single equal-time row in run two; the comparator reports its
+  // exact sequence and field.
+  std::vector<Transition> corrupted = second.rows();
+  std::uint64_t changed_seq = 0;
+  for (std::size_t index = 0; index < corrupted.size(); ++index) {
+    if (corrupted[index].time_ns == 1000 &&
+        corrupted[index].kind == TransitionKind::device_ready) {
+      corrupted[index].epoch = 77;
+      changed_seq = corrupted[index].seq;
+      break;
+    }
+  }
+  CHECK(changed_seq != 0);
+  const RowMismatch mismatch =
+      edgellm::replay::compare_traces(first.rows(), corrupted);
+  CHECK(!mismatch.equal);
+  CHECK(mismatch.seq == changed_seq);
+  CHECK(!mismatch.field.empty());
+}
+
+std::vector<ScheduledAction> pressure_scenario(bool inject_pressure) {
+  std::vector<ScheduledAction> actions;
+  // Request 1: prompt 5, two new tokens, low priority so pressure may preempt.
+  actions.push_back(make_action(0, ArrivalAction{1, 5, 2, 0, true}));
+  // Step latencies: q2/prior0=145, q2/prior2=151, q1/prior4=137.
+  actions.push_back(make_action(145, DeviceReadyAction{1, 1, 1}));
+  actions.push_back(make_action(296, DeviceReadyAction{1, 1, 1}));
+  if (inject_pressure) {
+    // Pressure rises at the same tick as the first-output fence: it preempts
+    // the fenced, runnable session after the first output is published.
+    actions.push_back(make_action(433, PressureAction{95}));
+  }
+  actions.push_back(make_action(433, DeviceReadyAction{1, 1, 1}));
+  // The reader consumes the first output before the frontier continues; with
+  // a one-token mailbox an unconsumed token would overflow on republication.
+  actions.push_back(make_action(440, ReaderPollAction{1, 0}));
+  if (inject_pressure) {
+    actions.push_back(make_action(500, PressureAction{50}));
+    // Recovery rebuilds the lost device state from retained history (6 tokens)
+    // in query-size chunks: q2/prior0=145, q2/prior2=151, q2/prior4=157. The
+    // last chunk publishes the second token (committed 6, emitted 2).
+    actions.push_back(make_action(645, DeviceReadyAction{1, 1, 1}));
+    actions.push_back(make_action(796, DeviceReadyAction{1, 1, 1}));
+    actions.push_back(make_action(953, DeviceReadyAction{1, 1, 1}));
+  } else {
+    actions.push_back(make_action(573, DeviceReadyAction{1, 1, 1}));
+  }
+  return actions;
+}
+
+void test_pressure_frontier() {
+  auto loaded = load_profile();
+  CHECK(loaded.has_value());
+  if (!loaded) {
+    return;
+  }
+  const Profile &profile = loaded.value();
+  MemorySink interrupted;
+  auto interrupted_run =
+      run_episode(profile, pressure_scenario(true), interrupted);
+  CHECK(interrupted_run.has_value());
+  if (!interrupted_run) {
+    return;
+  }
+  CHECK(interrupted_run.value().ok);
+  CHECK(interrupted_run.value().violations == 0);
+
+  // Prefill chunks 2/2/1: committed KV advances 2, 4, 5; the first output is
+  // published at cursor (5, 6, 5, 1).
+  std::vector<std::uint64_t> committed;
+  std::vector<Transition> emits;
+  bool preempt_seen = false;
+  bool physical_close_between_emits = false;
+  std::uint64_t first_emit_seq = 0;
+  for (const Transition &row : interrupted.rows()) {
+    if (row.kind == TransitionKind::physical_close && !emits.empty()) {
+      physical_close_between_emits = true;
+    }
+    if (row.request != 1) {
+      continue;
+    }
+    if (row.kind == TransitionKind::progress ||
+        row.kind == TransitionKind::emit) {
+      committed.push_back(row.cursor_after.committed_kv);
+    }
+    if (row.kind == TransitionKind::emit) {
+      if (emits.empty()) {
+        first_emit_seq = row.seq;
+      }
+      emits.push_back(row);
+    }
+    if (row.kind == TransitionKind::preempt) {
+      preempt_seen = true;
+    }
+  }
+  CHECK(preempt_seen);
+  CHECK(committed.size() >= 4);
+  if (committed.size() >= 4) {
+    // Chunked prefill commits 2, 4, 5; recovery rewinds and replays the
+    // retained history before committing the final 6.
+    CHECK(committed[0] == 2);
+    CHECK(committed[1] == 4);
+    CHECK(committed[2] == 5);
+  }
+  CHECK(emits.size() == 2);
+  if (emits.size() == 2) {
+    CHECK(emits[0].cursor_after.prompt_len == 5);
+    CHECK(emits[0].cursor_after.history_len == 6);
+    CHECK(emits[0].cursor_after.committed_kv == 5);
+    CHECK(emits[0].cursor_after.emitted == 1);
+    CHECK(emits[0].position == 5);
+    CHECK(emits[1].cursor_after.committed_kv == 6);
+    CHECK(emits[1].cursor_after.emitted == 2);
+    CHECK(emits[1].position == 6);
+    const std::uint64_t next_committed = emits[1].cursor_after.committed_kv;
+    const std::uint64_t next_emitted = emits[1].cursor_after.emitted;
+    CHECK(next_committed == 6 && next_emitted == 2);
+    CHECK(emits[1].seq > first_emit_seq);
+  }
+  CHECK(physical_close_between_emits);
+
+  // Mutate a real trace with Task 1's early reclaim: reclaiming the leased KV
+  // allocation before its fence must fail on the exact lease and allocation.
+  {
+    std::vector<Transition> mutated = interrupted.rows();
+    std::size_t lease_index = 0;
+    bool found = false;
+    for (std::size_t index = 0; index < mutated.size(); ++index) {
+      if (mutated[index].kind == TransitionKind::lease_acquire) {
+        lease_index = index;
+        found = true;
+        break;
+      }
+    }
+    CHECK(found);
+    if (found) {
+      const Transition lease = mutated[lease_index];
+      std::uint64_t device = 0;
+      for (const Transition &row : mutated) {
+        if (row.kind == TransitionKind::allocate &&
+            row.allocation == lease.allocation) {
+          device = row.device;
+        }
+      }
+      CHECK(device != 0);
+      Transition bad;
+      bad.kind = TransitionKind::reclaim;
+      bad.request = lease.request;
+      bad.slot = lease.slot;
+      bad.generation = lease.generation;
+      bad.epoch = lease.epoch;
+      bad.command = lease.command;
+      bad.allocation = lease.allocation;
+      bad.allocation_generation = lease.allocation_generation;
+      bad.proof = proof_fenced | proof_physical_release;
+      bad.proof_device = device;
+      bad.proof_allocation = lease.allocation;
+      bad.proof_generation = lease.allocation_generation;
+      mutated.insert(
+          mutated.begin() + static_cast<std::ptrdiff_t>(lease_index + 1), bad);
+      for (std::size_t index = 0; index < mutated.size(); ++index) {
+        mutated[index].seq = index + 1;
+      }
+      Checker checker(
+          Checker::Limits{profile.application_bytes, profile.slot_limit});
+      std::optional<Violation> first;
+      for (const Transition &row : mutated) {
+        first = checker.observe(row);
+        if (first) {
+          break;
+        }
+      }
+      CHECK(first && first->code == Code::reclaim_while_leased);
+      CHECK(first && first->seq == lease_index + 2);
+      CHECK(first && first->allocation == lease.allocation);
+    }
+  }
+
+  // Compare the published output frontier with the uninterrupted run.
+  MemorySink uninterrupted;
+  auto uninterrupted_run =
+      run_episode(profile, pressure_scenario(false), uninterrupted);
+  CHECK(uninterrupted_run.has_value());
+  if (uninterrupted_run) {
+    CHECK(uninterrupted_run.value().ok);
+    std::vector<Transition> expected_emits;
+    for (const Transition &row : uninterrupted.rows()) {
+      if (row.request == 1 && row.kind == TransitionKind::emit) {
+        expected_emits.push_back(row);
+      }
+    }
+    CHECK(expected_emits.size() == emits.size());
+    if (expected_emits.size() == emits.size()) {
+      for (std::size_t index = 0; index < emits.size(); ++index) {
+        CHECK(emits[index].position == expected_emits[index].position);
+        CHECK(emits[index].cursor_after.prompt_len ==
+              expected_emits[index].cursor_after.prompt_len);
+        CHECK(emits[index].cursor_after.history_len ==
+              expected_emits[index].cursor_after.history_len);
+        CHECK(emits[index].cursor_after.committed_kv ==
+              expected_emits[index].cursor_after.committed_kv);
+        CHECK(emits[index].cursor_after.emitted ==
+              expected_emits[index].cursor_after.emitted);
+      }
+    }
+  }
+}
+
+void test_fresh_replay() {
+  auto loaded = load_profile();
+  CHECK(loaded.has_value());
+  if (!loaded) {
+    return;
+  }
+  const Profile &profile = loaded.value();
+  // Exercise completion, cancellation and the pressure frontier with two
+  // independently scheduled runs.
+  std::vector<ScheduledAction> actions;
+  for (const ScheduledAction &action : pressure_scenario(true)) {
+    actions.push_back(action);
+  }
+  // Add a second request after the frontier drains.
+  actions.push_back(make_action(700, ArrivalAction{2, 3, 1, 0, false}));
+  actions.push_back(make_action(845, DeviceReadyAction{2, 1, 1}));
+  actions.push_back(make_action(976, DeviceReadyAction{2, 1, 1}));
+
+  MemorySink first;
+  MemorySink second;
+  auto first_run = run_episode(profile, actions, first);
+  RunOptions perturbed;
+  perturbed.perturb_scheduling = true;
+  perturbed.id_start = 424242;
+  perturbed.perturb_seed = 11;
+  auto second_run = run_episode(profile, actions, second, perturbed);
+  CHECK(first_run.has_value());
+  CHECK(second_run.has_value());
+  if (!first_run || !second_run) {
+    return;
+  }
+  CHECK(first_run.value().ok);
+  CHECK(second_run.value().ok);
+  CHECK(first_run.value().dropped == 0);
+  CHECK(second_run.value().dropped == 0);
+  const RowMismatch mismatch =
+      edgellm::replay::compare_traces(first.rows(), second.rows());
+  if (!mismatch.equal) {
+    std::fprintf(stderr, "first difference at seq %llu field %s\n",
+                 static_cast<unsigned long long>(mismatch.seq),
+                 mismatch.field.c_str());
+  }
+  const bool rows_equal = first.jsonl() == second.jsonl();
+  const std::string digest_a = first.digest();
+  const std::string digest_b = second.digest();
+  CHECK(rows_equal && digest_a == digest_b && second_run.value().dropped == 0);
+  CHECK(mismatch.equal);
+  CHECK(first.rows().size() == second.rows().size());
+}
+
+void test_trace_privacy() {
+  auto loaded = load_profile();
+  CHECK(loaded.has_value());
+  if (!loaded) {
+    return;
+  }
+  const Profile &profile = loaded.value();
+  const std::string schema_text =
+      edgellm::test::read_file("tools/trace_replay/schema.json");
+  auto schema = edgellm::parse_bounded_json(schema_text, edgellm::Limits{});
+  CHECK(schema.has_value());
+  const std::array<std::string_view, 13> forbidden = {"prompt",
+                                                      "prompt_text",
+                                                      "prompt_ids",
+                                                      "tokens",
+                                                      "token",
+                                                      "token_id",
+                                                      "token_ids",
+                                                      "namespace",
+                                                      "raw_namespace_key",
+                                                      "raw_key",
+                                                      "isolation_domain",
+                                                      "pointer",
+                                                      "address"};
+  if (schema) {
+    std::vector<std::string> property_names;
+    std::vector<const edgellm::Json *> stack{&schema.value()};
+    while (!stack.empty()) {
+      const edgellm::Json *node = stack.back();
+      stack.pop_back();
+      if (node->is_object()) {
+        for (const auto &[key, value] : node->items()) {
+          if (key == "properties" && value.is_object()) {
+            for (const auto &[property, type] : value.items()) {
+              (void)type;
+              property_names.push_back(property);
+            }
+          }
+          stack.push_back(&value);
+        }
+      } else if (node->is_array()) {
+        for (const edgellm::Json &item : *node) {
+          stack.push_back(&item);
+        }
+      }
+    }
+    CHECK(!property_names.empty());
+    for (const std::string &name : property_names) {
+      for (const std::string_view banned : forbidden) {
+        if (name == banned) {
+          std::fprintf(stderr, "FAIL: schema exposes private field %s\n",
+                       name.c_str());
+          ++edgellm::test::failures;
+        }
+      }
+    }
+  }
+  MemorySink sink;
+  auto summary = run_episode(profile, deadline_scenario(), sink);
+  CHECK(summary.has_value());
+  if (!summary) {
+    return;
+  }
+  CHECK(summary.value().ok);
+  const std::string jsonl = sink.jsonl();
+  for (const std::string_view banned : forbidden) {
+    const std::string needle = "\"" + std::string(banned) + "\":";
+    if (jsonl.find(needle) != std::string::npos) {
+      std::fprintf(stderr, "FAIL: trace exposes private field %s\n",
+                   std::string(banned).c_str());
+      ++edgellm::test::failures;
+    }
+  }
+  // Every row round-trips through the strict decoder.
+  auto decoded = edgellm::replay::parse_jsonl(jsonl);
+  CHECK(decoded.has_value());
+  if (decoded) {
+    CHECK(decoded.value().size() == sink.rows().size());
+  }
+  // Extra properties, unknown versions, wrong integer types and truncated
+  // final records fail closed.
+  auto first_line = edgellm::replay::encode_row(sink.rows().front());
+  CHECK(first_line.has_value());
+  if (first_line) {
+    std::string line = first_line.value();
+    const std::string extra =
+        line.substr(0, line.size() - 1) + ",\"prompt\":\"CANARY_SECRET\"}";
+    CHECK(!edgellm::replay::decode_row(extra).has_value());
+    const std::string canary = "CANARY_SECRET";
+    CHECK(jsonl.find(canary) == std::string::npos);
+    std::string bad_version = line;
+    const auto schema_pos = bad_version.find("\"schema\":1");
+    CHECK(schema_pos != std::string::npos);
+    if (schema_pos != std::string::npos) {
+      bad_version.replace(schema_pos, std::string("\"schema\":1").size(),
+                          "\"schema\":2");
+      CHECK(!edgellm::replay::decode_row(bad_version).has_value());
+    }
+    const std::string bad_type =
+        line.substr(0, line.size() - 1) + ",\"seq\":\"one\"}";
+    CHECK(!edgellm::replay::decode_row(bad_type).has_value());
+  }
+  CHECK(!edgellm::replay::parse_jsonl(jsonl.substr(0, jsonl.size() - 1))
+             .has_value());
+}
+
+void test_scenario_matrix() {
+  auto loaded = load_profile();
+  CHECK(loaded.has_value());
+  if (!loaded) {
+    return;
+  }
+  const Profile &profile = loaded.value();
+
+  // Mailbox overflow with a one-token mailbox and no reader poll: the prior
+  // emitted token is preserved and the stream terminates slow_reader.
+  {
+    std::vector<ScheduledAction> actions;
+    actions.push_back(make_action(0, ArrivalAction{1, 2, 3, 0, false}));
+    actions.push_back(make_action(145, DeviceReadyAction{1, 1, 1}));
+    actions.push_back(make_action(296, DeviceReadyAction{1, 1, 1}));
+    MemorySink sink;
+    auto summary = run_episode(profile, actions, sink);
+    CHECK(summary.has_value());
+    if (summary) {
+      CHECK(summary.value().ok);
+      std::uint64_t emits = 0;
+      bool slow_reader = false;
+      for (const Transition &row : sink.rows()) {
+        if (row.kind == TransitionKind::emit) {
+          ++emits;
+        }
+        if (row.kind == TransitionKind::publish_terminal &&
+            row.reason == TerminalReason::slow_reader) {
+          slow_reader = true;
+        }
+      }
+      CHECK(emits == 1);
+      CHECK(slow_reader);
+    }
+  }
+
+  // Repeated cancellation publishes exactly one terminal; the second timer is
+  // stale and ignored while the fence resolves the retained lease.
+  {
+    std::vector<ScheduledAction> actions;
+    actions.push_back(make_action(0, ArrivalAction{1, 2, 4, 0, false}));
+    actions.push_back(make_action(10, CancelAction{1, 1, false}));
+    actions.push_back(make_action(20, CancelAction{1, 1, false}));
+    actions.push_back(make_action(30, DeviceReadyAction{1, 1, 1}));
+    MemorySink sink;
+    auto summary = run_episode(profile, actions, sink);
+    CHECK(summary.has_value());
+    if (summary) {
+      CHECK(summary.value().ok);
+      std::uint64_t terminals = 0;
+      std::uint64_t emits = 0;
+      for (const Transition &row : sink.rows()) {
+        if (row.request == 1 && row.kind == TransitionKind::publish_terminal) {
+          CHECK(row.reason == TerminalReason::cancelled);
+          ++terminals;
+        }
+        if (row.request == 1 && row.kind == TransitionKind::emit) {
+          ++emits;
+        }
+      }
+      CHECK(terminals == 1);
+      CHECK(emits == 0);
+    }
+  }
+
+  // Detaching the reader still requires exactly one logical terminal.
+  {
+    std::vector<ScheduledAction> actions;
+    actions.push_back(make_action(0, ArrivalAction{1, 2, 4, 0, false}));
+    actions.push_back(make_action(10, CancelAction{1, 1, true}));
+    actions.push_back(make_action(30, DeviceReadyAction{1, 1, 1}));
+    MemorySink sink;
+    auto summary = run_episode(profile, actions, sink);
+    CHECK(summary.has_value());
+    if (summary) {
+      CHECK(summary.value().ok);
+      std::uint64_t terminals = 0;
+      bool detached = false;
+      for (const Transition &row : sink.rows()) {
+        if (row.kind == TransitionKind::detach) {
+          detached = true;
+        }
+        if (row.request == 1 && row.kind == TransitionKind::publish_terminal) {
+          ++terminals;
+        }
+      }
+      CHECK(detached);
+      CHECK(terminals == 1);
+    }
+  }
+
+  // Configured EOS token terminates the request after the sampled token.
+  {
+    std::vector<ScheduledAction> actions;
+    actions.push_back(make_action(0, ArrivalAction{1, 1, 4, 0, false}));
+    actions.push_back(make_action(145, DeviceReadyAction{1, 1, 1}));
+    RunOptions options;
+    // Arrival id 1 synthesizes prompt token 13; greedy next token is 14.
+    options.eos = 14;
+    MemorySink sink;
+    auto summary = run_episode(profile, actions, sink, options);
+    CHECK(summary.has_value());
+    if (summary) {
+      CHECK(summary.value().ok);
+      bool eos = false;
+      for (const Transition &row : sink.rows()) {
+        if (row.kind == TransitionKind::publish_terminal &&
+            row.reason == TerminalReason::eos) {
+          eos = true;
+        }
+      }
+      CHECK(eos);
+    }
+  }
+
+  // Scripted backend faults through the real dispatch table: failed prepare,
+  // explicit no-work submit and delayed readiness each resolve to one terminal
+  // through the deterministic replay path.
+  {
+    const edgellm::mock::CommandKey wildcard{0, 0};
+    std::vector<ScheduledAction> actions;
+    actions.push_back(make_action(0, ArrivalAction{1, 2, 2, 0, false}));
+    RunOptions options;
+    options.faults = {
+        FaultRule{wildcard, Phase::prepare, Fault::failed_prepare, true}};
+    MemorySink sink;
+    auto summary = run_episode(profile, actions, sink, options);
+    CHECK(summary.has_value());
+    if (summary) {
+      CHECK(summary.value().ok);
+      std::uint64_t terminals = 0;
+      for (const Transition &row : sink.rows()) {
+        if (row.request == 1 && row.kind == TransitionKind::publish_terminal) {
+          CHECK(row.reason == TerminalReason::failed);
+          ++terminals;
+        }
+      }
+      CHECK(terminals == 1);
+    }
+  }
+  {
+    const edgellm::mock::CommandKey wildcard{0, 0};
+    std::vector<ScheduledAction> actions;
+    actions.push_back(make_action(0, ArrivalAction{1, 2, 2, 0, false}));
+    RunOptions options;
+    options.faults = {
+        FaultRule{wildcard, Phase::submit, Fault::submit_no_work, true}};
+    MemorySink sink;
+    auto summary = run_episode(profile, actions, sink, options);
+    CHECK(summary.has_value());
+    if (summary) {
+      CHECK(summary.value().ok);
+      std::uint64_t terminals = 0;
+      for (const Transition &row : sink.rows()) {
+        if (row.request == 1 && row.kind == TransitionKind::publish_terminal) {
+          ++terminals;
+        }
+      }
+      CHECK(terminals == 1);
+    }
+  }
+  {
+    const edgellm::mock::CommandKey wildcard{0, 0};
+    std::vector<ScheduledAction> actions;
+    actions.push_back(make_action(0, ArrivalAction{1, 2, 1, 0, false}));
+    for (const Tick tick : {145ULL, 146ULL, 147ULL, 148ULL}) {
+      actions.push_back(make_action(tick, DeviceReadyAction{1, 1, 1}));
+    }
+    RunOptions options;
+    options.faults = {
+        FaultRule{wildcard, Phase::submit, Fault::delayed_ready, true}};
+    MemorySink sink;
+    auto summary = run_episode(profile, actions, sink, options);
+    CHECK(summary.has_value());
+    if (summary) {
+      CHECK(summary.value().ok);
+      std::uint64_t terminals = 0;
+      for (const Transition &row : sink.rows()) {
+        if (row.request == 1 && row.kind == TransitionKind::publish_terminal) {
+          CHECK(row.reason == TerminalReason::max_tokens);
+          ++terminals;
+        }
+      }
+      CHECK(terminals == 1);
+    }
+  }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -911,6 +1565,12 @@ int main(int argc, char **argv) {
     test_clock_rejections_and_timers();
     test_profile_cost_and_tokens();
     test_invalid_script();
+  } else if (mode == "replay") {
+    test_deadline_at_fence();
+    test_pressure_frontier();
+    test_fresh_replay();
+    test_trace_privacy();
+    test_scenario_matrix();
   } else {
     std::fprintf(stderr, "unknown mode: %.*s\n", static_cast<int>(mode.size()),
                  mode.data());

@@ -597,6 +597,9 @@ struct EngineImpl {
 
   // Device transaction state. `worker` is null on the scripted path.
   std::unique_ptr<execution::DeviceWorker> worker;
+  // Optional replay controller. When set, the owner and worker park at
+  // deterministic boundaries instead of waiting on wall-clock time.
+  std::shared_ptr<ReplayControl> replay;
   std::unique_ptr<execution::WriterSlot> writer;
   // Startup ledger and the static charges it owns: the host storage baseline
   // and the model weight allocation. Declared before the quarantine hold and
@@ -689,6 +692,13 @@ void record_dispatch_identity(RequestControl &control, std::uint64_t epoch,
 // Stamps and publishes one terminal. A producing step passes its own
 // provenance; a control terminal with no producing step leaves the default
 // {0,0,0}, which the trace writer renders with the claimed dispatch identity.
+void observe_replay(EngineImpl &impl,
+                    const ReplayObservation &observation) noexcept {
+  if (impl.replay) {
+    impl.replay->observe(observation);
+  }
+}
+
 void publish_terminal(EngineImpl &impl, std::size_t slot, RequestId id,
                       EndReason reason, StatusCode status,
                       EventProvenance provenance = {}) {
@@ -703,6 +713,14 @@ void publish_terminal(EngineImpl &impl, std::size_t slot, RequestId id,
     terminal.set_provenance(provenance);
     if (mailbox->mailbox.finish(terminal)) {
       mailbox->cv.notify_all();
+      ReplayObservation observation;
+      observation.kind = ReplayObservationKind::terminal_published;
+      observation.slot = control->key.slot;
+      observation.generation = control->key.generation;
+      observation.epoch = provenance.epoch;
+      observation.reason = reason;
+      observation.status = status;
+      observe_replay(impl, observation);
     } else {
       // A second terminal is a protocol defect, never a second outcome.
       impl.duplicate_terminals.fetch_add(1, std::memory_order_relaxed);
@@ -1169,6 +1187,21 @@ void absorb_worker_changes(EngineImpl &impl,
       bad = true;
       continue;
     }
+    if (impl.replay && (change.kind == ELLM_MEMORY_CHANGE_ALLOCATION ||
+                        change.kind == ELLM_MEMORY_CHANGE_PHYSICAL_RELEASE)) {
+      ReplayObservation observation;
+      observation.kind = change.kind == ELLM_MEMORY_CHANGE_ALLOCATION
+                             ? ReplayObservationKind::allocation_acquired
+                             : ReplayObservationKind::physical_release;
+      observation.device = change.domain;
+      observation.allocation = change.index;
+      observation.allocation_generation = change.generation;
+      observation.capacity_bytes = change.capacity_bytes;
+      observation.allocation_class =
+          static_cast<std::uint16_t>(change.class_id);
+      observation.epoch = change.subject_serial;
+      observe_replay(impl, observation);
+    }
     if (change.kind == ELLM_MEMORY_CHANGE_PHYSICAL_RELEASE && impl.ledger) {
       const AllocationId id{change.domain, change.arena, change.index,
                             change.generation};
@@ -1319,9 +1352,14 @@ execution::WorkerReply wait_worker(EngineImpl &impl) {
       impl.worker->set_control(execution::WorkerControl::shutdown, 0);
       drained = true;
     }
-    auto reply = impl.worker->try_take_reply(std::chrono::milliseconds(2));
+    auto reply =
+        impl.worker->try_take_reply(impl.replay ? std::chrono::milliseconds(0)
+                                                : std::chrono::milliseconds(2));
     if (reply) {
       execution::WorkerReply value = std::move(reply).value();
+      if (impl.replay) {
+        impl.replay->reply_consumed();
+      }
       absorb_worker_changes(impl, value);
       return value;
     }
@@ -1329,6 +1367,10 @@ execution::WorkerReply wait_worker(EngineImpl &impl) {
     // path performs a backend call, so an outstanding fence is never delayed.
     drain_ingress(impl);
     process_controls(impl, impl.clock->now());
+    if (impl.replay) {
+      impl.replay->checkpoint(ReplayPhase::owner_waiting_worker,
+                              ReplayCommandKey{});
+    }
   }
 }
 
@@ -2282,8 +2324,8 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
 
   auto advance_posted = impl.worker->post_advance(execution::AdvanceRequest{
       step_id, lease.serial(), impl.worker->negotiated_features(), estimate,
-      control->gate, state.deadline, impl.clock.get(),
-      &impl.shutdown_requested});
+      control->gate, state.deadline, impl.clock.get(), &impl.shutdown_requested,
+      impl.replay.get()});
   if (!advance_posted) {
     // The advance never reached the worker: proven no work. Resolve the claim
     // before failing so a successor can use the stream.
@@ -2470,10 +2512,52 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     notify_owner_decision(ticket.key.slot, ticket.key.generation, ticket.epoch,
                           ticket.prior_kv, ticket.prior_kv + ticket.query_count,
                           false);
+    if (impl.replay) {
+      const Cursor cursor = state.device->cursor();
+      ReplayObservation observation;
+      observation.kind = ReplayObservationKind::step_decision;
+      observation.slot = ticket.key.slot;
+      observation.generation = ticket.key.generation;
+      observation.epoch = ticket.epoch;
+      observation.serial = lease.serial();
+      observation.prior_kv = ticket.prior_kv;
+      observation.query_count = ticket.query_count;
+      observation.prompt_before = observation.prompt_after = cursor.prompt_len;
+      observation.history_before = observation.history_after =
+          cursor.history_len;
+      observation.committed_before = observation.committed_after =
+          cursor.committed_kv;
+      observation.emitted_before = observation.emitted_after = cursor.emitted;
+      observation.committed = false;
+      observe_replay(impl, observation);
+    }
     hold_violation(impl, slot, reservation, std::move(fenced.plan),
                    std::move(fenced.candidate), charge_out.exposure_bytes,
                    !reply_violation);
     return;
+  }
+  if (impl.replay) {
+    // One accepted command holds a lease on its materialized KV allocation
+    // until the owner decision below.
+    for (const ellm_memory_change &change : reply.changes) {
+      if (change.kind == ELLM_MEMORY_CHANGE_ALLOCATION &&
+          change.class_id == ELLM_MEMORY_CLASS_KV) {
+        ReplayObservation observation;
+        observation.kind = ReplayObservationKind::command_accepted;
+        observation.slot = ticket.key.slot;
+        observation.generation = ticket.key.generation;
+        observation.epoch = ticket.epoch;
+        observation.serial = lease.serial();
+        observation.device = change.domain;
+        observation.allocation = change.index;
+        observation.allocation_generation = change.generation;
+        observation.capacity_bytes = change.capacity_bytes;
+        observation.allocation_class =
+            static_cast<std::uint16_t>(change.class_id);
+        observe_replay(impl, observation);
+        break;
+      }
+    }
   }
   std::optional<ChargeSet> step_charge = std::move(charge_out.charge);
   // A still-live execution allocation is released by the worker's result
@@ -2492,6 +2576,25 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     notify_owner_decision(ticket.key.slot, ticket.key.generation, ticket.epoch,
                           ticket.prior_kv, ticket.prior_kv + ticket.query_count,
                           false);
+    if (impl.replay) {
+      const Cursor cursor = state.device->cursor();
+      ReplayObservation observation;
+      observation.kind = ReplayObservationKind::step_decision;
+      observation.slot = ticket.key.slot;
+      observation.generation = ticket.key.generation;
+      observation.epoch = ticket.epoch;
+      observation.serial = lease.serial();
+      observation.prior_kv = ticket.prior_kv;
+      observation.query_count = ticket.query_count;
+      observation.prompt_before = observation.prompt_after = cursor.prompt_len;
+      observation.history_before = observation.history_after =
+          cursor.history_len;
+      observation.committed_before = observation.committed_after =
+          cursor.committed_kv;
+      observation.emitted_before = observation.emitted_after = cursor.emitted;
+      observation.committed = false;
+      observe_replay(impl, observation);
+    }
     // The candidate was written and must be closed before its charge can be
     // reclaimed; carry the materialized charge to the close ack, or retain it
     // in the slot when the worker keeps the pinned candidate.
@@ -2552,6 +2655,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   // and the noexcept publication, then notify the reader after unlocking, as
   // the scripted path does.
   MailboxControl &mailbox = *control->mailbox;
+  const Cursor decision_before = state.device->cursor();
   std::unique_lock<std::mutex> reader_lock(mailbox.mutex);
   auto prepared =
       state.device->apply_completion(plan, std::move(*result), context);
@@ -2564,6 +2668,26 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     notify_owner_decision(ticket.key.slot, ticket.key.generation, ticket.epoch,
                           ticket.prior_kv, ticket.prior_kv + ticket.query_count,
                           false);
+    if (impl.replay) {
+      ReplayObservation observation;
+      observation.kind = ReplayObservationKind::step_decision;
+      observation.slot = ticket.key.slot;
+      observation.generation = ticket.key.generation;
+      observation.epoch = ticket.epoch;
+      observation.serial = lease.serial();
+      observation.prior_kv = ticket.prior_kv;
+      observation.query_count = ticket.query_count;
+      observation.prompt_before = observation.prompt_after =
+          decision_before.prompt_len;
+      observation.history_before = observation.history_after =
+          decision_before.history_len;
+      observation.committed_before = observation.committed_after =
+          decision_before.committed_kv;
+      observation.emitted_before = observation.emitted_after =
+          decision_before.emitted;
+      observation.committed = false;
+      observe_replay(impl, observation);
+    }
     // Keep the candidate's charge until its physical close is acknowledged.
     if (!candidate || !*candidate) {
       retain_worker_charge(impl, slot, std::move(step_charge));
@@ -2579,6 +2703,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
 
   execution::PreparedPublication publication = std::move(prepared).value();
   const execution::PublicationKind kind = publication.kind();
+  const Effects decision_effects = publication.effects();
   // Publication populates `displaced_`; take it only after publish, so the
   // replaced owner is routed back to the worker instead of being destroyed on
   // the owner thread.
@@ -2591,6 +2716,39 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   notify_owner_decision(ticket.key.slot, ticket.key.generation, ticket.epoch,
                         ticket.prior_kv, ticket.prior_kv + ticket.query_count,
                         committed);
+  if (impl.replay) {
+    const Cursor decision_after = state.device->cursor();
+    ReplayObservation observation;
+    observation.kind = ReplayObservationKind::step_decision;
+    observation.slot = ticket.key.slot;
+    observation.generation = ticket.key.generation;
+    observation.epoch = ticket.epoch;
+    observation.serial = lease.serial();
+    observation.prior_kv = ticket.prior_kv;
+    observation.query_count = ticket.query_count;
+    observation.prompt_before = decision_before.prompt_len;
+    observation.history_before = decision_before.history_len;
+    observation.committed_before = decision_before.committed_kv;
+    observation.emitted_before = decision_before.emitted;
+    observation.prompt_after = decision_after.prompt_len;
+    observation.history_after = decision_after.history_len;
+    observation.committed_after = decision_after.committed_kv;
+    observation.emitted_after = decision_after.emitted;
+    observation.committed = committed;
+    const bool terminal =
+        ((kind == execution::PublicationKind::Tokens ||
+          kind == execution::PublicationKind::Suppressed) &&
+         decision_effects.kind == EffectKind::PublishTerminal) ||
+        kind == execution::PublicationKind::Overflow ||
+        kind == execution::PublicationKind::Fatal;
+    observation.terminal = terminal;
+    observation.reason =
+        terminal ? decision_effects.terminal_reason : EndReason::max_tokens;
+    if (committed && decision_after.emitted > decision_before.emitted) {
+      observation.position = decision_before.history_len;
+    }
+    observe_replay(impl, observation);
+  }
   std::optional<ChargeSet> previous;
   std::optional<ChargeSet> candidate_charge;
   if (committed) {
@@ -3158,7 +3316,9 @@ void owner_main(EngineImpl &impl) {
       if (wake.shutdown) {
         break;
       }
-      if (wake.work_pending) {
+      if (impl.replay) {
+        wake.work_pending = false;
+      } else if (wake.work_pending) {
         wake.work_pending = false;
       } else {
         const auto deadline = next_deadline(impl);
@@ -3192,6 +3352,12 @@ void owner_main(EngineImpl &impl) {
           wake.idle.store(false, std::memory_order_release);
           wake.work_pending = false;
         }
+      }
+    }
+    if (impl.replay) {
+      impl.replay->checkpoint(ReplayPhase::owner_idle_park, ReplayCommandKey{});
+      if (impl.shutdown_requested.load(std::memory_order_acquire)) {
+        break;
       }
     }
     run_turn(impl);
@@ -3418,6 +3584,7 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
 
   // 2. Start the worker; it probes and quotes the load without materializing
   // any weight payload.
+  std::shared_ptr<ReplayControl> replay = config.replay();
   auto started = execution::DeviceWorker::start(std::move(config));
   if (!started) {
     return fail<std::unique_ptr<Engine>>(started.error());
@@ -3503,6 +3670,23 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
     return fail_startup(load_prepared.error());
   }
   weights_charge = load_prepared.value().publish();
+  if (replay) {
+    for (const ellm_memory_change &change : worker->load_changes()) {
+      if (change.kind != ELLM_MEMORY_CHANGE_ALLOCATION) {
+        continue;
+      }
+      ReplayObservation observation;
+      observation.kind = ReplayObservationKind::allocation_acquired;
+      observation.device = change.domain;
+      observation.allocation = change.index;
+      observation.allocation_generation = change.generation;
+      observation.capacity_bytes = change.capacity_bytes;
+      observation.allocation_class =
+          static_cast<std::uint16_t>(change.class_id);
+      observation.epoch = change.subject_serial;
+      replay->observe(observation);
+    }
+  }
 
   auto ingress = Ingress::create(limits);
   if (!ingress) {
@@ -3533,6 +3717,7 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   impl.wake_signal = std::move(wake_signal);
   impl.clock = std::move(clock);
   impl.worker = std::move(worker);
+  impl.replay = std::move(replay);
   impl.ingress = std::move(ingress.value());
   impl.table = impl.ingress->table();
   impl.ledger = std::move(ledger);

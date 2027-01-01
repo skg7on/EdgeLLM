@@ -1,0 +1,304 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edgellm.invalid/schemas/m205-trace-v1.json",
+  "title": "EdgeLLM M2.05 deterministic replay trace row (schema version 1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "seq",
+    "time_ns",
+    "action",
+    "kind",
+    "phase",
+    "path",
+    "status",
+    "identity",
+    "progress",
+    "accounting",
+    "outcome",
+    "allocation_class"
+  ],
+  "properties": {
+    "schema": {"type": "integer", "const": 1},
+    "seq": {"type": "integer", "minimum": 1},
+    "time_ns": {"type": "integer", "minimum": 0},
+    "action": {"type": ["integer", "null"], "minimum": 0},
+    "kind": {
+      "type": "string",
+      "enum": [
+        "admit",
+        "reserve",
+        "submit_accepted",
+        "cancel",
+        "deadline",
+        "preempt",
+        "stop",
+        "progress",
+        "emit",
+        "publish_terminal",
+        "deliver",
+        "fence",
+        "complete",
+        "discard",
+        "reclaim",
+        "rollback_no_work",
+        "teardown_destroyed",
+        "physical_close",
+        "refused_close",
+        "release_lease",
+        "settle_grant",
+        "allocate",
+        "lease_acquire",
+        "snapshot",
+        "detach",
+        "arrival_rejected",
+        "pressure",
+        "device_ready"
+      ]
+    },
+    "phase": {
+      "type": "string",
+      "enum": [
+        "admission",
+        "reserve",
+        "submit",
+        "cancel",
+        "deadline",
+        "preempt",
+        "stop",
+        "progress",
+        "publication",
+        "delivery",
+        "fence",
+        "decision",
+        "retire",
+        "reclaim",
+        "rollback",
+        "teardown",
+        "release",
+        "settle",
+        "allocation",
+        "lease",
+        "snapshot",
+        "detach",
+        "pressure",
+        "device_ready"
+      ]
+    },
+    "path": {"type": "string", "const": "mock"},
+    "status": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "pending",
+        "timeout",
+        "invalid_argument",
+        "unsupported_capability",
+        "resource_exhausted",
+        "cancelled",
+        "deadline_exceeded",
+        "device_lost",
+        "internal_invariant",
+        "io_error",
+        "abi_mismatch",
+        "backpressure"
+      ]
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request",
+        "slot",
+        "generation",
+        "epoch",
+        "command",
+        "allocation",
+        "allocation_generation",
+        "device",
+        "lease"
+      ],
+      "properties": {
+        "request": {"type": ["integer", "null"], "minimum": 0},
+        "slot": {"type": ["integer", "null"], "minimum": 0},
+        "generation": {"type": ["integer", "null"], "minimum": 0},
+        "epoch": {"type": ["integer", "null"], "minimum": 0},
+        "command": {"type": ["integer", "null"], "minimum": 0},
+        "allocation": {"type": ["integer", "null"], "minimum": 0},
+        "allocation_generation": {"type": ["integer", "null"], "minimum": 0},
+        "device": {"type": ["integer", "null"], "minimum": 0},
+        "lease": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "progress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "before",
+        "after",
+        "query_len",
+        "context_len",
+        "batch",
+        "dtype",
+        "page_count",
+        "predicted_ns",
+        "actual_ns"
+      ],
+      "properties": {
+        "before": {"$ref": "#/$defs/cursor"},
+        "after": {"$ref": "#/$defs/cursor"},
+        "query_len": {"type": ["integer", "null"], "minimum": 0},
+        "context_len": {"type": ["integer", "null"], "minimum": 0},
+        "batch": {"type": ["integer", "null"], "minimum": 0},
+        "dtype": {"type": ["string", "null"], "const": "f32"},
+        "page_count": {"type": ["integer", "null"], "const": 0},
+        "predicted_ns": {"type": ["integer", "null"], "minimum": 0},
+        "actual_ns": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "accounting": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "deltas",
+            "balances",
+            "limits",
+            "physical",
+            "handles_by_kind"
+          ],
+          "properties": {
+            "deltas": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["resident", "pending", "retiring", "slots", "leases"],
+              "properties": {
+                "resident": {"type": "integer"},
+                "pending": {"type": "integer"},
+                "retiring": {"type": "integer"},
+                "slots": {"type": "integer"},
+                "leases": {"type": "integer"}
+              }
+            },
+            "balances": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "resident",
+                "pending",
+                "retiring",
+                "slots",
+                "leases",
+                "peak",
+                "active_grants",
+                "class_resident"
+              ],
+              "properties": {
+                "resident": {"type": "integer", "minimum": 0},
+                "pending": {"type": "integer", "minimum": 0},
+                "retiring": {"type": "integer", "minimum": 0},
+                "slots": {"type": "integer", "minimum": 0},
+                "leases": {"type": "integer", "minimum": 0},
+                "peak": {"type": "integer", "minimum": 0},
+                "active_grants": {"type": "integer", "minimum": 0},
+                "class_resident": {
+                  "type": "array",
+                  "minItems": 5,
+                  "maxItems": 5,
+                  "items": {"type": "integer", "minimum": 0}
+                }
+              }
+            },
+            "limits": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["cap_bytes", "slot_limit"],
+              "properties": {
+                "cap_bytes": {"type": "integer", "minimum": 0},
+                "slot_limit": {"type": "integer", "minimum": 0}
+              }
+            },
+            "physical": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["live_bytes", "peak_bytes", "limit_bytes"],
+              "properties": {
+                "live_bytes": {"type": "integer", "minimum": 0},
+                "peak_bytes": {"type": "integer", "minimum": 0},
+                "limit_bytes": {"type": "integer", "minimum": 0}
+              }
+            },
+            "handles_by_kind": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "device",
+                "model",
+                "sequence",
+                "reservation",
+                "plan",
+                "event",
+                "result"
+              ],
+              "properties": {
+                "device": {"type": "integer", "minimum": 0},
+                "model": {"type": "integer", "minimum": 0},
+                "sequence": {"type": "integer", "minimum": 0},
+                "reservation": {"type": "integer", "minimum": 0},
+                "plan": {"type": "integer", "minimum": 0},
+                "event": {"type": "integer", "minimum": 0},
+                "result": {"type": "integer", "minimum": 0}
+              }
+            }
+          }
+        }
+      ]
+    },
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "submit_proof",
+        "completion_status",
+        "disposition",
+        "owner_decision",
+        "emitted_position",
+        "terminal_reason",
+        "physical_release_acknowledgement",
+        "fence_identity"
+      ],
+      "properties": {
+        "submit_proof": {"type": ["string", "null"]},
+        "completion_status": {"type": ["string", "null"]},
+        "disposition": {"type": ["string", "null"]},
+        "owner_decision": {"type": ["string", "null"]},
+        "emitted_position": {"type": ["integer", "null"], "minimum": 0},
+        "terminal_reason": {"type": ["string", "null"]},
+        "physical_release_acknowledgement": {"type": ["string", "null"]},
+        "fence_identity": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "allocation_class": {"type": ["integer", "null"], "minimum": 0, "maximum": 4}
+  },
+  "$defs": {
+    "cursor": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["prompt_len", "history_len", "committed_kv", "emitted"],
+          "properties": {
+            "prompt_len": {"type": "integer", "minimum": 0},
+            "history_len": {"type": "integer", "minimum": 0},
+            "committed_kv": {"type": "integer", "minimum": 0},
+            "emitted": {"type": "integer", "minimum": 0}
+          }
+        }
+      ]
+    }
+  }
+}

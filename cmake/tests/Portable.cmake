@@ -333,12 +333,16 @@ set_tests_properties(T-M2-04.pressure PROPERTIES
 # lifecycle invariant checker and the deterministic mock/replay controls.
 add_library(edgellm_replay STATIC
   tools/trace_replay/invariants.cpp
-  tools/trace_replay/profile.cpp)
+  tools/trace_replay/profile.cpp
+  tools/trace_replay/trace.cpp
+  tools/trace_replay/runner.cpp)
 edgellm_configure_cxx(edgellm_replay PUBLIC)
 target_include_directories(edgellm_replay PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/tools")
 target_include_directories(edgellm_replay PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_compile_definitions(edgellm_replay PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(edgellm_replay PUBLIC edgellm_builtins_portable)
 edgellm_use_json(edgellm_replay)
 
@@ -382,6 +386,12 @@ add_test(NAME T-M2-05.faults COMMAND edgellm_m2_mock_lifecycle)
 set_tests_properties(T-M2-05.faults PROPERTIES
   LABELS "property;fault"
   TIMEOUT 120)
+
+add_test(NAME T-M2-05.replay
+  COMMAND edgellm_m2_properties replay)
+set_tests_properties(T-M2-05.replay PROPERTIES
+  LABELS "property;integration"
+  TIMEOUT 180)
 
 edgellm_add_fixture_test(edgellm_m1_tokenizer T-M1-06.tokenizer
   tests/golden/tokenizer.cpp edgellm_core "golden;unit" 60)

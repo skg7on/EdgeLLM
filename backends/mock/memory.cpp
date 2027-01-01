@@ -227,6 +227,10 @@ ScopedSimulationBinding::operator=(ScopedSimulationBinding &&other) noexcept {
 }
 
 namespace detail {
+void bind_thread_simulation(std::shared_ptr<Simulation> simulation) noexcept {
+  g_binding.simulation = std::move(simulation);
+}
+
 std::optional<std::shared_ptr<Simulation>> take_bound_simulation() noexcept {
   if (!g_binding.simulation) {
     return std::nullopt;

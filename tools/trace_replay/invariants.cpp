@@ -166,9 +166,11 @@ std::optional<Code>
 Checker::validate_cursor(const RequestState &request,
                          const CursorState &after) const noexcept {
   const CursorState &before = request.cursor;
+  // Rebuilding lost device state rewinds committed_kv and replays retained
+  // history; the output frontier (history length and emitted count) never
+  // regresses, and committed KV never exceeds known history.
   if (after.prompt_len != before.prompt_len ||
       after.history_len < before.history_len ||
-      after.committed_kv < before.committed_kv ||
       after.emitted < before.emitted) {
     return Code::cursor_regression;
   }
@@ -650,6 +652,140 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     grant->settled = true;
     break;
   }
+  case TransitionKind::allocate: {
+    if (t.allocation == 0) {
+      return fail(Code::invalid_transition, t);
+    }
+    const auto existing = allocations_.find(t.allocation);
+    if (existing != allocations_.end() && !existing->second.freed) {
+      return fail(Code::invalid_transition, t, t.allocation);
+    }
+    if (would_overflow(physical_live_, t.capacity_bytes)) {
+      return fail(Code::arithmetic_overflow, t, t.allocation);
+    }
+    AllocationState allocation;
+    allocation.id = t.allocation;
+    allocation.generation = t.allocation_generation;
+    allocation.device = t.device;
+    allocation.request = t.request;
+    allocation.capacity = t.capacity_bytes;
+    allocation.leases = 0;
+    allocation.resident = false;
+    allocation.retiring = false;
+    allocation.freed = false;
+    allocations_[t.allocation] = allocation;
+    physical_live_ += t.capacity_bytes;
+    if (physical_live_ > physical_peak_) {
+      physical_peak_ = physical_live_;
+    }
+    break;
+  }
+  case TransitionKind::lease_acquire: {
+    if (find_request(t.request) == nullptr) {
+      return fail(Code::unknown_request, t);
+    }
+    AllocationState *allocation = find_allocation(t.allocation);
+    if (allocation == nullptr) {
+      return fail(Code::unknown_allocation, t, t.allocation);
+    }
+    if (allocation->freed) {
+      return fail(Code::duplicate_free, t, t.allocation);
+    }
+    if (t.allocation_generation != 0 &&
+        allocation->generation != t.allocation_generation) {
+      return fail(Code::wrong_proof_identity, t, t.allocation);
+    }
+    if (commands_.count({t.request, t.command}) != 0) {
+      return fail(Code::invalid_transition, t);
+    }
+    CommandState command;
+    command.request = t.request;
+    command.epoch = t.epoch;
+    command.serial = t.command;
+    command.allocation = t.allocation;
+    commands_.emplace(std::make_pair(t.request, t.command), command);
+    allocation->leases += 1;
+    leases_ += 1;
+    break;
+  }
+  case TransitionKind::snapshot: {
+    if (would_overflow(t.resident_balance, t.pending_balance)) {
+      return fail(Code::arithmetic_overflow, t);
+    }
+    const std::uint64_t total = t.resident_balance + t.pending_balance;
+    if (total > t.cap_bytes) {
+      return fail(Code::cap_exceeded, t);
+    }
+    if (t.retiring_balance > t.resident_balance) {
+      return fail(Code::invalid_transition, t);
+    }
+    if (t.slot_balance > t.slot_limit_bytes) {
+      return fail(Code::slot_exhausted, t);
+    }
+    std::uint64_t class_sum = 0;
+    for (const std::uint64_t bytes : t.class_resident) {
+      if (would_overflow(class_sum, bytes)) {
+        return fail(Code::arithmetic_overflow, t);
+      }
+      class_sum += bytes;
+    }
+    if (class_sum != t.resident_balance) {
+      return fail(Code::invalid_transition, t);
+    }
+    if (has_snapshot_) {
+      const auto as_signed = [](std::uint64_t value) {
+        return static_cast<std::int64_t>(value);
+      };
+      if (t.resident_delta !=
+              as_signed(t.resident_balance) - as_signed(prev_resident_) ||
+          t.pending_delta !=
+              as_signed(t.pending_balance) - as_signed(prev_pending_) ||
+          t.retiring_delta !=
+              as_signed(t.retiring_balance) - as_signed(prev_retiring_) ||
+          t.slot_delta != as_signed(t.slot_balance) - as_signed(prev_slots_) ||
+          t.lease_delta !=
+              as_signed(t.lease_balance) - as_signed(prev_leases_)) {
+        return fail(Code::invalid_transition, t);
+      }
+    }
+    has_snapshot_ = true;
+    prev_resident_ = t.resident_balance;
+    prev_pending_ = t.pending_balance;
+    prev_retiring_ = t.retiring_balance;
+    prev_slots_ = t.slot_balance;
+    prev_leases_ = t.lease_balance;
+    // At a quiescent point with no command lease outstanding every backend
+    // allocation change has been absorbed by the owner and the observed
+    // allocation coverage equals the physical snapshot. With a command in
+    // flight the backend may already hold allocations whose change report has
+    // not reached the owner yet; the independent snapshot still bounds them.
+    if (t.lease_balance == 0) {
+      if (t.physical_live != physical_live_) {
+        return fail(Code::invalid_transition, t);
+      }
+    } else if (t.physical_live < physical_live_) {
+      return fail(Code::invalid_transition, t);
+    }
+    if (t.physical_peak < t.physical_live) {
+      return fail(Code::invalid_transition, t);
+    }
+    if (t.physical_limit != 0 && t.physical_live > t.physical_limit) {
+      return fail(Code::cap_exceeded, t);
+    }
+    last_handles_ = t.handles;
+    have_handles_ = true;
+    break;
+  }
+  case TransitionKind::detach: {
+    if (find_request(t.request) == nullptr) {
+      return fail(Code::unknown_request, t);
+    }
+    break;
+  }
+  case TransitionKind::arrival_rejected:
+  case TransitionKind::pressure:
+  case TransitionKind::device_ready:
+    break;
   }
   return std::nullopt;
 }
@@ -721,6 +857,15 @@ std::optional<Violation> Checker::finish() const {
     Violation violation;
     violation.code = Code::unsettled_grant;
     return violation;
+  }
+  if (have_handles_) {
+    for (const std::uint64_t count : last_handles_) {
+      if (count != 0) {
+        Violation violation;
+        violation.code = Code::surviving_handle;
+        return violation;
+      }
+    }
   }
   return std::nullopt;
 }
