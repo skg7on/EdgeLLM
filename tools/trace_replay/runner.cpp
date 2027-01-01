@@ -274,6 +274,7 @@ private:
 
 struct RequestRecord {
   std::uint64_t ordinal = 0;
+  std::uint64_t arrival_id = 0;
   RequestId id = 0;
   std::uint64_t slot = 0;
   std::uint64_t generation = 0;
@@ -315,6 +316,7 @@ public:
   Result<RunSummary> execute(std::span<const mock::ScheduledAction> actions) {
     setup_base();
     EventQueue queue;
+    input_action_count_ = actions.size();
     for (const ScheduledAction &action : actions) {
       if (auto pushed = queue.push(action.tick, action.action); !pushed) {
         return fail<RunSummary>(pushed.error());
@@ -335,6 +337,14 @@ public:
       current_tick_ = next.tick;
       current_action_ = next.insertion_serial;
       total_scheduled_ = std::max(total_scheduled_, current_action_);
+      if (next.insertion_serial <= input_action_count_) {
+        ++input_executed_;
+      }
+      if (next.insertion_serial < highest_serial_popped_) {
+        ++reordered_events_;
+      }
+      highest_serial_popped_ =
+          std::max(highest_serial_popped_, next.insertion_serial);
       advance_clock(current_tick_);
       if (!dispatch(next, queue, actions)) {
         return fail_summary(error_.empty() ? "action failed" : error_);
@@ -363,6 +373,20 @@ public:
     summary_.ready_releases = ready_releases_;
     summary_.stale_timers = stale_timers_;
     summary_.dropped = controller_->dropped_observations() ? 1U : 0U;
+    summary_.input_executed = input_executed_;
+    summary_.reordered_events = reordered_events_;
+    summary_.fault_hits = simulation_->snapshot().fault_hits;
+    summary_.submits = submits_;
+    summary_.reserves = reserves_;
+    summary_.preempts = preempts_;
+    summary_.completes = completes_;
+    summary_.failures = failures_;
+    summary_.reclaims = reclaims_;
+    summary_.cancels = cancels_;
+    summary_.stops = stops_;
+    for (const auto &[arrival, ordinal] : arrival_ordinals_) {
+      summary_.arrival_ordinals.emplace_back(arrival, ordinal);
+    }
     summary_.digest = sink_.digest();
     summary_.invariants_ok = !violation_.has_value();
     summary_.ok = summary_.invariants_ok && summary_.dropped == 0 &&
@@ -610,6 +634,7 @@ private:
     const auto identity = EngineAccess::request_trace_identity(handle);
     RequestRecord record;
     record.ordinal = next_ordinal_++;
+    record.arrival_id = action.arrival_id;
     record.id = handle.id();
     record.slot = identity.slot;
     record.generation = identity.generation;
@@ -619,6 +644,7 @@ private:
     RequestRecord &stored = requests_.at(next_ordinal_ - 1);
     slot_ordinals_[{stored.slot, stored.generation}] = stored.ordinal;
     id_ordinals_[stored.id] = stored.ordinal;
+    arrival_ordinals_[stored.arrival_id] = stored.ordinal;
     if (action.low_priority) {
       (void)EngineAccess::designate_low_priority(*engine_, stored.id, 1);
     }
@@ -658,9 +684,20 @@ private:
   }
 
   bool handle_cancel(const CancelAction &action) {
-    const auto found = requests_.find(action.request);
-    if (found == requests_.end() ||
-        found->second.generation != action.generation) {
+    auto found = requests_.end();
+    if (action.arrival_id != 0) {
+      const auto mapped = arrival_ordinals_.find(action.arrival_id);
+      if (mapped != arrival_ordinals_.end()) {
+        found = requests_.find(mapped->second);
+      }
+    } else {
+      found = requests_.find(action.request);
+      if (found != requests_.end() &&
+          found->second.generation != action.generation) {
+        found = requests_.end();
+      }
+    }
+    if (found == requests_.end()) {
       ++stale_timers_;
       return ok_after_noop();
     }
@@ -700,10 +737,20 @@ private:
   }
 
   bool handle_deadline(const DeadlineAction &action) {
-    const auto found = requests_.find(action.request);
-    if (found == requests_.end() ||
-        found->second.generation != action.generation ||
-        found->second.terminal) {
+    auto found = requests_.end();
+    if (action.arrival_id != 0) {
+      const auto mapped = arrival_ordinals_.find(action.arrival_id);
+      if (mapped != arrival_ordinals_.end()) {
+        found = requests_.find(mapped->second);
+      }
+    } else {
+      found = requests_.find(action.request);
+      if (found != requests_.end() &&
+          found->second.generation != action.generation) {
+        found = requests_.end();
+      }
+    }
+    if (found == requests_.end() || found->second.terminal) {
       // Expired stale timer: consumed without touching a reused slot.
       ++stale_timers_;
       return ok_after_noop();
@@ -772,7 +819,15 @@ private:
   }
 
   bool handle_reader_poll(const ReaderPollAction &action) {
-    const auto found = requests_.find(action.request);
+    auto found = requests_.end();
+    if (action.arrival_id != 0) {
+      const auto mapped = arrival_ordinals_.find(action.arrival_id);
+      if (mapped != arrival_ordinals_.end()) {
+        found = requests_.find(mapped->second);
+      }
+    } else {
+      found = requests_.find(action.request);
+    }
     if (found == requests_.end() || found->second.detached ||
         !found->second.handle) {
       return after_action();
@@ -897,6 +952,35 @@ private:
     }
     if (row.kind == TransitionKind::emit) {
       ++emitted_seen_;
+    }
+    switch (row.kind) {
+    case TransitionKind::admit:
+      ++submits_;
+      break;
+    case TransitionKind::lease_acquire:
+      ++reserves_;
+      break;
+    case TransitionKind::preempt:
+      ++preempts_;
+      break;
+    case TransitionKind::complete:
+      if (row.committed) {
+        ++completes_;
+      } else {
+        ++failures_;
+      }
+      break;
+    case TransitionKind::physical_close:
+      ++reclaims_;
+      break;
+    case TransitionKind::cancel:
+      ++cancels_;
+      break;
+    case TransitionKind::stop:
+      ++stops_;
+      break;
+    default:
+      break;
     }
     if (auto written = sink_.append(row); !written) {
       error_ = "replay: trace sink append failed";
@@ -1194,6 +1278,7 @@ private:
   std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t>
       slot_ordinals_;
   std::map<RequestId, std::uint64_t> id_ordinals_;
+  std::map<std::uint64_t, std::uint64_t> arrival_ordinals_;
   std::map<AllocKey, std::uint64_t> alloc_ids_;
   std::map<std::uint64_t, std::uint64_t> device_ids_;
   std::map<std::pair<std::uint64_t, std::uint64_t>, LeasedCommand>
@@ -1212,6 +1297,18 @@ private:
   std::uint64_t ready_releases_ = 0;
   std::uint64_t stale_timers_ = 0;
   std::uint64_t reported_preempted_ = 0;
+  std::uint64_t input_action_count_ = 0;
+  std::uint64_t input_executed_ = 0;
+  std::uint64_t reordered_events_ = 0;
+  std::uint64_t highest_serial_popped_ = 0;
+  std::uint64_t submits_ = 0;
+  std::uint64_t reserves_ = 0;
+  std::uint64_t preempts_ = 0;
+  std::uint64_t completes_ = 0;
+  std::uint64_t failures_ = 0;
+  std::uint64_t reclaims_ = 0;
+  std::uint64_t cancels_ = 0;
+  std::uint64_t stops_ = 0;
   std::uint64_t previous_resident_ = 0;
   std::uint64_t previous_pending_ = 0;
   std::uint64_t previous_retiring_ = 0;

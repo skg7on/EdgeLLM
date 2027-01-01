@@ -335,7 +335,9 @@ add_library(edgellm_replay STATIC
   tools/trace_replay/invariants.cpp
   tools/trace_replay/profile.cpp
   tools/trace_replay/trace.cpp
-  tools/trace_replay/runner.cpp)
+  tools/trace_replay/runner.cpp
+  tools/trace_replay/generator.cpp
+  tools/trace_replay/minimize.cpp)
 edgellm_configure_cxx(edgellm_replay PUBLIC)
 target_include_directories(edgellm_replay PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/tools")
@@ -392,6 +394,30 @@ add_test(NAME T-M2-05.replay
 set_tests_properties(T-M2-05.replay PROPERTIES
   LABELS "property;integration"
   TIMEOUT 180)
+
+# Uninstalled trace replay tooling: qualifying campaign, fixture replay and
+# offline failure minimization.
+add_executable(edgellm_trace_replay tools/trace_replay/main.cpp)
+edgellm_configure_cxx(edgellm_trace_replay PRIVATE)
+target_link_libraries(edgellm_trace_replay PRIVATE edgellm_replay)
+target_include_directories(edgellm_trace_replay PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tools"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_compile_definitions(edgellm_trace_replay PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+edgellm_use_json(edgellm_trace_replay)
+
+add_test(NAME T-M2-05.minimize
+  COMMAND edgellm_m2_properties minimize)
+set_tests_properties(T-M2-05.minimize PROPERTIES
+  LABELS "property"
+  TIMEOUT 300)
+
+add_test(NAME T-M2-05.qualification
+  COMMAND edgellm_m2_properties qualification)
+set_tests_properties(T-M2-05.qualification PROPERTIES
+  LABELS "property"
+  TIMEOUT 1800)
 
 edgellm_add_fixture_test(edgellm_m1_tokenizer T-M1-06.tokenizer
   tests/golden/tokenizer.cpp edgellm_core "golden;unit" 60)

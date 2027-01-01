@@ -1,0 +1,467 @@
+// Copyright 2026 EdgeLLM contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "trace_replay/minimize.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "model/canonical_json.hpp"
+#include "model/json.hpp"
+#include "model/limits.hpp"
+#include "model/sha256.hpp"
+#include "trace_replay/runner.hpp"
+#include "trace_replay/trace.hpp"
+
+namespace edgellm::replay {
+namespace {
+
+struct EpisodeOutcome {
+  std::vector<Transition> rows;
+  RunSummary summary;
+  std::map<std::uint64_t, std::uint64_t> arrival_ordinals;
+  bool base_clean = false;
+};
+
+struct Evaluation {
+  bool reproduced = false;
+  bool base_clean = true;
+  bool legal = true;
+  bool prefix_clean = false;
+  FailureSignature observed;
+  std::size_t target_episode = 0;
+  std::string trace_digest;
+};
+
+std::string eval_digest(const std::vector<EpisodeOutcome> &outcomes) {
+  std::string digest;
+  for (const EpisodeOutcome &outcome : outcomes) {
+    for (const Transition &row : outcome.rows) {
+      const auto line = encode_row(row);
+      digest += line ? line.value() : std::string();
+      digest += '\n';
+    }
+    digest += "--\n";
+  }
+  return sha256_hex(digest);
+}
+
+bool run_base(const Scenario &scenario, std::vector<EpisodeOutcome> &outcomes) {
+  outcomes.clear();
+  for (const Episode &episode : scenario.episodes) {
+    RunOptions options;
+    options.faults = episode.faults;
+    options.eos = episode.eos;
+    MemorySink sink;
+    auto summary = run(scenario.profile, episode.actions, sink, options);
+    if (!summary) {
+      return false;
+    }
+    EpisodeOutcome outcome;
+    outcome.rows = sink.rows();
+    outcome.summary = summary.value();
+    for (const auto &[arrival, ordinal] : outcome.summary.arrival_ordinals) {
+      outcome.arrival_ordinals[arrival] = ordinal;
+    }
+    outcome.base_clean = outcome.summary.ok && outcome.summary.violations == 0;
+    outcomes.push_back(std::move(outcome));
+  }
+  return true;
+}
+
+struct InjectedStream {
+  bool valid = false;
+  bool dangling = false;
+  bool prefix_clean = false;
+  std::size_t inserted_index = 0;
+  std::optional<Violation> violation;
+  std::uint64_t target_ordinal = 0;
+  Transition violating_row;
+};
+
+InjectedStream apply_injection(const EpisodeOutcome &outcome,
+                               const Injection &injection,
+                               const Checker::Limits &limits) {
+  InjectedStream result;
+  const auto mapped = outcome.arrival_ordinals.find(injection.arrival_id);
+  if (mapped == outcome.arrival_ordinals.end()) {
+    result.dangling = true;
+    return result;
+  }
+  result.target_ordinal = mapped->second;
+  std::vector<Transition> mutated = outcome.rows;
+  if (injection.kind == InjectionKind::illegal_reclaim) {
+    std::size_t lease_index = 0;
+    bool found = false;
+    for (std::size_t index = 0; index < mutated.size(); ++index) {
+      if (mutated[index].kind == TransitionKind::lease_acquire &&
+          mutated[index].request == result.target_ordinal) {
+        lease_index = index;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      return result;
+    }
+    const Transition lease = mutated[lease_index];
+    std::uint64_t device = 0;
+    for (const Transition &row : mutated) {
+      if (row.kind == TransitionKind::allocate &&
+          row.allocation == lease.allocation) {
+        device = row.device;
+      }
+    }
+    if (device == 0) {
+      return result;
+    }
+    Transition bad;
+    bad.kind = TransitionKind::reclaim;
+    bad.request = lease.request;
+    bad.slot = lease.slot;
+    bad.generation = lease.generation;
+    bad.epoch = lease.epoch;
+    bad.command = lease.command;
+    bad.allocation = lease.allocation;
+    bad.allocation_generation = lease.allocation_generation;
+    bad.proof = proof_fenced | proof_physical_release;
+    bad.proof_device = device;
+    bad.proof_allocation = lease.allocation;
+    bad.proof_generation = lease.allocation_generation;
+    result.inserted_index = lease_index + 1;
+    mutated.insert(
+        mutated.begin() + static_cast<std::ptrdiff_t>(lease_index + 1), bad);
+  } else {
+    std::size_t terminal_index = 0;
+    bool found = false;
+    for (std::size_t index = 0; index < mutated.size(); ++index) {
+      if (mutated[index].kind == TransitionKind::publish_terminal &&
+          mutated[index].request == result.target_ordinal) {
+        terminal_index = index;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      return result;
+    }
+    Transition duplicate = mutated[terminal_index];
+    duplicate.epoch = duplicate.epoch == 0 ? 1 : duplicate.epoch + 1;
+    duplicate.reason = TerminalReason::cancelled;
+    duplicate.status = StatusCode::cancelled;
+    result.inserted_index = terminal_index + 1;
+    mutated.insert(mutated.begin() +
+                       static_cast<std::ptrdiff_t>(terminal_index + 1),
+                   duplicate);
+  }
+  const std::size_t inserted_index = result.inserted_index;
+  for (std::size_t index = 0; index < mutated.size(); ++index) {
+    mutated[index].seq = index + 1;
+  }
+  result.valid = true;
+  Checker checker(limits);
+  bool prefix_ok = true;
+  for (std::size_t index = 0; index < inserted_index; ++index) {
+    if (checker.observe(mutated[index])) {
+      prefix_ok = false;
+      break;
+    }
+  }
+  result.prefix_clean = prefix_ok;
+  if (!prefix_ok) {
+    return result;
+  }
+  for (std::size_t index = inserted_index; index < mutated.size(); ++index) {
+    if (auto violation = checker.observe(mutated[index])) {
+      result.violation = violation;
+      result.violating_row = mutated[index];
+      break;
+    }
+  }
+  if (!result.violation) {
+    result.violation = checker.finish();
+  }
+  return result;
+}
+
+Evaluation evaluate(const Scenario &scenario,
+                    const FailureSignature &signature) {
+  Evaluation eval;
+  std::vector<EpisodeOutcome> outcomes;
+  if (!run_base(scenario, outcomes)) {
+    eval.base_clean = false;
+    eval.legal = false;
+    return eval;
+  }
+  for (const EpisodeOutcome &outcome : outcomes) {
+    if (!outcome.base_clean) {
+      eval.base_clean = false;
+    }
+  }
+  eval.trace_digest = eval_digest(outcomes);
+  const Checker::Limits limits{scenario.profile.application_bytes,
+                               scenario.profile.slot_limit};
+  for (std::size_t episode_index = 0; episode_index < outcomes.size();
+       ++episode_index) {
+    const EpisodeOutcome &outcome = outcomes[episode_index];
+    for (const Injection &injection : scenario.injections) {
+      const InjectedStream injected =
+          apply_injection(outcome, injection, limits);
+      if (injected.dangling) {
+        eval.legal = false;
+        continue;
+      }
+      if (!injected.valid || !injected.violation ||
+          !injected.violating_row.seq) {
+        continue;
+      }
+      const Violation &violation = *injected.violation;
+      const std::size_t row_index =
+          violation.seq > 0 ? static_cast<std::size_t>(violation.seq - 1) : 0;
+      Transition violating = injected.violating_row;
+      if (row_index < injected.inserted_index) {
+        continue;
+      }
+      if (violation.code != signature.code) {
+        continue;
+      }
+      if (!signature.phase.empty() &&
+          phase_for_kind(violating.kind) != signature.phase) {
+        continue;
+      }
+      if (signature.target_arrival != 0 &&
+          violating.request != injected.target_ordinal) {
+        continue;
+      }
+      if (!signature.differing_field.empty() &&
+          signature.differing_field != "row") {
+        continue;
+      }
+      eval.reproduced = true;
+      eval.prefix_clean = injected.prefix_clean;
+      eval.observed.code = violation.code;
+      eval.observed.phase = std::string(phase_for_kind(violating.kind));
+      eval.observed.target_arrival = injection.arrival_id;
+      eval.target_episode = episode_index;
+      return eval;
+    }
+  }
+  return eval;
+}
+
+} // namespace
+
+bool reproduces_failure(const Scenario &scenario,
+                        const FailureSignature &signature,
+                        std::string *detail) {
+  const Evaluation eval = evaluate(scenario, signature);
+  if (!eval.reproduced && detail != nullptr) {
+    *detail =
+        eval.base_clean ? "signature not reproduced" : "base trace failed";
+  }
+  return eval.reproduced && eval.base_clean && eval.legal;
+}
+
+Result<Reproducer> minimize(const Scenario &scenario,
+                            const FailureSignature &signature) {
+  Reproducer result;
+  result.original = scenario;
+  result.minimized = scenario;
+  result.signature = signature;
+  auto encoded = encode_scenario(scenario);
+  if (!encoded) {
+    return fail<Reproducer>(encoded.error());
+  }
+  result.original_digest = sha256_hex(encoded.value());
+  result.minimized_digest = result.original_digest;
+  const Evaluation original = evaluate(scenario, signature);
+  result.reproduces = original.reproduced;
+  result.predecessor_passes =
+      original.reproduced && original.base_clean && original.prefix_clean;
+  if (!original.reproduced ||
+      original.target_episode >= scenario.episodes.size()) {
+    result.reduction_complete = false;
+    return ok(result);
+  }
+  const std::size_t target_episode = original.target_episode;
+  const auto candidate_with = [&](std::vector<mock::ScheduledAction> modified) {
+    Scenario candidate = scenario;
+    candidate.episodes[target_episode].actions = std::move(modified);
+    return candidate;
+  };
+  const auto reproduces_candidate = [&](const Scenario &candidate) {
+    const Evaluation evaluation = evaluate(candidate, signature);
+    return evaluation.reproduced && evaluation.base_clean && evaluation.legal;
+  };
+  std::vector<mock::ScheduledAction> actions =
+      scenario.episodes[target_episode].actions;
+  if (!actions.empty()) {
+    std::size_t block = actions.size() < 2 ? 1 : actions.size() / 2;
+    while (true) {
+      bool removed = true;
+      while (removed) {
+        removed = false;
+        if (block > actions.size()) {
+          break;
+        }
+        for (std::size_t start = 0; start + block <= actions.size(); ++start) {
+          std::vector<mock::ScheduledAction> modified = actions;
+          modified.erase(modified.begin() + static_cast<std::ptrdiff_t>(start),
+                         modified.begin() +
+                             static_cast<std::ptrdiff_t>(start + block));
+          if (reproduces_candidate(candidate_with(modified))) {
+            actions = std::move(modified);
+            removed = true;
+            break;
+          }
+        }
+      }
+      if (block == 1) {
+        break;
+      }
+      block /= 2;
+    }
+  }
+  Scenario minimized = scenario;
+  minimized.episodes[target_episode].actions = actions;
+  const Evaluation recheck_a = evaluate(minimized, signature);
+  const Evaluation recheck_b = evaluate(minimized, signature);
+  const bool recheck_ok = recheck_a.reproduced && recheck_b.reproduced &&
+                          recheck_a.base_clean && recheck_b.base_clean &&
+                          recheck_a.trace_digest == recheck_b.trace_digest;
+  bool no_removable = recheck_ok;
+  if (recheck_ok) {
+    for (std::size_t index = 0; index < actions.size(); ++index) {
+      std::vector<mock::ScheduledAction> modified = actions;
+      modified.erase(modified.begin() + static_cast<std::ptrdiff_t>(index));
+      if (reproduces_candidate(candidate_with(modified))) {
+        no_removable = false;
+        break;
+      }
+    }
+  }
+  if (recheck_ok) {
+    result.minimized = minimized;
+    result.reproduces = true;
+    result.no_removable_action = no_removable;
+    auto minimized_encoded = encode_scenario(minimized);
+    result.minimized_digest =
+        minimized_encoded ? sha256_hex(minimized_encoded.value()) : "";
+    result.reduction_complete = no_removable;
+  } else {
+    result.minimized = scenario;
+    result.reproduces = false;
+    result.no_removable_action = false;
+    result.reduction_complete = false;
+    result.minimized_digest = result.original_digest;
+  }
+  return ok(result);
+}
+
+Result<std::string> encode_fixture(const Scenario &scenario,
+                                   const FailureSignature &signature) {
+  auto encoded = encode_scenario(scenario);
+  if (!encoded) {
+    return fail<std::string>(encoded.error());
+  }
+  Limits limits;
+  limits.max_manifest_bytes = 1U << 22;
+  auto scenario_json = parse_bounded_json(encoded.value(), limits);
+  if (!scenario_json) {
+    return fail<std::string>(scenario_json.error());
+  }
+  Json document = Json::object();
+  document["scenario"] = std::move(scenario_json).value();
+  Json binding = Json::object();
+  binding["code"] = code_text(signature.code);
+  binding["phase"] = signature.phase;
+  binding["target_arrival"] = signature.target_arrival;
+  binding["differing_field"] = signature.differing_field;
+  document["signature"] = std::move(binding);
+  return ok(canonical_json(document));
+}
+
+Result<std::pair<Scenario, FailureSignature>>
+decode_fixture(std::string_view text, const Profile &profile) {
+  auto parsed = parse_bounded_json(text, Limits{});
+  if (!parsed) {
+    return fail<std::pair<Scenario, FailureSignature>>(parsed.error());
+  }
+  const Json &document = parsed.value();
+  if (!document.is_object() || !document.contains("scenario") ||
+      !document.contains("signature")) {
+    return fail<std::pair<Scenario, FailureSignature>>(
+        Error(StatusCode::invalid_argument,
+              "fixture: missing scenario or signature"));
+  }
+  auto scenario =
+      decode_scenario(canonical_json(document.at("scenario")), profile);
+  if (!scenario) {
+    return fail<std::pair<Scenario, FailureSignature>>(scenario.error());
+  }
+  const Json &binding = document.at("signature");
+  if (!binding.is_object() || !binding.contains("code") ||
+      !binding.contains("phase") || !binding.contains("target_arrival") ||
+      !binding.contains("differing_field") || !binding.at("code").is_string() ||
+      !binding.at("phase").is_string() ||
+      !binding.at("differing_field").is_string() ||
+      !binding.at("target_arrival").is_number_integer()) {
+    return fail<std::pair<Scenario, FailureSignature>>(
+        Error(StatusCode::invalid_argument, "fixture: bad signature"));
+  }
+  const auto code = code_from(binding.at("code").get<std::string>());
+  if (!code) {
+    return fail<std::pair<Scenario, FailureSignature>>(
+        Error(StatusCode::invalid_argument, "fixture: unknown failure code"));
+  }
+  FailureSignature signature;
+  signature.code = code.value();
+  signature.phase = binding.at("phase").get<std::string>();
+  signature.target_arrival = static_cast<std::uint64_t>(
+      binding.at("target_arrival").get<std::int64_t>());
+  signature.differing_field = binding.at("differing_field").get<std::string>();
+  return ok(std::pair<Scenario, FailureSignature>{std::move(scenario).value(),
+                                                  signature});
+}
+
+Result<std::string> encode_reproducer(const Reproducer &reproducer) {
+  auto fixture = encode_fixture(reproducer.minimized, reproducer.signature);
+  if (!fixture) {
+    return fail<std::string>(fixture.error());
+  }
+  Limits limits;
+  limits.max_manifest_bytes = 1U << 23;
+  auto fixture_json = parse_bounded_json(fixture.value(), limits);
+  if (!fixture_json) {
+    return fail<std::string>(fixture_json.error());
+  }
+  Json document = Json::object();
+  document["fixture"] = std::move(fixture_json).value();
+  document["generator_version"] = kGeneratorVersion;
+  document["seed"] = reproducer.original.seed;
+  document["original_digest"] = reproducer.original_digest;
+  document["minimized_digest"] = reproducer.minimized_digest;
+  document["reproduces"] = reproducer.reproduces;
+  document["predecessor_passes"] = reproducer.predecessor_passes;
+  document["no_removable_action"] = reproducer.no_removable_action;
+  document["reduction_complete"] = reproducer.reduction_complete;
+  return ok(canonical_json(document));
+}
+
+} // namespace edgellm::replay

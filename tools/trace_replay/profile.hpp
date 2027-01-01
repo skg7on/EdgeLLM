@@ -19,6 +19,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 #include "mock/executor.hpp"
 #include "model/json.hpp"
@@ -50,6 +51,12 @@ struct Profile {
   std::uint64_t application_bytes = 0;
   std::uint64_t device_bytes = 0;
   std::uint64_t slot_limit = 0;
+
+  // Seeded qualification campaign configuration.
+  std::uint32_t generator_version = 0;
+  std::vector<std::uint64_t> campaign_seeds;
+  std::uint64_t actions_per_seed = 0;
+  std::uint64_t nightly_actions = 0;
 
   [[nodiscard]] static Result<Profile> from(const Json &document);
 };

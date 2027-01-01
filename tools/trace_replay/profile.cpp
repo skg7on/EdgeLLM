@@ -90,16 +90,16 @@ read_u32(const Json &object, std::string_view name, const std::string &path) {
 Result<Profile> Profile::from(const Json &document) {
   if (auto keys = expect_exact_keys(
           document,
-          std::array<std::string_view, 5>{"schema", "profile_version", "engine",
-                                          "costs", "memory"},
+          std::array<std::string_view, 6>{"schema", "profile_version", "engine",
+                                          "costs", "memory", "generator"},
           "profile");
       !keys) {
     return fail<Profile>(keys.error());
   }
   if (!document.contains("engine") || !document.contains("costs") ||
-      !document.contains("memory")) {
+      !document.contains("memory") || !document.contains("generator")) {
     return fail<Profile>(
-        invalid("profile: missing engine, costs or memory section"));
+        invalid("profile: missing engine, costs, memory or generator section"));
   }
   Profile profile;
   auto schema = read_u64(document, "schema", "profile");
@@ -296,6 +296,57 @@ Result<Profile> Profile::from(const Json &document) {
   if (profile.application_bytes == 0 || profile.device_bytes == 0 ||
       profile.slot_limit < profile.slots) {
     return fail<Profile>(invalid("profile: invalid memory limits"));
+  }
+
+  const Json &generator = document.at("generator");
+  if (auto keys = expect_exact_keys(
+          generator,
+          std::array<std::string_view, 4>{
+              "version", "seeds", "actions_per_seed", "nightly_actions"},
+          "profile.generator");
+      !keys) {
+    return fail<Profile>(keys.error());
+  }
+  {
+    auto version = read_u32(generator, "version", "profile.generator");
+    if (!version || version.value() != 1) {
+      return fail<Profile>(
+          invalid("profile.generator: unknown generator version"));
+    }
+    profile.generator_version = version.value();
+  }
+  {
+    const auto seeds = generator.find("seeds");
+    if (seeds == generator.end() || !seeds->is_array() || seeds->empty()) {
+      return fail<Profile>(invalid("profile.generator: seeds required"));
+    }
+    for (const Json &value : *seeds) {
+      if (!(value.is_number_unsigned() ||
+            (value.is_number_integer() && value.get<std::int64_t>() >= 0))) {
+        return fail<Profile>(invalid("profile.generator: bad seed"));
+      }
+      profile.campaign_seeds.push_back(
+          value.is_number_unsigned()
+              ? value.get<std::uint64_t>()
+              : static_cast<std::uint64_t>(value.get<std::int64_t>()));
+    }
+  }
+  {
+    auto actions = read_u64(generator, "actions_per_seed", "profile.generator");
+    if (!actions || actions.value() == 0) {
+      return fail<Profile>(
+          invalid("profile.generator: invalid actions per seed"));
+    }
+    profile.actions_per_seed = actions.value();
+  }
+  {
+    auto nightly = read_u64(generator, "nightly_actions", "profile.generator");
+    if (!nightly ||
+        (nightly.value() != 0 && nightly.value() < profile.actions_per_seed)) {
+      return fail<Profile>(
+          invalid("profile.generator: invalid nightly actions"));
+    }
+    profile.nightly_actions = nightly.value();
   }
   return ok(std::move(profile));
 }

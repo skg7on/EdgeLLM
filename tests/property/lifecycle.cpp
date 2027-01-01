@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <optional>
 #include <string>
@@ -38,7 +39,9 @@
 #include "model/json.hpp"
 #include "model/limits.hpp"
 #include "test_support.hpp"
+#include "trace_replay/generator.hpp"
 #include "trace_replay/invariants.hpp"
+#include "trace_replay/minimize.hpp"
 #include "trace_replay/profile.hpp"
 #include "trace_replay/runner.hpp"
 #include "trace_replay/trace.hpp"
@@ -720,6 +723,14 @@ void test_profile_cost_and_tokens() {
   CHECK(profile.application_bytes == 175200);
   CHECK(profile.device_bytes == 34208);
   CHECK(profile.slot_limit == 4);
+  CHECK(profile.generator_version == 1);
+  CHECK(profile.campaign_seeds.size() == 4);
+  CHECK(profile.campaign_seeds.size() == 4 &&
+        profile.campaign_seeds[0] == 1801 &&
+        profile.campaign_seeds[1] == 2003 &&
+        profile.campaign_seeds[2] == 2004 && profile.campaign_seeds[3] == 2005);
+  CHECK(profile.actions_per_seed == 25000);
+  CHECK(profile.nightly_actions == 100000);
   {
     const std::uint64_t ingress = 3u * profile.max_prompt_bytes;
     const std::uint64_t history =
@@ -1552,6 +1563,185 @@ void test_scenario_matrix() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Task 5: seeded qualification and deterministic failure minimization.
+// ---------------------------------------------------------------------------
+
+void test_golden_and_generation() {
+  CHECK(edgellm::replay::golden_vector_matches());
+  auto loaded = load_profile();
+  CHECK(loaded.has_value());
+  if (!loaded) {
+    return;
+  }
+  const Profile &profile = loaded.value();
+  auto first = edgellm::replay::generate(profile, 1801, 256);
+  auto second = edgellm::replay::generate(profile, 1801, 256);
+  CHECK(first.has_value() && second.has_value());
+  if (!first || !second) {
+    return;
+  }
+  auto first_bytes = edgellm::replay::encode_scenario(first.value());
+  auto second_bytes = edgellm::replay::encode_scenario(second.value());
+  CHECK(first_bytes.has_value() && second_bytes.has_value());
+  if (first_bytes && second_bytes) {
+    CHECK(first_bytes.value() == second_bytes.value());
+    auto decoded =
+        edgellm::replay::decode_scenario(first_bytes.value(), profile);
+    CHECK(decoded.has_value());
+    if (decoded) {
+      auto reencoded = edgellm::replay::encode_scenario(decoded.value());
+      CHECK(reencoded.has_value());
+      if (reencoded) {
+        CHECK(reencoded.value() == first_bytes.value());
+      }
+    }
+  }
+  // Generated scenarios preserve the requested input action count.
+  auto generated = edgellm::replay::generate(profile, 1801, 2000);
+  CHECK(generated.has_value());
+  if (generated) {
+    std::size_t total = 0;
+    for (const edgellm::replay::Episode &episode : generated.value().episodes) {
+      total += episode.actions.size();
+    }
+    CHECK(total == 2000);
+  }
+}
+
+void test_minimal_repro() {
+  auto loaded = load_profile();
+  CHECK(loaded.has_value());
+  if (!loaded) {
+    return;
+  }
+  const Profile &profile = loaded.value();
+  edgellm::replay::Scenario scenario;
+  scenario.profile = profile;
+  scenario.seed = 1801;
+  scenario.requested_actions = 0;
+  scenario.generator_version = edgellm::replay::kGeneratorVersion;
+  edgellm::replay::Episode episode;
+  const auto add = [&](Tick tick, Action action) {
+    ScheduledAction scheduled;
+    scheduled.tick = tick;
+    scheduled.event_class = edgellm::mock::class_of(action);
+    scheduled.action = std::move(action);
+    episode.actions.push_back(std::move(scheduled));
+  };
+  // The Task 1 mutation (early reclaim of arrival 1's leased root) is
+  // surrounded by an irrelevant request, a later distinct fault on arrival 3
+  // and a trailing shutdown.
+  add(0, ArrivalAction{1, 2, 1, 0, false});
+  add(145, DeviceReadyAction{1, 1, 1});
+  add(300, ArrivalAction{2, 2, 1, 0, false});
+  add(500, DeviceReadyAction{1, 1, 1});
+  add(700, ArrivalAction{3, 1, 1, 0, false});
+  add(845, DeviceReadyAction{1, 1, 1});
+  add(1000, ShutdownAction{});
+  scenario.episodes.push_back(std::move(episode));
+  scenario.injections.push_back(edgellm::replay::Injection{
+      1, edgellm::replay::InjectionKind::illegal_reclaim});
+  scenario.injections.push_back(edgellm::replay::Injection{
+      3, edgellm::replay::InjectionKind::duplicate_terminal});
+  edgellm::replay::FailureSignature signature;
+  signature.code = Code::reclaim_while_leased;
+  signature.phase = "reclaim";
+  signature.target_arrival = 1;
+  auto reduced = edgellm::replay::minimize(scenario, signature);
+  CHECK(reduced.has_value());
+  if (!reduced) {
+    return;
+  }
+  const edgellm::replay::Reproducer &repro = reduced.value();
+  CHECK(repro.reproduces);
+  CHECK(repro.predecessor_passes);
+  CHECK(repro.no_removable_action);
+  CHECK(repro.reduction_complete);
+  CHECK(repro.minimized.episodes.size() == 1);
+  if (!repro.minimized.episodes.empty()) {
+    CHECK(repro.minimized.episodes.front().actions.size() < 7);
+  }
+  CHECK(edgellm::replay::reproduces_failure(repro.minimized, signature));
+}
+
+void test_short_campaign() {
+  CHECK(edgellm::replay::qualifies(100000));
+  CHECK(!edgellm::replay::qualifies(99999));
+  edgellm::replay::Coverage missing_preempt;
+  missing_preempt.submit = 1;
+  missing_preempt.reserve = 1;
+  missing_preempt.complete = 1;
+  missing_preempt.fail = 1;
+  missing_preempt.reclaim = 1;
+  missing_preempt.cancel = 1;
+  missing_preempt.stop = 1;
+  missing_preempt.delayed_faults = 1;
+  missing_preempt.reordered = 1;
+  missing_preempt.stale = 1;
+  const bool missing_preempt_passes =
+      edgellm::replay::coverage_complete(missing_preempt);
+  CHECK(!edgellm::replay::qualifies(99999) && !missing_preempt_passes);
+}
+
+void test_qualification() {
+  auto loaded = load_profile();
+  CHECK(loaded.has_value());
+  if (!loaded) {
+    return;
+  }
+  const Profile &profile = loaded.value();
+  CHECK(profile.campaign_seeds.size() == 4);
+  const auto temp_dir =
+      (std::filesystem::temp_directory_path() / "edgellm-m205-qualification")
+          .string();
+  std::error_code ignored;
+  std::filesystem::remove_all(temp_dir, ignored);
+  auto result = edgellm::replay::run_campaign(
+      profile,
+      std::span<const std::uint64_t>(profile.campaign_seeds.data(),
+                                     profile.campaign_seeds.size()),
+      static_cast<std::size_t>(profile.actions_per_seed), temp_dir);
+  CHECK(result.has_value());
+  if (!result) {
+    std::fprintf(stderr, "qualification error: %s\n",
+                 std::string(result.error().context()).c_str());
+    return;
+  }
+  const edgellm::replay::CampaignResult &campaign = result.value();
+  if (!campaign.ok) {
+    std::fprintf(stderr, "qualification detail: %s distinct=%llu\n",
+                 campaign.failure_detail.c_str(),
+                 static_cast<unsigned long long>(campaign.distinct_actions));
+    for (const edgellm::replay::SeedResult &seed : campaign.seeds) {
+      std::fprintf(stderr,
+                   "seed %llu exec=%llu pass2=%llu in_eq=%d tr_eq=%d ok=%d "
+                   "drop=%llu viol=%llu\n",
+                   static_cast<unsigned long long>(seed.seed),
+                   static_cast<unsigned long long>(seed.executed_actions),
+                   static_cast<unsigned long long>(seed.second_pass_actions),
+                   seed.inputs_equal ? 1 : 0, seed.traces_equal ? 1 : 0,
+                   seed.ok ? 1 : 0,
+                   static_cast<unsigned long long>(seed.dropped),
+                   static_cast<unsigned long long>(seed.violations));
+    }
+  }
+  CHECK(campaign.ok);
+  CHECK(campaign.qualifies);
+  CHECK(campaign.distinct_actions >= 100000);
+  CHECK(edgellm::replay::coverage_complete(campaign.coverage));
+  CHECK(campaign.seeds.size() == 4);
+  for (const edgellm::replay::SeedResult &seed : campaign.seeds) {
+    CHECK(seed.ok);
+    CHECK(seed.inputs_equal);
+    CHECK(seed.traces_equal);
+    CHECK(seed.executed_actions >= profile.actions_per_seed);
+    CHECK(seed.violations == 0);
+    CHECK(seed.dropped == 0);
+  }
+  std::filesystem::remove_all(temp_dir, ignored);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1571,6 +1761,12 @@ int main(int argc, char **argv) {
     test_fresh_replay();
     test_trace_privacy();
     test_scenario_matrix();
+  } else if (mode == "minimize") {
+    test_golden_and_generation();
+    test_minimal_repro();
+  } else if (mode == "qualification") {
+    test_short_campaign();
+    test_qualification();
   } else {
     std::fprintf(stderr, "unknown mode: %.*s\n", static_cast<int>(mode.size()),
                  mode.data());

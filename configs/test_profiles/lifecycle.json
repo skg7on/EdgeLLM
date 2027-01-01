@@ -25,5 +25,11 @@
     "application_bytes": 175200,
     "device_bytes": 34208,
     "slot_limit": 4
+  },
+  "generator": {
+    "version": 1,
+    "seeds": [1801, 2003, 2004, 2005],
+    "actions_per_seed": 25000,
+    "nightly_actions": 100000
   }
 }

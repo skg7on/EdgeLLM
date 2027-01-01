@@ -350,8 +350,7 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
   }
   case TransitionKind::cancel:
   case TransitionKind::deadline:
-  case TransitionKind::preempt:
-  case TransitionKind::stop: {
+  case TransitionKind::preempt: {
     const RequestState *request = find_request(t.request);
     if (request == nullptr) {
       return fail(Code::unknown_request, t);
@@ -782,6 +781,7 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     }
     break;
   }
+  case TransitionKind::stop:
   case TransitionKind::arrival_rejected:
   case TransitionKind::pressure:
   case TransitionKind::device_ready:

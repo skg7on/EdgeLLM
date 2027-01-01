@@ -23,6 +23,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "mock/clock.hpp"
@@ -60,6 +61,23 @@ struct RunSummary {
   std::uint64_t rows = 0;
   std::uint64_t violations = 0;
   std::uint64_t sessions = 1;
+  // Seeded input actions actually executed (generated deadlines excluded).
+  std::uint64_t input_executed = 0;
+  // Same-tick events processed out of input serial order by class rank.
+  std::uint64_t reordered_events = 0;
+  // Fault script rules consumed by the instrumented mock.
+  std::uint64_t fault_hits = 0;
+  // Observed lifecycle bucket counts from real transition rows.
+  std::uint64_t submits = 0;
+  std::uint64_t reserves = 0;
+  std::uint64_t preempts = 0;
+  std::uint64_t completes = 0;
+  std::uint64_t failures = 0;
+  std::uint64_t reclaims = 0;
+  std::uint64_t cancels = 0;
+  std::uint64_t stops = 0;
+  // Stable logical arrival reference to opaque admission ordinal.
+  std::vector<std::pair<std::uint64_t, std::uint64_t>> arrival_ordinals;
   std::string digest;
   std::optional<Violation> first_violation;
   bool invariants_ok = false;

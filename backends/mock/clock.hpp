@@ -49,14 +49,18 @@ enum class EventClass : std::uint8_t {
 struct ShutdownAction {};
 
 struct CancelAction {
-  std::uint64_t request = 0;
+  std::uint64_t request = 0; // admission ordinal when arrival_id is zero
   std::uint64_t generation = 0;
   bool detach = false;
+  // Stable logical reference to the seeded arrival; when nonzero it takes
+  // precedence over the admission ordinal.
+  std::uint64_t arrival_id = 0;
 };
 
 struct DeadlineAction {
   std::uint64_t request = 0;
   std::uint64_t generation = 0;
+  std::uint64_t arrival_id = 0;
 };
 
 struct PressureAction {
@@ -82,6 +86,7 @@ struct ArrivalAction {
 struct ReaderPollAction {
   std::uint64_t request = 0;
   std::uint64_t reader = 0;
+  std::uint64_t arrival_id = 0;
 };
 
 using Action =

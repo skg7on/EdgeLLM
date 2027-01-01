@@ -2,6 +2,228 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://edgellm.invalid/schemas/m205-trace-v1.json",
   "title": "EdgeLLM M2.05 deterministic replay trace row (schema version 1)",
+  "$ref": "#/$defs/public_observation",
+  "$defs": {
+    "cursor": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "prompt_len",
+            "history_len",
+            "committed_kv",
+            "emitted"
+          ],
+          "properties": {
+            "prompt_len": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "history_len": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "committed_kv": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "emitted": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      ]
+    },
+    "public_observation": {},
+    "action_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tick",
+        "kind"
+      ],
+      "properties": {
+        "tick": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "shutdown",
+            "cancel",
+            "deadline",
+            "pressure",
+            "device_ready",
+            "arrival",
+            "reader_poll"
+          ]
+        },
+        "request": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "detach": {
+          "type": "boolean"
+        },
+        "arrival_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "command": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reader": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "footprint_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "prompt_len": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_new_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deadline_delay_ns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "low_priority": {
+          "type": "boolean"
+        }
+      }
+    },
+    "fault_rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request",
+        "step",
+        "phase",
+        "fault",
+        "mandatory"
+      ],
+      "properties": {
+        "request": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "phase": {
+          "type": "string"
+        },
+        "fault": {
+          "type": "string"
+        },
+        "mandatory": {
+          "type": "boolean"
+        }
+      }
+    },
+    "reproduction_fixture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generator_version",
+        "seed",
+        "requested_actions",
+        "episodes",
+        "injections"
+      ],
+      "properties": {
+        "generator_version": {
+          "type": "integer",
+          "const": 1
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "requested_actions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "episodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "actions",
+              "faults",
+              "eos"
+            ],
+            "properties": {
+              "actions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/action_input"
+                }
+              },
+              "faults": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/fault_rule"
+                }
+              },
+              "eos": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "injections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "arrival_id",
+              "kind"
+            ],
+            "properties": {
+              "arrival_id": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "illegal_reclaim",
+                  "duplicate_terminal"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  },
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -20,10 +242,25 @@
     "allocation_class"
   ],
   "properties": {
-    "schema": {"type": "integer", "const": 1},
-    "seq": {"type": "integer", "minimum": 1},
-    "time_ns": {"type": "integer", "minimum": 0},
-    "action": {"type": ["integer", "null"], "minimum": 0},
+    "schema": {
+      "type": "integer",
+      "const": 1
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "time_ns": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "action": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
     "kind": {
       "type": "string",
       "enum": [
@@ -86,7 +323,10 @@
         "device_ready"
       ]
     },
-    "path": {"type": "string", "const": "mock"},
+    "path": {
+      "type": "string",
+      "const": "mock"
+    },
     "status": {
       "type": "string",
       "enum": [
@@ -120,15 +360,69 @@
         "lease"
       ],
       "properties": {
-        "request": {"type": ["integer", "null"], "minimum": 0},
-        "slot": {"type": ["integer", "null"], "minimum": 0},
-        "generation": {"type": ["integer", "null"], "minimum": 0},
-        "epoch": {"type": ["integer", "null"], "minimum": 0},
-        "command": {"type": ["integer", "null"], "minimum": 0},
-        "allocation": {"type": ["integer", "null"], "minimum": 0},
-        "allocation_generation": {"type": ["integer", "null"], "minimum": 0},
-        "device": {"type": ["integer", "null"], "minimum": 0},
-        "lease": {"type": ["integer", "null"], "minimum": 0}
+        "request": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "slot": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "generation": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "epoch": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "command": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "allocation": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "allocation_generation": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "device": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "lease": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
       }
     },
     "progress": {
@@ -146,20 +440,68 @@
         "actual_ns"
       ],
       "properties": {
-        "before": {"$ref": "#/$defs/cursor"},
-        "after": {"$ref": "#/$defs/cursor"},
-        "query_len": {"type": ["integer", "null"], "minimum": 0},
-        "context_len": {"type": ["integer", "null"], "minimum": 0},
-        "batch": {"type": ["integer", "null"], "minimum": 0},
-        "dtype": {"type": ["string", "null"], "const": "f32"},
-        "page_count": {"type": ["integer", "null"], "const": 0},
-        "predicted_ns": {"type": ["integer", "null"], "minimum": 0},
-        "actual_ns": {"type": ["integer", "null"], "minimum": 0}
+        "before": {
+          "$ref": "#/$defs/cursor"
+        },
+        "after": {
+          "$ref": "#/$defs/cursor"
+        },
+        "query_len": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "context_len": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "batch": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "dtype": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "const": "f32"
+        },
+        "page_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "const": 0
+        },
+        "predicted_ns": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "actual_ns": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
       }
     },
     "accounting": {
       "oneOf": [
-        {"type": "null"},
+        {
+          "type": "null"
+        },
         {
           "type": "object",
           "additionalProperties": false,
@@ -174,13 +516,29 @@
             "deltas": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["resident", "pending", "retiring", "slots", "leases"],
+              "required": [
+                "resident",
+                "pending",
+                "retiring",
+                "slots",
+                "leases"
+              ],
               "properties": {
-                "resident": {"type": "integer"},
-                "pending": {"type": "integer"},
-                "retiring": {"type": "integer"},
-                "slots": {"type": "integer"},
-                "leases": {"type": "integer"}
+                "resident": {
+                  "type": "integer"
+                },
+                "pending": {
+                  "type": "integer"
+                },
+                "retiring": {
+                  "type": "integer"
+                },
+                "slots": {
+                  "type": "integer"
+                },
+                "leases": {
+                  "type": "integer"
+                }
               }
             },
             "balances": {
@@ -197,38 +555,84 @@
                 "class_resident"
               ],
               "properties": {
-                "resident": {"type": "integer", "minimum": 0},
-                "pending": {"type": "integer", "minimum": 0},
-                "retiring": {"type": "integer", "minimum": 0},
-                "slots": {"type": "integer", "minimum": 0},
-                "leases": {"type": "integer", "minimum": 0},
-                "peak": {"type": "integer", "minimum": 0},
-                "active_grants": {"type": "integer", "minimum": 0},
+                "resident": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "pending": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "retiring": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "slots": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "leases": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "peak": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "active_grants": {
+                  "type": "integer",
+                  "minimum": 0
+                },
                 "class_resident": {
                   "type": "array",
                   "minItems": 5,
                   "maxItems": 5,
-                  "items": {"type": "integer", "minimum": 0}
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
                 }
               }
             },
             "limits": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["cap_bytes", "slot_limit"],
+              "required": [
+                "cap_bytes",
+                "slot_limit"
+              ],
               "properties": {
-                "cap_bytes": {"type": "integer", "minimum": 0},
-                "slot_limit": {"type": "integer", "minimum": 0}
+                "cap_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "slot_limit": {
+                  "type": "integer",
+                  "minimum": 0
+                }
               }
             },
             "physical": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["live_bytes", "peak_bytes", "limit_bytes"],
+              "required": [
+                "live_bytes",
+                "peak_bytes",
+                "limit_bytes"
+              ],
               "properties": {
-                "live_bytes": {"type": "integer", "minimum": 0},
-                "peak_bytes": {"type": "integer", "minimum": 0},
-                "limit_bytes": {"type": "integer", "minimum": 0}
+                "live_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "peak_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "limit_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                }
               }
             },
             "handles_by_kind": {
@@ -244,13 +648,34 @@
                 "result"
               ],
               "properties": {
-                "device": {"type": "integer", "minimum": 0},
-                "model": {"type": "integer", "minimum": 0},
-                "sequence": {"type": "integer", "minimum": 0},
-                "reservation": {"type": "integer", "minimum": 0},
-                "plan": {"type": "integer", "minimum": 0},
-                "event": {"type": "integer", "minimum": 0},
-                "result": {"type": "integer", "minimum": 0}
+                "device": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "model": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "sequence": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "reservation": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "plan": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "event": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "result": {
+                  "type": "integer",
+                  "minimum": 0
+                }
               }
             }
           }
@@ -271,34 +696,65 @@
         "fence_identity"
       ],
       "properties": {
-        "submit_proof": {"type": ["string", "null"]},
-        "completion_status": {"type": ["string", "null"]},
-        "disposition": {"type": ["string", "null"]},
-        "owner_decision": {"type": ["string", "null"]},
-        "emitted_position": {"type": ["integer", "null"], "minimum": 0},
-        "terminal_reason": {"type": ["string", "null"]},
-        "physical_release_acknowledgement": {"type": ["string", "null"]},
-        "fence_identity": {"type": ["integer", "null"], "minimum": 0}
+        "submit_proof": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "completion_status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "disposition": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owner_decision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "emitted_position": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "terminal_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "physical_release_acknowledgement": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fence_identity": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
       }
     },
-    "allocation_class": {"type": ["integer", "null"], "minimum": 0, "maximum": 4}
-  },
-  "$defs": {
-    "cursor": {
-      "oneOf": [
-        {"type": "null"},
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["prompt_len", "history_len", "committed_kv", "emitted"],
-          "properties": {
-            "prompt_len": {"type": "integer", "minimum": 0},
-            "history_len": {"type": "integer", "minimum": 0},
-            "committed_kv": {"type": "integer", "minimum": 0},
-            "emitted": {"type": "integer", "minimum": 0}
-          }
-        }
-      ]
+    "allocation_class": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 4
     }
   }
 }
