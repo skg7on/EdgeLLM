@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -227,10 +228,6 @@ action_from_json(const Json &object, const std::string &path) {
   rule.fault = fault.value();
   rule.mandatory = mandatory.value();
   return ok(rule);
-}
-
-std::uint32_t prefill_chunks(std::uint32_t prompt_len, std::uint32_t query) {
-  return (prompt_len + query - 1) / query;
 }
 
 } // namespace
@@ -445,6 +442,547 @@ Result<Scenario> decode_scenario(std::string_view text,
   return ok(std::move(scenario));
 }
 
+namespace {
+
+std::uint64_t episode_seed(std::uint64_t seed, std::uint32_t index) {
+  std::uint64_t z =
+      seed + 0x9e3779b97f4a7c15ULL * (static_cast<std::uint64_t>(index) + 1);
+  z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+  return z ^ (z >> 31);
+}
+
+struct PlannedRequest {
+  std::uint64_t id = 0;
+  std::uint32_t prompt = 0;
+  std::uint32_t max_new = 0;
+  std::uint32_t mode = 0;
+  std::uint32_t tail = 0;
+  std::uint64_t deadline_delay = 0;
+  std::uint64_t completion_tick = 0;
+  std::vector<std::pair<Tick, Tick>> windows;
+  std::vector<std::uint64_t> emit_ticks;
+};
+
+Result<std::vector<std::uint64_t>>
+planned_step_ticks(const Profile &profile, std::uint32_t prompt,
+                   std::uint32_t max_new, Tick start,
+                   std::vector<std::pair<Tick, Tick>> &windows,
+                   std::vector<std::uint64_t> &emit_ticks) {
+  const std::uint32_t query_limit = profile.query_limit;
+  Tick tick = start;
+  std::uint32_t prior = 0;
+  std::uint32_t history = prompt;
+  std::uint32_t emitted = 0;
+  std::uint32_t steps = 0;
+  std::vector<std::uint64_t> ready_ticks;
+  while (emitted < max_new) {
+    if (++steps > 64) {
+      return fail<std::vector<std::uint64_t>>(
+          invalid("generator: request step bound exceeded"));
+    }
+    if (prior >= history) {
+      return fail<std::vector<std::uint64_t>>(
+          invalid("generator: request produced no progress"));
+    }
+    const std::uint32_t remaining = history - prior;
+    const std::uint32_t query = std::min(remaining, query_limit);
+    auto cost = mock::cost_ns(profile.costs, mock::Shape{query, prior, 1});
+    if (!cost) {
+      return fail<std::vector<std::uint64_t>>(cost.error());
+    }
+    auto ready = mock::add_ticks(tick, cost.value());
+    if (!ready) {
+      return fail<std::vector<std::uint64_t>>(
+          invalid("generator: readiness overflow"));
+    }
+    windows.emplace_back(tick, ready.value());
+    const bool emit = prior + query == history;
+    ready_ticks.push_back(ready.value());
+    if (emit) {
+      emit_ticks.push_back(ready.value());
+      history += 1;
+      ++emitted;
+    }
+    prior += query;
+    tick = ready.value();
+  }
+  return ok(std::move(ready_ticks));
+}
+
+Result<Episode> fixed_episode(const Profile &profile, std::uint32_t index) {
+  Episode episode;
+  const auto add = [&episode](Tick tick, mock::Action action) {
+    episode.actions.push_back(schedule(tick, std::move(action)));
+  };
+  const auto ready_after = [&profile](Tick start, std::uint32_t query,
+                                      std::uint32_t prior) -> Result<Tick> {
+    auto cost = mock::cost_ns(profile.costs, mock::Shape{query, prior, 1});
+    if (!cost) {
+      return fail<Tick>(cost.error());
+    }
+    return mock::add_ticks(start, cost.value());
+  };
+  switch (index) {
+  case 0: {
+    // Short successful request with explicit stop.
+    auto ready = ready_after(0, 2, 0);
+    if (!ready) {
+      return fail<Episode>(ready.error());
+    }
+    add(0, mock::ArrivalAction{1, 2, 1, 0, false});
+    add(ready.value() + 50, mock::ShutdownAction{});
+    return ok(std::move(episode));
+  }
+  case 1: {
+    // Cancellation during flight, stop while the cancelled lease is pending;
+    // the scheduled fence resolves it without a second terminal.
+    auto ready = ready_after(0, 2, 0);
+    if (!ready) {
+      return fail<Episode>(ready.error());
+    }
+    add(0, mock::ArrivalAction{1, 2, 2, 0, false});
+    add(5, mock::CancelAction{0, 0, false, 1});
+    add(10, mock::ShutdownAction{});
+    add(20, mock::ReaderPollAction{0, 0, 1});
+    return ok(std::move(episode));
+  }
+  case 2: {
+    // Scripted delayed readiness through repeated pending polls.
+    episode.faults.push_back(mock::FaultRule{mock::CommandKey{0, 0},
+                                             mock::Phase::submit,
+                                             mock::Fault::delayed_ready, true});
+    auto ready = ready_after(0, 2, 0);
+    if (!ready) {
+      return fail<Episode>(ready.error());
+    }
+    add(0, mock::ArrivalAction{1, 2, 1, 0, false});
+    add(ready.value() + 100, mock::ShutdownAction{});
+    return ok(std::move(episode));
+  }
+  case 3: {
+    // Pressure frontier: chunked prefill, first output, fenced preemption and
+    // recovery from retained history.
+    add(0, mock::ArrivalAction{1, 5, 2, 0, true});
+    auto step1 = ready_after(0, 2, 0);
+    if (!step1) {
+      return fail<Episode>(step1.error());
+    }
+    auto step2 = ready_after(step1.value(), 2, 2);
+    if (!step2) {
+      return fail<Episode>(step2.error());
+    }
+    auto step3 = ready_after(step2.value(), 1, 4);
+    if (!step3) {
+      return fail<Episode>(step3.error());
+    }
+    const Tick first_output = step3.value();
+    add(first_output, mock::PressureAction{95});
+    add(first_output + 7, mock::ReaderPollAction{0, 0, 1});
+    const Tick resume = first_output + (first_output >= 67 ? 67 : 1);
+    add(resume, mock::PressureAction{50});
+    add(resume + 60, mock::ReaderPollAction{0, 0, 1});
+    return ok(std::move(episode));
+  }
+  case 4: {
+    // Fatal device loss containment with verified teardown.
+    episode.faults.push_back(mock::FaultRule{mock::CommandKey{0, 0},
+                                             mock::Phase::submit,
+                                             mock::Fault::device_lost, true});
+    auto ready = ready_after(0, 2, 0);
+    if (!ready) {
+      return fail<Episode>(ready.error());
+    }
+    add(0, mock::ArrivalAction{1, 2, 1, 0, false});
+    add(ready.value() + 60, mock::ShutdownAction{});
+    return ok(std::move(episode));
+  }
+  case 5: {
+    // Saturated slot table: five simultaneous arrivals against four request
+    // slots, so the fifth submit is rejected with a typed capacity error.
+    for (std::uint64_t id = 1; id <= 5; ++id) {
+      add(0, mock::ArrivalAction{id, 2, 1, 0, false});
+    }
+    add(3000, mock::ShutdownAction{});
+    return ok(std::move(episode));
+  }
+  default:
+    return fail<Episode>(invalid("generator: unknown fixed episode"));
+  }
+}
+
+Result<Episode> wave_episode(const Profile &profile, std::uint64_t seed,
+                             std::uint32_t episode_index) {
+  Episode episode;
+  Rng rng(episode_seed(seed, episode_index));
+  const std::uint32_t max_new_cap =
+      std::min<std::uint32_t>(4, profile.max_new_tokens);
+  constexpr std::uint32_t kWaves = 24;
+  constexpr std::uint32_t kPollsPerStep = 8;
+  std::uint64_t next_arrival = 1;
+  Tick wave_tick = 0;
+  const auto add = [&episode](Tick tick, mock::Action action) {
+    episode.actions.push_back(schedule(tick, std::move(action)));
+  };
+  for (std::uint32_t wave = 0; wave < kWaves; ++wave) {
+    const std::uint32_t concurrency = 1 + rng.bounded(2);
+    std::vector<PlannedRequest> requests;
+    std::vector<std::vector<std::uint64_t>> ready_ticks;
+    std::uint64_t total_duration = 0;
+    for (std::uint32_t slot = 0; slot < concurrency; ++slot) {
+      PlannedRequest request;
+      request.id = next_arrival++;
+      request.prompt =
+          1 +
+          rng.bounded(std::max<std::uint32_t>(1, profile.max_prompt_tokens));
+      request.max_new = 1 + rng.bounded(max_new_cap);
+      request.mode = rng.bounded(8);
+      request.tail = rng.bounded(4);
+      std::vector<std::pair<Tick, Tick>> windows;
+      std::vector<std::uint64_t> emits;
+      auto ticks = planned_step_ticks(profile, request.prompt, request.max_new,
+                                      wave_tick, windows, emits);
+      if (!ticks) {
+        return fail<Episode>(ticks.error());
+      }
+      const std::uint64_t first_ready =
+          windows.empty() ? static_cast<std::uint64_t>(wave_tick)
+                          : windows.front().second;
+      if (request.mode == 4) {
+        const std::uint64_t span =
+            first_ready > wave_tick + 1 ? first_ready - wave_tick - 1 : 1;
+        request.deadline_delay = std::max<std::uint64_t>(1, span / 2);
+      }
+      request.completion_tick =
+          ticks.value().empty() ? wave_tick : ticks.value().back();
+      request.windows = std::move(windows);
+      request.emit_ticks = emits;
+      total_duration +=
+          request.completion_tick >= wave_tick
+              ? request.completion_tick - static_cast<std::uint64_t>(wave_tick)
+              : 0;
+      requests.push_back(request);
+      ready_ticks.push_back(std::move(ticks).value());
+    }
+    for (const PlannedRequest &request : requests) {
+      add(wave_tick,
+          mock::ArrivalAction{request.id, request.prompt, request.max_new,
+                              request.deadline_delay, false});
+    }
+    for (std::size_t index = 0; index < requests.size(); ++index) {
+      const PlannedRequest &request = requests[index];
+      const auto &ticks = ready_ticks[index];
+      for (std::size_t step = 0; step < request.windows.size(); ++step) {
+        const Tick accept = request.windows[step].first;
+        const Tick ready = request.windows[step].second;
+        const Tick span = ready > accept ? ready - accept : 1;
+        for (std::uint32_t poll = 1; poll <= kPollsPerStep; ++poll) {
+          Tick tick = accept + (span * poll) / (kPollsPerStep + 1);
+          if (tick <= accept) {
+            tick = accept + 1;
+          }
+          if (tick >= ready) {
+            tick = ready - 1;
+          }
+          add(tick, mock::ReaderPollAction{0, 0, request.id});
+        }
+        add(ready + 1, mock::ReaderPollAction{0, 0, request.id});
+        if (step + 1 == request.windows.size()) {
+          add(ready + 2, mock::ReaderPollAction{0, 0, request.id});
+        }
+      }
+      (void)ticks;
+      const Tick duration =
+          request.completion_tick > wave_tick
+              ? request.completion_tick - static_cast<std::uint64_t>(wave_tick)
+              : 1;
+      const Tick first_emit = request.emit_ticks.empty()
+                                  ? request.completion_tick
+                                  : request.emit_ticks.front();
+      switch (request.mode) {
+      case 1:
+        add(wave_tick + 1 + (duration / 2),
+            mock::CancelAction{0, 0, false, request.id});
+        break;
+      case 2:
+        add(first_emit + 1, mock::CancelAction{0, 0, false, request.id});
+        break;
+      case 3:
+        add(wave_tick + 1 + (duration / 3),
+            mock::CancelAction{0, 0, true, request.id});
+        break;
+      case 5:
+        add(wave_tick + 1 + (duration / 4),
+            mock::CancelAction{0, 0, false, request.id});
+        add(wave_tick + 2 + (duration / 4),
+            mock::CancelAction{0, 0, false, request.id});
+        break;
+      case 6:
+        add(request.completion_tick + 10,
+            mock::CancelAction{0, 0, false, request.id});
+        break;
+      default:
+        break;
+      }
+    }
+    const Tick wave_end = wave_tick + total_duration + 300;
+    if (wave_end <= wave_tick) {
+      return fail<Episode>(invalid("generator: wave tick overflow"));
+    }
+    for (const PlannedRequest &request : requests) {
+      for (const Tick back : {static_cast<Tick>(20), static_cast<Tick>(10),
+                              static_cast<Tick>(1)}) {
+        if (wave_end > back) {
+          add(wave_end - back, mock::ReaderPollAction{0, 0, request.id});
+        }
+      }
+    }
+    wave_tick = wave_end;
+  }
+  return ok(std::move(episode));
+}
+
+Result<Episode> make_episode(const Profile &profile, std::uint64_t seed,
+                             std::uint32_t index) {
+  if (index < 6) {
+    return fixed_episode(profile, index);
+  }
+  return wave_episode(profile, seed, index - 6);
+}
+
+std::string encode_episode_input(const Episode &episode) {
+  Json entry = Json::object();
+  Json actions = Json::array();
+  for (const ScheduledAction &action : episode.actions) {
+    actions.push_back(action_to_json(action));
+  }
+  entry["actions"] = std::move(actions);
+  Json faults = Json::array();
+  for (const mock::FaultRule &rule : episode.faults) {
+    faults.push_back(fault_to_json(rule));
+  }
+  entry["faults"] = std::move(faults);
+  entry["eos"] = episode.eos ? Json(*episode.eos) : Json(nullptr);
+  return canonical_json(entry);
+}
+
+bool write_text_file(const std::string &path, const std::string &text) {
+  std::ofstream output(path, std::ios::binary | std::ios::trunc);
+  if (!output) {
+    return false;
+  }
+  output.write(text.data(), static_cast<std::streamsize>(text.size()));
+  return static_cast<bool>(output);
+}
+
+Episode shifted_shutdown_episode(const Episode &episode) {
+  Episode shifted = episode;
+  for (ScheduledAction &action : shifted.actions) {
+    if (std::holds_alternative<mock::ShutdownAction>(action.action)) {
+      action.tick += 1;
+    }
+  }
+  return shifted;
+}
+
+void append_digest(Sha256 &hash, std::string_view value) {
+  hash.update(std::span<const std::uint8_t>(
+      reinterpret_cast<const std::uint8_t *>(value.data()), value.size()));
+  constexpr std::uint8_t kNewline = '\n';
+  hash.update(std::span<const std::uint8_t>(&kNewline, 1));
+}
+
+Result<void> write_failure_fixture_file(const std::string &path,
+                                        const Scenario &scenario,
+                                        const FailureSignature &signature) {
+  auto encoded = encode_scenario(scenario);
+  if (!encoded) {
+    return fail<void>(encoded.error());
+  }
+  Limits limits;
+  limits.max_manifest_bytes = 1U << 23;
+  auto parsed = parse_bounded_json(encoded.value(), limits);
+  if (!parsed) {
+    return fail<void>(parsed.error());
+  }
+  Json document = Json::object();
+  document["scenario"] = std::move(parsed).value();
+  Json binding = Json::object();
+  binding["code"] = code_text(signature.code);
+  binding["phase"] = signature.phase;
+  binding["target_arrival"] = signature.target_arrival;
+  binding["differing_field"] = signature.differing_field;
+  document["signature"] = binding;
+  if (!write_text_file(path, canonical_json(document) + "\n")) {
+    return fail<void>(
+        Error(StatusCode::io_error, "generator: cannot write failure fixture"));
+  }
+  return ok();
+}
+
+struct PassOutcome {
+  Scenario scenario;
+  std::vector<std::string> episode_inputs;
+  std::vector<std::string> episode_trace_digests;
+  std::vector<std::string> trace_paths;
+  std::vector<RunSummary> summaries;
+  std::string combined_digest;
+  std::uint64_t eligible = 0;
+  std::uint64_t rejected = 0;
+  std::uint64_t skipped = 0;
+  std::uint64_t attempts = 0;
+  std::uint64_t generated = 0;
+  std::uint64_t dropped = 0;
+  std::uint64_t violations = 0;
+  std::uint64_t fault_hits = 0;
+  std::uint64_t stale = 0;
+  std::uint64_t reordered = 0;
+  Coverage coverage;
+  bool ok = true;
+  FailureSignature failure;
+  std::uint32_t failure_episode = 0;
+  std::string detail;
+};
+
+Result<PassOutcome> run_pass(const Profile &profile, std::uint64_t seed,
+                             std::size_t target, const std::string &dir,
+                             const std::string &label, bool shift_shutdown) {
+  PassOutcome outcome;
+  outcome.scenario.profile = profile;
+  outcome.scenario.seed = seed;
+  outcome.scenario.requested_actions = target;
+  outcome.scenario.generator_version = kGeneratorVersion;
+  Sha256 trace_hash;
+  bool any = false;
+  constexpr std::uint32_t kMaxEpisodes = 4096;
+  for (std::uint32_t index = 0; index < kMaxEpisodes; ++index) {
+    auto generated = make_episode(profile, seed, index);
+    if (!generated) {
+      return fail<PassOutcome>(generated.error());
+    }
+    Episode episode = std::move(generated).value();
+    const std::string input_json = encode_episode_input(episode);
+    const std::string input_path =
+        dir + "/" + label + "-ep" + std::to_string(index) + ".input.json";
+    if (!write_text_file(input_path, input_json + "\n")) {
+      return fail<PassOutcome>(Error(
+          StatusCode::io_error, "generator: cannot persist episode input"));
+    }
+    Episode executed =
+        shift_shutdown ? shifted_shutdown_episode(episode) : episode;
+    const std::string trace_path =
+        dir + "/" + label + "-ep" + std::to_string(index) + ".jsonl";
+    JsonlSink sink(trace_path);
+    RunOptions options;
+    options.faults = episode.faults;
+    options.eos = episode.eos;
+    auto summary = run(profile, executed.actions, sink, options);
+    const bool closed = sink.close().has_value();
+    outcome.scenario.episodes.push_back(episode);
+    outcome.episode_inputs.push_back(input_json);
+    outcome.trace_paths.push_back(trace_path);
+    if (!summary || !closed) {
+      outcome.ok = false;
+      outcome.failure_episode = index;
+      outcome.detail = !summary ? std::string("episode run failed: ") +
+                                      std::string(summary.error().context())
+                                : "trace close failed";
+      break;
+    }
+    const RunSummary value = summary.value();
+    outcome.summaries.push_back(value);
+    if (!value.ok || value.violations != 0 || value.dropped != 0) {
+      outcome.ok = false;
+      outcome.failure_episode = index;
+      outcome.detail = "invariant violation or dropped row";
+      if (value.first_violation) {
+        outcome.failure.code = value.first_violation->code;
+        std::error_code ignored;
+        const auto size = std::filesystem::file_size(trace_path, ignored);
+        std::string text;
+        if (!ignored && size < (1U << 24)) {
+          std::ifstream input(trace_path, std::ios::binary);
+          std::ostringstream buffer;
+          buffer << input.rdbuf();
+          text = buffer.str();
+        }
+        auto rows = parse_jsonl(text);
+        if (rows && value.first_violation->seq > 0 &&
+            value.first_violation->seq <= rows.value().size()) {
+          const Transition &row = rows.value()[static_cast<std::size_t>(
+              value.first_violation->seq - 1)];
+          outcome.failure.phase = std::string(phase_for_kind(row.kind));
+          std::uint64_t request =
+              row.request != 0 ? row.request : value.first_violation->request;
+          for (const auto &[arrival, ordinal] : value.arrival_ordinals) {
+            if (ordinal == request) {
+              outcome.failure.target_arrival = arrival;
+              break;
+            }
+          }
+        }
+      }
+      break;
+    }
+    outcome.eligible += value.input_executed;
+    outcome.rejected += value.input_rejected;
+    outcome.skipped += value.input_skipped;
+    outcome.attempts += value.input_attempts;
+    outcome.generated += value.generated_events;
+    outcome.dropped += value.dropped;
+    outcome.violations += value.violations;
+    outcome.fault_hits += value.fault_hits;
+    outcome.stale += value.stale_timers;
+    outcome.reordered += value.reordered_events;
+    outcome.coverage.submit += value.submits;
+    outcome.coverage.reserve += value.reserves;
+    outcome.coverage.preempt += value.preempts;
+    outcome.coverage.complete += value.completes;
+    outcome.coverage.fail += value.failures;
+    outcome.coverage.reclaim += value.reclaims;
+    outcome.coverage.cancel += value.cancels;
+    outcome.coverage.stop += value.stops;
+    outcome.coverage.reordered += value.reordered_events;
+    outcome.coverage.stale += value.stale_timers;
+    for (const mock::FaultRule &rule : episode.faults) {
+      if (rule.phase == mock::Phase::submit &&
+          rule.fault == mock::Fault::delayed_ready && value.fault_hits > 0) {
+        ++outcome.coverage.delayed_faults;
+      }
+    }
+    outcome.episode_trace_digests.push_back(sink.digest());
+    append_digest(trace_hash, sink.digest());
+    any = true;
+    if (outcome.eligible >= target) {
+      break;
+    }
+  }
+  if (any) {
+    const auto digest = trace_hash.finish();
+    outcome.combined_digest = hex_encode(digest);
+  }
+  if (outcome.ok && outcome.eligible < target) {
+    outcome.ok = false;
+    outcome.detail = "stalled before reaching the eligible action floor";
+  }
+  return ok(std::move(outcome));
+}
+
+std::string combined_input_digest(const PassOutcome &outcome) {
+  Sha256 hash;
+  for (const std::string &input : outcome.episode_inputs) {
+    append_digest(hash, input);
+  }
+  const auto digest = hash.finish();
+  return hex_encode(digest);
+}
+
+bool inputs_equal(const PassOutcome &left, const PassOutcome &right) {
+  return left.episode_inputs == right.episode_inputs;
+}
+
+} // namespace
+
 Result<Scenario> generate(const Profile &profile, std::uint64_t seed,
                           std::size_t count) {
   if (count < 64) {
@@ -456,346 +994,167 @@ Result<Scenario> generate(const Profile &profile, std::uint64_t seed,
   scenario.seed = seed;
   scenario.requested_actions = count;
   scenario.generator_version = kGeneratorVersion;
-  Rng rng(seed);
-
-  const auto add_action = [](std::vector<ScheduledAction> &actions, Tick tick,
-                             mock::Action action) {
-    actions.push_back(schedule(tick, std::move(action)));
-  };
-
-  // Fixed coverage episodes: scripted delayed fault, pressure frontier with
-  // preemption and retained-history recovery, fatal device loss containment
-  // and stop during flight.
-  {
-    Episode episode;
-    episode.faults.push_back(mock::FaultRule{mock::CommandKey{0, 0},
-                                             mock::Phase::submit,
-                                             mock::Fault::delayed_ready, true});
-    add_action(episode.actions, 0, mock::ArrivalAction{1, 2, 1, 0, false});
-    for (const Tick tick : {145ULL, 146ULL, 147ULL, 148ULL, 149ULL}) {
-      add_action(episode.actions, tick, mock::DeviceReadyAction{1, 1, 1});
+  std::size_t total = 0;
+  for (std::uint32_t index = 0; total < count; ++index) {
+    if (index >= 4096) {
+      return fail<Scenario>(invalid("generator: episode bound exceeded"));
     }
-    add_action(episode.actions, 160, mock::ReaderPollAction{0, 0, 1});
-    add_action(episode.actions, 200, mock::CancelAction{0, 0, false, 1});
-    add_action(episode.actions, 210, mock::ShutdownAction{});
-    scenario.episodes.push_back(std::move(episode));
-  }
-  {
-    Episode episode;
-    add_action(episode.actions, 0, mock::ArrivalAction{1, 5, 2, 0, true});
-    add_action(episode.actions, 145, mock::DeviceReadyAction{1, 1, 1});
-    add_action(episode.actions, 296, mock::DeviceReadyAction{1, 1, 1});
-    add_action(episode.actions, 433, mock::PressureAction{95});
-    add_action(episode.actions, 433, mock::DeviceReadyAction{1, 1, 1});
-    add_action(episode.actions, 440, mock::ReaderPollAction{1, 0, 0});
-    add_action(episode.actions, 500, mock::PressureAction{50});
-    add_action(episode.actions, 645, mock::DeviceReadyAction{1, 1, 1});
-    add_action(episode.actions, 796, mock::DeviceReadyAction{1, 1, 1});
-    add_action(episode.actions, 953, mock::DeviceReadyAction{1, 1, 1});
-    add_action(episode.actions, 960, mock::ReaderPollAction{0, 0, 1});
-    add_action(episode.actions, 1000, mock::ShutdownAction{});
-    scenario.episodes.push_back(std::move(episode));
-  }
-  {
-    Episode episode;
-    episode.faults.push_back(mock::FaultRule{mock::CommandKey{0, 0},
-                                             mock::Phase::submit,
-                                             mock::Fault::device_lost, true});
-    add_action(episode.actions, 0, mock::ArrivalAction{1, 2, 1, 0, false});
-    add_action(episode.actions, 145, mock::DeviceReadyAction{1, 1, 1});
-    add_action(episode.actions, 200, mock::ShutdownAction{});
-    scenario.episodes.push_back(std::move(episode));
-  }
-  {
-    // Successful short request: guarantees submit, reserve, complete,
-    // reclaim and stop coverage for every seed.
-    Episode episode;
-    add_action(episode.actions, 0, mock::ArrivalAction{1, 2, 1, 0, false});
-    add_action(episode.actions, 145, mock::DeviceReadyAction{1, 1, 1});
-    add_action(episode.actions, 200, mock::ShutdownAction{});
-    scenario.episodes.push_back(std::move(episode));
-  }
-  {
-    // Cancellation during flight, then stop while the cancelled lease is
-    // still pending; the fence resolves it without a second terminal.
-    Episode episode;
-    add_action(episode.actions, 0, mock::ArrivalAction{1, 2, 2, 0, false});
-    add_action(episode.actions, 5, mock::CancelAction{0, 0, false, 1});
-    add_action(episode.actions, 10, mock::ShutdownAction{});
-    add_action(episode.actions, 20, mock::DeviceReadyAction{1, 1, 1});
-    add_action(episode.actions, 30, mock::ReaderPollAction{0, 0, 1});
-    scenario.episodes.push_back(std::move(episode));
-  }
-  std::size_t special_total = 0;
-  for (const Episode &episode : scenario.episodes) {
-    special_total += episode.actions.size();
-  }
-  if (special_total + 1 > count) {
-    return fail<Scenario>(invalid("generator: count below fixed episodes"));
-  }
-
-  Episode main;
-  std::uint64_t next_arrival = 1;
-  std::uint64_t first_arrival = 0;
-  Tick wave_tick = 0;
-  const std::uint32_t query = profile.query_limit;
-  const std::uint32_t max_new_cap =
-      std::min<std::uint32_t>(4, profile.max_new_tokens);
-  constexpr std::size_t kMaxWaves = 48;
-  for (std::size_t wave = 0; wave < kMaxWaves; ++wave) {
-    const std::size_t used = special_total + main.actions.size() + 1;
-    if (used + 40 > count) {
-      break;
+    auto generated = make_episode(profile, seed, index);
+    if (!generated) {
+      return fail<Scenario>(generated.error());
     }
-    std::vector<ScheduledAction> wave_actions;
-    const std::uint32_t concurrency = 1 + rng.bounded(2);
-    struct Planned {
-      std::uint64_t id = 0;
-      std::uint32_t prompt = 0;
-      std::uint32_t max_new = 0;
-      std::uint32_t chunks = 0;
-      std::uint32_t steps = 0;
-      std::uint32_t mode = 0;
-      bool drain = true;
-      std::uint64_t deadline_delay = 0;
-      std::uint32_t tail_draw = 0;
-    };
-    std::vector<Planned> planned;
-    std::uint32_t total_steps = 0;
-    for (std::uint32_t index = 0; index < concurrency; ++index) {
-      Planned request;
-      request.id = next_arrival++;
-      request.prompt =
-          1 +
-          rng.bounded(std::max<std::uint32_t>(1, profile.max_prompt_tokens));
-      request.max_new = 1 + rng.bounded(max_new_cap);
-      request.chunks = prefill_chunks(request.prompt, query);
-      request.steps = request.chunks + request.max_new - 1;
-      request.mode = rng.bounded(8);
-      request.drain = rng.bounded(4) != 0;
-      request.tail_draw = rng.bounded(3);
-      if (request.mode == 4) {
-        request.deadline_delay = 40 * (1 + rng.bounded(3));
-      }
-      total_steps += request.steps;
-      planned.push_back(request);
-    }
-    for (const Planned &request : planned) {
-      if (first_arrival == 0) {
-        first_arrival = request.id;
-      }
-      wave_actions.push_back(schedule(
-          wave_tick,
-          mock::ArrivalAction{request.id, request.prompt, request.max_new,
-                              request.deadline_delay, false}));
-    }
-    const std::uint32_t pending_slots = total_steps + 2;
-    for (std::uint32_t slot = 1; slot <= pending_slots; ++slot) {
-      const Tick tick = wave_tick + 40ULL * slot;
-      wave_actions.push_back(schedule(tick, mock::DeviceReadyAction{1, 1, 1}));
-      for (const Planned &request : planned) {
-        if (request.drain) {
-          wave_actions.push_back(
-              schedule(tick, mock::ReaderPollAction{0, 0, request.id}));
-        }
-      }
-    }
-    for (const Planned &request : planned) {
-      const Tick first_cancel = wave_tick + 40ULL * (1 + request.tail_draw);
-      switch (request.mode) {
-      case 1:
-        wave_actions.push_back(schedule(
-            first_cancel, mock::CancelAction{0, 0, false, request.id}));
-        break;
-      case 2:
-        wave_actions.push_back(
-            schedule(wave_tick + 40ULL * (request.chunks + 1),
-                     mock::CancelAction{0, 0, false, request.id}));
-        break;
-      case 3:
-        wave_actions.push_back(
-            schedule(first_cancel, mock::CancelAction{0, 0, true, request.id}));
-        break;
-      case 5:
-        wave_actions.push_back(schedule(
-            first_cancel, mock::CancelAction{0, 0, false, request.id}));
-        wave_actions.push_back(schedule(
-            first_cancel + 1, mock::CancelAction{0, 0, false, request.id}));
-        break;
-      case 6:
-        wave_actions.push_back(
-            schedule(wave_tick + 40ULL * (pending_slots + 1),
-                     mock::CancelAction{0, 0, false, request.id}));
-        break;
-      default:
-        break;
-      }
-    }
-    const std::size_t used_now = special_total + main.actions.size();
-    if (used_now + wave_actions.size() + 1 > count) {
-      break;
-    }
-    for (ScheduledAction &action : wave_actions) {
-      main.actions.push_back(std::move(action));
-    }
-    wave_tick += 40ULL * (pending_slots + 3);
+    total += generated.value().actions.size();
+    scenario.episodes.push_back(std::move(generated).value());
   }
-
-  // Pad the remainder with explicit consumer-side controls on a completed
-  // logical arrival: stale deadlines, stale cancellations and reader polls.
-  const std::size_t main_with_shutdown =
-      special_total + main.actions.size() + 1;
-  std::size_t pad = count > main_with_shutdown ? count - main_with_shutdown : 0;
-  const std::uint64_t stale_id = first_arrival != 0 ? first_arrival : 1;
-  Tick pad_tick = wave_tick + 10;
-  for (std::size_t index = 0; index < pad; ++index) {
-    const Tick tick = pad_tick + index;
-    switch (index % 3) {
-    case 0:
-      main.actions.push_back(
-          schedule(tick, mock::CancelAction{0, 0, false, stale_id}));
-      break;
-    case 1:
-      main.actions.push_back(
-          schedule(tick, mock::DeadlineAction{0, 0, stale_id}));
-      break;
-    default:
-      main.actions.push_back(
-          schedule(tick, mock::ReaderPollAction{0, 0, stale_id}));
-      break;
-    }
-  }
-  main.actions.push_back(schedule(pad_tick + pad + 10, mock::ShutdownAction{}));
-  scenario.episodes.push_back(std::move(main));
   return ok(std::move(scenario));
 }
 
 Result<CampaignResult> run_campaign(const Profile &profile,
                                     std::span<const std::uint64_t> seeds,
                                     std::size_t actions_per_seed,
-                                    const std::string &temp_dir) {
+                                    const std::string &temp_dir,
+                                    const CampaignOptions &options) {
   CampaignResult result;
   std::filesystem::create_directories(temp_dir);
   for (const std::uint64_t seed : seeds) {
     SeedResult seed_result;
     seed_result.seed = seed;
-    auto first = generate(profile, seed, actions_per_seed);
-    auto second = generate(profile, seed, actions_per_seed);
-    if (!first || !second) {
-      return fail<CampaignResult>(!first ? first.error() : second.error());
+    auto pass1 =
+        run_pass(profile, seed, actions_per_seed, temp_dir, "pass1", false);
+    auto pass2 = run_pass(profile, seed, actions_per_seed, temp_dir, "pass2",
+                          options.shift_second_pass_shutdown_for_test);
+    if (!pass1 || !pass2) {
+      return fail<CampaignResult>(!pass1 ? pass1.error() : pass2.error());
     }
-    auto first_bytes = encode_scenario(first.value());
-    auto second_bytes = encode_scenario(second.value());
-    if (!first_bytes || !second_bytes) {
-      return fail<CampaignResult>(!first_bytes ? first_bytes.error()
-                                               : second_bytes.error());
-    }
-    seed_result.input_digest = sha256_hex(first_bytes.value());
-    seed_result.input_digest_second = sha256_hex(second_bytes.value());
+    const PassOutcome &first = pass1.value();
+    const PassOutcome &second = pass2.value();
+    seed_result.input_digest = combined_input_digest(first);
+    seed_result.input_digest_second = combined_input_digest(second);
+    seed_result.trace_digest = first.combined_digest;
+    seed_result.trace_digest_second = second.combined_digest;
     seed_result.inputs_equal =
-        seed_result.input_digest == seed_result.input_digest_second &&
-        first_bytes.value() == second_bytes.value();
-    if (!seed_result.inputs_equal) {
+        inputs_equal(first, second) &&
+        seed_result.input_digest == seed_result.input_digest_second;
+    seed_result.traces_equal =
+        first.episode_trace_digests == second.episode_trace_digests &&
+        !first.combined_digest.empty() &&
+        first.combined_digest == second.combined_digest;
+    seed_result.executed_actions = first.eligible;
+    seed_result.second_pass_actions = second.eligible;
+    seed_result.attempts = first.attempts;
+    seed_result.rejected = first.rejected;
+    seed_result.skipped = first.skipped;
+    seed_result.generated_events = first.generated;
+    seed_result.episodes = first.scenario.episodes.size();
+    seed_result.dropped = first.dropped + second.dropped;
+    seed_result.violations = first.violations + second.violations;
+    seed_result.coverage = first.coverage;
+
+    bool preserved = false;
+    Scenario failure_scenario = first.scenario;
+    failure_scenario.second_pass_shift_for_test =
+        options.shift_second_pass_shutdown_for_test;
+    FailureSignature failure;
+    std::string detail;
+    if (!first.ok) {
+      failure = first.failure;
+      detail = first.detail;
+      failure_scenario.episodes.resize(first.failure_episode + 1);
+      preserved = true;
+    } else if (!second.ok) {
+      failure = second.failure;
+      detail = second.detail;
+      const PassOutcome &failing = second;
+      // Keep the first pass prefix for the failing episode boundary.
+      failure_scenario.episodes.resize(std::min<std::size_t>(
+          failure_scenario.episodes.size(), failing.failure_episode + 1));
+      preserved = true;
+    } else if (!seed_result.inputs_equal) {
+      detail = "input regeneration mismatch";
+      preserved = true;
+      failure.differing_field = "input";
+    } else if (!seed_result.traces_equal) {
+      // Identify the first differing episode, row sequence and field.
+      std::size_t episode_index = 0;
+      while (episode_index < first.episode_trace_digests.size() &&
+             episode_index < second.episode_trace_digests.size() &&
+             first.episode_trace_digests[episode_index] ==
+                 second.episode_trace_digests[episode_index]) {
+        ++episode_index;
+      }
+      detail = "trace divergence";
+      failure.differing_field = "row";
+      if (episode_index < first.trace_paths.size() &&
+          episode_index < second.trace_paths.size()) {
+        auto read_rows = [](const std::string &path) {
+          std::ifstream input(path, std::ios::binary);
+          std::ostringstream buffer;
+          buffer << input.rdbuf();
+          return parse_jsonl(buffer.str());
+        };
+        auto rows_a = read_rows(first.trace_paths[episode_index]);
+        auto rows_b = read_rows(second.trace_paths[episode_index]);
+        if (rows_a && rows_b) {
+          const RowMismatch mismatch =
+              compare_traces(rows_a.value(), rows_b.value());
+          if (!mismatch.equal) {
+            failure.differing_field = mismatch.field;
+            if (mismatch.index < rows_a.value().size()) {
+              const Transition &row = rows_a.value()[mismatch.index];
+              failure.phase = std::string(phase_for_kind(row.kind));
+              const RunSummary &summary = first.summaries[std::min(
+                  episode_index, first.summaries.size() - 1)];
+              for (const auto &[arrival, ordinal] : summary.arrival_ordinals) {
+                if (ordinal == row.request) {
+                  failure.target_arrival = arrival;
+                  break;
+                }
+              }
+            }
+          }
+        }
+        failure_scenario.episodes.resize(episode_index + 1);
+      }
+      preserved = true;
+    }
+    if (preserved) {
       seed_result.ok = false;
-      result.failure_detail = "input regeneration mismatch";
+      result.failure = failure;
+      result.failure_scenario = failure_scenario;
+      result.failure_detail = detail;
+      result.failure_preserved = true;
+      const std::string fixture_path = temp_dir + "/failure.json";
+      auto written =
+          write_failure_fixture_file(fixture_path, failure_scenario, failure);
+      if (written) {
+        result.failure_fixture = fixture_path;
+      }
       result.seeds.push_back(seed_result);
       break;
     }
-    std::string trace_digest = "seed";
-    std::string trace_digest_second = "seed";
-    bool pass_ok = true;
-    for (int pass = 0; pass < 2 && pass_ok; ++pass) {
-      const Scenario &scenario = pass == 0 ? first.value() : second.value();
-      std::string pass_digest;
-      for (std::size_t index = 0; index < scenario.episodes.size(); ++index) {
-        const Episode &episode = scenario.episodes[index];
-        RunOptions options;
-        options.faults = episode.faults;
-        options.eos = episode.eos;
-        const std::string path = temp_dir + "/seed-" + std::to_string(seed) +
-                                 "-pass-" + std::to_string(pass) + "-episode-" +
-                                 std::to_string(index) + ".jsonl";
-        JsonlSink sink(path);
-        auto summary = run(profile, episode.actions, sink, options);
-        if (!summary) {
-          result.failure_detail = "episode run failed";
-          pass_ok = false;
-          break;
-        }
-        if (!sink.close()) {
-          result.failure_detail = "trace close failed";
-          pass_ok = false;
-          break;
-        }
-        const RunSummary &value = summary.value();
-        if (pass == 0) {
-          seed_result.executed_actions += value.input_executed;
-          seed_result.dropped += value.dropped;
-          seed_result.violations += value.violations;
-          seed_result.coverage.submit += value.submits;
-          seed_result.coverage.reserve += value.reserves;
-          seed_result.coverage.preempt += value.preempts;
-          seed_result.coverage.complete += value.completes;
-          seed_result.coverage.fail += value.failures;
-          seed_result.coverage.reclaim += value.reclaims;
-          seed_result.coverage.cancel += value.cancels;
-          seed_result.coverage.stop += value.stops;
-          seed_result.coverage.reordered += value.reordered_events;
-          seed_result.coverage.stale += value.stale_timers;
-          for (const mock::FaultRule &rule : episode.faults) {
-            if (rule.phase == mock::Phase::submit &&
-                rule.fault == mock::Fault::delayed_ready &&
-                value.fault_hits > 0) {
-              ++seed_result.coverage.delayed_faults;
-            }
-          }
-        } else {
-          seed_result.second_pass_actions += value.input_executed;
-        }
-        if (!value.ok || value.violations != 0 || value.dropped != 0) {
-          result.failure_detail = "invariant violation or dropped row";
-          pass_ok = false;
-          break;
-        }
-        pass_digest += sink.digest();
-        pass_digest += ";";
-      }
-      if (!pass_ok) {
-        break;
-      }
-      if (pass == 0) {
-        trace_digest = sha256_hex(pass_digest);
-      } else {
-        trace_digest_second = sha256_hex(pass_digest);
-      }
-    }
-    for (std::size_t index = 0; index < first.value().episodes.size();
-         ++index) {
-      for (int pass = 0; pass < 2; ++pass) {
-        const std::string path = temp_dir + "/seed-" + std::to_string(seed) +
-                                 "-pass-" + std::to_string(pass) + "-episode-" +
-                                 std::to_string(index) + ".jsonl";
-        std::error_code ignored;
-        std::filesystem::remove(path, ignored);
-      }
-    }
-    seed_result.trace_digest = trace_digest;
-    seed_result.trace_digest_second = trace_digest_second;
-    seed_result.traces_equal =
-        trace_digest == trace_digest_second && !trace_digest.empty();
-    seed_result.ok = pass_ok && seed_result.traces_equal &&
+    seed_result.ok = seed_result.inputs_equal && seed_result.traces_equal &&
                      seed_result.violations == 0 && seed_result.dropped == 0 &&
                      seed_result.executed_actions >= actions_per_seed;
     result.distinct_actions += seed_result.executed_actions;
     result.coverage.add(seed_result.coverage);
     result.seeds.push_back(seed_result);
     if (!seed_result.ok) {
-      if (result.failure_detail.empty()) {
-        result.failure_detail = seed_result.traces_equal
-                                    ? "seed below action floor"
-                                    : "trace divergence";
-      }
+      result.failure_detail = "seed below eligible action floor";
       break;
+    }
+    // Passing episodes: keep only digests and counters.
+    std::error_code ignored;
+    for (const std::string &path : first.trace_paths) {
+      std::filesystem::remove(path, ignored);
+    }
+    for (const std::string &path : second.trace_paths) {
+      std::filesystem::remove(path, ignored);
+    }
+    for (std::uint32_t index = 0; index < first.scenario.episodes.size();
+         ++index) {
+      const std::string suffix = "-ep" + std::to_string(index) + ".input.json";
+      std::filesystem::remove(temp_dir + "/pass1" + suffix, ignored);
+      std::filesystem::remove(temp_dir + "/pass2" + suffix, ignored);
     }
   }
   result.qualifies = qualifies(result.distinct_actions);

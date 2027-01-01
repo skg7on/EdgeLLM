@@ -61,8 +61,14 @@ struct RunSummary {
   std::uint64_t rows = 0;
   std::uint64_t violations = 0;
   std::uint64_t sessions = 1;
-  // Seeded input actions actually executed (generated deadlines excluded).
+  // Seeded input actions classified after dispatch: eligible executed
+  // operations, typed rejections, and skipped stale/no-op inputs. Generated
+  // deadlines and internal readiness events are counted separately.
   std::uint64_t input_executed = 0;
+  std::uint64_t input_rejected = 0;
+  std::uint64_t input_skipped = 0;
+  std::uint64_t input_attempts = 0;
+  std::uint64_t generated_events = 0;
   // Same-tick events processed out of input serial order by class rank.
   std::uint64_t reordered_events = 0;
   // Fault script rules consumed by the instrumented mock.

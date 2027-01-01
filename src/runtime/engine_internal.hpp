@@ -412,6 +412,14 @@ public:
   static bool wait_owner_idle(Engine &engine,
                               std::chrono::milliseconds timeout);
 
+  // Test-only independent observer of every logical terminal publication on
+  // the owner thread, including requests whose client handle was detached.
+  using TerminalObserver = void (*)(void *context, RequestId id,
+                                    EndReason reason, StatusCode status);
+  static void set_terminal_observer_for_test(Engine &engine,
+                                             TerminalObserver observer,
+                                             void *context) noexcept;
+
   // Test-only lifecycle tracing used by the seeded replay.
   static void set_record_transitions(Engine &engine, bool enabled);
   static std::vector<TransitionRecord> take_transitions(Engine &engine);

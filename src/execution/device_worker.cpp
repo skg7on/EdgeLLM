@@ -1429,6 +1429,19 @@ WorkerReply DeviceWorker::execute_advance(AdvanceRequest &request) {
   reply.kind = WorkerReply::Kind::fenced;
   reply.fenced.submission = SubmissionKind::accepted;
   reply.fenced.event = bound;
+  if (request.replay != nullptr) {
+    const StepIntent &intent = staged_->plan.intent();
+    ReplayObservation observation;
+    observation.kind = ReplayObservationKind::command_accepted;
+    observation.slot = intent.key.slot;
+    observation.generation = intent.key.generation;
+    observation.epoch = intent.epoch;
+    observation.serial = request.serial;
+    observation.prior_kv = intent.prior_kv;
+    observation.query_count = intent.query_count;
+    observation.status = StatusCode::ok;
+    request.replay->observe(observation);
+  }
 
   // Test-only: a host-side failure after acceptance must reach the owner as an
   // unclassified worker error so the command is quarantined, not released.

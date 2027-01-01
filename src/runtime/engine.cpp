@@ -652,6 +652,11 @@ struct EngineImpl {
   std::atomic<std::uint32_t> duplicate_terminals{0};
   std::atomic<std::uint32_t> successful_restarts{0};
 
+  // Per-engine test observer for logical terminal publication order.
+  std::mutex terminal_observer_mutex;
+  EngineAccess::TerminalObserver terminal_observer = nullptr;
+  void *terminal_observer_context = nullptr;
+
   std::shared_ptr<OwnerWake> wake;
   std::shared_ptr<WakeSignal> wake_signal;
 
@@ -699,6 +704,20 @@ void observe_replay(EngineImpl &impl,
   }
 }
 
+void notify_terminal_observer(EngineImpl &impl, RequestId id, EndReason reason,
+                              StatusCode status) noexcept {
+  EngineAccess::TerminalObserver observer = nullptr;
+  void *context = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(impl.terminal_observer_mutex);
+    observer = impl.terminal_observer;
+    context = impl.terminal_observer_context;
+  }
+  if (observer != nullptr) {
+    observer(context, id, reason, status);
+  }
+}
+
 void publish_terminal(EngineImpl &impl, std::size_t slot, RequestId id,
                       EndReason reason, StatusCode status,
                       EventProvenance provenance = {}) {
@@ -707,6 +726,7 @@ void publish_terminal(EngineImpl &impl, std::size_t slot, RequestId id,
     return;
   }
   auto &mailbox = control->mailbox;
+  bool published = false;
   {
     std::lock_guard<std::mutex> lock(mailbox->mutex);
     TerminalEvent terminal = terminal_for(id, reason, status);
@@ -721,10 +741,14 @@ void publish_terminal(EngineImpl &impl, std::size_t slot, RequestId id,
       observation.reason = reason;
       observation.status = status;
       observe_replay(impl, observation);
+      published = true;
     } else {
       // A second terminal is a protocol defect, never a second outcome.
       impl.duplicate_terminals.fetch_add(1, std::memory_order_relaxed);
     }
+  }
+  if (published) {
+    notify_terminal_observer(impl, id, reason, status);
   }
 }
 
@@ -2309,6 +2333,28 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     (void)abort_staged(impl, step_id);
     return;
   }
+  if (impl.replay) {
+    ReplayObservation observation;
+    observation.kind = ReplayObservationKind::command_leased;
+    observation.slot = ticket.key.slot;
+    observation.generation = ticket.key.generation;
+    observation.epoch = ticket.epoch;
+    observation.serial = lease.serial();
+    observe_replay(impl, observation);
+  }
+  const auto emit_no_work = [&]() {
+    if (!impl.replay) {
+      return;
+    }
+    ReplayObservation observation;
+    observation.kind = ReplayObservationKind::command_no_work;
+    observation.slot = ticket.key.slot;
+    observation.generation = ticket.key.generation;
+    observation.epoch = ticket.epoch;
+    observation.serial = lease.serial();
+    observation.status = StatusCode::ok;
+    observe_replay(impl, observation);
+  };
 
   // Snapshot the owner controls for the serialized prepared-to-submit decision
   // on the worker. No backend call is made while this snapshot is taken.
@@ -2334,6 +2380,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
                                lease.serial(),
                                ticket.epoch,
                                {}});
+    emit_no_work();
     reservation.rollback();
     clear_inflight(impl);
     fail_device_step(impl, slot, ticket, StatusCode::resource_exhausted);
@@ -2355,6 +2402,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
             : execution::ObservationKind::Cancel;
     (void)lease.observe(
         execution::Observation{observation, lease.serial(), ticket.epoch, {}});
+    emit_no_work();
     const EndReason reason =
         kind == execution::WorkerControl::shutdown   ? EndReason::shutdown
         : kind == execution::WorkerControl::deadline ? EndReason::deadline
@@ -2407,6 +2455,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
                                lease.serial(),
                                ticket.epoch,
                                {}});
+    emit_no_work();
     (void)fenced.pinned;
     reservation.rollback();
     clear_inflight(impl);
@@ -2424,6 +2473,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
                                lease.serial(),
                                ticket.epoch,
                                {}});
+    emit_no_work();
     (void)fenced.pinned;
     reservation.rollback();
     clear_inflight(impl);
@@ -2496,6 +2546,27 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     enter_quarantine(impl, StatusCode::internal_invariant);
     return;
   }
+  if (impl.replay) {
+    ReplayObservation observation;
+    observation.kind = ReplayObservationKind::command_fenced;
+    observation.slot = ticket.key.slot;
+    observation.generation = ticket.key.generation;
+    observation.epoch = ticket.epoch;
+    observation.serial = lease.serial();
+    for (const ellm_memory_change &change : reply.changes) {
+      if (change.kind == ELLM_MEMORY_CHANGE_ALLOCATION &&
+          change.class_id == ELLM_MEMORY_CLASS_KV) {
+        observation.device = change.domain;
+        observation.allocation = change.index;
+        observation.allocation_generation = change.generation;
+        observation.capacity_bytes = change.capacity_bytes;
+        observation.allocation_class =
+            static_cast<std::uint16_t>(change.class_id);
+        break;
+      }
+    }
+    observe_replay(impl, observation);
+  }
 
   // Validate the backend's memory-report changes against the approved grant
   // before any publication. A missing record, unauthorized allocation or
@@ -2535,29 +2606,6 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
                    std::move(fenced.candidate), charge_out.exposure_bytes,
                    !reply_violation);
     return;
-  }
-  if (impl.replay) {
-    // One accepted command holds a lease on its materialized KV allocation
-    // until the owner decision below.
-    for (const ellm_memory_change &change : reply.changes) {
-      if (change.kind == ELLM_MEMORY_CHANGE_ALLOCATION &&
-          change.class_id == ELLM_MEMORY_CLASS_KV) {
-        ReplayObservation observation;
-        observation.kind = ReplayObservationKind::command_accepted;
-        observation.slot = ticket.key.slot;
-        observation.generation = ticket.key.generation;
-        observation.epoch = ticket.epoch;
-        observation.serial = lease.serial();
-        observation.device = change.domain;
-        observation.allocation = change.index;
-        observation.allocation_generation = change.generation;
-        observation.capacity_bytes = change.capacity_bytes;
-        observation.allocation_class =
-            static_cast<std::uint16_t>(change.class_id);
-        observe_replay(impl, observation);
-        break;
-      }
-    }
   }
   std::optional<ChargeSet> step_charge = std::move(charge_out.charge);
   // A still-live execution allocation is released by the worker's result
@@ -2716,6 +2764,23 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   notify_owner_decision(ticket.key.slot, ticket.key.generation, ticket.epoch,
                         ticket.prior_kv, ticket.prior_kv + ticket.query_count,
                         committed);
+  const bool decision_terminal =
+      ((kind == execution::PublicationKind::Tokens ||
+        kind == execution::PublicationKind::Suppressed) &&
+       decision_effects.kind == EffectKind::PublishTerminal) ||
+      kind == execution::PublicationKind::Overflow ||
+      kind == execution::PublicationKind::Fatal;
+  const EndReason decision_reason =
+      decision_effects.kind == EffectKind::PublishTerminal ||
+              kind == execution::PublicationKind::Overflow
+          ? decision_effects.terminal_reason
+          : EndReason::failed;
+  if (decision_terminal) {
+    notify_terminal_observer(impl, control->id, decision_reason,
+                             kind == execution::PublicationKind::Overflow
+                                 ? StatusCode::backpressure
+                                 : StatusCode::ok);
+  }
   if (impl.replay) {
     const Cursor decision_after = state.device->cursor();
     ReplayObservation observation;
@@ -2735,15 +2800,9 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     observation.committed_after = decision_after.committed_kv;
     observation.emitted_after = decision_after.emitted;
     observation.committed = committed;
-    const bool terminal =
-        ((kind == execution::PublicationKind::Tokens ||
-          kind == execution::PublicationKind::Suppressed) &&
-         decision_effects.kind == EffectKind::PublishTerminal) ||
-        kind == execution::PublicationKind::Overflow ||
-        kind == execution::PublicationKind::Fatal;
-    observation.terminal = terminal;
+    observation.terminal = decision_terminal;
     observation.reason =
-        terminal ? decision_effects.terminal_reason : EndReason::max_tokens;
+        decision_terminal ? decision_reason : EndReason::max_tokens;
     if (committed && decision_after.emitted > decision_before.emitted) {
       observation.position = decision_before.history_len;
     }
@@ -3097,6 +3156,12 @@ void drain_shutdown_device(EngineImpl &impl) {
           if (reply.kind == execution::WorkerReply::Kind::teardown &&
               reply.teardown.destroyed) {
             quarantine_proof = true;
+            if (impl.replay) {
+              ReplayObservation observation;
+              observation.kind = ReplayObservationKind::teardown_verified;
+              observation.status = StatusCode::ok;
+              observe_replay(impl, observation);
+            }
           }
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -3228,6 +3293,12 @@ void drain_shutdown_device(EngineImpl &impl) {
       auto reply = wait_worker(impl);
       if (reply.kind == execution::WorkerReply::Kind::teardown &&
           reply.teardown.drained && reply.teardown.clean) {
+        if (impl.replay) {
+          ReplayObservation observation;
+          observation.kind = ReplayObservationKind::teardown_verified;
+          observation.status = StatusCode::ok;
+          observe_replay(impl, observation);
+        }
         if (!confirm_session_closure(impl)) {
           std::this_thread::sleep_for(std::chrono::milliseconds(1));
           continue;
@@ -3997,6 +4068,17 @@ Result<ellm_telemetry> EngineAccess::final_backend_telemetry(Engine &engine) {
         Error(StatusCode::timeout, "engine: worker has not stopped"));
   }
   return ok(*telemetry);
+}
+
+void EngineAccess::set_terminal_observer_for_test(Engine &engine,
+                                                  TerminalObserver observer,
+                                                  void *context) noexcept {
+  if (!engine.impl_) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(engine.impl_->terminal_observer_mutex);
+  engine.impl_->terminal_observer = observer;
+  engine.impl_->terminal_observer_context = context;
 }
 
 void EngineAccess::set_record_transitions(Engine &engine, bool enabled) {

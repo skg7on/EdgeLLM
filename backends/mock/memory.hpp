@@ -169,6 +169,16 @@ public:
   [[nodiscard]] Result<void> finish_fault_script() const;
   void record_refused_close() noexcept;
 
+  // Stable logical fault identity: bind a request lifetime (slot, generation)
+  // to its run-local logical request reference. The mock resolves each command
+  // epoch to that logical request plus its per-lifetime step ordinal, so a
+  // fault rule never shifts to a successor that reused the physical slot.
+  void bind_request(std::uint64_t slot, std::uint64_t generation,
+                    std::uint64_t logical_request) noexcept;
+  [[nodiscard]] CommandKey resolve_command(std::uint64_t slot,
+                                           std::uint64_t generation,
+                                           std::uint64_t epoch) noexcept;
+
 private:
   Simulation(const SimulationLimits &limits, FaultScript script);
 
@@ -179,6 +189,13 @@ private:
   std::uint64_t fault_hits_ = 0;
   std::uint64_t refused_closes_ = 0;
   DeviceSnapshot observed_{};
+  struct RequestProgress {
+    std::uint64_t logical_request = 0;
+    std::uint64_t last_epoch = 0;
+    std::uint64_t step = 0;
+  };
+  std::map<std::pair<std::uint64_t, std::uint64_t>, RequestProgress>
+      request_identities_;
 };
 
 // Binds a simulation to the next mock `open_device` call on this thread. The

@@ -132,11 +132,15 @@ public:
     case ReplayPhase::worker_poll_pending:
       worker_ = GateWorker::poll_pending;
       reply_ready_ = false;
+      pending_active_ = true;
+      pending_key_ = key;
+      ++pending_wait_seq_;
       cv_.notify_all();
       cv_.wait(lock, [&] { return abort_poll_ || ready_permits_ > 0; });
       if (!abort_poll_ && ready_permits_ > 0) {
         --ready_permits_;
       }
+      pending_active_ = false;
       worker_ = GateWorker::running;
       break;
     case ReplayPhase::worker_idle:
@@ -191,6 +195,7 @@ public:
   void release_device_ready() noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
     ++ready_permits_;
+    pending_active_ = false;
     if (worker_ == GateWorker::poll_pending) {
       worker_ = GateWorker::running;
     }
@@ -228,6 +233,12 @@ public:
     state.worker = worker_;
     state.reply_ready = reply_ready_;
     state.free_run = free_run_;
+    state.pending_active = pending_active_;
+    state.pending_wait_seq = pending_wait_seq_;
+    state.pending_slot = pending_key_.slot;
+    state.pending_generation = pending_key_.generation;
+    state.pending_epoch = pending_key_.epoch;
+    state.pending_serial = pending_key_.serial;
     return state;
   }
 
@@ -268,6 +279,9 @@ private:
   std::uint64_t idle_permits_ = 0;
   std::uint64_t step_permits_ = 0;
   std::uint64_t ready_permits_ = 0;
+  bool pending_active_ = false;
+  std::uint64_t pending_wait_seq_ = 0;
+  ReplayCommandKey pending_key_{};
   std::vector<ReplayObservation> observations_;
   bool dropped_ = false;
 };
@@ -300,10 +314,28 @@ struct AllocKey {
   }
 };
 
-struct LeasedCommand {
+enum class ActionOutcome : std::uint8_t { none, executed, rejected, skipped };
+
+constexpr std::uint64_t kMaxPendingReleases = 8;
+
+struct CommandInfo {
+  std::uint64_t ordinal = 0;
   std::uint64_t epoch = 0;
-  std::uint64_t allocation = 0; // opaque allocation id
+  std::uint64_t serial = 0;
+  std::uint64_t step = 0;
+  bool accepted = false;
+  bool fenced = false;
+  bool resolved = false;
+  std::uint64_t accept_tick = 0;
+  std::uint64_t predicted_ns = 0;
+  std::uint64_t ready_tick = 0;
+  std::uint64_t actual_ready_tick = 0;
+  std::uint64_t handled_wait_seq = 0;
+  std::uint64_t last_scheduled_wait_seq = 0;
+  std::uint64_t releases = 0;
+  std::uint64_t allocation = 0; // opaque allocation id bound at the fence
   std::uint64_t allocation_generation = 0;
+  std::uint64_t device = 0; // opaque device id
 };
 
 class Runner {
@@ -328,41 +360,68 @@ public:
     if (!settle()) {
       return fail_summary("initial settle failed");
     }
-    drain_observations();
+    if (!drain_observations()) {
+      return fail_summary(error_.empty() ? "observation drain failed" : error_);
+    }
     if (!emit_snapshot()) {
       return fail_summary("initial snapshot failed");
     }
+    active_queue_ = &queue;
     while (!queue.empty()) {
       const ScheduledAction next = *queue.pop();
       current_tick_ = next.tick;
       current_action_ = next.insertion_serial;
       total_scheduled_ = std::max(total_scheduled_, current_action_);
-      if (next.insertion_serial <= input_action_count_) {
-        ++input_executed_;
-      }
       if (next.insertion_serial < highest_serial_popped_) {
         ++reordered_events_;
       }
       highest_serial_popped_ =
           std::max(highest_serial_popped_, next.insertion_serial);
       advance_clock(current_tick_);
+      current_outcome_ = ActionOutcome::none;
       if (!dispatch(next, queue, actions)) {
         return fail_summary(error_.empty() ? "action failed" : error_);
       }
+      if (next.insertion_serial <= input_action_count_) {
+        switch (current_outcome_) {
+        case ActionOutcome::executed:
+          ++input_executed_;
+          break;
+        case ActionOutcome::rejected:
+          ++input_rejected_;
+          break;
+        case ActionOutcome::skipped:
+        case ActionOutcome::none:
+          ++input_skipped_;
+          break;
+        }
+      } else {
+        ++generated_events_;
+      }
       ++summary_.actions;
     }
+    active_queue_ = nullptr;
     if (!finalize()) {
       return fail_summary(error_.empty() ? "finalization failed" : error_);
     }
     if (engine_done_ && !teardown_emitted_) {
-      drain_observations();
+      if (!drain_observations()) {
+        return fail_summary(error_.empty() ? "observation drain failed"
+                                           : error_);
+      }
       if (!emit_teardown_row()) {
         return fail_summary("teardown row failed");
       }
     }
-    drain_observations();
+    if (!drain_observations()) {
+      return fail_summary(error_.empty() ? "observation drain failed" : error_);
+    }
     if (!emit_snapshot()) {
       return fail_summary("final snapshot failed");
+    }
+    if (auto finished = simulation_->finish_fault_script(); !finished) {
+      error_ = std::string(finished.error().context());
+      return fail_summary(error_);
     }
     finish_checker();
     summary_.rows = rows_;
@@ -372,8 +431,14 @@ public:
     summary_.emitted = emitted_seen_;
     summary_.ready_releases = ready_releases_;
     summary_.stale_timers = stale_timers_;
-    summary_.dropped = controller_->dropped_observations() ? 1U : 0U;
+    summary_.dropped =
+        (controller_->dropped_observations() ? 1U : 0U) + sink_.dropped();
     summary_.input_executed = input_executed_;
+    summary_.input_rejected = input_rejected_;
+    summary_.input_skipped = input_skipped_;
+    summary_.input_attempts =
+        input_executed_ + input_rejected_ + input_skipped_;
+    summary_.generated_events = generated_events_;
     summary_.reordered_events = reordered_events_;
     summary_.fault_hits = simulation_->snapshot().fault_hits;
     summary_.submits = submits_;
@@ -620,7 +685,11 @@ private:
       row.reason = TerminalReason::none;
       row.status = spec.error().code();
       ++summary_.rejected;
-      return append_row(row);
+      current_outcome_ = ActionOutcome::rejected;
+      if (!append_row(row)) {
+        return false;
+      }
+      return after_action();
     }
     auto submitted = engine_->submit(std::move(spec).value());
     if (!submitted) {
@@ -628,7 +697,11 @@ private:
       row.kind = TransitionKind::arrival_rejected;
       row.status = submitted.error().code();
       ++summary_.rejected;
-      return append_row(row);
+      current_outcome_ = ActionOutcome::rejected;
+      if (!append_row(row)) {
+        return false;
+      }
+      return after_action();
     }
     RequestHandle handle = std::move(submitted).value();
     const auto identity = EngineAccess::request_trace_identity(handle);
@@ -645,9 +718,12 @@ private:
     slot_ordinals_[{stored.slot, stored.generation}] = stored.ordinal;
     id_ordinals_[stored.id] = stored.ordinal;
     arrival_ordinals_[stored.arrival_id] = stored.ordinal;
+    simulation_->bind_request(stored.slot, stored.generation,
+                              stored.arrival_id);
     if (action.low_priority) {
       (void)EngineAccess::designate_low_priority(*engine_, stored.id, 1);
     }
+    mutated_ = true;
     {
       Transition row;
       row.kind = TransitionKind::admit;
@@ -679,7 +755,10 @@ private:
     if (!settle()) {
       return false;
     }
-    drain_observations();
+    current_outcome_ = ActionOutcome::executed;
+    if (!drain_observations()) {
+      return false;
+    }
     return after_action();
   }
 
@@ -699,13 +778,17 @@ private:
     }
     if (found == requests_.end()) {
       ++stale_timers_;
+      current_outcome_ = ActionOutcome::skipped;
       return ok_after_noop();
     }
     RequestRecord &record = found->second;
     if (record.terminal) {
       ++stale_timers_;
+      current_outcome_ = ActionOutcome::skipped;
       return ok_after_noop();
     }
+    current_outcome_ = ActionOutcome::executed;
+    mutated_ = true;
     if (action.detach) {
       Transition row;
       row.kind = TransitionKind::detach;
@@ -732,7 +815,9 @@ private:
     if (!settle()) {
       return false;
     }
-    drain_observations();
+    if (!drain_observations()) {
+      return false;
+    }
     return after_action();
   }
 
@@ -753,8 +838,11 @@ private:
     if (found == requests_.end() || found->second.terminal) {
       // Expired stale timer: consumed without touching a reused slot.
       ++stale_timers_;
+      current_outcome_ = ActionOutcome::skipped;
       return ok_after_noop();
     }
+    current_outcome_ = ActionOutcome::executed;
+    mutated_ = true;
     Transition row;
     row.kind = TransitionKind::deadline;
     row.request = found->second.ordinal;
@@ -767,11 +855,15 @@ private:
     if (!settle()) {
       return false;
     }
-    drain_observations();
+    if (!drain_observations()) {
+      return false;
+    }
     return after_action();
   }
 
   bool handle_pressure(const PressureAction &action) {
+    current_outcome_ = ActionOutcome::executed;
+    mutated_ = true;
     Transition row;
     row.kind = TransitionKind::pressure;
     if (!append_row(row)) {
@@ -794,27 +886,75 @@ private:
     if (!settle()) {
       return false;
     }
-    drain_observations();
+    current_outcome_ = ActionOutcome::executed;
+    if (!drain_observations()) {
+      return false;
+    }
     (void)before;
     return after_action();
   }
 
   bool handle_device_ready(const DeviceReadyAction &action) {
-    (void)action;
-    Transition row;
-    row.kind = TransitionKind::device_ready;
-    if (!append_row(row)) {
-      return false;
-    }
     const GateState state = controller_->state();
-    if (state.worker == GateWorker::poll_pending) {
-      ++ready_releases_;
-      controller_->release_device_ready();
+    if (!state.pending_active) {
+      current_outcome_ = ActionOutcome::skipped;
+      return after_action();
     }
+    const auto mapped =
+        slot_ordinals_.find({state.pending_slot, state.pending_generation});
+    if (mapped == slot_ordinals_.end()) {
+      current_outcome_ = ActionOutcome::skipped;
+      return after_action();
+    }
+    const std::uint64_t ordinal = mapped->second;
+    auto command_it = commands_.find({ordinal, state.pending_serial});
+    if (command_it == commands_.end() ||
+        command_it->second.epoch != state.pending_epoch ||
+        command_it->second.resolved || command_it->second.fenced ||
+        !command_it->second.accepted) {
+      current_outcome_ = ActionOutcome::skipped;
+      return after_action();
+    }
+    CommandInfo &command = command_it->second;
+    const RequestRecord &record = requests_.at(ordinal);
+    if (action.request != record.arrival_id || action.step != command.step ||
+        action.command != command.serial) {
+      // Stale or foreign readiness identity is ignored.
+      current_outcome_ = ActionOutcome::skipped;
+      return after_action();
+    }
+    if (current_tick_ < command.ready_tick) {
+      // Readiness cannot precede the accepted command's checked virtual cost.
+      current_outcome_ = ActionOutcome::skipped;
+      return after_action();
+    }
+    ++ready_releases_;
+    ++command.releases;
+    command.handled_wait_seq = state.pending_wait_seq;
+    command.actual_ready_tick = current_tick_;
+    mutated_ = true;
+    controller_->release_device_ready();
     if (!settle()) {
       return false;
     }
-    drain_observations();
+    Transition row;
+    row.kind = TransitionKind::device_ready;
+    row.request = ordinal;
+    row.slot = state.pending_slot;
+    row.generation = state.pending_generation;
+    row.epoch = state.pending_epoch;
+    row.command = state.pending_serial;
+    row.predicted_ns = command.predicted_ns;
+    row.actual_ns = current_tick_ >= command.accept_tick
+                        ? current_tick_ - command.accept_tick
+                        : 0;
+    if (!append_row(row)) {
+      return false;
+    }
+    current_outcome_ = ActionOutcome::executed;
+    if (!drain_observations()) {
+      return false;
+    }
     return after_action();
   }
 
@@ -830,16 +970,19 @@ private:
     }
     if (found == requests_.end() || found->second.detached ||
         !found->second.handle) {
+      current_outcome_ = ActionOutcome::skipped;
       return after_action();
     }
     RequestRecord &record = found->second;
     auto event = engine_->poll(record.handle, 0ms);
     if (event) {
+      current_outcome_ = ActionOutcome::executed;
       Transition row;
       row.kind = TransitionKind::deliver;
       row.request = record.ordinal;
       row.slot = record.slot;
       row.generation = record.generation;
+      bool terminal_delivered = false;
       if (const auto *token = std::get_if<TokenEvent>(&event.value())) {
         row.position = token->position;
         row.token = -1;
@@ -847,15 +990,32 @@ private:
         const auto &terminal = std::get<TerminalEvent>(event.value());
         row.reason = to_terminal_reason(terminal.reason());
         row.status = terminal.status();
+        terminal_delivered = true;
       }
       if (!append_row(row)) {
         return false;
+      }
+      if (terminal_delivered) {
+        // The reader observed its single terminal and releases the client
+        // handle so the owner can recycle the terminal slot.
+        record.terminal = true;
+        record.handle.reset();
+      }
+    } else if (event.error().code() == StatusCode::timeout &&
+               !record.terminal) {
+      current_outcome_ = ActionOutcome::executed;
+    } else {
+      current_outcome_ = ActionOutcome::skipped;
+      if (event.error().code() == StatusCode::invalid_argument) {
+        record.handle.reset();
       }
     }
     return after_action();
   }
 
   bool handle_shutdown() {
+    current_outcome_ = ActionOutcome::executed;
+    mutated_ = true;
     Transition row;
     row.kind = TransitionKind::stop;
     row.reason = TerminalReason::shutdown;
@@ -872,7 +1032,9 @@ private:
     if (!engine_done_ && !settle_shutdown(true)) {
       return false;
     }
-    drain_observations();
+    if (!drain_observations()) {
+      return false;
+    }
     if (engine_done_ && !teardown_emitted_) {
       if (!emit_teardown_row()) {
         return false;
@@ -882,11 +1044,16 @@ private:
   }
 
   bool ok_after_noop() {
-    drain_observations();
+    if (!drain_observations()) {
+      return false;
+    }
     return after_action();
   }
 
   bool after_action() {
+    if (!ensure_pending_readiness()) {
+      return false;
+    }
     if (!check_preempted()) {
       return false;
     }
@@ -894,9 +1061,55 @@ private:
       if (!emit_teardown_row()) {
         return false;
       }
-      drain_observations();
+      if (!drain_observations()) {
+        return false;
+      }
     }
-    return emit_snapshot();
+    if (mutated_) {
+      mutated_ = false;
+      return emit_snapshot();
+    }
+    return true;
+  }
+
+  bool ensure_pending_readiness() {
+    const GateState state = controller_->state();
+    if (!state.pending_active || active_queue_ == nullptr) {
+      return true;
+    }
+    const auto mapped =
+        slot_ordinals_.find({state.pending_slot, state.pending_generation});
+    if (mapped == slot_ordinals_.end()) {
+      return true;
+    }
+    auto command_it = commands_.find({mapped->second, state.pending_serial});
+    if (command_it == commands_.end() ||
+        command_it->second.epoch != state.pending_epoch ||
+        command_it->second.resolved || command_it->second.fenced ||
+        !command_it->second.accepted) {
+      return true;
+    }
+    CommandInfo &command = command_it->second;
+    if (state.pending_wait_seq <= command.handled_wait_seq ||
+        state.pending_wait_seq <= command.last_scheduled_wait_seq ||
+        command.releases >= kMaxPendingReleases) {
+      return true;
+    }
+    Tick next_tick = current_tick_ + 1;
+    if (next_tick <= current_tick_) {
+      error_ = "replay: readiness tick overflow";
+      return false;
+    }
+    const RequestRecord &record = requests_.at(mapped->second);
+    auto pushed = active_queue_->push(
+        next_tick,
+        DeviceReadyAction{record.arrival_id, command.step, command.serial});
+    if (!pushed) {
+      error_ = "replay: repeated readiness scheduling failed";
+      return false;
+    }
+    command.last_scheduled_wait_seq = state.pending_wait_seq;
+    return true;
   }
 
   bool check_preempted() {
@@ -1090,37 +1303,171 @@ private:
       row.proof = proof_physical_release;
       return append_row(row);
     }
-    case ReplayObservationKind::command_accepted: {
+    case ReplayObservationKind::command_leased: {
       const auto mapped =
           slot_ordinals_.find({observation.slot, observation.generation});
-      const AllocKey key{observation.device, observation.allocation,
-                         observation.allocation_generation};
-      const auto allocation = alloc_ids_.find(key);
-      if (mapped == slot_ordinals_.end() || allocation == alloc_ids_.end()) {
-        error_ = "replay: command accepted for unknown identity";
+      if (mapped == slot_ordinals_.end() || observation.serial == 0 ||
+          observation.epoch == 0) {
+        error_ = "replay: lease for unknown request identity";
         return false;
       }
-      LeasedCommand leased;
-      leased.epoch = observation.epoch;
-      leased.allocation = allocation->second;
-      leased.allocation_generation = observation.allocation_generation;
-      const auto command_key =
-          std::make_pair(mapped->second, observation.serial);
-      if (leased_commands_.count(command_key) != 0) {
+      const std::uint64_t ordinal = mapped->second;
+      const auto key = std::make_pair(ordinal, observation.serial);
+      if (commands_.count(key) != 0) {
         error_ = "replay: duplicate command identity";
         return false;
       }
-      leased_commands_[command_key] = leased;
+      CommandInfo command;
+      command.ordinal = ordinal;
+      command.epoch = observation.epoch;
+      command.serial = observation.serial;
+      command.step = ++request_commands_[ordinal];
+      commands_.emplace(key, command);
       Transition row;
       row.kind = TransitionKind::lease_acquire;
-      row.request = mapped->second;
+      row.request = ordinal;
       row.slot = observation.slot;
       row.generation = observation.generation;
       row.epoch = observation.epoch;
       row.command = observation.serial;
-      row.allocation = leased.allocation;
-      row.allocation_generation = leased.allocation_generation;
-      row.allocation_class = observation.allocation_class;
+      return append_row(row);
+    }
+    case ReplayObservationKind::command_accepted: {
+      const auto mapped =
+          slot_ordinals_.find({observation.slot, observation.generation});
+      if (mapped == slot_ordinals_.end()) {
+        error_ = "replay: acceptance for unknown request identity";
+        return false;
+      }
+      const std::uint64_t ordinal = mapped->second;
+      auto command_it = commands_.find({ordinal, observation.serial});
+      if (command_it == commands_.end() ||
+          command_it->second.epoch != observation.epoch ||
+          command_it->second.accepted) {
+        error_ = "replay: acceptance for unknown command identity";
+        return false;
+      }
+      CommandInfo &command = command_it->second;
+      command.accepted = true;
+      command.accept_tick = current_tick_;
+      auto cost =
+          mock::cost_ns(profile_.costs, mock::Shape{observation.query_count,
+                                                    observation.prior_kv, 1});
+      if (!cost) {
+        error_ = "replay: checked step cost rejected: " +
+                 std::string(cost.error().context());
+        return false;
+      }
+      command.predicted_ns = cost.value();
+      auto ready = mock::add_ticks(current_tick_, cost.value());
+      if (!ready) {
+        error_ = "replay: readiness time overflow";
+        return false;
+      }
+      command.ready_tick = ready.value();
+      const RequestRecord &record = requests_.at(ordinal);
+      if (active_queue_ != nullptr) {
+        auto pushed = active_queue_->push(
+            command.ready_tick,
+            DeviceReadyAction{record.arrival_id, command.step, command.serial});
+        if (!pushed) {
+          error_ = "replay: readiness scheduling failed";
+          return false;
+        }
+      }
+      const GateState state = controller_->state();
+      if (state.pending_active && state.pending_slot == observation.slot &&
+          state.pending_generation == observation.generation &&
+          state.pending_epoch == observation.epoch &&
+          state.pending_serial == observation.serial) {
+        command.last_scheduled_wait_seq = state.pending_wait_seq;
+      }
+      Transition row;
+      row.kind = TransitionKind::submit_proof;
+      row.request = ordinal;
+      row.slot = observation.slot;
+      row.generation = observation.generation;
+      row.epoch = observation.epoch;
+      row.command = observation.serial;
+      row.status = StatusCode::ok;
+      return append_row(row);
+    }
+    case ReplayObservationKind::command_no_work: {
+      const auto mapped =
+          slot_ordinals_.find({observation.slot, observation.generation});
+      if (mapped == slot_ordinals_.end()) {
+        error_ = "replay: no-work for unknown request identity";
+        return false;
+      }
+      const std::uint64_t ordinal = mapped->second;
+      auto command_it = commands_.find({ordinal, observation.serial});
+      if (command_it == commands_.end() ||
+          command_it->second.epoch != observation.epoch) {
+        error_ = "replay: no-work for unknown command identity";
+        return false;
+      }
+      if (command_it->second.fenced || command_it->second.resolved) {
+        error_ = "replay: duplicate command resolution";
+        return false;
+      }
+      command_it->second.resolved = true;
+      Transition row;
+      row.kind = TransitionKind::rollback_no_work;
+      row.request = ordinal;
+      row.slot = observation.slot;
+      row.generation = observation.generation;
+      row.epoch = observation.epoch;
+      row.command = observation.serial;
+      row.proof = proof_proven_no_work;
+      row.status = StatusCode::ok;
+      return append_row(row);
+    }
+    case ReplayObservationKind::command_fenced: {
+      const auto mapped =
+          slot_ordinals_.find({observation.slot, observation.generation});
+      if (mapped == slot_ordinals_.end()) {
+        error_ = "replay: fence for unknown request identity";
+        return false;
+      }
+      const std::uint64_t ordinal = mapped->second;
+      auto command_it = commands_.find({ordinal, observation.serial});
+      if (command_it == commands_.end() ||
+          command_it->second.epoch != observation.epoch ||
+          !command_it->second.accepted || command_it->second.fenced ||
+          command_it->second.resolved) {
+        error_ = "replay: fence for unknown or resolved command";
+        return false;
+      }
+      const AllocKey key{observation.device, observation.allocation,
+                         observation.allocation_generation};
+      const auto allocation = alloc_ids_.find(key);
+      const auto device = device_ids_.find(observation.device);
+      if (observation.allocation == 0 || allocation == alloc_ids_.end() ||
+          device == device_ids_.end()) {
+        error_ = "replay: fence for unknown allocation identity";
+        return false;
+      }
+      CommandInfo &command = command_it->second;
+      command.fenced = true;
+      command.allocation = allocation->second;
+      command.allocation_generation = observation.allocation_generation;
+      command.device = device->second;
+      command.actual_ready_tick = current_tick_;
+      Transition row;
+      row.kind = TransitionKind::fence;
+      row.request = ordinal;
+      row.slot = observation.slot;
+      row.generation = observation.generation;
+      row.epoch = observation.epoch;
+      row.command = observation.serial;
+      row.device = device->second;
+      row.allocation = allocation->second;
+      row.allocation_generation = observation.allocation_generation;
+      row.proof = proof_fenced;
+      row.proof_device = device->second;
+      row.proof_allocation = allocation->second;
+      row.proof_generation = observation.allocation_generation;
+      row.status = StatusCode::ok;
       return append_row(row);
     }
     case ReplayObservationKind::step_decision: {
@@ -1131,35 +1478,25 @@ private:
         return false;
       }
       const std::uint64_t ordinal = mapped->second;
-      const auto command_key = std::make_pair(ordinal, observation.serial);
-      const auto leased = leased_commands_.find(command_key);
-      if (leased != leased_commands_.end()) {
-        Transition fence;
-        fence.kind = TransitionKind::fence;
-        fence.request = ordinal;
-        fence.slot = observation.slot;
-        fence.generation = observation.generation;
-        fence.epoch = observation.epoch;
-        fence.command = observation.serial;
-        fence.allocation = leased->second.allocation;
-        fence.allocation_generation = leased->second.allocation_generation;
-        fence.proof = proof_fenced;
-        if (!append_row(fence)) {
-          return false;
-        }
-        Transition complete;
-        complete.kind = TransitionKind::complete;
-        complete.request = ordinal;
-        complete.slot = observation.slot;
-        complete.generation = observation.generation;
-        complete.epoch = observation.epoch;
-        complete.command = observation.serial;
-        complete.committed = observation.committed;
-        complete.status = StatusCode::ok;
-        if (!append_row(complete)) {
-          return false;
-        }
-        leased_commands_.erase(leased);
+      auto command_it = commands_.find({ordinal, observation.serial});
+      if (command_it == commands_.end() ||
+          command_it->second.epoch != observation.epoch ||
+          !command_it->second.fenced) {
+        error_ = "replay: decision without a matching fence";
+        return false;
+      }
+      const CommandInfo &command = command_it->second;
+      Transition complete;
+      complete.kind = TransitionKind::complete;
+      complete.request = ordinal;
+      complete.slot = observation.slot;
+      complete.generation = observation.generation;
+      complete.epoch = observation.epoch;
+      complete.command = observation.serial;
+      complete.committed = observation.committed;
+      complete.status = StatusCode::ok;
+      if (!append_row(complete)) {
+        return false;
       }
       const bool emitted =
           observation.committed &&
@@ -1179,13 +1516,10 @@ private:
       progress.query_len = observation.query_count;
       progress.context_len = observation.prior_kv + observation.query_count;
       progress.batch = 1;
-      if (const auto cost = mock::cost_ns(
-              profile_.costs,
-              mock::Shape{observation.query_count, observation.prior_kv, 1});
-          cost) {
-        progress.predicted_ns = cost.value();
-        progress.actual_ns = cost.value();
-      }
+      progress.predicted_ns = command.predicted_ns;
+      progress.actual_ns = command.actual_ready_tick >= command.accept_tick
+                               ? command.actual_ready_tick - command.accept_tick
+                               : command.predicted_ns;
       if (emitted) {
         progress.kind = TransitionKind::emit;
         progress.position = observation.position;
@@ -1212,6 +1546,12 @@ private:
         record.terminal = true;
       }
       return true;
+    }
+    case ReplayObservationKind::teardown_verified: {
+      if (teardown_emitted_) {
+        return true;
+      }
+      return emit_teardown_row();
     }
     case ReplayObservationKind::terminal_published: {
       const auto mapped =
@@ -1281,8 +1621,11 @@ private:
   std::map<std::uint64_t, std::uint64_t> arrival_ordinals_;
   std::map<AllocKey, std::uint64_t> alloc_ids_;
   std::map<std::uint64_t, std::uint64_t> device_ids_;
-  std::map<std::pair<std::uint64_t, std::uint64_t>, LeasedCommand>
-      leased_commands_;
+  std::map<std::pair<std::uint64_t, std::uint64_t>, CommandInfo> commands_;
+  std::map<std::uint64_t, std::uint64_t> request_commands_;
+  EventQueue *active_queue_ = nullptr;
+  ActionOutcome current_outcome_ = ActionOutcome::none;
+  bool mutated_ = false;
   std::uint64_t next_ordinal_ = 1;
   std::uint64_t next_allocation_ = 1;
   std::uint64_t next_device_ = 1;
@@ -1299,6 +1642,9 @@ private:
   std::uint64_t reported_preempted_ = 0;
   std::uint64_t input_action_count_ = 0;
   std::uint64_t input_executed_ = 0;
+  std::uint64_t input_rejected_ = 0;
+  std::uint64_t input_skipped_ = 0;
+  std::uint64_t generated_events_ = 0;
   std::uint64_t reordered_events_ = 0;
   std::uint64_t highest_serial_popped_ = 0;
   std::uint64_t submits_ = 0;

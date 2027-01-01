@@ -191,6 +191,28 @@ Result<void> Simulation::finish_fault_script() const {
   return script_.finish();
 }
 
+void Simulation::bind_request(std::uint64_t slot, std::uint64_t generation,
+                              std::uint64_t logical_request) noexcept {
+  std::lock_guard<std::mutex> lock(mutex_);
+  RequestProgress &progress = request_identities_[{slot, generation}];
+  progress.logical_request = logical_request;
+}
+
+CommandKey Simulation::resolve_command(std::uint64_t slot,
+                                       std::uint64_t generation,
+                                       std::uint64_t epoch) noexcept {
+  std::lock_guard<std::mutex> lock(mutex_);
+  RequestProgress &progress = request_identities_[{slot, generation}];
+  if (progress.logical_request == 0) {
+    progress.logical_request = slot + 1;
+  }
+  if (epoch != progress.last_epoch) {
+    progress.last_epoch = epoch;
+    ++progress.step;
+  }
+  return CommandKey{progress.logical_request, progress.step};
+}
+
 void Simulation::record_refused_close() noexcept {
   std::lock_guard<std::mutex> lock(mutex_);
   ++refused_closes_;

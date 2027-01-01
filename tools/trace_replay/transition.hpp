@@ -72,8 +72,10 @@ enum class TransitionKind : std::uint8_t {
   // Engine-derived rows. A physical backing allocation was acquired (from the
   // backend memory report) with its class, capacity and generation.
   allocate,
-  // A command acquired a lease on its materialized allocation.
+  // A command lease was claimed before any submit transfer.
   lease_acquire,
+  // The backend accepted the submit and returned its private event.
+  submit_proof,
   // A quiescent accounting snapshot: ledger balances, limits, physical bytes
   // and handle counts after one ordered handoff.
   snapshot,

@@ -42,6 +42,15 @@ struct GateState {
   GateWorker worker = GateWorker::starting;
   bool reply_ready = false;
   bool free_run = false;
+  // The command currently parked at a pending poll, if any. `wait_seq` counts
+  // entries into the pending-poll gate so a repeated pending poll after one
+  // readiness release is distinguishable from the first park.
+  bool pending_active = false;
+  std::uint64_t pending_wait_seq = 0;
+  std::uint64_t pending_slot = 0;
+  std::uint64_t pending_generation = 0;
+  std::uint64_t pending_epoch = 0;
+  std::uint64_t pending_serial = 0;
 };
 
 } // namespace edgellm::replay

@@ -307,7 +307,7 @@ read_nullable_cursor(const Json &object, std::string_view key,
 
   Json outcome = Json::object();
   outcome["submit_proof"] =
-      kind == TransitionKind::lease_acquire
+      kind == TransitionKind::submit_proof
           ? Json("accepted")
           : (kind == TransitionKind::arrival_rejected ? Json("rejected_no_work")
                                                       : Json(nullptr));
@@ -577,6 +577,8 @@ std::string_view transition_kind_name(TransitionKind kind) noexcept {
     return "allocate";
   case TransitionKind::lease_acquire:
     return "lease_acquire";
+  case TransitionKind::submit_proof:
+    return "submit_proof";
   case TransitionKind::snapshot:
     return "snapshot";
   case TransitionKind::detach:
@@ -616,6 +618,7 @@ transition_kind_from(std::string_view name) noexcept {
                                      TransitionKind::settle_grant,
                                      TransitionKind::allocate,
                                      TransitionKind::lease_acquire,
+                                     TransitionKind::submit_proof,
                                      TransitionKind::snapshot,
                                      TransitionKind::detach,
                                      TransitionKind::arrival_rejected,
@@ -768,6 +771,8 @@ std::string_view phase_for_kind(TransitionKind kind) noexcept {
     return "allocation";
   case TransitionKind::lease_acquire:
     return "lease";
+  case TransitionKind::submit_proof:
+    return "submit";
   case TransitionKind::snapshot:
     return "snapshot";
   case TransitionKind::detach:

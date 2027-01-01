@@ -140,9 +140,13 @@ private:
     std::uint64_t epoch = 0;
     std::uint64_t serial = 0;
     std::uint64_t allocation = 0;
+    std::uint64_t allocation_generation = 0;
+    std::uint64_t device = 0;
+    bool bound = false;
+    bool accepted = false;
     bool fenced = false;
+    bool resolved = false;
     bool completed = false;
-    bool lease_dropped = false;
   };
 
   struct GrantState {
@@ -168,6 +172,7 @@ private:
     bool retiring = false;
     bool close_refused = false;
     bool freed = false;
+    bool teardown_freed = false;
   };
 
   [[nodiscard]] std::optional<Violation>
@@ -215,6 +220,12 @@ private:
   std::uint64_t prev_leases_ = 0;
   bool have_handles_ = false;
   std::array<std::uint64_t, 7> last_handles_{};
+  std::uint64_t last_active_grants_ = 0;
+  std::uint64_t last_pending_balance_ = 0;
+  std::uint64_t last_retiring_balance_ = 0;
+  std::uint64_t last_slot_balance_ = 0;
+  std::uint64_t last_lease_balance_ = 0;
+  std::uint64_t last_physical_live_ = 0;
 };
 
 } // namespace edgellm::replay

@@ -83,7 +83,7 @@ def valid_summaries():
     }
     summaries["evidence"] = {
         **base_summary("evidence"),
-        "mutations_checked": 16,
+        "mutations_checked": 18,
     }
     summaries["faults"] = {
         **base_summary("faults"),
@@ -122,6 +122,11 @@ def valid_summaries():
             "allocation": 1,
             "valid_witness_clean": True,
         },
+        "checker_negative_controls": {
+            "wrong_proof_identity": True,
+            "physical_peak_over_cap": True,
+            "active_grants_at_final_drain": True,
+        },
     }
     summaries["minimize"] = {
         **base_summary("minimize"),
@@ -134,6 +139,19 @@ def valid_summaries():
         "minimized_actions": 4,
         "original_digest": "a" * 64,
         "minimized_digest": "b" * 64,
+        "wrong_target_rejected": True,
+        "dangling_injection_rejected": True,
+        "failure_preservation": {
+            "failure_preserved": True,
+            "failure_fixture_exists": True,
+            "pass1_trace_preserved": True,
+            "pass2_trace_preserved": True,
+            "episode_input_preserved": True,
+            "differing_field": "time.tick",
+            "minimized_reproduces": True,
+            "minimized_complete": True,
+            "fixture_round_trips": True,
+        },
     }
     seeds = []
     for seed in (1801, 2003, 2004, 2005):
@@ -141,6 +159,11 @@ def valid_summaries():
             "seed": seed,
             "executed_actions": 25000,
             "second_pass_actions": 25000,
+            "attempts": 25101,
+            "rejected": 1,
+            "skipped": 100,
+            "generated_events": 100,
+            "episodes": 12,
             "input_digest": "c" * 64,
             "input_digest_second": "c" * 64,
             "trace_digest": "d" * 64,
@@ -170,6 +193,10 @@ def valid_summaries():
         "passes": 2,
         "distinct_actions": 100000,
         "qualifies": True,
+        "attempts": 100404,
+        "rejected": 4,
+        "skipped": 400,
+        "generated_events": 400,
         "seeds": seeds,
         "coverage": coverage,
     }
@@ -219,6 +246,29 @@ def valid_summaries():
             "unknown_version_rejected": True,
             "truncated_record_rejected": True,
         },
+        "readiness_identity": {
+            "stale_ready_after_deadline_emitted": 0,
+            "stale_ready_after_deadline_terminals": 1,
+            "stale_ready_after_deadline_expired": True,
+            "stale_ready_after_deadline_skipped": 1,
+            "early_stale_ready_skipped": 1,
+            "virtual_readiness_time_ns": 145,
+            "virtual_cost_measured": True,
+            "padding_attempts": 100000,
+            "padding_executed": 2,
+            "padding_skipped": 99998,
+            "padding_does_not_qualify": True,
+        },
+        "fault_identity": {
+            "mandatory_unknown_fault_rejected": True,
+            "stable_binding_hits": 1,
+            "stable_binding_target_nonmatching": True,
+        },
+        "sink_errors": {
+            "failing_sink_rejected": True,
+            "dropped_sink_reported": 3,
+            "dropped_sink_failed_run": True,
+        },
     }
     backends = []
     for backend in ("mock", "cpu_ref"):
@@ -229,8 +279,18 @@ def valid_summaries():
             "rejected": 50,
             "detached": 10,
             "terminals_delivered": 90,
+            "attached_expected_terminals": 90,
+            "owner_terminals": 100,
+            "missing_owner_terminals": 0,
+            "duplicate_owner_terminals": 0,
+            "unknown_terminals": 0,
+            "post_close_rejections": 32,
+            "post_close_accepts": 0,
+            "post_close_wrong_status": 0,
+            "max_concurrent_submits": 2,
             "overlap_witnessed": 32,
             "timeout_confirmations": 32,
+            "duplicate_reader_terminals": 0,
             "clean_drain": True,
             "repeated_positions": 0,
             "post_terminal_events": 0,
@@ -243,6 +303,7 @@ def valid_summaries():
     summaries["stress"] = {
         **base_summary("stress"),
         "rounds": 32,
+        "owner_publications_independent": True,
         "backends": backends,
         "shutdown_while_leased": {
             "timeout": True,
@@ -327,6 +388,13 @@ class EvidenceValidatorTest(unittest.TestCase):
                 ("sanitizer_diagnostic", self.mutate_sanitizer_log))
             mutations.append(
                 ("wrong_architecture", self.mutate_architecture))
+            mutations.append(
+                ("padding_accounting", self.mutate_padding_accounting))
+            mutations.append(
+                ("missing_owner_publication",
+                 self.mutate_missing_owner_publication))
+            mutations.append(
+                ("post_terminal_accept", self.mutate_post_close_accept))
             for name, mutator in mutations:
                 copy_dir = os.path.join(root, name)
                 shutil.copytree(valid, copy_dir)
@@ -411,6 +479,21 @@ class EvidenceValidatorTest(unittest.TestCase):
         document = self.load(directory, "environment.json")
         document["architecture"] = "x86_64"
         self.store(directory, "environment.json", document)
+
+    def mutate_padding_accounting(self, directory):
+        document = self.load(directory, "qualification.json")
+        document["seeds"][0]["attempts"] = 99999
+        self.store(directory, "qualification.json", document)
+
+    def mutate_missing_owner_publication(self, directory):
+        document = self.load(directory, "stress.json")
+        document["backends"][0]["missing_owner_terminals"] = 1
+        self.store(directory, "stress.json", document)
+
+    def mutate_post_close_accept(self, directory):
+        document = self.load(directory, "stress.json")
+        document["backends"][0]["post_close_accepts"] = 1
+        self.store(directory, "stress.json", document)
 
     def test_manifest_valid_and_mutations(self):
         with tempfile.TemporaryDirectory() as root:
@@ -518,7 +601,7 @@ def write_evidence_result(ok, failures):
         "case": "T-M2-05.evidence",
         "ok": ok,
         "check_failures": failures,
-        "mutations_checked": 15,
+        "mutations_checked": 18,
     }
     with open(os.path.join(directory, "evidence.json"), "w",
               encoding="utf-8") as handle:

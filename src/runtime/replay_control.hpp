@@ -46,18 +46,32 @@ struct ReplayCommandKey {
   std::uint64_t serial = 0;
 };
 
-// Immutable facts observed on the owner thread and buffered for the driver.
+// Immutable facts observed at their respective lifecycle boundaries and
+// buffered for the driver. Allocation changes and decisions are observed on
+// the owner thread; the submit acceptance proof is observed on the worker
+// thread immediately after the backend accepted the submit.
 enum class ReplayObservationKind : std::uint8_t {
   // One backing allocation reported by the backend memory report.
   allocation_acquired = 0,
   // One confirmed physical release reported by the backend memory report.
   physical_release,
-  // A command was accepted with a materialized KV root allocation.
+  // The owner claimed the command lease, before any submit transfer.
+  command_leased,
+  // The worker observed the backend accept the submit and its private event.
   command_accepted,
+  // A proven pre-submit control or no-work rejection resolved the command
+  // without any transferred write.
+  command_no_work,
+  // The owner observed the completion fence and its bound KV allocation.
+  command_fenced,
   // The owner published or suppressed one fenced step decision.
   step_decision,
   // A logical terminal was published (control or step terminal).
   terminal_published,
+  // Verified context destruction proof was obtained: every remaining owner
+  // and command lease may be released, and later child close acknowledgements
+  // are redundant.
+  teardown_verified,
 };
 
 struct ReplayObservation {

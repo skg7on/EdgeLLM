@@ -344,6 +344,10 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     command.epoch = t.epoch;
     command.serial = t.command;
     command.allocation = t.allocation;
+    command.allocation_generation = t.allocation_generation;
+    command.device = t.device;
+    command.bound = true;
+    command.accepted = true;
     commands_.emplace(std::make_pair(t.request, t.command), command);
     request->commands += 1;
     break;
@@ -422,8 +426,7 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     break;
   }
   case TransitionKind::fence: {
-    const RequestState *request = find_request(t.request);
-    if (request == nullptr) {
+    if (find_request(t.request) == nullptr) {
       return fail(Code::unknown_request, t);
     }
     CommandState *command = find_command(t.request, t.command);
@@ -438,15 +441,30 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     if (command == nullptr || command->epoch != t.epoch) {
       return fail(Code::wrong_proof_identity, t);
     }
-    if (t.proof != proof_none && (t.proof & proof_fenced) == 0) {
+    if ((t.proof & proof_fenced) == 0) {
       return fail(Code::wrong_proof_identity, t);
     }
-    if (command->fenced) {
-      break;
+    if (command->fenced || command->resolved) {
+      return fail(Code::invalid_transition, t);
+    }
+    if (!command->accepted || !command->bound) {
+      return fail(Code::wrong_proof_identity, t);
     }
     AllocationState *allocation = find_allocation(command->allocation);
     if (allocation == nullptr) {
       return fail(Code::unknown_allocation, t, command->allocation);
+    }
+    if (allocation->freed) {
+      return fail(Code::duplicate_free, t, command->allocation);
+    }
+    // Validate the complete proof identity: the allocation bound to this
+    // command, its generation and device, and the proof's own identity fields.
+    if (t.allocation != command->allocation ||
+        t.allocation_generation != command->allocation_generation ||
+        t.device != command->device || t.proof_allocation != allocation->id ||
+        t.proof_generation != allocation->generation ||
+        t.proof_device != allocation->device) {
+      return fail(Code::wrong_proof_identity, t, command->allocation);
     }
     if (allocation->leases == 0) {
       return fail(Code::lease_underflow, t, command->allocation);
@@ -454,7 +472,24 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     allocation->leases -= 1;
     leases_ -= 1;
     command->fenced = true;
-    command->lease_dropped = true;
+    break;
+  }
+  case TransitionKind::submit_proof: {
+    if (find_request(t.request) == nullptr) {
+      return fail(Code::unknown_request, t);
+    }
+    CommandState *command = find_command(t.request, t.command);
+    if (command == nullptr || command->epoch != t.epoch || command->resolved ||
+        command->fenced) {
+      return fail(Code::wrong_proof_identity, t);
+    }
+    if (command->accepted) {
+      return fail(Code::invalid_transition, t);
+    }
+    if (t.status != StatusCode::ok) {
+      return fail(Code::invalid_transition, t);
+    }
+    command->accepted = true;
     break;
   }
   case TransitionKind::complete: {
@@ -513,6 +548,11 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
       return fail(Code::unknown_allocation, t, t.allocation);
     }
     if (allocation->freed) {
+      if (allocation->teardown_freed) {
+        // A late child close acknowledgement after verified context
+        // destruction is redundant, not a duplicate free.
+        break;
+      }
       return fail(Code::duplicate_free, t, t.allocation);
     }
     if (allocation->leases > 0) {
@@ -566,6 +606,23 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     if ((t.proof & proof_proven_no_work) == 0) {
       return fail(Code::reclaim_without_proof, t);
     }
+    if (CommandState *command = find_command(t.request, t.command);
+        command != nullptr && command->epoch == t.epoch) {
+      if (command->fenced || command->resolved) {
+        return fail(Code::invalid_transition, t);
+      }
+      command->resolved = true;
+      if (command->bound) {
+        AllocationState *allocation = find_allocation(command->allocation);
+        if (allocation != nullptr && allocation->leases > 0) {
+          allocation->leases -= 1;
+        }
+      }
+      if (leases_ > 0) {
+        leases_ -= 1;
+      }
+      break;
+    }
     GrantState *grant = find_open_grant(*request, t.epoch);
     if (grant == nullptr) {
       bool matched = false;
@@ -595,7 +652,24 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     if (t.proof_device == 0) {
       return fail(Code::wrong_proof_identity, t);
     }
+    for (auto &[key, command] : commands_) {
+      (void)key;
+      if (command.fenced || command.resolved) {
+        continue;
+      }
+      command.resolved = true;
+      if (command.bound) {
+        AllocationState *allocation = find_allocation(command.allocation);
+        if (allocation != nullptr && allocation->leases > 0) {
+          allocation->leases -= 1;
+        }
+      }
+      if (leases_ > 0) {
+        leases_ -= 1;
+      }
+    }
     for (auto &[id, allocation] : allocations_) {
+      (void)id;
       if (allocation.freed || allocation.device != t.proof_device) {
         continue;
       }
@@ -603,6 +677,7 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
         return fail(Code::reclaim_while_leased, t, id);
       }
       free_allocation(allocation);
+      allocation.teardown_freed = true;
     }
     break;
   }
@@ -677,22 +752,25 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     if (physical_live_ > physical_peak_) {
       physical_peak_ = physical_live_;
     }
+    if (t.allocation_class == 1 && t.epoch != 0) {
+      for (auto &[key, command] : commands_) {
+        (void)key;
+        if (command.epoch == t.epoch && !command.fenced && !command.resolved &&
+            !command.bound) {
+          command.allocation = t.allocation;
+          command.allocation_generation = t.allocation_generation;
+          command.device = t.device;
+          command.bound = true;
+          allocations_[t.allocation].leases += 1;
+          break;
+        }
+      }
+    }
     break;
   }
   case TransitionKind::lease_acquire: {
-    if (find_request(t.request) == nullptr) {
-      return fail(Code::unknown_request, t);
-    }
-    AllocationState *allocation = find_allocation(t.allocation);
-    if (allocation == nullptr) {
-      return fail(Code::unknown_allocation, t, t.allocation);
-    }
-    if (allocation->freed) {
-      return fail(Code::duplicate_free, t, t.allocation);
-    }
-    if (t.allocation_generation != 0 &&
-        allocation->generation != t.allocation_generation) {
-      return fail(Code::wrong_proof_identity, t, t.allocation);
+    if (find_request(t.request) == nullptr || t.command == 0 || t.epoch == 0) {
+      return fail(Code::invalid_transition, t);
     }
     if (commands_.count({t.request, t.command}) != 0) {
       return fail(Code::invalid_transition, t);
@@ -701,9 +779,7 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     command.request = t.request;
     command.epoch = t.epoch;
     command.serial = t.command;
-    command.allocation = t.allocation;
     commands_.emplace(std::make_pair(t.request, t.command), command);
-    allocation->leases += 1;
     leases_ += 1;
     break;
   }
@@ -753,26 +829,39 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     prev_retiring_ = t.retiring_balance;
     prev_slots_ = t.slot_balance;
     prev_leases_ = t.lease_balance;
-    // At a quiescent point with no command lease outstanding every backend
-    // allocation change has been absorbed by the owner and the observed
-    // allocation coverage equals the physical snapshot. With a command in
-    // flight the backend may already hold allocations whose change report has
-    // not reached the owner yet; the independent snapshot still bounds them.
+    // Reconcile the snapshot with independently tracked obligations: the
+    // command leases observed at claim/fence/rollback, the peak derived from
+    // observed allocations, and the physical bytes. At a quiescent point with
+    // no command lease outstanding every backend allocation change has been
+    // absorbed by the owner and the observed allocation coverage equals the
+    // physical snapshot. With a lease outstanding the backend may already hold
+    // allocations whose change report has not reached the owner yet; the
+    // independent snapshot still bounds them.
+    if (t.lease_balance != leases_) {
+      return fail(Code::invalid_transition, t);
+    }
+    if (t.physical_limit != 0 && t.physical_peak > t.physical_limit) {
+      return fail(Code::cap_exceeded, t);
+    }
+    if (t.physical_peak < t.physical_live || t.physical_peak < physical_peak_) {
+      return fail(Code::invalid_transition, t);
+    }
     if (t.lease_balance == 0) {
-      if (t.physical_live != physical_live_) {
+      if (t.physical_live != physical_live_ ||
+          t.physical_peak != physical_peak_) {
         return fail(Code::invalid_transition, t);
       }
     } else if (t.physical_live < physical_live_) {
       return fail(Code::invalid_transition, t);
     }
-    if (t.physical_peak < t.physical_live) {
-      return fail(Code::invalid_transition, t);
-    }
-    if (t.physical_limit != 0 && t.physical_live > t.physical_limit) {
-      return fail(Code::cap_exceeded, t);
-    }
     last_handles_ = t.handles;
     have_handles_ = true;
+    last_active_grants_ = t.active_grants;
+    last_pending_balance_ = t.pending_balance;
+    last_retiring_balance_ = t.retiring_balance;
+    last_slot_balance_ = t.slot_balance;
+    last_lease_balance_ = t.lease_balance;
+    last_physical_live_ = t.physical_live;
     break;
   }
   case TransitionKind::detach: {
@@ -857,6 +946,24 @@ std::optional<Violation> Checker::finish() const {
     Violation violation;
     violation.code = Code::unsettled_grant;
     return violation;
+  }
+  if (has_snapshot_) {
+    if (last_active_grants_ != 0 || last_pending_balance_ != 0 ||
+        last_slot_balance_ != 0) {
+      Violation violation;
+      violation.code = Code::unsettled_grant;
+      return violation;
+    }
+    if (last_retiring_balance_ != 0 || last_physical_live_ != 0) {
+      Violation violation;
+      violation.code = Code::surviving_handle;
+      return violation;
+    }
+    if (last_lease_balance_ != 0) {
+      Violation violation;
+      violation.code = Code::outstanding_lease;
+      return violation;
+    }
   }
   if (have_handles_) {
     for (const std::uint64_t count : last_handles_) {

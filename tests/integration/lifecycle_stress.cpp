@@ -16,7 +16,9 @@
 // with copied IDs, a blocked poll and shutdown racing a held fence on both the
 // CPU reference backend and the controlled delayed mock. Ordering assertions
 // stay out of the genuinely concurrent paths; every round must drain cleanly
-// with one terminal per accepted request and zero surviving handles.
+// with one independently observed owner terminal per accepted request, typed
+// rejection of submissions after shutdown closure, zero surviving handles and
+// no post-terminal publications.
 
 #include <array>
 #include <atomic>
@@ -26,9 +28,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <thread>
@@ -86,12 +90,21 @@ struct StressSummary {
   std::uint64_t rejected = 0;
   std::uint64_t detached = 0;
   std::uint64_t terminals_delivered = 0;
-  std::uint64_t detached_terminal_obligations = 0;
+  std::uint64_t attached_expected = 0;
+  std::uint64_t owner_terminals = 0;
+  std::uint64_t missing_owner_terminals = 0;
+  std::uint64_t duplicate_owner_terminals = 0;
+  std::uint64_t unknown_terminals = 0;
   std::uint64_t repeated_positions = 0;
   std::uint64_t post_terminal_events = 0;
   std::uint64_t duplicate_terminals = 0;
+  std::uint64_t duplicate_reader_terminals = 0;
   std::uint64_t poll_timeouts = 0;
   std::uint64_t timeout_confirmations = 0;
+  std::uint64_t post_close_rejections = 0;
+  std::uint64_t post_close_accepts = 0;
+  std::uint64_t post_close_wrong_status = 0;
+  std::uint64_t max_concurrent_submits = 0;
   std::uint64_t overlap_witnessed = 0;
   std::uint64_t release_failures = 0;
   std::uint64_t model_close_acks = 0;
@@ -468,16 +481,87 @@ void test_shutdown_while_leased() {
 // 32-round concurrent producer / reader / cancel / shutdown stress.
 // ---------------------------------------------------------------------------
 
+struct PublicationAudit {
+  std::map<RequestId, std::uint64_t> publications;
+  std::map<RequestId, std::uint64_t> terminal_deliveries;
+  std::map<RequestId, bool> delivered_terminal;
+  std::uint64_t post_terminal_events = 0;
+  std::uint64_t duplicate_terminal_deliveries = 0;
+
+  struct Result {
+    std::uint64_t published_once = 0;
+    std::uint64_t missing = 0;
+    std::uint64_t duplicate = 0;
+    std::uint64_t unknown = 0;
+    std::uint64_t duplicate_deliveries = 0;
+    std::uint64_t post_terminal = 0;
+    bool ok = true;
+  };
+
+  void on_publication(RequestId id) noexcept { ++publications[id]; }
+
+  void on_delivery(RequestId id, bool terminal) noexcept {
+    if (terminal) {
+      if (delivered_terminal[id]) {
+        ++duplicate_terminal_deliveries;
+      } else {
+        delivered_terminal[id] = true;
+        ++terminal_deliveries[id];
+      }
+    } else if (delivered_terminal[id]) {
+      ++post_terminal_events;
+    }
+  }
+
+  [[nodiscard]] Result audit(const std::set<RequestId> &accepted) const {
+    Result result;
+    for (const RequestId id : accepted) {
+      const auto found = publications.find(id);
+      const std::uint64_t count =
+          found == publications.end() ? 0 : found->second;
+      if (count == 0) {
+        ++result.missing;
+      } else if (count > 1) {
+        ++result.duplicate;
+      } else {
+        ++result.published_once;
+      }
+    }
+    for (const auto &[id, count] : publications) {
+      (void)count;
+      if (accepted.count(id) == 0) {
+        ++result.unknown;
+      }
+    }
+    result.duplicate_deliveries = duplicate_terminal_deliveries;
+    result.post_terminal = post_terminal_events;
+    result.ok = result.missing == 0 && result.duplicate == 0 &&
+                result.unknown == 0 && result.duplicate_deliveries == 0 &&
+                result.post_terminal == 0;
+    return result;
+  }
+};
+
 struct RoundStats {
   std::uint64_t accepted = 0;
   std::uint64_t rejected = 0;
   std::uint64_t detached = 0;
   std::uint64_t terminals = 0;
+  std::uint64_t attached_expected = 0;
+  std::uint64_t owner_terminals = 0;
+  std::uint64_t missing_owner_terminals = 0;
+  std::uint64_t duplicate_owner_terminals = 0;
+  std::uint64_t unknown_terminals = 0;
   std::uint64_t repeated_positions = 0;
   std::uint64_t post_terminal_events = 0;
   std::uint64_t duplicate_terminals = 0;
+  std::uint64_t duplicate_reader_terminals = 0;
   std::uint64_t poll_timeouts = 0;
   std::uint64_t timeout_confirmations = 0;
+  std::uint64_t post_close_rejections = 0;
+  std::uint64_t post_close_accepts = 0;
+  std::uint64_t post_close_wrong_status = 0;
+  std::uint64_t max_concurrent_submits = 0;
   bool overlap_witnessed = false;
   bool reader_ok = true;
   bool clean_drain = false;
@@ -491,16 +575,35 @@ struct SharedRound {
   std::condition_variable cv;
   std::deque<RequestHandle> queues[2];
   std::vector<RequestId> accepted_ids;
+  std::set<RequestId> accepted_set;
   bool producers_done = false;
+  std::condition_variable closure_cv;
+  bool closure_ready = false;
+  std::uint64_t post_close_rejections = 0;
+  std::uint64_t post_close_accepts = 0;
+  std::uint64_t post_close_wrong_status = 0;
+  PublicationAudit audit;
   std::atomic<std::uint64_t> accepted{0};
   std::atomic<std::uint64_t> rejected{0};
   std::atomic<std::uint64_t> detached{0};
   std::atomic<std::uint64_t> terminals{0};
   std::atomic<std::uint64_t> repeated_positions{0};
-  std::atomic<std::uint64_t> post_terminal_events{0};
   std::atomic<std::uint64_t> poll_timeouts{0};
+  std::atomic<std::uint64_t> duplicate_reader_terminals{0};
   std::atomic<bool> reader_ok{true};
+  std::atomic<std::uint64_t> concurrent_submits{0};
+  std::atomic<std::uint64_t> max_concurrent_submits{0};
+  std::atomic<bool> gated_done{false};
 };
+
+void observed_owner_terminal(void *context, RequestId id, EndReason reason,
+                             StatusCode status) noexcept {
+  (void)reason;
+  (void)status;
+  auto *shared = static_cast<SharedRound *>(context);
+  std::lock_guard<std::mutex> lock(shared->mutex);
+  shared->audit.on_publication(id);
+}
 
 RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
                      std::uint64_t seed, std::uint32_t round_index) {
@@ -517,28 +620,42 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
   }
   std::unique_ptr<Engine> engine = std::move(started).value();
   SharedRound shared;
+  EngineAccess::set_terminal_observer_for_test(
+      *engine, &observed_owner_terminal, &shared);
   const std::uint32_t variant = round_index % 4;
-  const std::uint32_t detach_producer = round_index % 4;
+  const std::uint32_t detach_producer = round_index % 3;
 
-  std::atomic<std::uint32_t> ready_producers{0};
+  // Two producers rendezvous before their first submit so both counter slots
+  // are active across a genuinely simultaneous submission race.
+  std::mutex race_mutex;
+  std::condition_variable race_cv;
+  std::uint32_t race_arrived = 0;
+  bool race_open = false;
+
   std::vector<std::thread> producers;
-  for (std::uint32_t producer = 0; producer < 4; ++producer) {
+  for (std::uint32_t producer = 0; producer < 3; ++producer) {
     producers.emplace_back([&, producer]() {
-      ready_producers.fetch_add(1);
-      while (ready_producers.load() < 4) {
-        std::this_thread::yield();
-      }
-      for (std::uint32_t attempt = 0; attempt < 3; ++attempt) {
-        const std::uint64_t now = control.concurrent_submits.fetch_add(1) + 1;
+      for (std::uint32_t attempt = 0; attempt < 4; ++attempt) {
+        const std::uint64_t active = shared.concurrent_submits.fetch_add(1) + 1;
         std::uint64_t previous =
-            control.max_concurrent_submits.load(std::memory_order_relaxed);
-        while (previous < now &&
-               !control.max_concurrent_submits.compare_exchange_weak(
-                   previous, now, std::memory_order_relaxed)) {
+            shared.max_concurrent_submits.load(std::memory_order_relaxed);
+        while (previous < active &&
+               !shared.max_concurrent_submits.compare_exchange_weak(
+                   previous, active, std::memory_order_relaxed)) {
+        }
+        if (attempt == 0 && producer < 2) {
+          std::unique_lock<std::mutex> lock(race_mutex);
+          ++race_arrived;
+          if (race_arrived == 2) {
+            race_open = true;
+            race_cv.notify_all();
+          } else {
+            race_cv.wait(lock, [&] { return race_open; });
+          }
         }
         auto spec = make_spec(seed + producer * 31U + attempt);
         auto submitted = engine->submit(std::move(spec));
-        control.concurrent_submits.fetch_sub(1);
+        shared.concurrent_submits.fetch_sub(1);
         if (!submitted) {
           shared.rejected.fetch_add(1);
           continue;
@@ -548,10 +665,11 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
         {
           std::lock_guard<std::mutex> lock(shared.mutex);
           shared.accepted_ids.push_back(handle.id());
+          shared.accepted_set.insert(handle.id());
         }
         if (producer == detach_producer && attempt == 0) {
           // Deliberate detach subset: drop the reader handle; the owner still
-          // owes exactly one logical terminal.
+          // owes exactly one terminal publication for this accepted ID.
           shared.detached.fetch_add(1);
           handle.reset();
           continue;
@@ -565,9 +683,41 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
       }
     });
   }
+  // Fourth producer: held across the shutdown closure barrier until request
+  // shutdown has returned. Its submission must be rejected with a typed
+  // cancellation error and never accepted.
+  producers.emplace_back([&]() {
+    {
+      std::unique_lock<std::mutex> lock(shared.mutex);
+      shared.closure_cv.wait(lock, [&] { return shared.closure_ready; });
+    }
+    auto late = engine->submit(make_spec(seed + 9000));
+    if (late) {
+      RequestHandle handle = std::move(late).value();
+      const std::uint64_t index = shared.accepted.fetch_add(1);
+      {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        shared.accepted_ids.push_back(handle.id());
+        shared.accepted_set.insert(handle.id());
+        shared.post_close_accepts += 1;
+        shared.queues[index % 2].push_back(std::move(handle));
+      }
+      shared.cv.notify_all();
+      shared.gated_done.store(true);
+      return;
+    }
+    const StatusCode code = late.error().code();
+    {
+      std::lock_guard<std::mutex> lock(shared.mutex);
+      if (code == StatusCode::cancelled) {
+        shared.post_close_rejections += 1;
+      } else {
+        shared.post_close_wrong_status += 1;
+      }
+    }
+    shared.gated_done.store(true);
+  });
 
-  // Readers exclusively own their queue handles.
-  std::atomic<std::uint64_t> delivered{0};
   std::vector<std::thread> readers;
   for (std::size_t reader_index = 0; reader_index < 2; ++reader_index) {
     readers.emplace_back([&, reader_index]() {
@@ -576,7 +726,7 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
         RequestHandle handle;
         {
           std::unique_lock<std::mutex> lock(shared.mutex);
-          shared.cv.wait_for(lock, 5s, [&]() {
+          shared.cv.wait_for(lock, 5s, [&] {
             return !shared.queues[reader_index].empty() ||
                    shared.producers_done;
           });
@@ -592,6 +742,7 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
         if (!handle) {
           continue;
         }
+        const RequestId id = handle.id();
         std::uint64_t last_position = 0;
         bool has_position = false;
         bool terminal_seen = false;
@@ -607,38 +758,53 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
               continue;
             }
             if (event.error().code() == StatusCode::invalid_argument) {
-              // Stream exhausted: only legal after a terminal.
-              if (!terminal_seen) {
-                shared.post_terminal_events.fetch_add(1);
-                shared.reader_ok.store(false);
-              }
+              // Stream exhausted before a terminal: never expected.
+              shared.reader_ok.store(false);
               break;
             }
             shared.reader_ok.store(false);
             break;
           }
           if (const auto *token = std::get_if<TokenEvent>(&event.value())) {
-            if (terminal_seen) {
-              shared.post_terminal_events.fetch_add(1);
-            }
             if (has_position && token->position <= last_position) {
               shared.repeated_positions.fetch_add(1);
             }
             has_position = true;
             last_position = token->position;
-          } else {
-            if (terminal_seen) {
-              shared.terminals.fetch_add(0);
-              shared.post_terminal_events.fetch_add(1);
-            }
-            terminal_seen = true;
-            shared.terminals.fetch_add(1);
-            delivered.fetch_add(1);
+            continue;
           }
+          {
+            std::lock_guard<std::mutex> lock(shared.mutex);
+            shared.audit.on_delivery(id, true);
+          }
+          terminal_seen = true;
+          shared.terminals.fetch_add(1);
         }
         if (!terminal_seen) {
           shared.reader_ok.store(false);
+        } else {
+          // Continue polling briefly after the terminal so an illegal
+          // post-terminal publication is delivered and audited.
+          for (int extra = 0; extra < 2; ++extra) {
+            auto again = engine->poll(handle, 0ms);
+            if (!again) {
+              if (again.error().code() == StatusCode::timeout) {
+                continue;
+              }
+              break;
+            }
+            const bool terminal =
+                std::holds_alternative<TerminalEvent>(again.value());
+            {
+              std::lock_guard<std::mutex> lock(shared.mutex);
+              shared.audit.on_delivery(id, terminal);
+            }
+            if (terminal) {
+              shared.duplicate_reader_terminals.fetch_add(1);
+            }
+          }
         }
+        handle.reset();
       }
     });
   }
@@ -649,11 +815,8 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
       wait_for_lease(*engine, 10s) && wait_for_blocked_poll(control, 10s);
   CHECK(leased);
   std::atomic<std::uint64_t> cancels_done{0};
-  std::vector<std::thread> controllers;
-  // Variants rotate which controller initiates: cancellation first, shutdown
-  // first, or a post-close submission racing shutdown.
-  std::atomic<bool> shutdown_returned{false};
   std::atomic<bool> shutdown_timed_out{false};
+  std::vector<std::thread> controllers;
   const auto run_canceller = [&]() {
     std::vector<RequestId> copied;
     {
@@ -671,7 +834,11 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
   const auto run_shutdown = [&]() {
     auto timed_out = engine->shutdown(0ms);
     shutdown_timed_out.store(!timed_out.has_value());
-    shutdown_returned.store(true);
+    {
+      std::lock_guard<std::mutex> lock(shared.mutex);
+      shared.closure_ready = true;
+    }
+    shared.closure_cv.notify_all();
   };
   if (variant % 2 == 0) {
     controllers.emplace_back(run_canceller);
@@ -683,29 +850,11 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
     controllers.emplace_back(run_shutdown);
     controllers.emplace_back(run_canceller);
   }
-  if (variant >= 2) {
-    controllers.emplace_back([&]() {
-      while (!shutdown_returned.load()) {
-        std::this_thread::yield();
-      }
-      auto late = engine->submit(make_spec(seed + 9000));
-      if (late) {
-        // A submission that won the race is still drained with one terminal.
-        shared.accepted.fetch_add(1);
-        RequestHandle handle = std::move(late).value();
-        {
-          std::lock_guard<std::mutex> lock(shared.mutex);
-          shared.accepted_ids.push_back(handle.id());
-          shared.queues[0].push_back(std::move(handle));
-        }
-        shared.cv.notify_all();
-      } else {
-        shared.rejected.fetch_add(1);
-      }
-    });
-  }
   for (std::thread &thread : controllers) {
     thread.join();
+  }
+  while (!shared.gated_done.load()) {
+    std::this_thread::yield();
   }
   if (shutdown_timed_out.load()) {
     stats.timeout_confirmations = 1;
@@ -728,18 +877,49 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
   }
   CHECK(shared.reader_ok.load());
 
-  CHECK(shared.terminals.load() + shared.detached.load() ==
-        shared.accepted.load());
+  PublicationAudit::Result audit_result;
+  std::uint64_t post_close_rejections = 0;
+  std::uint64_t post_close_accepts = 0;
+  std::uint64_t post_close_wrong_status = 0;
+  {
+    std::lock_guard<std::mutex> lock(shared.mutex);
+    audit_result = shared.audit.audit(shared.accepted_set);
+    post_close_rejections = shared.post_close_rejections;
+    post_close_accepts = shared.post_close_accepts;
+    post_close_wrong_status = shared.post_close_wrong_status;
+  }
+  CHECK(post_close_rejections == 1);
+  CHECK(post_close_accepts == 0);
+  CHECK(post_close_wrong_status == 0);
+
   stats.accepted = shared.accepted.load();
   stats.rejected = shared.rejected.load();
   stats.detached = shared.detached.load();
   stats.terminals = shared.terminals.load();
+  stats.attached_expected = stats.accepted - stats.detached;
+  CHECK(stats.terminals == stats.attached_expected);
+  stats.owner_terminals = audit_result.published_once;
+  stats.missing_owner_terminals = audit_result.missing;
+  stats.duplicate_owner_terminals = audit_result.duplicate;
+  stats.unknown_terminals = audit_result.unknown;
+  stats.duplicate_reader_terminals = shared.duplicate_reader_terminals.load();
+  stats.post_terminal_events = audit_result.post_terminal;
   stats.repeated_positions = shared.repeated_positions.load();
-  stats.post_terminal_events = shared.post_terminal_events.load();
   stats.poll_timeouts = shared.poll_timeouts.load();
+  stats.post_close_rejections = post_close_rejections;
+  stats.post_close_accepts = post_close_accepts;
+  stats.post_close_wrong_status = post_close_wrong_status;
+  stats.max_concurrent_submits =
+      shared.max_concurrent_submits.load(std::memory_order_relaxed);
+  CHECK(audit_result.ok);
+  CHECK(stats.post_terminal_events == 0);
+  CHECK(stats.duplicate_reader_terminals == 0);
+  CHECK(audit_result.duplicate_deliveries == 0);
   stats.overlap_witnessed =
       stats.timeout_confirmations == 1 && control.blocked_pollers.load() >= 1 &&
-      control.max_concurrent_submits.load() >= 1 && leased;
+      stats.max_concurrent_submits >= 2 && leased &&
+      stats.post_close_rejections == 1 && stats.post_close_accepts == 0 &&
+      stats.post_close_wrong_status == 0;
   stats.duplicate_terminals =
       EngineAccess::diagnostics(*engine).duplicate_terminals;
 
@@ -806,12 +986,23 @@ Result<StressSummary> run_stress(const edgellm::replay::Profile &profile,
     summary.rejected += stats.rejected;
     summary.detached += stats.detached;
     summary.terminals_delivered += stats.terminals;
-    summary.detached_terminal_obligations += stats.detached;
+    summary.attached_expected += stats.attached_expected;
+    summary.owner_terminals += stats.owner_terminals;
+    summary.missing_owner_terminals += stats.missing_owner_terminals;
+    summary.duplicate_owner_terminals += stats.duplicate_owner_terminals;
+    summary.unknown_terminals += stats.unknown_terminals;
     summary.repeated_positions += stats.repeated_positions;
     summary.post_terminal_events += stats.post_terminal_events;
     summary.duplicate_terminals += stats.duplicate_terminals;
+    summary.duplicate_reader_terminals += stats.duplicate_reader_terminals;
     summary.poll_timeouts += stats.poll_timeouts;
     summary.timeout_confirmations += stats.timeout_confirmations;
+    summary.post_close_rejections += stats.post_close_rejections;
+    summary.post_close_accepts += stats.post_close_accepts;
+    summary.post_close_wrong_status += stats.post_close_wrong_status;
+    if (stats.max_concurrent_submits > summary.max_concurrent_submits) {
+      summary.max_concurrent_submits = stats.max_concurrent_submits;
+    }
     if (stats.overlap_witnessed) {
       ++summary.overlap_witnessed;
     }
@@ -826,15 +1017,77 @@ Result<StressSummary> run_stress(const edgellm::replay::Profile &profile,
   }
   summary.ok =
       summary.rounds == rounds && summary.accepted > 0 &&
-      summary.terminals_delivered > 0 && summary.overlap_witnessed > 0 &&
+      summary.terminals_delivered > 0 &&
+      summary.terminals_delivered == summary.attached_expected &&
+      summary.owner_terminals == summary.accepted &&
+      summary.missing_owner_terminals == 0 &&
+      summary.duplicate_owner_terminals == 0 &&
+      summary.unknown_terminals == 0 &&
+      summary.post_close_rejections == rounds &&
+      summary.post_close_accepts == 0 && summary.post_close_wrong_status == 0 &&
+      summary.max_concurrent_submits >= 2 && summary.overlap_witnessed > 0 &&
       summary.repeated_positions == 0 && summary.post_terminal_events == 0 &&
-      summary.duplicate_terminals == 0 && summary.clean_drain &&
+      summary.duplicate_terminals == 0 &&
+      summary.duplicate_reader_terminals == 0 && summary.clean_drain &&
       summary.handles_by_kind[0] == 0 && summary.live_bytes == 0 &&
       summary.double_releases == 0;
   return edgellm::ok(summary);
 }
 
+void test_publication_negative_controls() {
+  const std::set<RequestId> accepted{RequestId{1}, RequestId{2}};
+  PublicationAudit clean;
+  clean.on_publication(RequestId{1});
+  clean.on_publication(RequestId{2});
+  clean.on_delivery(RequestId{1}, true);
+  clean.on_delivery(RequestId{2}, true);
+  CHECK(clean.audit(accepted).ok);
+
+  // Missing publication for an accepted request.
+  PublicationAudit missing;
+  missing.on_publication(RequestId{1});
+  const auto missing_result = missing.audit(accepted);
+  CHECK(!missing_result.ok);
+  CHECK(missing_result.missing == 1);
+
+  // Duplicate publication for an accepted request.
+  PublicationAudit duplicate;
+  duplicate.on_publication(RequestId{1});
+  duplicate.on_publication(RequestId{1});
+  duplicate.on_publication(RequestId{2});
+  const auto duplicate_result = duplicate.audit(accepted);
+  CHECK(!duplicate_result.ok);
+  CHECK(duplicate_result.duplicate == 1);
+
+  // Publication for a request that was never accepted.
+  PublicationAudit unknown;
+  unknown.on_publication(RequestId{9});
+  const auto unknown_result = unknown.audit(accepted);
+  CHECK(!unknown_result.ok);
+  CHECK(unknown_result.unknown == 1);
+
+  // Post-terminal delivery of a token after the terminal was delivered.
+  PublicationAudit post_terminal;
+  post_terminal.on_publication(RequestId{1});
+  post_terminal.on_delivery(RequestId{1}, true);
+  post_terminal.on_delivery(RequestId{1}, false);
+  const auto post_result = post_terminal.audit({RequestId{1}});
+  CHECK(!post_result.ok);
+  CHECK(post_result.post_terminal == 1);
+
+  // Duplicate terminal delivered to one reader.
+  PublicationAudit duplicate_terminal;
+  duplicate_terminal.on_publication(RequestId{1});
+  duplicate_terminal.on_delivery(RequestId{1}, true);
+  duplicate_terminal.on_delivery(RequestId{1}, true);
+  const auto duplicate_terminal_result =
+      duplicate_terminal.audit({RequestId{1}});
+  CHECK(!duplicate_terminal_result.ok);
+  CHECK(duplicate_terminal_result.duplicate_deliveries == 1);
+}
+
 void test_concurrent_stress() {
+  test_publication_negative_controls();
   auto loaded = load_profile();
   CHECK(loaded.has_value());
   if (!loaded) {
@@ -843,6 +1096,7 @@ void test_concurrent_stress() {
   const edgellm::replay::Profile &profile = loaded.value();
   CHECK(profile.stress_rounds == 32);
   g_stress["rounds"] = profile.stress_rounds;
+  g_stress["owner_publications_independent"] = true;
   for (const BackendKind kind : {BackendKind::mock, BackendKind::cpu_ref}) {
     auto result = run_stress(profile, kind, 1801);
     CHECK(result.has_value());
@@ -854,26 +1108,50 @@ void test_concurrent_stress() {
       std::fprintf(
           stderr,
           "stress %s: rounds=%llu acc=%llu rej=%llu det=%llu "
-          "term=%llu overlap=%llu timeouts=%llu clean=%d\n",
+          "term=%llu expected=%llu owner=%llu missing=%llu dup_owner=%llu "
+          "unknown=%llu post_close_rej=%llu post_close_acc=%llu "
+          "wrong_status=%llu max_conc=%llu overlap=%llu timeouts=%llu "
+          "post_term=%llu dup_reader=%llu clean=%d\n",
           kind == BackendKind::mock ? "mock" : "cpu_ref",
           static_cast<unsigned long long>(summary.rounds),
           static_cast<unsigned long long>(summary.accepted),
           static_cast<unsigned long long>(summary.rejected),
           static_cast<unsigned long long>(summary.detached),
           static_cast<unsigned long long>(summary.terminals_delivered),
+          static_cast<unsigned long long>(summary.attached_expected),
+          static_cast<unsigned long long>(summary.owner_terminals),
+          static_cast<unsigned long long>(summary.missing_owner_terminals),
+          static_cast<unsigned long long>(summary.duplicate_owner_terminals),
+          static_cast<unsigned long long>(summary.unknown_terminals),
+          static_cast<unsigned long long>(summary.post_close_rejections),
+          static_cast<unsigned long long>(summary.post_close_accepts),
+          static_cast<unsigned long long>(summary.post_close_wrong_status),
+          static_cast<unsigned long long>(summary.max_concurrent_submits),
           static_cast<unsigned long long>(summary.overlap_witnessed),
           static_cast<unsigned long long>(summary.timeout_confirmations),
+          static_cast<unsigned long long>(summary.post_terminal_events),
+          static_cast<unsigned long long>(summary.duplicate_reader_terminals),
           summary.clean_drain ? 1 : 0);
     }
     CHECK(summary.ok);
     CHECK(summary.rounds == profile.stress_rounds);
     CHECK(summary.accepted > 0);
     CHECK(summary.rejected > 0);
+    CHECK(summary.post_close_rejections == summary.rounds);
+    CHECK(summary.post_close_accepts == 0);
+    CHECK(summary.post_close_wrong_status == 0);
+    CHECK(summary.max_concurrent_submits >= 2);
+    CHECK(summary.owner_terminals == summary.accepted);
+    CHECK(summary.missing_owner_terminals == 0);
+    CHECK(summary.duplicate_owner_terminals == 0);
+    CHECK(summary.unknown_terminals == 0);
+    CHECK(summary.terminals_delivered == summary.attached_expected);
     CHECK(summary.overlap_witnessed > 0);
     CHECK(summary.clean_drain);
     CHECK(summary.repeated_positions == 0);
     CHECK(summary.post_terminal_events == 0);
     CHECK(summary.duplicate_terminals == 0);
+    CHECK(summary.duplicate_reader_terminals == 0);
     CHECK(summary.live_bytes == 0);
     CHECK(summary.double_releases == 0);
     edgellm::Json entry = edgellm::Json::object();
@@ -883,12 +1161,21 @@ void test_concurrent_stress() {
     entry["rejected"] = summary.rejected;
     entry["detached"] = summary.detached;
     entry["terminals_delivered"] = summary.terminals_delivered;
-    entry["terminals_detached"] = summary.detached_terminal_obligations;
+    entry["attached_expected_terminals"] = summary.attached_expected;
+    entry["owner_terminals"] = summary.owner_terminals;
+    entry["missing_owner_terminals"] = summary.missing_owner_terminals;
+    entry["duplicate_owner_terminals"] = summary.duplicate_owner_terminals;
+    entry["unknown_terminals"] = summary.unknown_terminals;
+    entry["post_close_rejections"] = summary.post_close_rejections;
+    entry["post_close_accepts"] = summary.post_close_accepts;
+    entry["post_close_wrong_status"] = summary.post_close_wrong_status;
+    entry["max_concurrent_submits"] = summary.max_concurrent_submits;
     entry["overlap_witnessed"] = summary.overlap_witnessed;
     entry["timeout_confirmations"] = summary.timeout_confirmations;
     entry["repeated_positions"] = summary.repeated_positions;
     entry["post_terminal_events"] = summary.post_terminal_events;
     entry["duplicate_terminals"] = summary.duplicate_terminals;
+    entry["duplicate_reader_terminals"] = summary.duplicate_reader_terminals;
     entry["poll_timeouts"] = summary.poll_timeouts;
     entry["clean_drain"] = summary.clean_drain;
     edgellm::Json handles = edgellm::Json::array();

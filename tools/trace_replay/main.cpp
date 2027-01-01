@@ -121,6 +121,20 @@ int run_qualify(int argc, char **argv) {
   document["generator_version"] = kGeneratorVersion;
   document["distinct_actions"] =
       static_cast<std::uint64_t>(combined.distinct_actions);
+  std::uint64_t total_attempts = 0;
+  std::uint64_t total_rejected = 0;
+  std::uint64_t total_skipped = 0;
+  std::uint64_t total_generated = 0;
+  for (const SeedResult &seed : combined.seeds) {
+    total_attempts += seed.attempts;
+    total_rejected += seed.rejected;
+    total_skipped += seed.skipped;
+    total_generated += seed.generated_events;
+  }
+  document["attempts"] = total_attempts;
+  document["rejected"] = total_rejected;
+  document["skipped"] = total_skipped;
+  document["generated_events"] = total_generated;
   document["qualifies"] = combined.qualifies;
   document["ok"] = combined.ok;
   document["failure_detail"] = combined.failure_detail;
@@ -130,6 +144,11 @@ int run_qualify(int argc, char **argv) {
     entry["seed"] = seed.seed;
     entry["executed_actions"] = seed.executed_actions;
     entry["second_pass_actions"] = seed.second_pass_actions;
+    entry["attempts"] = seed.attempts;
+    entry["rejected"] = seed.rejected;
+    entry["skipped"] = seed.skipped;
+    entry["generated_events"] = seed.generated_events;
+    entry["episodes"] = seed.episodes;
     entry["input_digest"] = seed.input_digest;
     entry["input_digest_second"] = seed.input_digest_second;
     entry["trace_digest"] = seed.trace_digest;

@@ -134,6 +134,11 @@ def validate_invariants(document):
            "invariants: wrong negative-control allocation")
     expect(illegal.get("valid_witness_clean") is True,
            "invariants: valid witness not clean")
+    controls = document.get("checker_negative_controls", {})
+    for key in ("wrong_proof_identity", "physical_peak_over_cap",
+                "active_grants_at_final_drain"):
+        expect(controls.get(key) is True,
+               "invariants: missing checker control " + key)
 
 
 def validate_faults(document):
@@ -219,6 +224,32 @@ def validate_replay(document):
     for key in ("forbidden_fields_absent", "extra_property_rejected",
                 "unknown_version_rejected", "truncated_record_rejected"):
         expect(privacy.get(key) is True, "replay: privacy " + key)
+    readiness = document.get("readiness_identity", {})
+    expect(readiness.get("stale_ready_after_deadline_emitted") == 0,
+           "replay: stale readiness emitted")
+    expect(readiness.get("stale_ready_after_deadline_expired") is True,
+           "replay: stale readiness did not expire")
+    expect(readiness.get("stale_ready_after_deadline_skipped", 0) >= 1,
+           "replay: stale readiness not reported skipped")
+    expect(readiness.get("early_stale_ready_skipped", 0) >= 1,
+           "replay: early stale readiness not skipped")
+    expect(readiness.get("virtual_cost_measured") is True,
+           "replay: virtual readiness cost not measured")
+    expect(readiness.get("padding_attempts") == 100000
+           and readiness.get("padding_executed", 100) <= 4
+           and readiness.get("padding_skipped", 0) >= 99995
+           and readiness.get("padding_does_not_qualify") is True,
+           "replay: stale padding qualification check")
+    fault_identity = document.get("fault_identity", {})
+    expect(fault_identity.get("mandatory_unknown_fault_rejected") is True,
+           "replay: mandatory missed fault accepted")
+    expect(fault_identity.get("stable_binding_hits") == 1,
+           "replay: stable fault binding mismatch")
+    sink_errors = document.get("sink_errors", {})
+    expect(sink_errors.get("failing_sink_rejected") is True
+           and sink_errors.get("dropped_sink_failed_run") is True
+           and sink_errors.get("dropped_sink_reported", 0) >= 3,
+           "replay: sink error accounting")
 
 
 def validate_minimize(document):
@@ -233,6 +264,18 @@ def validate_minimize(document):
            "minimize: input digest unchanged")
     expect(document.get("original_digest") and document.get("minimized_digest"),
            "minimize: missing digests")
+    expect(document.get("wrong_target_rejected") is True
+           and document.get("dangling_injection_rejected") is True,
+           "minimize: invalid target or injection accepted")
+    preserved = document.get("failure_preservation", {})
+    for key in ("failure_preserved", "failure_fixture_exists",
+                "pass1_trace_preserved", "pass2_trace_preserved",
+                "episode_input_preserved", "minimized_reproduces",
+                "minimized_complete", "fixture_round_trips"):
+        expect(preserved.get(key) is True,
+               "minimize: failure preservation " + key)
+    expect(preserved.get("differing_field"),
+           "minimize: missing differing field")
 
 
 def validate_qualification(document):
@@ -255,12 +298,28 @@ def validate_qualification(document):
     seed_ids = {entry.get("seed") for entry in seeds}
     for fixed in (1801, 2003, 2004, 2005):
         expect(fixed in seed_ids, "qualification: missing fixed seed")
+    totals = {"attempts": 0, "rejected": 0, "skipped": 0,
+              "generated_events": 0}
     for entry in seeds:
         expect(entry.get("executed_actions", 0) >= 25000,
                "qualification: seed below action floor")
         expect(entry.get("second_pass_actions") ==
                entry.get("executed_actions"),
                "qualification: second pass count mismatch")
+        executed = entry.get("executed_actions", 0)
+        rejected = entry.get("rejected", 0)
+        skipped = entry.get("skipped", 0)
+        attempts = entry.get("attempts", 0)
+        expect(rejected > 0,
+               "qualification: seed lacks typed rejection")
+        expect(skipped > 0,
+               "qualification: seed lacks skipped/shortfall accounting")
+        expect(attempts == executed + rejected + skipped,
+               "qualification: eligible action accounting mismatch")
+        expect(entry.get("generated_events", 0) > 0,
+               "qualification: missing generated events")
+        expect(entry.get("episodes", 0) > 0,
+               "qualification: missing episode count")
         expect(entry.get("inputs_equal") is True
                and entry.get("input_digest") ==
                entry.get("input_digest_second"),
@@ -273,6 +332,16 @@ def validate_qualification(document):
         expect(entry.get("violations") == 0 and entry.get("dropped") == 0,
                "qualification: violation or dropped row")
         expect(entry.get("ok") is True, "qualification: seed not ok")
+        totals["attempts"] += attempts
+        totals["rejected"] += rejected
+        totals["skipped"] += skipped
+        totals["generated_events"] += entry.get("generated_events", 0)
+    for key, value in totals.items():
+        expect(document.get(key) == value,
+               "qualification: aggregate " + key + " mismatch")
+    expect(document.get("rejected", 0) > 0
+           and document.get("skipped", 0) > 0,
+           "qualification: missing rejected/skipped totals")
 
 
 def validate_stress(document):
@@ -288,10 +357,30 @@ def validate_stress(document):
         expect(entry.get("accepted", 0) > 0, "stress: " + name + " accepted")
         expect(entry.get("terminals_delivered", 0) > 0,
                "stress: " + name + " terminals")
+        expect(entry.get("owner_terminals") ==
+               entry.get("accepted") and entry.get("accepted", 0) > 0,
+               "stress: " + name + " owner publications")
+        expect(entry.get("missing_owner_terminals") == 0
+               and entry.get("duplicate_owner_terminals") == 0
+               and entry.get("unknown_terminals") == 0,
+               "stress: " + name + " owner publication mismatch")
+        expect(entry.get("attached_expected_terminals") ==
+               entry.get("terminals_delivered"),
+               "stress: " + name + " detached obligation mismatch")
+        expect(entry.get("post_close_rejections") ==
+               entry.get("rounds"),
+               "stress: " + name + " post-close rejection")
+        expect(entry.get("post_close_accepts") == 0
+               and entry.get("post_close_wrong_status") == 0,
+               "stress: " + name + " post-close submission accepted")
+        expect(entry.get("max_concurrent_submits", 0) >= 2,
+               "stress: " + name + " submit overlap not witnessed")
         expect(entry.get("overlap_witnessed", 0) > 0,
                "stress: " + name + " overlap")
         expect(entry.get("timeout_confirmations", 0) > 0,
                "stress: " + name + " shutdown timeout")
+        expect(entry.get("duplicate_reader_terminals") == 0,
+               "stress: " + name + " duplicate reader terminal")
         expect(entry.get("clean_drain") is True,
                "stress: " + name + " drain")
         expect(entry.get("repeated_positions") == 0,
@@ -316,6 +405,8 @@ def validate_stress(document):
            "stress: live handles after drain")
     expect(shutdown.get("red_control_rejected") is True,
            "stress: negative control not rejected")
+    expect(document.get("owner_publications_independent") is True,
+           "stress: independent publication audit not recorded")
 
 
 VALIDATORS = {

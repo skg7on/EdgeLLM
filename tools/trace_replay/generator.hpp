@@ -108,6 +108,9 @@ struct Scenario {
   std::uint64_t requested_actions = 0;
   std::vector<Episode> episodes;
   std::vector<Injection> injections;
+  // Test-only seam that emulates a nondeterministic second pass by shifting
+  // shutdown action timestamps by 1 ns during the second execution.
+  bool second_pass_shift_for_test = false;
 };
 
 struct FailureSignature {
@@ -158,6 +161,11 @@ struct SeedResult {
   std::uint64_t seed = 0;
   std::uint64_t executed_actions = 0;
   std::uint64_t second_pass_actions = 0;
+  std::uint64_t attempts = 0;
+  std::uint64_t rejected = 0;
+  std::uint64_t skipped = 0;
+  std::uint64_t generated_events = 0;
+  std::uint64_t episodes = 0;
   std::string input_digest;
   std::string input_digest_second;
   std::string trace_digest;
@@ -177,13 +185,30 @@ struct CampaignResult {
   bool qualifies = false;
   bool ok = false;
   std::string failure_detail;
+  // Retained failure information: the original episode prefix and the
+  // observed failure signature (invariant or first differing trace field),
+  // plus the fixture path written under the results directory.
+  FailureSignature failure;
+  Scenario failure_scenario;
+  std::string failure_fixture;
+  bool failure_preserved = false;
 };
 
-// Runs each seed twice from independent generator state, streaming each
-// episode trace to a temporary file under `temp_dir` and keeping only
-// digests and counters for passing episodes.
+struct CampaignOptions {
+  // Test-only seam: shift second-pass shutdown timestamps by 1 ns so the
+  // divergence preservation and reduction path can be exercised without
+  // modifying production code.
+  bool shift_second_pass_shutdown_for_test = false;
+};
+
+// Runs each seed twice from independent generator state, generating fresh
+// bounded episodes until the seed reaches the eligible-operation floor. Each
+// episode trace streams to a temporary file under `temp_dir`; only digests and
+// counters survive for passing episodes. A failure preserves the episode
+// input prefix, trace prefix and failure fixture for offline minimization.
 [[nodiscard]] Result<CampaignResult>
 run_campaign(const Profile &profile, std::span<const std::uint64_t> seeds,
-             std::size_t actions_per_seed, const std::string &temp_dir);
+             std::size_t actions_per_seed, const std::string &temp_dir,
+             const CampaignOptions &options = {});
 
 } // namespace edgellm::replay

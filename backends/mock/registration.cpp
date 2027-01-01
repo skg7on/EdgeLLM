@@ -218,13 +218,18 @@ void erase_device(std::uint32_t owner) {
 }
 
 [[nodiscard]] CommandKey
-key_from_batch(const ellm_batch_desc &batch,
+key_from_batch(DeviceState &state, const ellm_batch_desc &batch,
                std::uint64_t fallback_epoch = 0) noexcept {
   CommandKey key{};
   if (batch.items != nullptr && batch.item_count > 0) {
-    key.request = static_cast<std::uint64_t>(batch.items[0].request.slot) + 1;
-    key.step =
-        batch.items[0].epoch != 0 ? batch.items[0].epoch : fallback_epoch;
+    const ellm_batch_item &item = batch.items[0];
+    const std::uint64_t epoch = item.epoch != 0 ? item.epoch : fallback_epoch;
+    if (state.simulation) {
+      return state.simulation->resolve_command(item.request.slot,
+                                               item.request.generation, epoch);
+    }
+    key.request = static_cast<std::uint64_t>(item.request.slot) + 1;
+    key.step = epoch;
   } else {
     key.step = fallback_epoch;
   }
@@ -726,8 +731,8 @@ ellm_status estimate_thunk(const ellm_estimate_desc *desc) noexcept {
     if (batch_status != ELLM_STATUS_OK) {
       return batch_status;
     }
-    if (auto fault =
-            take_fault(*state, key_from_batch(*desc->batch), Phase::estimate)) {
+    if (auto fault = take_fault(*state, key_from_batch(*state, *desc->batch),
+                                Phase::estimate)) {
       if (*fault == Fault::oom) {
         return ELLM_STATUS_RESOURCE_EXHAUSTED;
       }
@@ -779,7 +784,7 @@ ellm_status reserve_thunk(const ellm_reserve_desc *desc) noexcept {
                               ellm_memory_estimate))) != ELLM_STATUS_OK) {
       return ELLM_STATUS_ABI_MISMATCH;
     }
-    const CommandKey key = key_from_batch(*desc->batch);
+    const CommandKey key = key_from_batch(*state, *desc->batch);
     if (auto fault = take_fault(*state, key, Phase::reserve)) {
       if (*fault == Fault::oom) {
         return ELLM_STATUS_RESOURCE_EXHAUSTED;
@@ -824,7 +829,7 @@ ellm_status prepare_thunk(const ellm_prepare_desc *desc) noexcept {
     if (batch_status != ELLM_STATUS_OK) {
       return batch_status;
     }
-    const CommandKey key = key_from_batch(*desc->batch, desc->epoch);
+    const CommandKey key = key_from_batch(*state, *desc->batch, desc->epoch);
     if (auto fault = take_fault(*state, key, Phase::prepare)) {
       if (*fault == Fault::failed_prepare || *fault == Fault::oom) {
         return ELLM_STATUS_RESOURCE_EXHAUSTED;

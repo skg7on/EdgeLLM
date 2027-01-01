@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -44,6 +45,7 @@ struct Evaluation {
   bool base_clean = true;
   bool legal = true;
   bool prefix_clean = false;
+  bool valid = false;
   FailureSignature observed;
   std::size_t target_episode = 0;
   std::string trace_digest;
@@ -108,45 +110,52 @@ InjectedStream apply_injection(const EpisodeOutcome &outcome,
   std::vector<Transition> mutated = outcome.rows;
   if (injection.kind == InjectionKind::illegal_reclaim) {
     std::size_t lease_index = 0;
-    bool found = false;
+    bool lease_found = false;
     for (std::size_t index = 0; index < mutated.size(); ++index) {
       if (mutated[index].kind == TransitionKind::lease_acquire &&
           mutated[index].request == result.target_ordinal) {
         lease_index = index;
-        found = true;
+        lease_found = true;
         break;
       }
     }
-    if (!found) {
+    if (!lease_found) {
       return result;
     }
     const Transition lease = mutated[lease_index];
-    std::uint64_t device = 0;
-    for (const Transition &row : mutated) {
-      if (row.kind == TransitionKind::allocate &&
-          row.allocation == lease.allocation) {
-        device = row.device;
+    std::size_t fence_index = 0;
+    bool fence_found = false;
+    for (std::size_t index = lease_index + 1; index < mutated.size(); ++index) {
+      if (mutated[index].kind == TransitionKind::fence &&
+          mutated[index].request == lease.request &&
+          mutated[index].command == lease.command &&
+          mutated[index].allocation != 0) {
+        fence_index = index;
+        fence_found = true;
+        break;
       }
     }
-    if (device == 0) {
+    if (!fence_found) {
       return result;
     }
+    const Transition fence = mutated[fence_index];
     Transition bad;
     bad.kind = TransitionKind::reclaim;
-    bad.request = lease.request;
-    bad.slot = lease.slot;
-    bad.generation = lease.generation;
-    bad.epoch = lease.epoch;
-    bad.command = lease.command;
-    bad.allocation = lease.allocation;
-    bad.allocation_generation = lease.allocation_generation;
+    bad.request = fence.request;
+    bad.slot = fence.slot;
+    bad.generation = fence.generation;
+    bad.epoch = fence.epoch;
+    bad.command = fence.command;
+    bad.device = fence.device;
+    bad.allocation = fence.allocation;
+    bad.allocation_generation = fence.allocation_generation;
     bad.proof = proof_fenced | proof_physical_release;
-    bad.proof_device = device;
-    bad.proof_allocation = lease.allocation;
-    bad.proof_generation = lease.allocation_generation;
-    result.inserted_index = lease_index + 1;
-    mutated.insert(
-        mutated.begin() + static_cast<std::ptrdiff_t>(lease_index + 1), bad);
+    bad.proof_device = fence.device;
+    bad.proof_allocation = fence.allocation;
+    bad.proof_generation = fence.allocation_generation;
+    result.inserted_index = fence_index;
+    mutated.insert(mutated.begin() + static_cast<std::ptrdiff_t>(fence_index),
+                   bad);
   } else {
     std::size_t terminal_index = 0;
     bool found = false;
@@ -200,9 +209,103 @@ InjectedStream apply_injection(const EpisodeOutcome &outcome,
   return result;
 }
 
+bool is_known_phase(std::string_view phase) {
+  constexpr std::string_view kPhases[] = {
+      "admission", "reserve",  "submit",   "cancel",      "deadline",
+      "preempt",   "stop",     "progress", "publication", "delivery",
+      "fence",     "decision", "retire",   "reclaim",     "rollback",
+      "teardown",  "release",  "settle",   "allocation",  "lease",
+      "snapshot",  "detach",   "pressure", "device_ready"};
+  for (const std::string_view known : kPhases) {
+    if (phase == known) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool validate_references(const Scenario &scenario,
+                         const FailureSignature &signature) {
+  std::set<std::uint64_t> arrivals;
+  for (const Episode &episode : scenario.episodes) {
+    for (const ScheduledAction &action : episode.actions) {
+      if (const auto *arrival =
+              std::get_if<mock::ArrivalAction>(&action.action)) {
+        arrivals.insert(arrival->arrival_id);
+      }
+    }
+  }
+  if (!signature.phase.empty() && !is_known_phase(signature.phase)) {
+    return false;
+  }
+  if (signature.target_arrival != 0 &&
+      arrivals.count(signature.target_arrival) == 0) {
+    return false;
+  }
+  for (const Injection &injection : scenario.injections) {
+    if (arrivals.count(injection.arrival_id) == 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+Episode shifted_episode_for_test(const Episode &episode) {
+  Episode shifted = episode;
+  for (ScheduledAction &action : shifted.actions) {
+    if (std::holds_alternative<mock::ShutdownAction>(action.action)) {
+      action.tick += 1;
+    }
+  }
+  return shifted;
+}
+
+bool run_second_pass(const Scenario &scenario,
+                     std::vector<EpisodeOutcome> &outcomes) {
+  outcomes.clear();
+  for (const Episode &episode : scenario.episodes) {
+    const Episode executed = scenario.second_pass_shift_for_test
+                                 ? shifted_episode_for_test(episode)
+                                 : episode;
+    RunOptions options;
+    options.faults = episode.faults;
+    options.eos = episode.eos;
+    MemorySink sink;
+    auto summary = run(scenario.profile, executed.actions, sink, options);
+    if (!summary) {
+      return false;
+    }
+    EpisodeOutcome outcome;
+    outcome.rows = sink.rows();
+    outcome.summary = summary.value();
+    for (const auto &[arrival, ordinal] : outcome.summary.arrival_ordinals) {
+      outcome.arrival_ordinals[arrival] = ordinal;
+    }
+    outcome.base_clean = outcome.summary.ok && outcome.summary.violations == 0;
+    outcomes.push_back(std::move(outcome));
+  }
+  return true;
+}
+
+std::uint64_t arrival_of_request(
+    const std::map<std::uint64_t, std::uint64_t> &arrival_ordinals,
+    std::uint64_t request_ordinal) {
+  for (const auto &[arrival, ordinal] : arrival_ordinals) {
+    if (ordinal == request_ordinal) {
+      return arrival;
+    }
+  }
+  return 0;
+}
+
 Evaluation evaluate(const Scenario &scenario,
                     const FailureSignature &signature) {
   Evaluation eval;
+  if (!validate_references(scenario, signature)) {
+    eval.legal = false;
+    eval.base_clean = false;
+    return eval;
+  }
   std::vector<EpisodeOutcome> outcomes;
   if (!run_base(scenario, outcomes)) {
     eval.base_clean = false;
@@ -217,10 +320,16 @@ Evaluation evaluate(const Scenario &scenario,
   eval.trace_digest = eval_digest(outcomes);
   const Checker::Limits limits{scenario.profile.application_bytes,
                                scenario.profile.slot_limit};
+
+  // 1. Synthetic observation injections.
   for (std::size_t episode_index = 0; episode_index < outcomes.size();
        ++episode_index) {
     const EpisodeOutcome &outcome = outcomes[episode_index];
     for (const Injection &injection : scenario.injections) {
+      if (signature.target_arrival != 0 &&
+          injection.arrival_id != signature.target_arrival) {
+        continue;
+      }
       const InjectedStream injected =
           apply_injection(outcome, injection, limits);
       if (injected.dangling) {
@@ -234,7 +343,6 @@ Evaluation evaluate(const Scenario &scenario,
       const Violation &violation = *injected.violation;
       const std::size_t row_index =
           violation.seq > 0 ? static_cast<std::size_t>(violation.seq - 1) : 0;
-      Transition violating = injected.violating_row;
       if (row_index < injected.inserted_index) {
         continue;
       }
@@ -242,24 +350,129 @@ Evaluation evaluate(const Scenario &scenario,
         continue;
       }
       if (!signature.phase.empty() &&
-          phase_for_kind(violating.kind) != signature.phase) {
+          phase_for_kind(injected.violating_row.kind) != signature.phase) {
         continue;
       }
-      if (signature.target_arrival != 0 &&
-          violating.request != injected.target_ordinal) {
+      if (!signature.differing_field.empty()) {
         continue;
       }
-      if (!signature.differing_field.empty() &&
-          signature.differing_field != "row") {
+      if (injected.violating_row.request != injected.target_ordinal) {
         continue;
       }
       eval.reproduced = true;
       eval.prefix_clean = injected.prefix_clean;
+      eval.valid = eval.base_clean && injected.prefix_clean;
       eval.observed.code = violation.code;
-      eval.observed.phase = std::string(phase_for_kind(violating.kind));
+      eval.observed.phase =
+          std::string(phase_for_kind(injected.violating_row.kind));
       eval.observed.target_arrival = injection.arrival_id;
       eval.target_episode = episode_index;
       return eval;
+    }
+  }
+
+  // 2. Observed invariant violation in a clean-input trace.
+  if (signature.differing_field.empty()) {
+    for (std::size_t episode_index = 0; episode_index < outcomes.size();
+         ++episode_index) {
+      const EpisodeOutcome &outcome = outcomes[episode_index];
+      if (!outcome.summary.first_violation) {
+        continue;
+      }
+      const Violation &violation = *outcome.summary.first_violation;
+      if (violation.code != signature.code) {
+        continue;
+      }
+      if (violation.seq == 0 || violation.seq > outcome.rows.size()) {
+        continue;
+      }
+      const Transition &row =
+          outcome.rows[static_cast<std::size_t>(violation.seq - 1)];
+      const std::string phase = std::string(phase_for_kind(row.kind));
+      if (!signature.phase.empty() && phase != signature.phase) {
+        continue;
+      }
+      const std::uint64_t request =
+          row.request != 0 ? row.request : violation.request;
+      const std::uint64_t arrival =
+          arrival_of_request(outcome.arrival_ordinals, request);
+      if (signature.target_arrival != 0 &&
+          arrival != signature.target_arrival) {
+        continue;
+      }
+      Checker checker(limits);
+      bool prefix_ok = true;
+      for (std::size_t index = 0;
+           index + 1 < static_cast<std::size_t>(violation.seq); ++index) {
+        if (checker.observe(outcome.rows[index])) {
+          prefix_ok = false;
+          break;
+        }
+      }
+      eval.reproduced = true;
+      eval.prefix_clean = prefix_ok;
+      eval.valid = prefix_ok;
+      eval.observed.code = violation.code;
+      eval.observed.phase = phase;
+      eval.observed.target_arrival = arrival;
+      eval.target_episode = episode_index;
+      return eval;
+    }
+  }
+
+  // 3. Observed trace divergence between two independent executions.
+  if (!signature.differing_field.empty() && eval.base_clean) {
+    std::vector<EpisodeOutcome> second;
+    if (run_second_pass(scenario, second) && second.size() == outcomes.size()) {
+      eval.trace_digest = sha256_hex(eval.trace_digest + eval_digest(second));
+      for (std::size_t episode_index = 0; episode_index < outcomes.size();
+           ++episode_index) {
+        const RowMismatch mismatch = compare_traces(
+            outcomes[episode_index].rows, second[episode_index].rows);
+        if (mismatch.equal) {
+          continue;
+        }
+        if (mismatch.field != signature.differing_field) {
+          return eval;
+        }
+        Transition row;
+        if (mismatch.index >= outcomes[episode_index].rows.size()) {
+          if (!signature.phase.empty()) {
+            return eval;
+          }
+        } else {
+          row = outcomes[episode_index].rows[mismatch.index];
+          const std::string phase = std::string(phase_for_kind(row.kind));
+          if (!signature.phase.empty() && phase != signature.phase) {
+            return eval;
+          }
+          eval.observed.phase = phase;
+        }
+        const std::uint64_t arrival = arrival_of_request(
+            outcomes[episode_index].arrival_ordinals, row.request);
+        if (signature.target_arrival != 0 &&
+            arrival != signature.target_arrival) {
+          return eval;
+        }
+        Checker checker_a(limits);
+        Checker checker_b(limits);
+        bool prefix_ok = true;
+        for (std::size_t index = 0; index < mismatch.index; ++index) {
+          if (checker_a.observe(outcomes[episode_index].rows[index]) ||
+              checker_b.observe(second[episode_index].rows[index])) {
+            prefix_ok = false;
+            break;
+          }
+        }
+        eval.reproduced = true;
+        eval.prefix_clean = prefix_ok;
+        eval.valid = prefix_ok;
+        eval.observed.code = signature.code;
+        eval.observed.target_arrival = arrival;
+        eval.observed.differing_field = mismatch.field;
+        eval.target_episode = episode_index;
+        return eval;
+      }
     }
   }
   return eval;
@@ -272,10 +485,11 @@ bool reproduces_failure(const Scenario &scenario,
                         std::string *detail) {
   const Evaluation eval = evaluate(scenario, signature);
   if (!eval.reproduced && detail != nullptr) {
-    *detail =
-        eval.base_clean ? "signature not reproduced" : "base trace failed";
+    *detail = eval.legal ? (eval.base_clean ? "signature not reproduced"
+                                            : "base trace failed")
+                         : "invalid failure references";
   }
-  return eval.reproduced && eval.base_clean && eval.legal;
+  return eval.reproduced && eval.valid && eval.legal;
 }
 
 Result<Reproducer> minimize(const Scenario &scenario,
@@ -293,8 +507,8 @@ Result<Reproducer> minimize(const Scenario &scenario,
   const Evaluation original = evaluate(scenario, signature);
   result.reproduces = original.reproduced;
   result.predecessor_passes =
-      original.reproduced && original.base_clean && original.prefix_clean;
-  if (!original.reproduced ||
+      original.reproduced && original.valid && original.legal;
+  if (!original.reproduced || !original.valid || !original.legal ||
       original.target_episode >= scenario.episodes.size()) {
     result.reduction_complete = false;
     return ok(result);
@@ -307,7 +521,7 @@ Result<Reproducer> minimize(const Scenario &scenario,
   };
   const auto reproduces_candidate = [&](const Scenario &candidate) {
     const Evaluation evaluation = evaluate(candidate, signature);
-    return evaluation.reproduced && evaluation.base_clean && evaluation.legal;
+    return evaluation.reproduced && evaluation.valid && evaluation.legal;
   };
   std::vector<mock::ScheduledAction> actions =
       scenario.episodes[target_episode].actions;
@@ -343,7 +557,8 @@ Result<Reproducer> minimize(const Scenario &scenario,
   const Evaluation recheck_a = evaluate(minimized, signature);
   const Evaluation recheck_b = evaluate(minimized, signature);
   const bool recheck_ok = recheck_a.reproduced && recheck_b.reproduced &&
-                          recheck_a.base_clean && recheck_b.base_clean &&
+                          recheck_a.valid && recheck_b.valid &&
+                          recheck_a.legal && recheck_b.legal &&
                           recheck_a.trace_digest == recheck_b.trace_digest;
   bool no_removable = recheck_ok;
   if (recheck_ok) {
