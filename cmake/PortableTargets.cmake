@@ -70,7 +70,11 @@ target_link_libraries(edgellm_core PUBLIC Threads::Threads)
 set_source_files_properties(src/model/sha256.cpp PROPERTIES
   COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 
-add_library(edgellm_mock STATIC backends/mock/registration.cpp)
+add_library(edgellm_mock STATIC
+  backends/mock/registration.cpp
+  backends/mock/clock.cpp
+  backends/mock/executor.cpp
+  backends/mock/faults.cpp)
 edgellm_configure_cxx(edgellm_mock PUBLIC)
 target_include_directories(edgellm_mock PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/backends")

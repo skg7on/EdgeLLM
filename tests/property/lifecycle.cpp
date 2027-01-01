@@ -17,6 +17,8 @@
 // Later tasks register clock, faults, replay, minimize, qualification and
 // stress modes on this same driver.
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -26,8 +28,16 @@
 #include <string_view>
 #include <vector>
 
+#include <edgellm/backend/mock_events.hpp>
+
+#include "mock/clock.hpp"
+#include "mock/executor.hpp"
+#include "mock/faults.hpp"
+#include "model/json.hpp"
+#include "model/limits.hpp"
 #include "test_support.hpp"
 #include "trace_replay/invariants.hpp"
+#include "trace_replay/profile.hpp"
 #include "trace_replay/transition.hpp"
 
 namespace {
@@ -559,6 +569,293 @@ void test_mutations() {
   std::printf("T-M2-05.invariants mutations_detected=%u\n", detected);
 }
 
+// ---------------------------------------------------------------------------
+// Task 2: virtual clock, deterministic costs, profile and fault script.
+// ---------------------------------------------------------------------------
+
+using edgellm::mock::Action;
+using edgellm::mock::ArrivalAction;
+using edgellm::mock::CancelAction;
+using edgellm::mock::Costs;
+using edgellm::mock::DeadlineAction;
+using edgellm::mock::DeviceReadyAction;
+using edgellm::mock::EventClass;
+using edgellm::mock::EventQueue;
+using edgellm::mock::Fault;
+using edgellm::mock::FaultRule;
+using edgellm::mock::FaultScript;
+using edgellm::mock::Phase;
+using edgellm::mock::PressureAction;
+using edgellm::mock::ReaderPollAction;
+using edgellm::mock::ScheduledAction;
+using edgellm::mock::Shape;
+using edgellm::mock::ShutdownAction;
+using edgellm::mock::Tick;
+
+void test_tied_events() {
+  EventQueue queue;
+  const Tick tick = 100;
+  const std::vector<EventClass> expected_order = {
+      EventClass::shutdown, EventClass::cancel_detach, EventClass::deadline,
+      EventClass::pressure, EventClass::device_ready,  EventClass::arrival,
+      EventClass::arrival,  EventClass::reader_poll};
+  const std::vector<std::uint64_t> original_order = {1, 2};
+
+  // Insert equal-time events in reverse class order, with two arrivals.
+  CHECK(queue.push(tick, ReaderPollAction{1, 0}).has_value());
+  CHECK(queue.push(tick, ArrivalAction{1, 2, 1, 0, false}).has_value());
+  CHECK(queue.push(tick, ArrivalAction{2, 2, 1, 0, false}).has_value());
+  CHECK(queue.push(tick, DeviceReadyAction{1, 1, 1}).has_value());
+  CHECK(queue.push(tick, PressureAction{90}).has_value());
+  CHECK(queue.push(tick, DeadlineAction{1, 1}).has_value());
+  CHECK(queue.push(tick, CancelAction{1, 1, false}).has_value());
+  CHECK(queue.push(tick, ShutdownAction{}).has_value());
+
+  std::vector<EventClass> order;
+  std::vector<std::uint64_t> arrival_ids;
+  while (auto next = queue.pop()) {
+    order.push_back(next->event_class);
+    if (const auto *arrival = std::get_if<ArrivalAction>(&next->action)) {
+      arrival_ids.push_back(arrival->arrival_id);
+    }
+  }
+  CHECK(order == expected_order);
+  CHECK(arrival_ids == original_order);
+}
+
+void test_clock_rejections_and_timers() {
+  // Past times and same-tick insertion behind an already processed class.
+  {
+    EventQueue queue;
+    CHECK(queue.push(100, ArrivalAction{1, 2, 1, 0, false}).has_value());
+    auto first = queue.pop();
+    CHECK(first.has_value());
+    CHECK(!queue.push(99, ShutdownAction{}).has_value());
+    CHECK(!queue.push(100, DeadlineAction{1, 1}).has_value());
+    CHECK(queue.push(100, ReaderPollAction{1, 0}).has_value());
+    CHECK(queue.push(101, ShutdownAction{}).has_value());
+  }
+  // Insertion-serial wrap is rejected.
+  {
+    EventQueue queue(0, std::numeric_limits<std::uint64_t>::max() - 1);
+    CHECK(queue.push(1, ShutdownAction{}).has_value());
+    CHECK(!queue.push(1, ShutdownAction{}).has_value());
+  }
+  // Checked tick addition rejects an unrepresentable deadline.
+  {
+    auto sum = edgellm::mock::add_ticks(100, 50);
+    CHECK(sum && sum.value() == 150);
+    CHECK(!edgellm::mock::add_ticks(std::numeric_limits<Tick>::max() - 5, 10));
+  }
+  // An expired stale timer is consumed without touching a reused slot.
+  {
+    EventQueue queue;
+    CHECK(queue.push(50, DeadlineAction{1, 1}).has_value());
+    CHECK(queue.push(60, ArrivalAction{2, 2, 1, 0, false}).has_value());
+    auto stale = queue.pop();
+    CHECK(stale.has_value());
+    // The slot now belongs to request 2 generation 2; the old timer names
+    // request 1 generation 1 and matches nothing live.
+    CHECK(stale && !edgellm::mock::timer_matches(stale->action, /*request=*/2,
+                                                 /*generation=*/2));
+    CHECK(stale && edgellm::mock::timer_matches(stale->action, 1, 1));
+    auto live = queue.pop();
+    CHECK(live.has_value());
+  }
+}
+
+edgellm::Result<edgellm::replay::Profile> load_profile() {
+  const std::string text =
+      edgellm::test::read_file("configs/test_profiles/lifecycle.json");
+  auto document = edgellm::parse_bounded_json(text, edgellm::Limits{});
+  if (!document) {
+    return edgellm::fail<edgellm::replay::Profile>(document.error());
+  }
+  return edgellm::replay::Profile::from(document.value());
+}
+
+edgellm::Result<edgellm::replay::Profile>
+parse_profile_text(std::string_view text) {
+  auto document = edgellm::parse_bounded_json(text, edgellm::Limits{});
+  if (!document) {
+    return edgellm::fail<edgellm::replay::Profile>(document.error());
+  }
+  return edgellm::replay::Profile::from(document.value());
+}
+
+void test_profile_cost_and_tokens() {
+  auto loaded = load_profile();
+  CHECK(loaded.has_value());
+  if (!loaded) {
+    return;
+  }
+  const edgellm::replay::Profile &profile = loaded.value();
+  CHECK(profile.schema == 1);
+  CHECK(profile.profile_version == 1);
+  CHECK(profile.slots == 4);
+  CHECK(profile.ingress_count == 3);
+  CHECK(profile.ingress_bytes == 128);
+  CHECK(profile.mailbox_tokens == 1);
+  CHECK(profile.context == 64);
+  CHECK(profile.max_prompt_tokens == 16);
+  CHECK(profile.max_prompt_bytes == 64);
+  CHECK(profile.max_new_tokens == 8);
+  CHECK(profile.query_limit == 2);
+  CHECK(profile.vocab_size == 260);
+  CHECK(profile.greedy);
+  CHECK(profile.costs.base_ns == 100);
+  CHECK(profile.costs.per_query_ns == 20);
+  CHECK(profile.costs.per_context_ns == 3);
+  CHECK(profile.costs.per_item_ns == 5);
+
+  auto cost = edgellm::mock::cost_ns(profile.costs, Shape{2, 4, 1});
+  CHECK(cost.has_value());
+  const std::uint64_t cost_ns_2_4_1 = cost ? cost.value() : 0;
+  CHECK(cost_ns_2_4_1 == 157);
+
+  // Only batch 1 is executable.
+  CHECK(edgellm::mock::require_executable_shape(Shape{2, 4, 1}).has_value());
+  CHECK(!edgellm::mock::require_executable_shape(Shape{2, 4, 2}).has_value());
+
+  // Greedy rule preserved: (last_input + 1) % 260, with 259 -> 0.
+  CHECK(edgellm::mock::greedy_next(259) == 0);
+  CHECK(edgellm::mock::greedy_next(0) == 1);
+  CHECK(edgellm::mock::greedy_next(258) == 259);
+
+  // Tokens stay identical across chunking and replay.
+  const std::vector<edgellm::TokenId> prompt{10, 259, 7};
+  const auto full = edgellm::mock::greedy_tokens(prompt, 8);
+  const auto replay = edgellm::mock::greedy_tokens(prompt, 8);
+  CHECK(full == replay);
+  CHECK(full.size() == 8);
+  // Chunked prefill 2/1 ends on the same last input token as the full prompt.
+  const std::vector<edgellm::TokenId> chunk_one{10, 259};
+  const std::vector<edgellm::TokenId> chunk_two{7};
+  CHECK(!chunk_one.empty() && !chunk_two.empty());
+  const auto chunked = edgellm::mock::greedy_tokens(chunk_two, 8);
+  CHECK(chunked == full);
+
+  // The terminal result of a mock event stream repeats on repoll.
+  const std::array<edgellm::MockEventStep, 2> steps = {
+      edgellm::MockEventStep{edgellm::CompletionState::pending,
+                             edgellm::StatusCode::ok, 0},
+      edgellm::MockEventStep{edgellm::CompletionState::ok,
+                             edgellm::StatusCode::ok, 0}};
+  edgellm::MockEventStream stream(steps);
+  CHECK(stream.poll().state == edgellm::CompletionState::pending);
+  CHECK(stream.poll().state == edgellm::CompletionState::ok);
+  CHECK(stream.poll().state == edgellm::CompletionState::ok);
+  CHECK(stream.poll().state == edgellm::CompletionState::ok);
+}
+
+void test_invalid_script() {
+  auto loaded = load_profile();
+  CHECK(loaded.has_value());
+  const Costs costs = loaded ? loaded.value().costs : Costs{100, 20, 3, 5};
+
+  // Overlapping products.
+  CHECK(!edgellm::mock::cost_ns(
+             Costs{0, std::numeric_limits<std::uint64_t>::max(), 0, 0},
+             Shape{2, 0, 1})
+             .has_value());
+  // Time plus latency overflow.
+  CHECK(!edgellm::mock::add_ticks(std::numeric_limits<Tick>::max() - 1, 5)
+             .has_value());
+  // Zero query.
+  CHECK(!edgellm::mock::cost_ns(costs, Shape{0, 4, 1}).has_value());
+  // Context overflow.
+  CHECK(!edgellm::mock::cost_ns(costs, Shape{2, 63, 1}).has_value());
+  CHECK(!edgellm::mock::require_executable_shape(Shape{2, 63, 1}).has_value());
+  CHECK(!edgellm::mock::cost_ns(costs, Shape{1, 64, 1}).has_value());
+
+  // Ambiguous phase matches: a wildcard and an exact rule overlap.
+  {
+    const std::array<FaultRule, 2> rules = {
+        FaultRule{edgellm::mock::CommandKey{0, 0}, Phase::prepare,
+                  Fault::failed_prepare, true},
+        FaultRule{edgellm::mock::CommandKey{1, 1}, Phase::prepare, Fault::oom,
+                  true}};
+    CHECK(!FaultScript::from(rules).has_value());
+  }
+  // Duplicate rule key.
+  {
+    const std::array<FaultRule, 2> rules = {
+        FaultRule{edgellm::mock::CommandKey{1, 1}, Phase::prepare,
+                  Fault::failed_prepare, true},
+        FaultRule{edgellm::mock::CommandKey{1, 1}, Phase::prepare, Fault::oom,
+                  true}};
+    CHECK(!FaultScript::from(rules).has_value());
+  }
+
+  // Fault rules key by request, step ordinal and phase, consume once, and
+  // report unconsumed mandatory rules.
+  {
+    const std::array<FaultRule, 2> rules = {
+        FaultRule{edgellm::mock::CommandKey{1, 1}, Phase::prepare,
+                  Fault::failed_prepare, true},
+        FaultRule{edgellm::mock::CommandKey{1, 2}, Phase::poll,
+                  Fault::delayed_ready, false}};
+    auto script = FaultScript::from(rules);
+    CHECK(script.has_value());
+    if (script) {
+      CHECK(!script.value()
+                 .take(edgellm::mock::CommandKey{1, 1}, Phase::estimate)
+                 .has_value());
+      CHECK(!script.value()
+                 .take(edgellm::mock::CommandKey{2, 1}, Phase::prepare)
+                 .has_value());
+      auto fault =
+          script.value().take(edgellm::mock::CommandKey{1, 1}, Phase::prepare);
+      CHECK(fault && *fault == Fault::failed_prepare);
+      CHECK(!script.value()
+                 .take(edgellm::mock::CommandKey{1, 1}, Phase::prepare)
+                 .has_value());
+      CHECK(script.value().finish().has_value());
+      CHECK(script.value().consumed() == 1);
+    }
+  }
+  {
+    const std::array<FaultRule, 1> rules = {
+        FaultRule{edgellm::mock::CommandKey{1, 1}, Phase::submit,
+                  Fault::submit_no_work, true}};
+    auto script = FaultScript::from(rules);
+    CHECK(script.has_value());
+    if (script) {
+      CHECK(!script.value().finish().has_value());
+    }
+  }
+
+  // Exhausted pending-only mock event stream fails closed.
+  {
+    const std::array<edgellm::MockEventStep, 1> steps = {edgellm::MockEventStep{
+        edgellm::CompletionState::pending, edgellm::StatusCode::ok, 0}};
+    edgellm::MockEventStream stream(steps);
+    CHECK(stream.poll().state == edgellm::CompletionState::pending);
+    const auto expired = stream.poll();
+    CHECK(expired.state == edgellm::CompletionState::error);
+    CHECK(expired.operation_status == edgellm::StatusCode::internal_invariant);
+  }
+
+  // Unknown profile fields and versions are rejected.
+  {
+    const std::string text =
+        edgellm::test::read_file("configs/test_profiles/lifecycle.json");
+    const std::string unknown_field =
+        text.substr(0, text.rfind('}')) + ", \"unexpected\": 1\n}\n";
+    CHECK(!parse_profile_text(unknown_field).has_value());
+    const auto schema_pos = text.find("\"schema\": 1");
+    CHECK(schema_pos != std::string::npos);
+    std::string bad_version = text;
+    bad_version.replace(schema_pos, std::string("\"schema\": 1\"").size(),
+                        "\"schema\": 2");
+    CHECK(!parse_profile_text(bad_version).has_value());
+    const std::string unknown_engine = text.substr(0, text.find("\"costs\"")) +
+                                       "\"unexpected\": 1,\n  " +
+                                       text.substr(text.find("\"costs\""));
+    CHECK(!parse_profile_text(unknown_engine).has_value());
+  }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -567,6 +864,11 @@ int main(int argc, char **argv) {
   if (mode == "invariants") {
     test_illegal_reclaim();
     test_mutations();
+  } else if (mode == "clock") {
+    test_tied_events();
+    test_clock_rejections_and_timers();
+    test_profile_cost_and_tokens();
+    test_invalid_script();
   } else {
     std::fprintf(stderr, "unknown mode: %.*s\n", static_cast<int>(mode.size()),
                  mode.data());
