@@ -264,7 +264,13 @@ The `linux-arm64-debug`, `linux-arm64-release`, `linux-arm64-asan`, and
 `linux-arm64-tsan` presets build the portable core with `EDGELLM_MLX=OFF`. The
 ASan preset enables AddressSanitizer and UndefinedBehaviorSanitizer; the TSan
 preset enables ThreadSanitizer separately. These presets are intended for a
-native ARM64 Linux host.
+native ARM64 Linux host. The `linux-arm64-asan` test preset sets
+`ASAN_OPTIONS=detect_stack_use_after_return=0`: Ubuntu 24.04's GCC 13.3 on
+aarch64 enables that check by default and never frees its fake stack frames
+([GCC PR 120475](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=120475),
+[Ubuntu #2142105](https://bugs.launchpad.net/ubuntu/+source/gcc-14/+bug/2142105)),
+which makes the instrumented suite hundreds of times slower. GCC 13.4 and
+later contain the fix.
 
 `.github/workflows/linux-arm64-ci.yml` runs them on GitHub's ARM64 Ubuntu runner
 (`ubuntu-24.04-arm`). It installs Ninja and clang-format 20.1.8, runs each preset
