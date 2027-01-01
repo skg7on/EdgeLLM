@@ -28,6 +28,25 @@
 
 namespace edgellm {
 
+// Storage bounds shared with the built-in backend MemoryTracker
+// (backends/common/memory_report.hpp). The core reserves the per-device
+// tracker's table and the worker's simultaneous report buffers in the static
+// host baseline before any device is opened, so both sides use these values.
+inline constexpr std::size_t kMemoryTrackerMaxAllocations = 128;
+inline constexpr std::size_t kMemoryTrackerMaxChanges = 512;
+// Per-allocation slot allowance covering subject, serial, generation, class
+// and capacity with alignment padding.
+inline constexpr std::size_t kMemoryTrackerSlotBytes = 48;
+// Fixed tracker counters (device lifetime, live/peak/high-water bytes, serial
+// and log indices).
+inline constexpr std::size_t kMemoryTrackerCounterBytes = 128;
+
+[[nodiscard]] constexpr std::size_t memory_tracker_storage_bytes() noexcept {
+  return kMemoryTrackerMaxAllocations * kMemoryTrackerSlotBytes +
+         kMemoryTrackerMaxChanges * sizeof(ellm_memory_change) +
+         kMemoryTrackerCounterBytes;
+}
+
 // Validated, bounded, owned copy of one ELLM_FEATURE_MEMORY_REPORT response.
 // `from` proves the descriptor size, tag, reserved fields, pointer/count
 // pairs, device owner, change-record generations and monotonic serials before

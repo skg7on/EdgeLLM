@@ -413,15 +413,22 @@ ellm_status load_model_thunk(const ellm_load_model_desc *desc) noexcept {
     const std::string fixture_path =
         backend::sized_string(source.fixture_path, source.fixture_path_size);
 
-    auto manifest = backend::read_whole_file(manifest_path);
-    if (!manifest) {
-      return abi_status(manifest.error());
+    // Release the manifest text before staging the weight inputs so the only
+    // simultaneous large buffers during dequantization are the index and
+    // tensor blob accounted by the load quote.
+    ModelSpec spec;
+    {
+      auto manifest = backend::read_whole_file(manifest_path);
+      if (!manifest) {
+        return abi_status(manifest.error());
+      }
+      auto parsed = parse_model_spec(manifest.value(), Limits{});
+      if (!parsed) {
+        return abi_status(parsed.error());
+      }
+      spec = std::move(parsed).value();
     }
-    auto spec = parse_model_spec(manifest.value(), Limits{});
-    if (!spec) {
-      return abi_status(spec.error());
-    }
-    if (!accepted_recipe(spec.value())) {
+    if (!accepted_recipe(spec)) {
       return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
     }
     auto index = backend::read_whole_file(fixture_path + "/weights/index.json");
@@ -432,8 +439,7 @@ ellm_status load_model_thunk(const ellm_load_model_desc *desc) noexcept {
     if (!blob) {
       return abi_status(blob.error());
     }
-    auto weights =
-        cpuref::load_tiny_weights(spec.value(), index.value(), blob.value());
+    auto weights = cpuref::load_tiny_weights(spec, index.value(), blob.value());
     if (!weights) {
       return abi_status(weights.error());
     }
@@ -460,7 +466,7 @@ ellm_status load_model_thunk(const ellm_load_model_desc *desc) noexcept {
     }
     try {
       auto record = std::make_unique<ModelState>();
-      record->spec = std::move(spec).value();
+      record->spec = std::move(spec);
       record->weights = std::move(weights).value();
       record->resident_bytes = bytes;
       state->resident_bytes += record->resident_bytes;
@@ -1057,6 +1063,8 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
         }
         const std::string manifest_path = backend::sized_string(
             report.source->manifest_path, report.source->manifest_path_size);
+        const std::string fixture_path = backend::sized_string(
+            report.source->fixture_path, report.source->fixture_path_size);
         auto manifest = backend::read_whole_file(manifest_path);
         if (!manifest) {
           return abi_status(manifest.error());
@@ -1077,8 +1085,26 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
         if (!resident) {
           return ELLM_STATUS_RESOURCE_EXHAUSTED;
         }
-        return backend::write_quote(report.estimate_out, resident.value(), 0, 0,
-                                    0);
+        // The load keeps the parsed index and the raw tensor blob alive
+        // simultaneously while dequantizing; quote their combined storage as
+        // the temporary staging peak.
+        auto index_bytes =
+            backend::file_size(fixture_path + "/weights/index.json");
+        if (!index_bytes) {
+          return abi_status(index_bytes.error());
+        }
+        auto blob_bytes =
+            backend::file_size(fixture_path + "/weights/tensors.bin");
+        if (!blob_bytes) {
+          return abi_status(blob_bytes.error());
+        }
+        auto staging = detail::checked_add(
+            index_bytes.value(), blob_bytes.value(), "cpu_ref: load staging");
+        if (!staging) {
+          return ELLM_STATUS_RESOURCE_EXHAUSTED;
+        }
+        return backend::write_quote(report.estimate_out, resident.value(),
+                                    staging.value(), 0, 0);
       }
       case ELLM_MEMORY_REPORT_CHANGES:
         return state->memory.copy_changes(report);

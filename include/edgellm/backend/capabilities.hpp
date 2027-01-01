@@ -114,6 +114,12 @@ public:
   [[nodiscard]] ellm_handle device() const noexcept { return device_.get(); }
   [[nodiscard]] ellm_handle model() const noexcept { return model_.get(); }
 
+  // Releases the model and then the device explicitly through the backend and
+  // reports whether both closures were acknowledged. A refused release keeps
+  // the handle owned so a later call can retry; the destructor still attempts
+  // a best-effort close of anything left as a last resort.
+  [[nodiscard]] Result<void> close() noexcept;
+
   // Profile-level revalidation only: header, model identity, mode/layout,
   // batch/query ceilings and cursor bounds. Full descriptor validation is
   // `CheckedBatch::from`. No dispatch may occur before this check succeeds.

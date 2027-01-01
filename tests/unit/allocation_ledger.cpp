@@ -1069,6 +1069,223 @@ void test_teardown_sweeps_retiring() {
   CHECK(ledger.reclaim_retiring_on_teardown() == 0);
 }
 
+void test_prepared_alias_pins_record() {
+  // Preparing an alias of A pins A's backing record until publication or
+  // abort: retiring and reclaiming A in that interval cannot free its record
+  // index for a successor allocation B to reuse.
+  auto created = make_ledger(200, 4, 16, 16);
+  CHECK(created.has_value());
+  if (!created) {
+    return;
+  }
+  Ledger &ledger = *created.value();
+  const AllocationId a = make_id(1, 9, 1, 1);
+  auto a_set = publish_one(ledger, MemoryEstimate{20, 0, 1, 0},
+                           AllocationFact{a, AllocationClass::kv, 20});
+  CHECK(a_set.has_value());
+  if (!a_set) {
+    return;
+  }
+  auto alias_reservation = ledger.try_reserve(MemoryEstimate{0, 0, 0, 0});
+  CHECK(alias_reservation.has_value());
+  if (!alias_reservation) {
+    return;
+  }
+  const std::array<AllocationFact, 1> alias_facts{
+      AllocationFact{a, AllocationClass::kv, 20}};
+  auto prepared = ledger.prepare(alias_reservation.value(), alias_facts);
+  CHECK(prepared.has_value());
+  if (!prepared) {
+    alias_reservation.value().rollback();
+    return;
+  }
+  // A's pending alias reference keeps it live: the original retire does not
+  // make it retiring and a release proof cannot reclaim it.
+  ledger.retire(std::move(a_set.value()));
+  CHECK(ledger.snapshot().resident == 20);
+  CHECK(ledger.snapshot().retiring == 0);
+  auto proof = fenced(a);
+  CHECK(proof.has_value());
+  if (proof) {
+    auto early = ledger.reclaim(proof.value());
+    CHECK(!early.has_value());
+    if (!early) {
+      CHECK(early.error().code() == StatusCode::resource_exhausted);
+    }
+  }
+  auto pinned = ledger.allocation(a);
+  CHECK(pinned.has_value());
+  if (pinned) {
+    CHECK(!pinned->retiring);
+    CHECK(pinned->refs == 1 && pinned->cls == AllocationClass::kv);
+  }
+
+  // A successor allocation B gets its own record and keeps its own class and
+  // reference count even while the alias of A is still unpublished.
+  const AllocationId b = make_id(1, 9, 2, 1);
+  auto b_set = publish_one(ledger, MemoryEstimate{12, 0, 0, 0},
+                           AllocationFact{b, AllocationClass::weights, 12});
+  CHECK(b_set.has_value());
+  if (!b_set) {
+    return;
+  }
+  CHECK(ledger.snapshot().resident == 32);
+  auto b_state = ledger.allocation(b);
+  CHECK(b_state.has_value());
+  if (b_state) {
+    CHECK(b_state->cls == AllocationClass::weights);
+    CHECK(b_state->refs == 1 && b_state->slots == 0);
+  }
+
+  // Publishing the alias converts the pinned reference into the alias set's
+  // own reference; A keeps its class and only retires once the alias is
+  // retired too.
+  auto alias_set = prepared.value().publish();
+  auto a_state = ledger.allocation(a);
+  CHECK(a_state.has_value());
+  if (a_state) {
+    CHECK(!a_state->retiring);
+    CHECK(a_state->refs == 1 && a_state->cls == AllocationClass::kv);
+    CHECK(a_state->slots == 1);
+  }
+  CHECK(b_state.has_value());
+  auto b_after = ledger.allocation(b);
+  CHECK(b_after.has_value());
+  if (b_after) {
+    CHECK(b_after->cls == AllocationClass::weights);
+    CHECK(b_after->refs == 1 && b_after->slots == 0);
+  }
+  ledger.retire(std::move(alias_set));
+  CHECK(ledger.snapshot().retiring == 20);
+  if (proof) {
+    CHECK(ledger.reclaim(proof.value()).has_value());
+  }
+  CHECK(ledger.snapshot().resident == 12);
+  CHECK(ledger.snapshot().retiring == 0);
+
+  // Aborting a prepared alias drops the pinned reference so A can retire and
+  // reclaim normally afterwards.
+  const AllocationId c = make_id(1, 9, 3, 1);
+  auto c_set = publish_one(ledger, MemoryEstimate{8, 0, 0, 0},
+                           AllocationFact{c, AllocationClass::weights, 8});
+  CHECK(c_set.has_value());
+  if (!c_set) {
+    return;
+  }
+  auto abort_reservation = ledger.try_reserve(MemoryEstimate{0, 0, 0, 0});
+  CHECK(abort_reservation.has_value());
+  if (!abort_reservation) {
+    return;
+  }
+  const std::array<AllocationFact, 1> c_alias{
+      AllocationFact{c, AllocationClass::weights, 8}};
+  {
+    auto aborted = ledger.prepare(abort_reservation.value(), c_alias);
+    CHECK(aborted.has_value());
+  }
+  auto c_state = ledger.allocation(c);
+  CHECK(c_state.has_value());
+  if (c_state) {
+    CHECK(!c_state->retiring && c_state->refs == 1);
+  }
+  ledger.retire(std::move(c_set.value()));
+  CHECK(ledger.snapshot().retiring == 8);
+  auto c_proof = fenced(c);
+  CHECK(c_proof.has_value());
+  if (c_proof) {
+    CHECK(ledger.reclaim(c_proof.value()).has_value());
+  }
+  CHECK(ledger.snapshot().resident == 12);
+  CHECK(ledger.snapshot().retiring == 0);
+
+  // If the original owner retires while a prepared alias is pending and the
+  // preparation is then aborted, the backing record becomes retiring once the
+  // pinned reference is dropped.
+  const AllocationId d = make_id(1, 9, 4, 1);
+  auto d_set = publish_one(ledger, MemoryEstimate{8, 0, 0, 0},
+                           AllocationFact{d, AllocationClass::weights, 8});
+  CHECK(d_set.has_value());
+  if (!d_set) {
+    return;
+  }
+  auto last_reservation = ledger.try_reserve(MemoryEstimate{0, 0, 0, 0});
+  CHECK(last_reservation.has_value());
+  if (!last_reservation) {
+    return;
+  }
+  const std::array<AllocationFact, 1> d_alias{
+      AllocationFact{d, AllocationClass::weights, 8}};
+  {
+    auto aborted = ledger.prepare(last_reservation.value(), d_alias);
+    CHECK(aborted.has_value());
+    if (!aborted) {
+      return;
+    }
+    ledger.retire(std::move(d_set.value()));
+    CHECK(ledger.snapshot().retiring == 0);
+  }
+  CHECK(ledger.snapshot().retiring == 8);
+  auto d_proof = fenced(d);
+  CHECK(d_proof.has_value());
+  if (d_proof) {
+    CHECK(ledger.reclaim(d_proof.value()).has_value());
+  }
+  CHECK(ledger.snapshot().resident == 12);
+  CHECK(ledger.snapshot().retiring == 0);
+}
+
+void test_split_charge_sets_are_independent() {
+  // One report's charge set can be split by identity so an independently
+  // released allocation retires and reclaims without waiting for its sibling.
+  auto created = make_ledger(100, 2, 8, 8);
+  CHECK(created.has_value());
+  if (!created) {
+    return;
+  }
+  Ledger &ledger = *created.value();
+  const AllocationId root = make_id(1, 5, 1, 1);
+  const AllocationId scratch = make_id(1, 5, 2, 1);
+  const std::array<AllocationFact, 2> facts{
+      AllocationFact{root, AllocationClass::kv, 20},
+      AllocationFact{scratch, AllocationClass::execution, 6}};
+  auto combined = publish_facts(ledger, MemoryEstimate{20, 6, 1, 0}, facts);
+  CHECK(combined.has_value());
+  if (!combined) {
+    return;
+  }
+  const std::array<AllocationId, 1> matching{scratch};
+  ChargeSet scratch_set;
+  CHECK(ledger.split_charge(combined.value(), scratch_set, matching));
+  CHECK(combined.value().size() == 1 && scratch_set.size() == 1);
+  CHECK(combined.value().entries()[0].id == root);
+  CHECK(scratch_set.entries()[0].id == scratch);
+
+  // The scratch charge retires and reclaims with its own proof while the root
+  // charge stays live and resident.
+  ledger.retire(std::move(scratch_set));
+  CHECK(ledger.snapshot().retiring == 6);
+  auto scratch_proof = fenced(scratch);
+  CHECK(scratch_proof.has_value());
+  if (scratch_proof) {
+    CHECK(ledger.reclaim(scratch_proof.value()).has_value());
+  }
+  CHECK(ledger.snapshot().resident == 20);
+  CHECK(ledger.snapshot().retiring == 0);
+  auto root_state = ledger.allocation(root);
+  CHECK(root_state.has_value());
+  if (root_state) {
+    CHECK(!root_state->retiring && root_state->refs == 1);
+  }
+  ledger.retire(std::move(combined.value()));
+  CHECK(ledger.snapshot().retiring == 20);
+  auto root_proof = fenced(root);
+  CHECK(root_proof.has_value());
+  if (root_proof) {
+    CHECK(ledger.reclaim(root_proof.value()).has_value());
+  }
+  CHECK(ledger.snapshot().resident == 0 && ledger.snapshot().retiring == 0);
+}
+
 } // namespace
 
 int main() {
@@ -1090,5 +1307,7 @@ int main() {
   test_graph_cache_limits_and_reuse();
   test_same_batch_slot_conflict();
   test_teardown_sweeps_retiring();
+  test_prepared_alias_pins_record();
+  test_split_charge_sets_are_independent();
   return edgellm::test::failures == 0 ? 0 : 1;
 }

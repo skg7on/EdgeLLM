@@ -158,4 +158,20 @@ inline Result<std::string> read_whole_file(const std::string &path) {
   }
 }
 
+// Returns the byte size of a regular file without materializing its contents,
+// so a load quote can account for simultaneous staging inputs.
+inline Result<std::uint64_t> file_size(const std::string &path) {
+  std::ifstream input(path, std::ios::binary | std::ios::ate);
+  if (!input) {
+    return fail<std::uint64_t>(
+        Error(StatusCode::io_error, "cannot open " + path));
+  }
+  const std::streampos size = input.tellg();
+  if (size < 0) {
+    return fail<std::uint64_t>(
+        Error(StatusCode::io_error, "cannot stat " + path));
+  }
+  return ok(static_cast<std::uint64_t>(size));
+}
+
 } // namespace edgellm::backend

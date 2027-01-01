@@ -131,7 +131,12 @@ std::uint64_t host_baseline(const RawLimits &raw, std::uint32_t query_limit) {
                              256u;
   const std::uint64_t slots = static_cast<std::uint64_t>(raw.slots);
   const std::uint64_t ledger_rows = (slots + 4u) + 3u * (slots * 2u + 8u);
-  const std::uint64_t tables = ledger_rows * 128u + 256u * 88u + 96u + 4096u;
+  // Report storage: per-device tracker (128 slots x 48-byte allowance +
+  // 512 change records + 128 counters) plus the worker's simultaneous buffers
+  // (3 x 256 change records, 256 parsed changes, 2 x 4096-byte paths, report).
+  const std::uint64_t report = 128u * 48u + 512u * 88u + 128u +
+                               3u * 256u * 88u + 256u * 80u + 2u * 4096u + 256u;
+  const std::uint64_t tables = ledger_rows * 128u + report;
   return ingress + history + mailbox + controls + plan + tables;
 }
 

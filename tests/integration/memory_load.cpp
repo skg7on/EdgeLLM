@@ -27,6 +27,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <span>
@@ -34,6 +35,7 @@
 #include <utility>
 #include <vector>
 
+#include <common/memory_report.hpp>
 #include <edgellm/backend/capabilities.hpp>
 #include <edgellm/backend/registry.hpp>
 #include <edgellm/engine.hpp>
@@ -43,6 +45,7 @@
 #include "execution/memory_report.hpp"
 #include "runtime/engine_internal.hpp"
 #include "runtime/event_loop.hpp"
+#include "state/allocator.hpp"
 
 namespace {
 
@@ -112,6 +115,30 @@ ModelSource make_source() {
   return std::move(source).value();
 }
 
+std::uint64_t file_bytes(const std::string &path) {
+  std::ifstream input(path, std::ios::binary | std::ios::ate);
+  if (!input) {
+    std::terminate();
+  }
+  const std::streampos size = input.tellg();
+  if (size < 0) {
+    std::terminate();
+  }
+  return static_cast<std::uint64_t>(size);
+}
+
+// Independent staging expectation: the index and tensor blob are alive
+// simultaneously while the CPU reference backend dequantizes. Calculated from
+// the fixture files rather than read back from the backend quote.
+std::uint64_t expected_staging(const std::string &backend_id) {
+  if (backend_id != "cpu_ref") {
+    return 0;
+  }
+  const std::string root =
+      std::string(EDGELLM_SOURCE_DIR) + "/fixtures/tiny-gqa/weights/";
+  return file_bytes(root + "index.json") + file_bytes(root + "tensors.bin");
+}
+
 // Independent host allowance H: the same documented components computed
 // literally from the validated limits and query limit.
 std::uint64_t host_baseline(const RawLimits &raw, std::uint32_t query_limit) {
@@ -133,7 +160,12 @@ std::uint64_t host_baseline(const RawLimits &raw, std::uint32_t query_limit) {
       256u;
   const std::uint64_t slots = static_cast<std::uint64_t>(raw.slots);
   const std::uint64_t ledger_rows = (slots + 4u) + 3u * (slots * 2u + 8u);
-  const std::uint64_t tables = ledger_rows * 128u + 256u * 88u + 96u + 4096u;
+  // Report storage: per-device tracker (128 slots x 48-byte allowance +
+  // 512 change records + 128 counters) plus the worker's simultaneous buffers
+  // (3 x 256 change records, 256 parsed changes, 2 x 4096-byte paths, report).
+  const std::uint64_t report = 128u * 48u + 512u * 88u + 128u +
+                               3u * 256u * 88u + 256u * 80u + 2u * 4096u + 256u;
+  const std::uint64_t tables = ledger_rows * 128u + report;
   return ingress + history + mailbox + controls + plan + tables;
 }
 
@@ -185,7 +217,9 @@ enum class Fault {
   negotiation_error,
   shrunk_quote,
   empty_load_changes,
-  misattributed_load_subject
+  misattributed_load_subject,
+  inflated_load_margin,
+  quoted_load_slots
 };
 Fault g_fault = Fault::none;
 std::atomic<int> g_load_calls{0};
@@ -222,6 +256,16 @@ ellm_status wrap_telemetry(const ellm_telemetry_desc *desc) noexcept {
         report->tag == ELLM_MEMORY_REPORT_QUOTE_LOAD &&
         report->estimate_out != nullptr) {
       report->estimate_out->resident_delta /= 2;
+    }
+    if (g_fault == Fault::inflated_load_margin &&
+        report->tag == ELLM_MEMORY_REPORT_QUOTE_LOAD &&
+        report->estimate_out != nullptr) {
+      report->estimate_out->margin = 8192;
+    }
+    if (g_fault == Fault::quoted_load_slots &&
+        report->tag == ELLM_MEMORY_REPORT_QUOTE_LOAD &&
+        report->estimate_out != nullptr) {
+      report->estimate_out->slots = 4;
     }
     if (report->tag == ELLM_MEMORY_REPORT_CHANGES &&
         report->change_count_out != nullptr && report->changes != nullptr) {
@@ -278,8 +322,9 @@ start_engine(BackendRegistry registry, const std::string &id,
 }
 
 // B = independently calculated H + fixture weights W + simultaneous staging +
-// margin. B-1 is refused before any weight payload; B succeeds and settles the
-// temporary balance.
+// margin. The staging term is calculated from the fixture files, never from
+// the backend's quote. B-1 is refused before any weight payload; B succeeds
+// and settles the temporary balance.
 void test_load_boundary(const std::string &base_id) {
   const RawLimits raw = test_limits();
   const ModelSource source = make_source();
@@ -291,8 +336,10 @@ void test_load_boundary(const std::string &base_id) {
   }
   const MemoryEstimate quote = *quote_opt;
   const std::uint64_t host = host_baseline(raw, kQueryLimit);
-  const std::uint64_t boundary = host + quote.extra_resident_bytes +
-                                 quote.extra_peak_temp_bytes + kLoadMargin;
+  const std::uint64_t staging = expected_staging(base_id);
+  CHECK(quote.extra_peak_temp_bytes == staging);
+  const std::uint64_t boundary =
+      host + quote.extra_resident_bytes + staging + kLoadMargin;
   CHECK(quote.extra_resident_bytes > 0);
 
   const std::string wrapped = base_id + "_load";
@@ -348,7 +395,7 @@ void test_load_failure_paths(const std::string &base_id) {
   }
   const std::uint64_t boundary = host_baseline(raw, kQueryLimit) +
                                  quote_opt->extra_resident_bytes +
-                                 quote_opt->extra_peak_temp_bytes + kLoadMargin;
+                                 expected_staging(base_id) + kLoadMargin;
   const std::string wrapped = base_id + "_load";
 
   // A backend load failure releases the probed device cleanly.
@@ -414,6 +461,115 @@ void test_load_failure_paths(const std::string &base_id) {
   }
 }
 
+// The owner preserves every requirement the backend quoted. A larger quoted
+// margin raises the admission boundary and a quoted slot requirement beyond
+// the ledger slot limit is refused before any weight payload is read.
+void test_load_quote_requirements(const std::string &base_id) {
+  const RawLimits raw = test_limits();
+  const ModelSource source = make_source();
+  const std::string wrapped = base_id + "_load";
+  const std::uint64_t host = host_baseline(raw, kQueryLimit);
+
+  // A quoted 8,192-byte margin is admitted only at the boundary that includes
+  // it: the engine minimum of 256 bytes never reduces the backend quote.
+  constexpr std::uint64_t kQuotedMargin = 8192;
+  {
+    BackendRegistry registry = builtins();
+    install_wrapped(registry, base_id, wrapped);
+    g_fault = Fault::inflated_load_margin;
+    const auto quote_opt = query_quote(registry, wrapped, source);
+    CHECK(quote_opt.has_value());
+    if (!quote_opt) {
+      return;
+    }
+    CHECK(quote_opt->confidence_margin == kQuotedMargin);
+    const std::uint64_t required = host + quote_opt->extra_resident_bytes +
+                                   quote_opt->extra_peak_temp_bytes +
+                                   kQuotedMargin;
+    auto refused =
+        start_engine(std::move(registry), wrapped, source, raw, required - 1);
+    CHECK(!refused.has_value());
+    if (!refused) {
+      CHECK(refused.error().code() == StatusCode::resource_exhausted);
+    }
+    CHECK(g_load_calls.load() == 0);
+  }
+  {
+    BackendRegistry registry = builtins();
+    install_wrapped(registry, base_id, wrapped);
+    g_fault = Fault::inflated_load_margin;
+    const auto quote_opt = query_quote(registry, wrapped, source);
+    CHECK(quote_opt.has_value());
+    if (!quote_opt) {
+      return;
+    }
+    const std::uint64_t required = host + quote_opt->extra_resident_bytes +
+                                   quote_opt->extra_peak_temp_bytes +
+                                   kQuotedMargin;
+    auto opened =
+        start_engine(std::move(registry), wrapped, source, raw, required);
+    CHECK(opened.has_value());
+    if (!opened) {
+      return;
+    }
+    CHECK(g_load_calls.load() == 1);
+    CHECK(opened.value()->shutdown(std::chrono::seconds(5)).has_value());
+    CHECK(EngineAccess::ledger_snapshot(*opened.value()).resident == host);
+    g_fault = Fault::none;
+  }
+
+  // A quote requesting more slots than the ledger can grant is refused at
+  // admission before load_model is called.
+  {
+    BackendRegistry registry = builtins();
+    install_wrapped(registry, base_id, wrapped);
+    g_fault = Fault::quoted_load_slots;
+    auto failed =
+        start_engine(std::move(registry), wrapped, source, raw, 1ull << 26);
+    CHECK(!failed.has_value());
+    if (!failed) {
+      CHECK(failed.error().code() == StatusCode::resource_exhausted);
+    }
+    CHECK(g_load_calls.load() == 0);
+    g_fault = Fault::none;
+  }
+}
+
+// The startup host baseline reserves the actual per-device report tracker and
+// the worker's simultaneous report buffers, checked against real storage
+// sizes rather than only the documented constants.
+void test_host_report_storage_sizes() {
+  const RawLimits raw = test_limits();
+  auto limits = EngineLimits::from(raw);
+  CHECK(limits.has_value());
+  if (!limits) {
+    return;
+  }
+  auto host = edgellm::host_storage_breakdown(limits.value(), kQueryLimit);
+  CHECK(host.has_value());
+  if (!host) {
+    return;
+  }
+  const std::uint64_t tracker = sizeof(edgellm::backend::MemoryTracker);
+  const std::uint64_t worker_buffers =
+      3u * MemoryReport::kMaxChanges * sizeof(ellm_memory_change) +
+      MemoryReport::kMaxChanges * sizeof(MemoryReport::Change) +
+      2u * MemoryReport::kMaxPathBytes + sizeof(MemoryReport);
+  CHECK(sizeof(MemoryReport) <= edgellm::kHostReportObjectBytes);
+  CHECK(tracker > 0);
+  CHECK(host.value().report_table_bytes >= tracker);
+  CHECK(host.value().report_table_bytes >= tracker + worker_buffers);
+  // The independent literal used by the ledger tests still equals the
+  // documented baseline.
+  const std::uint64_t literal_report = 128u * 48u + 512u * 88u + 128u +
+                                       3u * 256u * 88u + 256u * 80u +
+                                       2u * 4096u + 256u;
+  CHECK(host.value().report_table_bytes == literal_report);
+  CHECK(sizeof(ellm_memory_change) == 88u);
+  CHECK(sizeof(MemoryReport::Change) == 80u);
+  CHECK(sizeof(MemoryReport) == 216u);
+}
+
 // Destroying a started worker whose load handshake was never approved or
 // rejected must resolve the pending decision and stop cleanly.
 void test_pending_decision_destroy() {
@@ -442,6 +598,9 @@ int main() {
   test_load_boundary("cpu_ref");
   test_load_failure_paths("mock");
   test_load_failure_paths("cpu_ref");
+  test_load_quote_requirements("mock");
+  test_load_quote_requirements("cpu_ref");
+  test_host_report_storage_sizes();
   test_pending_decision_destroy();
   return failures == 0 ? 0 : 1;
 }

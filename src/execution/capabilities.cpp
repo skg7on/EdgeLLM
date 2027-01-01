@@ -410,6 +410,24 @@ BackendSession &BackendSession::operator=(BackendSession &&other) noexcept {
 
 BackendSession::~BackendSession() noexcept = default;
 
+Result<void> BackendSession::close() noexcept {
+  if (model_) {
+    auto closed = model_.close_requiring_proof();
+    if (!closed) {
+      return fail<void>(closed.error());
+    }
+  }
+  if (device_) {
+    auto closed = device_.close_requiring_proof();
+    if (!closed) {
+      return fail<void>(closed.error());
+    }
+  }
+  domain_.reset();
+  transfers_.reset();
+  return ok();
+}
+
 Result<void>
 BackendSession::validate_batch(const ellm_batch_desc &batch) const noexcept {
   if (!domain_) {

@@ -265,6 +265,9 @@ struct MockBarrier {
   // Refuse result closes while this budget is nonzero.
   std::atomic<int> result_refuse_budget{0};
   std::atomic<int> result_refusals{0};
+  // Refuse model/device releases while these budgets are nonzero.
+  std::atomic<int> model_refuse_budget{0};
+  std::atomic<int> device_refuse_budget{0};
   // Inject this many actual call-status poll timeouts before a real poll.
   std::atomic<int> timeout_polls{0};
   std::atomic<int> timeouts_returned{0};
@@ -284,6 +287,8 @@ struct MockBarrier {
   std::atomic<std::uint64_t> force_estimate_resident{0};
   // Test-only: rewrite reported KV allocation capacity in change reports.
   std::atomic<std::uint64_t> report_kv_capacity{0};
+  // Test-only: add this delta to every reported KV allocation subject serial.
+  std::atomic<std::uint64_t> report_kv_subject_serial_delta{0};
   // Only return device loss from poll once this many submits have happened
   // (zero = any poll).
   std::atomic<std::uint32_t> poll_device_lost_after_submits{0};
@@ -865,6 +870,28 @@ ellm_status wrap_release(const ellm_release_desc *desc) noexcept {
             1, std::memory_order_relaxed);
       }
     }
+    if (ellm_handle_kind(desc->handle) == ELLM_HANDLE_MODEL) {
+      int remaining = g_barrier->model_refuse_budget.load();
+      while (remaining > 0 &&
+             !g_barrier->model_refuse_budget.compare_exchange_weak(
+                 remaining, remaining - 1)) {
+      }
+      if (remaining > 0) {
+        g_barrier->release_refused.fetch_add(1);
+        return static_cast<ellm_status>(g_barrier->close_refuse_status.load());
+      }
+    }
+    if (ellm_handle_kind(desc->handle) == ELLM_HANDLE_DEVICE) {
+      int remaining = g_barrier->device_refuse_budget.load();
+      while (remaining > 0 &&
+             !g_barrier->device_refuse_budget.compare_exchange_weak(
+                 remaining, remaining - 1)) {
+      }
+      if (remaining > 0) {
+        g_barrier->release_refused.fetch_add(1);
+        return static_cast<ellm_status>(g_barrier->close_refuse_status.load());
+      }
+    }
   }
   if (ellm_handle_kind(desc->handle) == ELLM_HANDLE_RESULT &&
       g_barrier != nullptr) {
@@ -939,6 +966,18 @@ ellm_status wrap_telemetry(const ellm_telemetry_desc *desc) noexcept {
         if (report->changes[index].kind == ELLM_MEMORY_CHANGE_ALLOCATION &&
             report->changes[index].class_id == ELLM_MEMORY_CLASS_KV) {
           report->changes[index].capacity_bytes = override_capacity;
+        }
+      }
+    }
+    const std::uint64_t serial_delta =
+        g_barrier->report_kv_subject_serial_delta.load();
+    if (report->tag == ELLM_MEMORY_REPORT_CHANGES && serial_delta != 0 &&
+        report->changes != nullptr && report->change_count_out != nullptr) {
+      for (std::uint64_t index = 0; index < *report->change_count_out;
+           ++index) {
+        if (report->changes[index].kind == ELLM_MEMORY_CHANGE_ALLOCATION &&
+            report->changes[index].class_id == ELLM_MEMORY_CLASS_KV) {
+          report->changes[index].subject_serial += serial_delta;
         }
       }
     }
@@ -1093,6 +1132,8 @@ RawLimits test_limits() {
 // model's reported load allocation W = 64 bytes. Kept literal here so the
 // engine's breakdown is checked against an independent calculation.
 constexpr std::uint64_t kMockLoadBytes = 64;
+// The mock's selected logits row reported as an EXECUTION allocation.
+constexpr std::uint64_t kMockLogitsBytes = 260ull * sizeof(float);
 
 std::uint64_t host_baseline_bytes(const RawLimits &raw,
                                   std::uint32_t query_limit) {
@@ -1113,7 +1154,12 @@ std::uint64_t host_baseline_bytes(const RawLimits &raw,
                              256u;
   const std::uint64_t slots = static_cast<std::uint64_t>(raw.slots);
   const std::uint64_t ledger_rows = (slots + 4u) + 3u * (slots * 2u + 8u);
-  const std::uint64_t tables = ledger_rows * 128u + 256u * 88u + 96u + 4096u;
+  // Report storage: per-device tracker (128 slots x 48-byte allowance +
+  // 512 change records + 128 counters) plus the worker's simultaneous buffers
+  // (3 x 256 change records, 256 parsed changes, 2 x 4096-byte paths, report).
+  const std::uint64_t report = 128u * 48u + 512u * 88u + 128u +
+                               3u * 256u * 88u + 256u * 80u + 2u * 4096u + 256u;
+  const std::uint64_t tables = ledger_rows * 128u + report;
   return ingress + history + mailbox + controls + plan + tables;
 }
 
@@ -2594,7 +2640,19 @@ void test_result_close_refusal_blocks_reuse_and_shutdown() {
       CHECK(blocked.error().code() == StatusCode::timeout);
     }
     CHECK(!EngineAccess::diagnostics(eng).quarantined);
-    CHECK(total_resident(eng) == kDefaultHostAllowance + estimate_bytes(2));
+    // The unreleased logits buffer stays charged as a resident EXECUTION
+    // allocation until the worker reports its physical release.
+    const std::uint64_t held =
+        kDefaultHostAllowance + estimate_bytes(2) + kMockLogitsBytes;
+    CHECK(wait_for([&] { return total_resident(eng) == held; }, 5s));
+    {
+      const edgellm::LedgerSnapshot snapshot =
+          EngineAccess::ledger_snapshot(eng);
+      CHECK(snapshot.resident == held);
+      CHECK(snapshot.pending == 0 && snapshot.retiring == 0);
+      CHECK(snapshot.class_resident_bytes[static_cast<std::size_t>(
+                edgellm::AllocationClass::execution)] == kMockLogitsBytes);
+    }
     rig.barrier->result_refuse_budget.store(0);
     CHECK(poll_token(eng, handle.value()).has_value());
     CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
@@ -2605,7 +2663,7 @@ void test_result_close_refusal_blocks_reuse_and_shutdown() {
   }
   {
     // Refusing the result close through shutdown must return timeout, retain
-    // the source sequence and charge, and complete on retry.
+    // the source sequence and both charges, and complete on retry.
     Rig rig = make_wrapped_engine(clock);
     Engine &eng = *rig.engine;
     rig.barrier->result_refuse_budget.store(1000);
@@ -2623,11 +2681,21 @@ void test_result_close_refusal_blocks_reuse_and_shutdown() {
     if (!first) {
       CHECK(first.error().code() == StatusCode::timeout);
     }
-    CHECK(EngineAccess::residency(eng).retained_bytes > 0);
-    CHECK(total_resident(eng) > kDefaultHostAllowance);
+    CHECK(EngineAccess::residency(eng).retained_bytes ==
+          estimate_bytes(2) + kMockLogitsBytes);
+    const edgellm::LedgerSnapshot held = EngineAccess::ledger_snapshot(eng);
+    CHECK(held.resident ==
+          kDefaultHostAllowance + estimate_bytes(2) + kMockLogitsBytes);
+    CHECK(held.pending == 0 && held.retiring == 0);
+    CHECK(held.class_resident_bytes[static_cast<std::size_t>(
+              edgellm::AllocationClass::execution)] == kMockLogitsBytes);
     rig.barrier->result_refuse_budget.store(0);
     CHECK(eng.shutdown(10s).has_value());
-    CHECK(total_resident(eng) == kDefaultHostBaseline);
+    const edgellm::LedgerSnapshot released = EngineAccess::ledger_snapshot(eng);
+    CHECK(released.resident == kDefaultHostBaseline);
+    CHECK(released.pending == 0 && released.retiring == 0);
+    CHECK(released.class_resident_bytes[static_cast<std::size_t>(
+              edgellm::AllocationClass::execution)] == 0);
     CHECK(final_telemetry_clean(eng));
   }
 }
@@ -3398,9 +3466,106 @@ void test_step_report_violations_suppress_output() {
   }
 }
 
+// A stale KV allocation report whose subject serial does not name the active
+// step epoch must not authorize token publication: the engine suppresses
+// output, records one violation and enters containment.
+void test_stale_kv_subject_serial_contains() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->report_kv_subject_serial_delta.store(100);
+  auto handle = eng.submit(make_spec({1, 2}, 1));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  auto event = eng.poll(handle.value(), 5s);
+  CHECK(event.has_value());
+  if (event) {
+    CHECK(std::holds_alternative<TerminalEvent>(event.value()));
+    const auto *terminal = std::get_if<TerminalEvent>(&event.value());
+    if (terminal) {
+      CHECK(terminal->reason() == edgellm::EndReason::failed);
+    }
+  }
+  CHECK(
+      wait_for([&] { return EngineAccess::diagnostics(eng).quarantined; }, 5s));
+  (void)EngineAccess::wait_owner_idle(eng, 5s);
+  const EngineAccess::Diagnostics diagnostics = EngineAccess::diagnostics(eng);
+  CHECK(!diagnostics.admission_open);
+  CHECK(diagnostics.ledger_violations == 1);
+  rig.barrier->report_kv_subject_serial_delta.store(0);
+  rig.barrier->teardown_mode.store(1);
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(EngineAccess::ledger_snapshot(eng).resident == kDefaultHostBaseline);
+  CHECK(EngineAccess::ledger_snapshot(eng).pending == 0);
+}
+
+// A refused model or device release during shutdown must not drop the model
+// weight charges: the worker reports the closure outcome, charges stay held
+// while either closure is refused, and the drain retries until both succeed.
+void test_shutdown_release_refusal_keeps_charges() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  auto handle = eng.submit(make_spec({1, 2}, 1));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  CHECK(poll_token(eng, handle.value()).has_value());
+  CHECK(poll_terminal(eng, handle.value(), edgellm::EndReason::max_tokens));
+  CHECK(wait_for([&] { return total_resident(eng) == kDefaultHostAllowance; },
+                 5s));
+  rig.barrier->model_refuse_budget.store(1000);
+  rig.barrier->device_refuse_budget.store(1000);
+
+  auto first = eng.shutdown(100ms);
+  CHECK(!first.has_value());
+  if (!first) {
+    CHECK(first.error().code() == StatusCode::timeout);
+  }
+  {
+    const edgellm::LedgerSnapshot snapshot = EngineAccess::ledger_snapshot(eng);
+    CHECK(snapshot.resident == kDefaultHostAllowance);
+    CHECK(snapshot.pending == 0 && snapshot.retiring == 0);
+    CHECK(snapshot.class_resident_bytes[static_cast<std::size_t>(
+              edgellm::AllocationClass::host)] ==
+          kDefaultHostBaseline + kMockLoadBytes);
+  }
+
+  // The model release may succeed on retry while the device release is still
+  // refused: the weight charge remains held until both closures are reported.
+  rig.barrier->model_refuse_budget.store(0);
+  auto second = eng.shutdown(100ms);
+  CHECK(!second.has_value());
+  if (!second) {
+    CHECK(second.error().code() == StatusCode::timeout);
+  }
+  {
+    const edgellm::LedgerSnapshot snapshot = EngineAccess::ledger_snapshot(eng);
+    CHECK(snapshot.resident == kDefaultHostAllowance);
+    CHECK(snapshot.pending == 0 && snapshot.retiring == 0);
+    CHECK(snapshot.class_resident_bytes[static_cast<std::size_t>(
+              edgellm::AllocationClass::host)] ==
+          kDefaultHostBaseline + kMockLoadBytes);
+  }
+
+  rig.barrier->device_refuse_budget.store(0);
+  CHECK(eng.shutdown(15s).has_value());
+  const edgellm::LedgerSnapshot released = EngineAccess::ledger_snapshot(eng);
+  CHECK(released.resident == kDefaultHostBaseline);
+  CHECK(released.pending == 0 && released.retiring == 0);
+  CHECK(released.class_resident_bytes[static_cast<std::size_t>(
+            edgellm::AllocationClass::host)] == kDefaultHostBaseline);
+  CHECK(final_telemetry_clean(eng));
+}
+
 void run_transaction_matrix() {
   test_ledger_violation_contains();
   test_step_report_violations_suppress_output();
+  test_stale_kv_subject_serial_contains();
+  test_shutdown_release_refusal_keeps_charges();
 }
 
 edgellm::PressureSample pressure_sample(std::uint64_t footprint) {

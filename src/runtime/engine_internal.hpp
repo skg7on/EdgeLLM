@@ -30,6 +30,7 @@
 
 #include "execution/control_gate.hpp"
 #include "execution/device_worker.hpp"
+#include "execution/memory_report.hpp"
 #include "runtime/event_loop.hpp"
 #include "runtime/queue.hpp"
 #include "runtime/request_table.hpp"
@@ -257,7 +258,17 @@ inline constexpr std::uint64_t host_ledger_grants(std::uint64_t slots) {
 inline constexpr std::uint64_t host_ledger_records(std::uint64_t slots) {
   return slots * 2 + 8;
 }
-inline constexpr std::uint64_t kHostReportTableBytes = 256 * 88 + 96 + 4096;
+// Report storage: the per-device backend MemoryTracker (allocation table,
+// change log and counters) plus the worker's simultaneous report buffers: the
+// retained load change batch, the in-flight reply batch, the raw attach
+// buffer, the validated parse copy, the bounded model-path strings and a
+// fixed allowance covering the report object across standard libraries.
+inline constexpr std::uint64_t kHostReportObjectBytes = 256;
+inline constexpr std::uint64_t kHostReportTableBytes =
+    memory_tracker_storage_bytes() +
+    3u * MemoryReport::kMaxChanges * sizeof(ellm_memory_change) +
+    MemoryReport::kMaxChanges * sizeof(MemoryReport::Change) +
+    2u * MemoryReport::kMaxPathBytes + kHostReportObjectBytes;
 inline constexpr std::uint64_t kHostPlanOverheadBytes = 256;
 // Confidence margin reserved with the owner-approved model load grant.
 inline constexpr std::uint64_t kLoadMarginBytes = 256;

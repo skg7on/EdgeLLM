@@ -223,6 +223,7 @@ struct WorkerReply {
     teardown,       // drain/teardown result
     telemetry,      // backend telemetry snapshot
     memory_sample,  // extension memory-report sample
+    session_closed, // the model and device release outcome of a shutdown close
     error,          // a typed local failure
     stopped,
   };
@@ -308,6 +309,10 @@ public:
   [[nodiscard]] Result<void> post_plain_drain();
   [[nodiscard]] Result<void> post_telemetry();
   [[nodiscard]] Result<void> post_memory_sample();
+  // Attempts to release the loaded model and then the device on the worker
+  // thread. The reply reports whether both closures were acknowledged; a
+  // refusal keeps the session and its handles alive for a later retry.
+  [[nodiscard]] Result<void> post_close_session();
 
   // Waits at most `timeout` for the next reply. `nullopt` means the worker is
   // still busy; the caller may process owner controls and retry.
@@ -362,6 +367,7 @@ private:
     plain_drain,
     telemetry,
     memory_sample,
+    close_session,
     stop,
   };
 

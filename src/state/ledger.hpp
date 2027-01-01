@@ -196,8 +196,11 @@ public:
   // Validate a whole allocation report against an active reservation and
   // materialize its new backing allocations. Materialized bytes move from
   // pending to resident exactly once; new KV allocations transfer one held
-  // pool slot each to occupied. Nothing is published and the reservation stays
-  // active when validation fails. The reservation is consumed on success.
+  // pool slot each to occupied. Existing live records named by the report are
+  // pinned by its references from preparation until publication or abort, so
+  // their records cannot be retired, reclaimed and reused in that interval.
+  // Nothing is published and the reservation stays active when validation
+  // fails. The reservation is consumed on success.
   [[nodiscard]] Result<PreparedCharges>
   prepare(LedgerReservation &reservation,
           std::span<const AllocationFact> facts);
@@ -206,6 +209,15 @@ public:
   // reach zero becomes retiring (still resident), releases any pool slot it
   // held and awaits a validated ReleaseProof.
   void retire(ChargeSet &&charges) noexcept;
+
+  // Splits the entries whose identity appears in `matching` out of `charges`
+  // into the empty `taken` set. Each set keeps independent reference
+  // ownership over the same ledger so one can be retired and reclaimed while
+  // the other stays live. Returns false without modifying either set when the
+  // split storage cannot be allocated or the sets are incompatible.
+  [[nodiscard]] bool
+  split_charge(ChargeSet &charges, ChargeSet &taken,
+               std::span<const AllocationId> matching) noexcept;
 
   // Remove one retiring charge after proving completion and physical release.
   // Requires zero references, zero in-flight leases and a validated proof; a

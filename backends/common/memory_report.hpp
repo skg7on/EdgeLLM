@@ -22,6 +22,8 @@
 
 #include <edgellm/backend/abi.h>
 
+#include "execution/memory_report.hpp"
+
 // Backend-side helpers shared by the built-in memory-report implementations.
 // This header stays private to the backend targets: the portable core has its
 // own validated `MemoryReport` copy.
@@ -122,8 +124,8 @@ inline bool valid_quote_source(const ellm_model_source *source) noexcept {
 // maintained independently of the legacy aggregate telemetry counters.
 class MemoryTracker {
 public:
-  static constexpr std::size_t kMaxAllocations = 128;
-  static constexpr std::size_t kMaxChanges = 512;
+  static constexpr std::size_t kMaxAllocations = kMemoryTrackerMaxAllocations;
+  static constexpr std::size_t kMaxChanges = kMemoryTrackerMaxChanges;
 
   struct Identity {
     std::uint64_t domain = 0;
@@ -421,5 +423,8 @@ private:
   std::array<Slot, kMaxAllocations> slots_{};
   std::array<ellm_memory_change, kMaxChanges> log_{};
 };
+
+static_assert(sizeof(MemoryTracker) <= memory_tracker_storage_bytes(),
+              "MemoryTracker exceeds the host baseline report allowance");
 
 } // namespace edgellm::backend

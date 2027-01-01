@@ -463,6 +463,19 @@ Result<void> DeviceWorker::post_memory_sample() {
   return ok();
 }
 
+Result<void> DeviceWorker::post_close_session() {
+  Command command;
+  command.kind = CommandKind::close_session;
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (command_ || reply_ || stop_) {
+    return fail<void>(
+        Error(StatusCode::backpressure, "worker: command cell busy"));
+  }
+  command_ = std::move(command);
+  command_cv_.notify_one();
+  return ok();
+}
+
 bool DeviceWorker::post_close(SequenceHandle &sequence) {
   if (!sequence) {
     return true;
@@ -830,7 +843,9 @@ void DeviceWorker::loop(std::stop_token token) {
       result.kind = WorkerReply::Kind::error;
       result.status = StatusCode::internal_invariant;
     }
-    attach_changes(result);
+    if (result.kind != WorkerReply::Kind::session_closed) {
+      attach_changes(result);
+    }
     lock.lock();
     reply_ = std::move(result);
     lock.unlock();
@@ -1071,6 +1086,30 @@ WorkerReply DeviceWorker::execute(Command command) {
         reply.memory_sample = sample;
       }
     }
+    return reply;
+  }
+  case CommandKind::close_session: {
+    reply.kind = WorkerReply::Kind::session_closed;
+    if (!session_) {
+      reply.status = StatusCode::ok;
+      return reply;
+    }
+    // Capture the last telemetry snapshot before the context is released.
+    ellm_telemetry telemetry{};
+    if (read_telemetry(telemetry)) {
+      final_telemetry_ = telemetry;
+    }
+    auto closed = session_->close();
+    if (!closed) {
+      // A refused model or device release keeps the session and its remaining
+      // handles owned so the owner can retry; the charge stays held until the
+      // closure outcome is acknowledged.
+      reply.status = closed.error().code();
+      return reply;
+    }
+    session_.reset();
+    domain_.reset();
+    reply.status = StatusCode::ok;
     return reply;
   }
   case CommandKind::stop: {

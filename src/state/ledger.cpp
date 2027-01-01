@@ -327,6 +327,39 @@ void Ledger::retire_entries(
   }
 }
 
+bool Ledger::split_charge(ChargeSet &charges, ChargeSet &taken,
+                          std::span<const AllocationId> matching) noexcept {
+  if (charges.ledger_ != this || !taken.entries_.empty() ||
+      taken.ledger_ != nullptr) {
+    return false;
+  }
+  if (matching.empty() || charges.entries_.empty()) {
+    taken.ledger_ = this;
+    return true;
+  }
+  try {
+    taken.entries_.reserve(charges.entries_.size());
+  } catch (...) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  std::size_t kept = 0;
+  for (const ChargeSet::Entry &entry : charges.entries_) {
+    const bool match = std::find_if(matching.begin(), matching.end(),
+                                    [&](const AllocationId &id) {
+                                      return id == entry.id;
+                                    }) != matching.end();
+    if (match) {
+      taken.entries_.push_back(entry);
+    } else {
+      charges.entries_[kept++] = entry;
+    }
+  }
+  charges.entries_.resize(kept);
+  taken.ledger_ = charges.ledger_;
+  return true;
+}
+
 void Ledger::retire(ChargeSet &&charges) noexcept {
   if (!charges.entries_.empty()) {
     retire_entries(charges.entries_);
@@ -503,6 +536,26 @@ Result<PreparedCharges> Ledger::prepare(LedgerReservation &reservation,
           Error(StatusCode::resource_exhausted,
                 "ledger: materialized bytes exceed approved grant"));
     }
+    // Existing live records are pinned by this report's references from
+    // preparation until publication or abort: their ref count includes the
+    // pending references, so a concurrent retire cannot transition them to
+    // retiring and reclaim cannot free and reuse their record index.
+    for (const PreparationEntry &entry : entries) {
+      if (entry.created || entry.record >= allocations_.size()) {
+        continue;
+      }
+      const AllocationRecord &record = allocations_[entry.record];
+      if (record.state != AllocationRecord::State::live ||
+          !(record.id == entry.id)) {
+        return fail<PreparedCharges>(Error(StatusCode::invalid_argument,
+                                           "ledger: allocation is not live"));
+      }
+      if (record.refs >
+          std::numeric_limits<std::uint64_t>::max() - entry.refs) {
+        return fail<PreparedCharges>(Error(StatusCode::resource_exhausted,
+                                           "ledger: reference count overflow"));
+      }
+    }
     if (new_kv > estimate.required_free_slots) {
       return fail<PreparedCharges>(
           Error(StatusCode::resource_exhausted,
@@ -529,17 +582,20 @@ Result<PreparedCharges> Ledger::prepare(LedgerReservation &reservation,
     // All validation passed. Apply the materialization atomically; nothing
     // below is fallible.
     for (const PreparationEntry &entry : entries) {
-      if (!entry.created) {
-        continue;
-      }
       AllocationRecord &record = allocations_[entry.record];
-      record = AllocationRecord{};
-      record.id = entry.id;
-      record.cls = entry.cls;
-      record.capacity_bytes = entry.capacity_bytes;
-      record.slots = entry.cls == AllocationClass::kv ? 1 : 0;
-      record.retirement = kNoRecord;
-      record.state = AllocationRecord::State::prepared;
+      if (entry.created) {
+        record = AllocationRecord{};
+        record.id = entry.id;
+        record.cls = entry.cls;
+        record.capacity_bytes = entry.capacity_bytes;
+        record.slots = entry.cls == AllocationClass::kv ? 1 : 0;
+        record.retirement = kNoRecord;
+        record.state = AllocationRecord::State::prepared;
+      } else {
+        // Pin the existing backing record until publication or abort. The
+        // references become live at publication and are released on abort.
+        record.refs += entry.refs;
+      }
     }
     resident_ += materialized;
     pending_ -= materialized;
@@ -586,11 +642,10 @@ void Ledger::complete_publication(
       record.state = AllocationRecord::State::live;
       record.refs = entry.refs;
       record.cls = entry.cls;
-    } else if (record.state == AllocationRecord::State::live) {
-      record.refs =
-          record.refs > std::numeric_limits<std::uint64_t>::max() - entry.refs
-              ? std::numeric_limits<std::uint64_t>::max()
-              : record.refs + entry.refs;
+    } else if (record.state == AllocationRecord::State::live &&
+               record.id == entry.id) {
+      // The references were pinned at preparation; publication only applies
+      // the reported class and any pool-slot transfer.
       record.cls = entry.cls;
       if (entry.slot_transfer) {
         record.slots = 1;
@@ -616,13 +671,26 @@ void Ledger::abort_publication(
     return;
   }
   for (const PreparationEntry &entry : entries) {
-    if (!entry.created || entry.record >= allocations_.size()) {
+    if (entry.record >= allocations_.size()) {
       continue;
     }
-    if (allocations_[entry.record].state != AllocationRecord::State::prepared) {
+    AllocationRecord &record = allocations_[entry.record];
+    if (entry.created) {
+      if (record.state == AllocationRecord::State::prepared) {
+        transition_to_retiring(entry.record);
+      }
       continue;
     }
-    transition_to_retiring(entry.record);
+    // Drop the references pinned at preparation. The record stays live under
+    // whatever references its owners still hold; if the last owner retired
+    // while the preparation was pending it now becomes retiring.
+    if (record.state == AllocationRecord::State::live &&
+        record.id == entry.id) {
+      record.refs = record.refs > entry.refs ? record.refs - entry.refs : 0;
+      if (record.refs == 0) {
+        transition_to_retiring(entry.record);
+      }
+    }
   }
   PublicationRecord &pending = publications_[publication];
   pending_ = pending_ >= pending.residual_pending
