@@ -645,8 +645,8 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
 
   // Wait until accepted work is leased and the worker is actually parked in
   // the held poll before racing shutdown and cancellation against it.
-  const bool leased = wait_for_lease(*engine, 10s) &&
-                      wait_for_blocked_poll(control, 10s);
+  const bool leased =
+      wait_for_lease(*engine, 10s) && wait_for_blocked_poll(control, 10s);
   CHECK(leased);
   std::atomic<std::uint64_t> cancels_done{0};
   std::vector<std::thread> controllers;
