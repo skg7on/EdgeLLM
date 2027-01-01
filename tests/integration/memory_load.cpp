@@ -567,7 +567,14 @@ void test_host_report_storage_sizes() {
   CHECK(host.value().report_table_bytes == literal_report);
   CHECK(sizeof(ellm_memory_change) == 88u);
   CHECK(sizeof(MemoryReport::Change) == 80u);
-  CHECK(sizeof(MemoryReport) == 216u);
+  CHECK(sizeof(MemoryReport::Sample) == 88u);
+  // The enclosing object embeds two std::string members, whose size is
+  // library-defined (24 bytes on libc++, 32 bytes on libstdc++), so
+  // sizeof(MemoryReport) is 216 bytes on macOS and 232 bytes on Linux. The
+  // portable requirement is that the object fits the 256-byte host baseline
+  // asserted above, not that it matches one standard library's layout.
+  static_assert(sizeof(MemoryReport) <= edgellm::kHostReportObjectBytes);
+  static_assert(sizeof(MemoryReport) >= sizeof(MemoryReport::Sample));
 }
 
 // Destroying a started worker whose load handshake was never approved or
