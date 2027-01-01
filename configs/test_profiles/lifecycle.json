@@ -31,5 +31,10 @@
     "seeds": [1801, 2003, 2004, 2005],
     "actions_per_seed": 25000,
     "nightly_actions": 100000
+  },
+  "stress": {
+    "application_bytes": 1048576,
+    "device_bytes": 1048576,
+    "rounds": 32
   }
 }

@@ -419,6 +419,23 @@ set_tests_properties(T-M2-05.qualification PROPERTIES
   LABELS "property"
   TIMEOUT 1800)
 
+# Concurrent producer / reader / cancel / shutdown stress on the CPU and
+# controlled delayed mock backends without replay permits.
+add_executable(edgellm_m2_lifecycle_stress tests/integration/lifecycle_stress.cpp)
+edgellm_configure_cxx(edgellm_m2_lifecycle_stress PRIVATE)
+target_link_libraries(edgellm_m2_lifecycle_stress PRIVATE edgellm_replay)
+target_include_directories(edgellm_m2_lifecycle_stress PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tools"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_compile_definitions(edgellm_m2_lifecycle_stress PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+edgellm_use_json(edgellm_m2_lifecycle_stress)
+add_test(NAME T-M2-05.stress COMMAND edgellm_m2_lifecycle_stress)
+set_tests_properties(T-M2-05.stress PROPERTIES
+  LABELS "integration;property;fault"
+  TIMEOUT 600)
+
 edgellm_add_fixture_test(edgellm_m1_tokenizer T-M1-06.tokenizer
   tests/golden/tokenizer.cpp edgellm_core "golden;unit" 60)
 edgellm_use_json(edgellm_m1_tokenizer)

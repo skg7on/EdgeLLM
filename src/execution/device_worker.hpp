@@ -70,7 +70,8 @@ public:
        ProfileRequest profile, std::uint64_t application_bytes,
        std::uint32_t query_limit, std::optional<TokenId> eos,
        std::optional<PressureLimits> pressure_limits = std::nullopt,
-       std::shared_ptr<ReplayControl> replay = nullptr);
+       std::shared_ptr<ReplayControl> replay = nullptr,
+       std::shared_ptr<WorkerStartHook> worker_start = nullptr);
 
   BackendConfig(BackendConfig &&) noexcept = default;
   BackendConfig &operator=(BackendConfig &&) noexcept = default;
@@ -105,6 +106,10 @@ public:
   [[nodiscard]] const std::shared_ptr<ReplayControl> &replay() const noexcept {
     return replay_;
   }
+  [[nodiscard]] const std::shared_ptr<WorkerStartHook> &
+  worker_start() const noexcept {
+    return worker_start_;
+  }
 
 private:
   BackendConfig(BackendRegistry registry, std::string backend_id,
@@ -112,7 +117,8 @@ private:
                 std::uint64_t application_bytes, std::uint32_t query_limit,
                 std::optional<TokenId> eos,
                 std::optional<PressureLimits> pressure_limits,
-                std::shared_ptr<ReplayControl> replay);
+                std::shared_ptr<ReplayControl> replay,
+                std::shared_ptr<WorkerStartHook> worker_start);
 
   BackendRegistry registry_;
   std::string backend_id_;
@@ -123,6 +129,7 @@ private:
   std::optional<TokenId> eos_;
   std::optional<PressureLimits> pressure_limits_;
   std::shared_ptr<ReplayControl> replay_;
+  std::shared_ptr<WorkerStartHook> worker_start_;
 };
 
 // The typed control that won before a physical submit. The worker reports it
@@ -437,6 +444,7 @@ private:
 
   std::shared_ptr<WakeSignal> wake_;
   std::shared_ptr<ReplayControl> replay_;
+  std::shared_ptr<WorkerStartHook> worker_start_;
 
   // Startup handshake. The worker probes and quotes on its own thread, then
   // waits without holding a shared lock until the bootstrap owner approves or

@@ -90,6 +90,15 @@ struct ReplayObservation {
   StatusCode status = StatusCode::ok;
 };
 
+// Optional worker-start hook invoked on the device worker thread immediately
+// before registry open. The stress fixture uses it to install the instrumented
+// mock binding without enabling replay permits.
+class WorkerStartHook {
+public:
+  virtual ~WorkerStartHook() = default;
+  virtual void run() noexcept = 0;
+};
+
 class ReplayControl {
 public:
   virtual ~ReplayControl() = default;

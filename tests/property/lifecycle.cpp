@@ -731,6 +731,9 @@ void test_profile_cost_and_tokens() {
         profile.campaign_seeds[2] == 2004 && profile.campaign_seeds[3] == 2005);
   CHECK(profile.actions_per_seed == 25000);
   CHECK(profile.nightly_actions == 100000);
+  CHECK(profile.stress_application_bytes == 1048576);
+  CHECK(profile.stress_device_bytes == 1048576);
+  CHECK(profile.stress_rounds == 32);
   {
     const std::uint64_t ingress = 3u * profile.max_prompt_bytes;
     const std::uint64_t history =

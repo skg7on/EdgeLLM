@@ -58,6 +58,11 @@ struct Profile {
   std::uint64_t actions_per_seed = 0;
   std::uint64_t nightly_actions = 0;
 
+  // Concurrent shutdown stress limits and round count.
+  std::uint64_t stress_application_bytes = 0;
+  std::uint64_t stress_device_bytes = 0;
+  std::uint32_t stress_rounds = 0;
+
   [[nodiscard]] static Result<Profile> from(const Json &document);
 };
 

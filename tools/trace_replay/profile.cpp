@@ -88,11 +88,12 @@ read_u32(const Json &object, std::string_view name, const std::string &path) {
 } // namespace
 
 Result<Profile> Profile::from(const Json &document) {
-  if (auto keys = expect_exact_keys(
-          document,
-          std::array<std::string_view, 6>{"schema", "profile_version", "engine",
-                                          "costs", "memory", "generator"},
-          "profile");
+  if (auto keys =
+          expect_exact_keys(document,
+                            std::array<std::string_view, 7>{
+                                "schema", "profile_version", "engine", "costs",
+                                "memory", "generator", "stress"},
+                            "profile");
       !keys) {
     return fail<Profile>(keys.error());
   }
@@ -347,6 +348,27 @@ Result<Profile> Profile::from(const Json &document) {
           invalid("profile.generator: invalid nightly actions"));
     }
     profile.nightly_actions = nightly.value();
+  }
+  const Json &stress = document.at("stress");
+  if (auto keys =
+          expect_exact_keys(stress,
+                            std::array<std::string_view, 3>{
+                                "application_bytes", "device_bytes", "rounds"},
+                            "profile.stress");
+      !keys) {
+    return fail<Profile>(keys.error());
+  }
+  {
+    auto application = read_u64(stress, "application_bytes", "profile.stress");
+    auto device = read_u64(stress, "device_bytes", "profile.stress");
+    auto rounds = read_u32(stress, "rounds", "profile.stress");
+    if (!application || application.value() == 0 || !device ||
+        device.value() == 0 || !rounds || rounds.value() == 0) {
+      return fail<Profile>(invalid("profile.stress: invalid limits"));
+    }
+    profile.stress_application_bytes = application.value();
+    profile.stress_device_bytes = device.value();
+    profile.stress_rounds = rounds.value();
   }
   return ok(std::move(profile));
 }

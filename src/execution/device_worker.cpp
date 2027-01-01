@@ -171,7 +171,8 @@ BackendConfig::make(BackendRegistry registry, std::string backend_id,
                     std::uint64_t application_bytes, std::uint32_t query_limit,
                     std::optional<TokenId> eos,
                     std::optional<PressureLimits> pressure_limits,
-                    std::shared_ptr<ReplayControl> replay) {
+                    std::shared_ptr<ReplayControl> replay,
+                    std::shared_ptr<WorkerStartHook> worker_start) {
   if (backend_id.empty()) {
     return fail<BackendConfig>(
         Error(StatusCode::invalid_argument, "backend config: empty id"));
@@ -189,9 +190,10 @@ BackendConfig::make(BackendRegistry registry, std::string backend_id,
       return fail<BackendConfig>(valid.error());
     }
   }
-  return ok(BackendConfig(
-      std::move(registry), std::move(backend_id), std::move(model), profile,
-      application_bytes, query_limit, eos, pressure_limits, std::move(replay)));
+  return ok(BackendConfig(std::move(registry), std::move(backend_id),
+                          std::move(model), profile, application_bytes,
+                          query_limit, eos, pressure_limits, std::move(replay),
+                          std::move(worker_start)));
 }
 
 BackendConfig::BackendConfig(BackendRegistry registry, std::string backend_id,
@@ -200,12 +202,13 @@ BackendConfig::BackendConfig(BackendRegistry registry, std::string backend_id,
                              std::uint32_t query_limit,
                              std::optional<TokenId> eos,
                              std::optional<PressureLimits> pressure_limits,
-                             std::shared_ptr<ReplayControl> replay)
+                             std::shared_ptr<ReplayControl> replay,
+                             std::shared_ptr<WorkerStartHook> worker_start)
     : registry_(std::move(registry)), backend_id_(std::move(backend_id)),
       model_(std::move(model)), profile_(profile),
       application_bytes_(application_bytes), query_limit_(query_limit),
-      eos_(eos), pressure_limits_(pressure_limits), replay_(std::move(replay)) {
-}
+      eos_(eos), pressure_limits_(pressure_limits), replay_(std::move(replay)),
+      worker_start_(std::move(worker_start)) {}
 
 Result<std::unique_ptr<DeviceWorker>>
 DeviceWorker::start(BackendConfig config) {
@@ -264,7 +267,8 @@ void DeviceWorker::reject_load(StatusCode status) noexcept {
 }
 
 DeviceWorker::DeviceWorker(BackendConfig config)
-    : replay_(config.replay()), config_(std::move(config)) {}
+    : replay_(config.replay()), worker_start_(config.worker_start()),
+      config_(std::move(config)) {}
 
 DeviceWorker::~DeviceWorker() { shutdown(); }
 
@@ -640,6 +644,9 @@ void DeviceWorker::loop(std::stop_token token) {
   // The backend device is opened and probed on the worker thread, a load quote
   // is returned to the owner without materializing weights, and the weight
   // payload is read only after the bootstrap owner approves the grant.
+  if (worker_start_) {
+    worker_start_->run();
+  }
   if (replay_) {
     replay_->worker_start();
   }
