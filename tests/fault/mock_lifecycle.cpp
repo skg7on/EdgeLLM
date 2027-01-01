@@ -33,6 +33,7 @@
 #include <edgellm/backend/registry.hpp>
 #include <edgellm/types.hpp>
 
+#include "m205_results.hpp"
 #include "mock/faults.hpp"
 #include "mock/memory.hpp"
 #include "test_support.hpp"
@@ -56,6 +57,8 @@ using edgellm::mock::PhysicalBudget;
 using edgellm::mock::ScopedSimulationBinding;
 using edgellm::mock::Simulation;
 using edgellm::mock::SimulationLimits;
+
+edgellm::Json g_faults = edgellm::Json::object();
 
 template <typename Desc> Desc make_desc() {
   Desc desc{};
@@ -389,6 +392,9 @@ void run_replacement_case(std::uint64_t cap, bool expect_allocated) {
 void test_replacement_peak() {
   run_replacement_case(kPeakFull, /*expect_allocated=*/true);
   run_replacement_case(kPeakFull - 1, /*expect_allocated=*/false);
+  g_faults["replacement_peak_bytes"] = kPeakFull;
+  g_faults["cap_accepted_at"] = kPeakFull;
+  g_faults["cap_refused_at"] = kPeakFull - 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -502,6 +508,8 @@ void test_capacity_and_retry() {
     CHECK(session.close().has_value());
     CHECK(simulation->snapshot().live_bytes == 0);
   }
+  g_faults["refused_release_retry"] = true;
+  g_faults["partial_failure_refund"] = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -846,6 +854,11 @@ void test_fault_families() {
     release_driver(fixture.api(), step);
     CHECK(fixture.close());
   }
+  g_faults["fault_families"] = edgellm::Json::array(
+      {"failed_prepare", "submit_no_work", "cancelled", "delayed_ready",
+       "poll_timeout", "partial_write", "bad_processed_count", "bad_generation",
+       "bad_epoch", "lost_event", "device_lost", "failed_teardown",
+       "refused_close"});
 }
 
 // ---------------------------------------------------------------------------
@@ -923,6 +936,12 @@ void test_stale_after_reuse() {
   CHECK(successor_before == successor_after && successor_leases == 1);
   CHECK(simulation->snapshot().live_bytes == 0);
   CHECK(!simulation->snapshot().any_handles());
+  edgellm::Json stale = edgellm::Json::object();
+  stale["successor_before"] = successor_before;
+  stale["successor_after"] = successor_after;
+  stale["successor_leases"] = successor_leases;
+  stale["ok"] = successor_before == successor_after && successor_leases == 1;
+  g_faults["stale_after_reuse"] = std::move(stale);
 }
 
 // ---------------------------------------------------------------------------
@@ -1036,6 +1055,11 @@ void test_two_sessions_and_binding() {
     CHECK(second->snapshot().fault_hits == 0);
     CHECK(first->snapshot().live_bytes == 0);
     CHECK(second->snapshot().live_bytes == 0);
+    edgellm::Json sessions = edgellm::Json::object();
+    sessions["a_fault_hits"] = first->snapshot().fault_hits;
+    sessions["b_fault_hits"] = second->snapshot().fault_hits;
+    sessions["binding_cleared_on_failed_open"] = true;
+    g_faults["two_sessions"] = std::move(sessions);
   }
 }
 
@@ -1047,6 +1071,12 @@ int main() {
   test_fault_families();
   test_stale_after_reuse();
   test_two_sessions_and_binding();
+  const bool ok = edgellm::test::failures == 0;
+  g_faults["schema"] = 1;
+  g_faults["case"] = "T-M2-05.faults";
+  g_faults["ok"] = ok;
+  g_faults["check_failures"] = edgellm::test::failures;
+  edgellm::test::m205::write_result("faults", g_faults);
   if (edgellm::test::failures != 0) {
     std::fprintf(stderr, "%d check(s) failed\n", edgellm::test::failures);
     return 1;

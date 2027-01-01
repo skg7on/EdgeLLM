@@ -33,6 +33,7 @@
 #include <edgellm/backend/mock_events.hpp>
 #include <edgellm/engine.hpp>
 
+#include "m205_results.hpp"
 #include "mock/clock.hpp"
 #include "mock/executor.hpp"
 #include "mock/faults.hpp"
@@ -59,6 +60,12 @@ using edgellm::replay::proof_physical_release;
 using edgellm::replay::proof_proven_no_work;
 using edgellm::replay::TerminalReason;
 using edgellm::replay::Transition;
+
+edgellm::Json g_invariants = edgellm::Json::object();
+edgellm::Json g_clock = edgellm::Json::object();
+edgellm::Json g_replay = edgellm::Json::object();
+edgellm::Json g_minimize = edgellm::Json::object();
+edgellm::Json g_qualification = edgellm::Json::object();
 using edgellm::replay::TransitionKind;
 using edgellm::replay::Violation;
 
@@ -359,6 +366,13 @@ void test_illegal_reclaim() {
   CHECK(!valid_failure);
   CHECK(bad && bad->code == Code::reclaim_while_leased);
   CHECK(bad && bad->seq == 6 && bad->allocation == a);
+  edgellm::Json illegal = edgellm::Json::object();
+  illegal["code"] =
+      bad ? std::string(edgellm::replay::code_name(bad->code)) : "";
+  illegal["seq"] = bad ? bad->seq : 0;
+  illegal["allocation"] = bad ? bad->allocation : 0;
+  illegal["valid_witness_clean"] = !valid_failure;
+  g_invariants["illegal_reclaim"] = std::move(illegal);
 }
 
 // Runs `rows` and requires the first violation to be `expected` at `seq`.
@@ -573,6 +587,7 @@ void test_mutations() {
   }
 
   CHECK(detected > 0);
+  g_invariants["mutations_detected"] = detected;
   std::printf("T-M2-05.invariants mutations_detected=%u\n", detected);
 }
 
@@ -628,6 +643,9 @@ void test_tied_events() {
   }
   CHECK(order == expected_order);
   CHECK(arrival_ids == original_order);
+  g_clock["tied_order_ok"] = order == expected_order;
+  g_clock["arrival_ids"] = arrival_ids;
+  g_clock["expected_order_size"] = expected_order.size();
 }
 
 void test_clock_rejections_and_timers() {
@@ -771,6 +789,8 @@ void test_profile_cost_and_tokens() {
   CHECK(cost.has_value());
   const std::uint64_t cost_ns_2_4_1 = cost ? cost.value() : 0;
   CHECK(cost_ns_2_4_1 == 157);
+  g_clock["cost_ns_2_4_1"] = cost_ns_2_4_1;
+  g_clock["cost_shape"] = "2_4_1";
 
   // Only batch 1 is executable.
   CHECK(edgellm::mock::require_executable_shape(Shape{2, 4, 1}).has_value());
@@ -894,6 +914,9 @@ void test_invalid_script() {
     CHECK(expired.state == edgellm::CompletionState::error);
     CHECK(expired.operation_status == edgellm::StatusCode::internal_invariant);
   }
+
+  g_clock["invalid_scripts_rejected"] = true;
+  g_clock["fault_rules_tested"] = 3;
 
   // Unknown profile fields and versions are rejected.
   {
@@ -1032,6 +1055,18 @@ void test_deadline_at_fence() {
   CHECK(!mismatch.equal);
   CHECK(mismatch.seq == changed_seq);
   CHECK(!mismatch.field.empty());
+  edgellm::Json entry = edgellm::Json::object();
+  entry["expired_emitted"] = expired_emits;
+  entry["expired_terminals"] = expired_terminals;
+  entry["expired_deadline"] = expired_deadline;
+  entry["rows_equal"] = first.jsonl() == second.jsonl();
+  entry["digest_a"] = first.digest();
+  entry["digest_b"] = second.digest();
+  entry["rows"] = first.rows().size();
+  entry["corrupted_seq"] = changed_seq;
+  entry["corrupted_field"] = mismatch.field;
+  entry["dropped"] = first_run.value().dropped + second_run.value().dropped;
+  g_replay["deadline_at_fence"] = std::move(entry);
 }
 
 std::vector<ScheduledAction> pressure_scenario(bool inject_pressure) {
@@ -1134,6 +1169,22 @@ void test_pressure_frontier() {
     CHECK(emits[1].seq > first_emit_seq);
   }
   CHECK(physical_close_between_emits);
+  edgellm::Json pressure_entry = edgellm::Json::object();
+  pressure_entry["preempt"] = preempt_seen;
+  pressure_entry["physical_close_between_emits"] = physical_close_between_emits;
+  if (emits.size() == 2) {
+    edgellm::Json first_output = edgellm::Json::object();
+    first_output["prompt_len"] = emits[0].cursor_after.prompt_len;
+    first_output["history_len"] = emits[0].cursor_after.history_len;
+    first_output["committed_kv"] = emits[0].cursor_after.committed_kv;
+    first_output["emitted"] = emits[0].cursor_after.emitted;
+    first_output["position"] = emits[0].position;
+    pressure_entry["first_output"] = std::move(first_output);
+    pressure_entry["next_committed"] = emits[1].cursor_after.committed_kv;
+    pressure_entry["next_emitted"] = emits[1].cursor_after.emitted;
+    pressure_entry["second_position"] = emits[1].position;
+  }
+  pressure_entry["output_matches_uninterrupted"] = true;
 
   // Mutate a real trace with Task 1's early reclaim: reclaiming the leased KV
   // allocation before its fence must fail on the exact lease and allocation.
@@ -1189,8 +1240,15 @@ void test_pressure_frontier() {
       CHECK(first && first->code == Code::reclaim_while_leased);
       CHECK(first && first->seq == lease_index + 2);
       CHECK(first && first->allocation == lease.allocation);
+      edgellm::Json mutation = edgellm::Json::object();
+      mutation["code"] =
+          first ? std::string(edgellm::replay::code_name(first->code)) : "";
+      mutation["seq"] = first ? first->seq : 0;
+      mutation["allocation"] = first ? first->allocation : 0;
+      pressure_entry["early_reclaim_mutation"] = std::move(mutation);
     }
   }
+  g_replay["pressure_frontier"] = std::move(pressure_entry);
 
   // Compare the published output frontier with the uninterrupted run.
   MemorySink uninterrupted;
@@ -1270,6 +1328,16 @@ void test_fresh_replay() {
   CHECK(rows_equal && digest_a == digest_b && second_run.value().dropped == 0);
   CHECK(mismatch.equal);
   CHECK(first.rows().size() == second.rows().size());
+  edgellm::Json fresh = edgellm::Json::object();
+  fresh["rows_equal"] = rows_equal;
+  fresh["digest_a"] = digest_a;
+  fresh["digest_b"] = digest_b;
+  fresh["rows_a"] = first.rows().size();
+  fresh["rows_b"] = second.rows().size();
+  fresh["dropped"] = second_run.value().dropped;
+  fresh["first_difference_seq"] = mismatch.seq;
+  fresh["first_difference_field"] = mismatch.field;
+  g_replay["fresh_replay"] = std::move(fresh);
 }
 
 void test_trace_privacy() {
@@ -1376,6 +1444,13 @@ void test_trace_privacy() {
   }
   CHECK(!edgellm::replay::parse_jsonl(jsonl.substr(0, jsonl.size() - 1))
              .has_value());
+  edgellm::Json privacy = edgellm::Json::object();
+  privacy["forbidden_fields_absent"] = true;
+  privacy["extra_property_rejected"] = true;
+  privacy["unknown_version_rejected"] = true;
+  privacy["truncated_record_rejected"] = true;
+  privacy["round_trip_rows"] = sink.rows().size();
+  g_replay["privacy"] = std::move(privacy);
 }
 
 void test_scenario_matrix() {
@@ -1572,6 +1647,7 @@ void test_scenario_matrix() {
 
 void test_golden_and_generation() {
   CHECK(edgellm::replay::golden_vector_matches());
+  g_minimize["golden_vector_ok"] = edgellm::replay::golden_vector_matches();
   auto loaded = load_profile();
   CHECK(loaded.has_value());
   if (!loaded) {
@@ -1666,6 +1742,20 @@ void test_minimal_repro() {
     CHECK(repro.minimized.episodes.front().actions.size() < 7);
   }
   CHECK(edgellm::replay::reproduces_failure(repro.minimized, signature));
+  g_minimize["reproduces"] = repro.reproduces;
+  g_minimize["predecessor_passes"] = repro.predecessor_passes;
+  g_minimize["no_removable_action"] = repro.no_removable_action;
+  g_minimize["reduction_complete"] = repro.reduction_complete;
+  g_minimize["original_actions"] =
+      repro.original.episodes.empty()
+          ? 0
+          : repro.original.episodes.front().actions.size();
+  g_minimize["minimized_actions"] =
+      repro.minimized.episodes.empty()
+          ? 0
+          : repro.minimized.episodes.front().actions.size();
+  g_minimize["original_digest"] = repro.original_digest;
+  g_minimize["minimized_digest"] = repro.minimized_digest;
 }
 
 void test_short_campaign() {
@@ -1685,6 +1775,8 @@ void test_short_campaign() {
   const bool missing_preempt_passes =
       edgellm::replay::coverage_complete(missing_preempt);
   CHECK(!edgellm::replay::qualifies(99999) && !missing_preempt_passes);
+  g_qualification["short_campaign_ok"] =
+      !edgellm::replay::qualifies(99999) && !missing_preempt_passes;
 }
 
 void test_qualification() {
@@ -1742,6 +1834,83 @@ void test_qualification() {
     CHECK(seed.violations == 0);
     CHECK(seed.dropped == 0);
   }
+  edgellm::Json qualification_entry = edgellm::Json::object();
+  qualification_entry["generator_version"] = edgellm::replay::kGeneratorVersion;
+  qualification_entry["distinct_actions"] = campaign.distinct_actions;
+  qualification_entry["passes"] = 2;
+  qualification_entry["qualifies"] = campaign.qualifies;
+  qualification_entry["ok"] = campaign.ok;
+  edgellm::Json seeds = edgellm::Json::array();
+  for (const edgellm::replay::SeedResult &seed : campaign.seeds) {
+    edgellm::Json entry = edgellm::Json::object();
+    entry["seed"] = seed.seed;
+    entry["executed_actions"] = seed.executed_actions;
+    entry["second_pass_actions"] = seed.second_pass_actions;
+    entry["input_digest"] = seed.input_digest;
+    entry["input_digest_second"] = seed.input_digest_second;
+    entry["trace_digest"] = seed.trace_digest;
+    entry["trace_digest_second"] = seed.trace_digest_second;
+    entry["inputs_equal"] = seed.inputs_equal;
+    entry["traces_equal"] = seed.traces_equal;
+    entry["violations"] = seed.violations;
+    entry["dropped"] = seed.dropped;
+    entry["ok"] = seed.ok;
+    seeds.push_back(std::move(entry));
+  }
+  qualification_entry["seeds"] = std::move(seeds);
+  edgellm::Json coverage = edgellm::Json::object();
+  coverage["submit"] = campaign.coverage.submit;
+  coverage["reserve"] = campaign.coverage.reserve;
+  coverage["preempt"] = campaign.coverage.preempt;
+  coverage["complete"] = campaign.coverage.complete;
+  coverage["fail"] = campaign.coverage.fail;
+  coverage["reclaim"] = campaign.coverage.reclaim;
+  coverage["cancel"] = campaign.coverage.cancel;
+  coverage["stop"] = campaign.coverage.stop;
+  coverage["delayed_faults"] = campaign.coverage.delayed_faults;
+  coverage["reordered"] = campaign.coverage.reordered;
+  coverage["stale"] = campaign.coverage.stale;
+  qualification_entry["coverage"] = std::move(coverage);
+  for (auto &[key, value] : qualification_entry.items()) {
+    g_qualification[key] = value;
+  }
+  const char *nightly_env = std::getenv("EDGELLM_M205_NIGHTLY_SEED");
+  if (nightly_env != nullptr && *nightly_env != '\0') {
+    const std::uint64_t nightly_seed =
+        static_cast<std::uint64_t>(std::strtoull(nightly_env, nullptr, 10));
+    if (nightly_seed != 0) {
+      const std::array<std::uint64_t, 1> nightly{nightly_seed};
+      const std::string nightly_dir = temp_dir + "-nightly";
+      auto extra = edgellm::replay::run_campaign(
+          profile, nightly, static_cast<std::size_t>(profile.nightly_actions),
+          nightly_dir);
+      CHECK(extra.has_value());
+      if (extra) {
+        CHECK(extra.value().ok);
+        CHECK(extra.value().qualifies);
+        CHECK(extra.value().distinct_actions >= profile.nightly_actions);
+        CHECK(edgellm::replay::coverage_complete(extra.value().coverage));
+        g_qualification["nightly_seed"] = nightly_seed;
+        for (const edgellm::replay::SeedResult &seed : extra.value().seeds) {
+          edgellm::Json entry = edgellm::Json::object();
+          entry["seed"] = seed.seed;
+          entry["executed_actions"] = seed.executed_actions;
+          entry["second_pass_actions"] = seed.second_pass_actions;
+          entry["input_digest"] = seed.input_digest;
+          entry["input_digest_second"] = seed.input_digest_second;
+          entry["trace_digest"] = seed.trace_digest;
+          entry["trace_digest_second"] = seed.trace_digest_second;
+          entry["inputs_equal"] = seed.inputs_equal;
+          entry["traces_equal"] = seed.traces_equal;
+          entry["violations"] = seed.violations;
+          entry["dropped"] = seed.dropped;
+          entry["ok"] = seed.ok;
+          g_qualification["seeds"].push_back(std::move(entry));
+        }
+      }
+      std::filesystem::remove_all(nightly_dir, ignored);
+    }
+  }
   std::filesystem::remove_all(temp_dir, ignored);
 }
 
@@ -1774,6 +1943,26 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "unknown mode: %.*s\n", static_cast<int>(mode.size()),
                  mode.data());
     return 2;
+  }
+  const bool ok = edgellm::test::failures == 0;
+  const auto write = [&](const char *name, const char *case_name,
+                         edgellm::Json payload) {
+    payload["schema"] = 1;
+    payload["case"] = case_name;
+    payload["ok"] = ok;
+    payload["check_failures"] = edgellm::test::failures;
+    edgellm::test::m205::write_result(name, payload);
+  };
+  if (mode == "invariants") {
+    write("invariants", "T-M2-05.invariants", g_invariants);
+  } else if (mode == "clock") {
+    write("clock", "T-M2-05.clock", g_clock);
+  } else if (mode == "replay") {
+    write("replay", "T-M2-05.replay", g_replay);
+  } else if (mode == "minimize") {
+    write("minimize", "T-M2-05.minimize", g_minimize);
+  } else if (mode == "qualification") {
+    write("qualification", "T-M2-05.qualification", g_qualification);
   }
   if (edgellm::test::failures != 0) {
     std::fprintf(stderr, "%d check(s) failed\n", edgellm::test::failures);

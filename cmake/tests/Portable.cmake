@@ -384,6 +384,7 @@ target_include_directories(edgellm_m2_mock_lifecycle PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/backends")
 target_compile_definitions(edgellm_m2_mock_lifecycle PRIVATE
   EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+edgellm_use_json(edgellm_m2_mock_lifecycle)
 add_test(NAME T-M2-05.faults COMMAND edgellm_m2_mock_lifecycle)
 set_tests_properties(T-M2-05.faults PROPERTIES
   LABELS "property;fault"

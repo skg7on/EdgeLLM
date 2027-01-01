@@ -6,6 +6,8 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * *'
 
 permissions:
   contents: read
@@ -213,6 +215,84 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: linux-arm64-m0.01-evidence
+          path: artifacts/ci/
+          if-no-files-found: warn
+          retention-days: 14
+
+  linux-arm64-m205:
+    name: Linux ARM64 M2.05 replay qualification
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ninja-build python3
+
+      - name: Draw nightly seed
+        id: nightly
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/ci/m205
+          seed=""
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            seed=$(python3 -c 'import secrets; print(secrets.randbits(64))')
+          fi
+          printf '%s\n' "$seed" | tee artifacts/ci/m205/nightly-seed.txt
+          echo "seed=$seed" >> "$GITHUB_OUTPUT"
+
+      - name: Run M2.05 prior and focused suites on all Linux ARM64 presets
+        shell: bash
+        env:
+          NIGHTLY_SEED: ${{ steps.nightly.outputs.seed }}
+        run: |
+          set -euo pipefail
+          prior='^T-(M0-06[.]|M0-03[.]oracle_.*contract|M1-02[.]|M1-05[.]cursor|M1-06[.]sampler|M2-0[1-4][.])'
+          focused='^T-M2-05[.]'
+          test "$(uname -m)" = aarch64
+          export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1
+          export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
+          export TSAN_OPTIONS=halt_on_error=1
+          for p in linux-arm64-debug linux-arm64-release linux-arm64-asan linux-arm64-tsan; do
+            d="$PWD/artifacts/ci/$p/m205"
+            mkdir -p "$d"
+            cmake --preset "$p" -DEDGELLM_MLX=OFF
+            cmake --build --preset "$p"
+            ctest --preset "$p" --no-tests=error --output-on-failure \
+              -L 'unit|golden|integration|conformance|property|fault' -R "$prior" \
+              2>&1 | tee "$d/prior.log"
+            if grep -qE 'AddressSanitizer|LeakSanitizer|ThreadSanitizer|UndefinedBehaviorSanitizer|runtime error:' "$d/prior.log"; then
+              echo "sanitizer diagnostic in prior suite on $p" >&2
+              exit 1
+            fi
+            ctest --preset "$p" --show-only=json-v1 > "$d/inventory.json"
+            cxx_flags=$(python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); print(next(e.get("command","") for e in data if e["file"].endswith("tests/property/lifecycle.cpp")))' "build/$p/compile_commands.json")
+            build_type=$(sed -n 's/^CMAKE_BUILD_TYPE:STRING=//p' "build/$p/CMakeCache.txt")
+            python3 -c 'import json,sys; json.dump({"schema":1,"preset":sys.argv[1],"architecture":sys.argv[2],"cxx_flags":sys.argv[3],"build_type":sys.argv[4]}, open(sys.argv[5],"w"))' \
+              "$p" "$(uname -m)" "$cxx_flags" "$build_type" "$d/environment.json"
+            if [ -n "${NIGHTLY_SEED}" ]; then
+              EDGELLM_M205_RESULTS="$d" EDGELLM_M205_NIGHTLY_SEED="${NIGHTLY_SEED}" \
+                ctest --preset "$p" --no-tests=error --output-on-failure -V \
+                -R "$focused" --output-junit "$d/tests.xml" \
+                2>&1 | tee "$d/acceptance.log"
+            else
+              EDGELLM_M205_RESULTS="$d" \
+                ctest --preset "$p" --no-tests=error --output-on-failure -V \
+                -R "$focused" --output-junit "$d/tests.xml" \
+                2>&1 | tee "$d/acceptance.log"
+            fi
+            python3 ci/check-m205.py --preset "$p" --results "$d"
+          done
+
+      - name: Upload M2.05 results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64-m205-evidence
           path: artifacts/ci/
           if-no-files-found: warn
           retention-days: 14

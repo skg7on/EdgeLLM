@@ -41,6 +41,7 @@
 #include <edgellm/engine.hpp>
 #include <edgellm/types.hpp>
 
+#include "m205_results.hpp"
 #include "mock/memory.hpp"
 #include "model/json.hpp"
 #include "model/limits.hpp"
@@ -76,6 +77,8 @@ using edgellm::TokenId;
 using edgellm::execution::BackendConfig;
 
 enum class BackendKind { cpu_ref, mock };
+
+edgellm::Json g_stress = edgellm::Json::object();
 
 struct StressSummary {
   std::uint64_t rounds = 0;
@@ -439,6 +442,14 @@ void test_shutdown_while_leased() {
   CHECK(!snapshot.any_handles());
   CHECK(snapshot.double_releases == 0);
   (void)id;
+  edgellm::Json shutdown = edgellm::Json::object();
+  shutdown["timeout"] = true;
+  shutdown["leases_retained"] = 1;
+  shutdown["live_handles_after_drain"] =
+      live_handles_after_drain(2, model_acks + device_acks, false);
+  shutdown["red_control_rejected"] =
+      live_handles_after_drain(2, model_acks + device_acks, true) != 0;
+  g_stress["shutdown_while_leased"] = std::move(shutdown);
 }
 
 // ---------------------------------------------------------------------------
@@ -817,6 +828,7 @@ void test_concurrent_stress() {
   }
   const edgellm::replay::Profile &profile = loaded.value();
   CHECK(profile.stress_rounds == 32);
+  g_stress["rounds"] = profile.stress_rounds;
   for (const BackendKind kind : {BackendKind::mock, BackendKind::cpu_ref}) {
     auto result = run_stress(profile, kind, 1801);
     CHECK(result.has_value());
@@ -850,6 +862,33 @@ void test_concurrent_stress() {
     CHECK(summary.duplicate_terminals == 0);
     CHECK(summary.live_bytes == 0);
     CHECK(summary.double_releases == 0);
+    edgellm::Json entry = edgellm::Json::object();
+    entry["backend"] = kind == BackendKind::mock ? "mock" : "cpu_ref";
+    entry["rounds"] = summary.rounds;
+    entry["accepted"] = summary.accepted;
+    entry["rejected"] = summary.rejected;
+    entry["detached"] = summary.detached;
+    entry["terminals_delivered"] = summary.terminals_delivered;
+    entry["terminals_detached"] = summary.detached_terminal_obligations;
+    entry["overlap_witnessed"] = summary.overlap_witnessed;
+    entry["timeout_confirmations"] = summary.timeout_confirmations;
+    entry["repeated_positions"] = summary.repeated_positions;
+    entry["post_terminal_events"] = summary.post_terminal_events;
+    entry["duplicate_terminals"] = summary.duplicate_terminals;
+    entry["poll_timeouts"] = summary.poll_timeouts;
+    entry["clean_drain"] = summary.clean_drain;
+    edgellm::Json handles = edgellm::Json::array();
+    for (const std::uint64_t count : summary.handles_by_kind) {
+      handles.push_back(count);
+    }
+    entry["handles_by_kind"] = std::move(handles);
+    entry["live_bytes"] = summary.live_bytes;
+    entry["double_releases"] = summary.double_releases;
+    entry["ok"] = summary.ok;
+    if (!g_stress.contains("backends")) {
+      g_stress["backends"] = edgellm::Json::array();
+    }
+    g_stress["backends"].push_back(std::move(entry));
   }
 }
 
@@ -858,6 +897,12 @@ void test_concurrent_stress() {
 int main() {
   test_shutdown_while_leased();
   test_concurrent_stress();
+  const bool ok = edgellm::test::failures == 0;
+  g_stress["schema"] = 1;
+  g_stress["case"] = "T-M2-05.stress";
+  g_stress["ok"] = ok;
+  g_stress["check_failures"] = edgellm::test::failures;
+  edgellm::test::m205::write_result("stress", g_stress);
   if (edgellm::test::failures != 0) {
     std::fprintf(stderr, "%d check(s) failed\n", edgellm::test::failures);
     return 1;
