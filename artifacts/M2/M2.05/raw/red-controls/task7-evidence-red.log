@@ -1,0 +1,58 @@
+Test project WORKTREE_ROOT/build/macos-arm64-debug
+    Start 68: T-M2-05.evidence
+1/1 Test #68: T-M2-05.evidence .................***Failed    0.28 sec
+test_manifest_valid_and_mutations (__main__.EvidenceValidatorTest.test_manifest_valid_and_mutations) ... WORKTREE_ROOT/tests/integration/m205_evidence.py:450: ResourceWarning: unclosed file <_io.BufferedReader name='TMP_ROOT'>
+  raw_bytes = open(os.path.join(repo, raw_rel), "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+WORKTREE_ROOT/tests/integration/m205_evidence.py:451: ResourceWarning: unclosed file <_io.BufferedReader name='TMP_ROOT'>
+  input_bytes = open(os.path.join(repo, input_rel), "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+WORKTREE_ROOT/tests/integration/m205_evidence.py:452: ResourceWarning: unclosed file <_io.BufferedReader name='TMP_ROOT'>
+  summary_bytes = open(os.path.join(repo, summary_rel), "rb").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+FAIL
+test_valid_and_mutations (__main__.EvidenceValidatorTest.test_valid_and_mutations) ... FAIL
+
+======================================================================
+FAIL: test_manifest_valid_and_mutations (__main__.EvidenceValidatorTest.test_manifest_valid_and_mutations)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "WORKTREE_ROOT/tests/integration/m205_evidence.py", line 506, in test_manifest_valid_and_mutations
+    self.assertNotEqual(
+    ~~~~~~~~~~~~~~~~~~~^
+        result.returncode, 0,
+        ^^^^^^^^^^^^^^^^^^^^^
+        "manifest mutation %s was accepted" % name)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 == 0 : manifest mutation missing_raw_reference was accepted
+
+======================================================================
+FAIL: test_valid_and_mutations (__main__.EvidenceValidatorTest.test_valid_and_mutations)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "WORKTREE_ROOT/tests/integration/m205_evidence.py", line 336, in test_valid_and_mutations
+    self.assertNotEqual(
+    ~~~~~~~~~~~~~~~~~~~^
+        result.returncode, 0,
+        ^^^^^^^^^^^^^^^^^^^^^
+        "mutation %s was accepted" % name)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 == 0 : mutation skipped_case was accepted
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.232s
+
+FAILED (failures=2)
+
+
+0% tests passed, 1 tests failed out of 1
+
+Label Time Summary:
+property    =   0.28 sec*proc (1 test)
+unit        =   0.28 sec*proc (1 test)
+
+Total Test time (real) =   0.28 sec
+
+The following tests FAILED:
+	 68 - T-M2-05.evidence (Failed)                         property unit
+Errors while running CTest

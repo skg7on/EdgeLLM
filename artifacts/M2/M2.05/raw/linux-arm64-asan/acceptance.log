@@ -1,0 +1,104 @@
+UpdateCTestConfiguration  from :REPO_ROOT/DartConfiguration.tcl
+UpdateCTestConfiguration  from :REPO_ROOT/build/linux-arm64-asan/DartConfiguration.tcl
+Test project REPO_ROOT/build/linux-arm64-asan
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 37
+    Start 37: T-M2-05.invariants
+
+37: Test command: REPO_ROOT/build/linux-arm64-asan/edgellm_m2_properties "invariants"
+37: Working Directory: REPO_ROOT/build/linux-arm64-asan
+37: Test timeout computed to be: 60
+37: T-M2-05.invariants mutations_detected=14
+1/8 Test #37: T-M2-05.invariants ...............   Passed    0.04 sec
+test 38
+    Start 38: T-M2-05.clock
+
+38: Test command: REPO_ROOT/build/linux-arm64-asan/edgellm_m2_properties "clock"
+38: Working Directory: REPO_ROOT/build/linux-arm64-asan
+38: Test timeout computed to be: 60
+2/8 Test #38: T-M2-05.clock ....................   Passed    0.04 sec
+test 39
+    Start 39: T-M2-05.faults
+
+39: Test command: REPO_ROOT/build/linux-arm64-asan/edgellm_m2_mock_lifecycle
+39: Working Directory: REPO_ROOT/build/linux-arm64-asan
+39: Test timeout computed to be: 120
+39: T-M2-05.faults ok
+3/8 Test #39: T-M2-05.faults ...................   Passed    0.04 sec
+test 40
+    Start 40: T-M2-05.replay
+
+40: Test command: REPO_ROOT/build/linux-arm64-asan/edgellm_m2_properties "replay"
+40: Working Directory: REPO_ROOT/build/linux-arm64-asan
+40: Test timeout computed to be: 180
+4/8 Test #40: T-M2-05.replay ...................   Passed    1.93 sec
+test 41
+    Start 41: T-M2-05.minimize
+
+41: Test command: REPO_ROOT/build/linux-arm64-asan/edgellm_m2_properties "minimize"
+41: Working Directory: REPO_ROOT/build/linux-arm64-asan
+41: Test timeout computed to be: 300
+5/8 Test #41: T-M2-05.minimize .................   Passed    3.87 sec
+test 42
+    Start 42: T-M2-05.qualification
+
+42: Test command: REPO_ROOT/build/linux-arm64-asan/edgellm_m2_properties "qualification"
+42: Working Directory: REPO_ROOT/build/linux-arm64-asan
+42: Test timeout computed to be: 1800
+6/8 Test #42: T-M2-05.qualification ............   Passed  165.32 sec
+test 43
+    Start 43: T-M2-05.stress
+
+43: Test command: REPO_ROOT/build/linux-arm64-asan/edgellm_m2_lifecycle_stress
+43: Working Directory: REPO_ROOT/build/linux-arm64-asan
+43: Test timeout computed to be: 600
+43: T-M2-05.stress ok
+7/8 Test #43: T-M2-05.stress ...................   Passed    1.99 sec
+test 68
+    Start 68: T-M2-05.evidence
+
+68: Test command: /usr/bin/python3.12 "-I" "REPO_ROOT/tests/integration/m205_evidence.py" "--repo-root" "REPO_ROOT"
+68: Working Directory: REPO_ROOT/build/linux-arm64-asan
+68: Test timeout computed to be: 120
+68: test_manifest_valid_and_mutations (__main__.EvidenceValidatorTest.test_manifest_valid_and_mutations) ... REPO_ROOT/tests/integration/m205_evidence.py:533: ResourceWarning: unclosed file <_io.BufferedReader name='TMP_PATH'>
+68:   raw_bytes = open(os.path.join(repo, raw_rel), "rb").read()
+68: ResourceWarning: Enable tracemalloc to get the object allocation traceback
+68: REPO_ROOT/tests/integration/m205_evidence.py:534: ResourceWarning: unclosed file <_io.BufferedReader name='TMP_PATH'>
+68:   input_bytes = open(os.path.join(repo, input_rel), "rb").read()
+68: ResourceWarning: Enable tracemalloc to get the object allocation traceback
+68: REPO_ROOT/tests/integration/m205_evidence.py:535: ResourceWarning: unclosed file <_io.BufferedReader name='TMP_PATH'>
+68:   summary_bytes = open(os.path.join(repo, summary_rel), "rb").read()
+68: ResourceWarning: Enable tracemalloc to get the object allocation traceback
+68: ok
+68: test_valid_and_mutations (__main__.EvidenceValidatorTest.test_valid_and_mutations) ... ok
+68: 
+68: ----------------------------------------------------------------------
+68: Ran 2 tests in 0.855s
+68: 
+68: OK
+8/8 Test #68: T-M2-05.evidence .................   Passed    0.91 sec
+
+The following tests passed:
+	T-M2-05.invariants
+	T-M2-05.clock
+	T-M2-05.faults
+	T-M2-05.replay
+	T-M2-05.minimize
+	T-M2-05.qualification
+	T-M2-05.stress
+	T-M2-05.evidence
+
+100% tests passed, 0 tests failed out of 8
+
+Label Time Summary:
+fault          =   2.07 sec*proc (3 tests)
+integration    =   3.92 sec*proc (2 tests)
+property       = 174.13 sec*proc (8 tests)
+unit           =   0.94 sec*proc (2 tests)
+
+Total Test time (real) = 174.14 sec
