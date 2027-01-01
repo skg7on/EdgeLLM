@@ -1,0 +1,46 @@
+Test project <worktree>/build/macos-arm64-debug
+    Start 37: T-M2-05.invariants
+1/1 Test #37: T-M2-05.invariants ...............***Failed    0.80 sec
+FAIL line 343: bad && bad->code == Code::reclaim_while_leased
+FAIL line 344: bad && bad->seq == 6 && bad->allocation == a
+FAIL: expected duplicate_terminal at seq 14, stream accepted
+FAIL line 382: expect_violation(rows, Code::duplicate_terminal, 14)
+FAIL: expected duplicate_emitted_position at seq 8, stream accepted
+FAIL line 390: expect_violation(rows, Code::duplicate_emitted_position, 8)
+FAIL: expected emission_after_terminal at seq 11, stream accepted
+FAIL line 405: expect_violation(rows, Code::emission_after_terminal, 11)
+FAIL: expected cursor_gap at seq 8, stream accepted
+FAIL line 413: expect_violation(rows, Code::cursor_gap, 8)
+FAIL: expected wrong_proof_identity at seq 12, stream accepted
+FAIL line 421: expect_violation(rows, Code::wrong_proof_identity, 12)
+FAIL: expected charge_dropped_on_refused_close at seq 13, stream accepted
+FAIL line 439: expect_violation(rows, Code::charge_dropped_on_refused_close, 13)
+FAIL: expected duplicate_free at seq 14, stream accepted
+FAIL line 451: expect_violation(rows, Code::duplicate_free, 14)
+FAIL: expected cap_exceeded at seq 2, stream accepted
+FAIL line 459: expect_violation(rows, Code::cap_exceeded, 2)
+FAIL: expected slot_exhausted at seq 2, stream accepted
+FAIL line 467: expect_violation(rows, Code::slot_exhausted, 2)
+FAIL: expected arithmetic_overflow at seq 3, stream accepted
+FAIL line 480: expect_violation(rows, Code::arithmetic_overflow, 3)
+FAIL line 489: first && first->code == Code::missing_terminal && first->request == 1
+FAIL line 501: first && first->code == Code::surviving_handle && first->seq == 0
+FAIL: expected stale_generation at seq 14, stream accepted
+FAIL line 541: expect_violation(stale, Code::stale_generation, 14)
+FAIL: expected slot_reuse_while_live at seq 6, stream accepted
+FAIL line 552: expect_violation(early, Code::slot_reuse_while_live, 6)
+16 check(s) failed
+T-M2-05.invariants mutations_detected=14
+
+
+0% tests passed, 1 tests failed out of 1
+
+Label Time Summary:
+fault       =   0.80 sec*proc (1 test)
+property    =   0.80 sec*proc (1 test)
+
+Total Test time (real) =   0.80 sec
+
+The following tests FAILED:
+	 37 - T-M2-05.invariants (Failed)                       fault property
+Errors while running CTest

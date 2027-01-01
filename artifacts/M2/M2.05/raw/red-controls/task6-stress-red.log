@@ -1,0 +1,19 @@
+Test project <worktree>/build/macos-arm64-debug
+    Start 43: T-M2-05.stress
+1/1 Test #43: T-M2-05.stress ...................***Failed    1.00 sec
+FAIL line 434: live_handles_after_drain(2, model_acks + device_acks, true) == 0
+1 check(s) failed
+
+
+0% tests passed, 1 tests failed out of 1
+
+Label Time Summary:
+fault          =   1.00 sec*proc (1 test)
+integration    =   1.00 sec*proc (1 test)
+property       =   1.00 sec*proc (1 test)
+
+Total Test time (real) =   1.00 sec
+
+The following tests FAILED:
+	 43 - T-M2-05.stress (Failed)                           fault integration property
+Errors while running CTest
