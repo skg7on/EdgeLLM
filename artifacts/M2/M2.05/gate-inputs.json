@@ -1,0 +1,734 @@
+{
+  "algorithm": "sha256",
+  "code_revision": "884449b8d2dc516a1c222370c52c12a69ad6fef8",
+  "commands": [
+    "cmake --preset macos-arm64-debug -DEDGELLM_MLX=OFF -DPython3_EXECUTABLE=$PWD/.venv/bin/python",
+    "cmake --build --preset macos-arm64-debug",
+    "EDGELLM_M205_RESULTS=artifacts/ci/macos-arm64-debug/m205 ctest --preset macos-arm64-debug --no-tests=error --output-on-failure -V -R '^T-M2-05[.]' --output-junit artifacts/ci/macos-arm64-debug/m205/tests.xml",
+    "python3 ci/check-m205.py --preset macos-arm64-debug --results artifacts/ci/macos-arm64-debug/m205",
+    "cmake --preset macos-arm64-release -DEDGELLM_MLX=OFF -DPython3_EXECUTABLE=$PWD/.venv/bin/python",
+    "cmake --build --preset macos-arm64-release",
+    "python3 ci/check-m205.py --preset macos-arm64-release --results artifacts/ci/macos-arm64-release/m205",
+    "cmake --preset macos-arm64-debug -DEDGELLM_MLX=ON; ctest --preset macos-arm64-debug -R '^T-M2-(02[.]mlx_registration|03[.]mlx_fence|04[.]footprint)$'",
+    "build/macos-arm64-release/edgellm_trace_replay qualify --profile configs/test_profiles/lifecycle.json --out artifacts/M2/M2.05/raw/nightly --nightly-seed 180120260101",
+    "gh run view 53140385482 --log",
+    "python3 ci/check-m205.py --manifest artifacts/M2/M2.05/gate-inputs.json",
+    "git show da76a9c680fe3518b49946f264c75668f87f4271:artifacts/M2/M2.05/raw/macos-arm64-debug/acceptance.log | shasum -a 256"
+  ],
+  "environment": {
+    "arch": "arm64",
+    "cmake": "4.2.3",
+    "cmake_flags_linux": [
+      "EDGELLM_MLX=OFF",
+      "EDGELLM_TESTS=ON"
+    ],
+    "cmake_flags_macos": [
+      "EDGELLM_MLX=OFF (replay/sanitizer rows)",
+      "EDGELLM_MLX=ON (separate device controls)"
+    ],
+    "compiler": "Apple Clang 21.0.0 (macOS); c++ on ubuntu-24.04-arm for Linux presets",
+    "host": "Apple M5 (Mac17,2)",
+    "kernel": "Darwin 27.2.0",
+    "linux_ci_run": "https://github.com/skg7on/EdgeLLM/actions/runs/53140385482 (success at head 884449b8d2dc516a1c222370c52c12a69ad6fef8)",
+    "linux_sanitizer_presets": [
+      "linux-arm64-asan",
+      "linux-arm64-tsan"
+    ],
+    "native_linux_arch": "aarch64",
+    "ninja": "1.13.2",
+    "os": "macOS 27.2.1 (26B131)",
+    "python": "3.14.8 (.venv, offline tooling only)"
+  },
+  "evidence_revision": "da76a9c680fe3518b49946f264c75668f87f4271",
+  "generated": "2027-01-01T12:55:47Z",
+  "inputs": [
+    {
+      "path": "configs/gates/v0.1.json",
+      "sha256": "ab9e871ce233ad4f085d62278ac9a5b35415aa04da5e29dcb93967e56d6c29ee"
+    },
+    {
+      "path": "cmake/dependencies.lock.json",
+      "sha256": "3974d9c0cffbee4371cb521b2784e4c9fdbdbe74a7396dbae4d3d2d34419233d"
+    },
+    {
+      "path": "configs/test_profiles/lifecycle.json",
+      "sha256": "464cbca04fa54f14def6bc79b47a306358bfa46d5ff189243d939957f313d51e"
+    },
+    {
+      "path": "tools/trace_replay/schema.json",
+      "sha256": "95cd29a8078a9e6ab7c74d9c59cca12f378ecb2e3cc13fc7f9cee378b927516c"
+    },
+    {
+      "path": "docs/superpowers/plans/2026-12-28-m2-05-deterministic-mock-replay.md",
+      "sha256": "9204fce040bb83f0600ba27229f7d22898ec803ed81e0d504879c699f66c01d1"
+    },
+    {
+      "path": "docs/implementation/detailed/M2-engine-memory.md",
+      "sha256": "2f282137682d69d5d7e75bd7b50d83dbb073d4c89ed709a61c0c53232cd35bab"
+    },
+    {
+      "path": "ci/check-m205.py",
+      "sha256": "d940dca80bf3db9a2106095fe04991618765fa0c9998a9d121a60a977153d8a4"
+    },
+    {
+      "path": "tests/integration/m205_evidence.py",
+      "sha256": "90ccddd82de43d197a70e141fc01efb21c8f211a070486cffcb9a728fdbc1910"
+    },
+    {
+      "path": "fixtures/tiny-gqa/manifest.json",
+      "sha256": "7fc98d01ff20351dcbee03d5a2eea93f5cb0caad13a474525a2ed3709f920fe4"
+    },
+    {
+      "path": "fixtures/tiny-gqa/weights/index.json",
+      "sha256": "411b07e0570b4962d8e8f6fa5711a036f2fb89e62787dd6faf1d02d0804ccf55"
+    },
+    {
+      "path": "fixtures/tiny-gqa/weights/tensors.bin",
+      "sha256": "bf310875b4d18a692a03eb42b111801b5949d63d52f0ada0316de83251059f1b"
+    }
+  ],
+  "presets": [
+    "macos-arm64-debug",
+    "macos-arm64-release",
+    "linux-arm64-debug",
+    "linux-arm64-release",
+    "linux-arm64-asan",
+    "linux-arm64-tsan",
+    "macos-arm64-mlx"
+  ],
+  "raw": [
+    {
+      "bytes": 2835,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/qualification-cli.json",
+      "sha256": "a993e6e73607072c8eb0d549f066481b674bc2b15284c3599ad5554de552d86e"
+    },
+    {
+      "bytes": 50,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/qualification-cli.log",
+      "sha256": "3bbe21486a2402c98a1765ec44b82badd5ae8aa97aa191bd92cb9848d7c18e61"
+    },
+    {
+      "bytes": 1,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/environment/linux-arm64-nightly-seed.txt",
+      "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
+    },
+    {
+      "bytes": 503,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/environment/linux-arm64.txt",
+      "sha256": "108d4acffd3cdcdeefe54adefb0151ac67746913280acf8c5506e7e261250c0e"
+    },
+    {
+      "bytes": 474,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/environment/macos-arm64.txt",
+      "sha256": "0d6f6b03b20f148b10b9be616b028293f71f3815908a93ccf85ee5a5fba92ed8"
+    },
+    {
+      "bytes": 5100,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-asan/acceptance.log",
+      "sha256": "5abadaba4ff2d04fd1e148fe237cbe8b722353e70d668eb2ffe0dc5f0452222d"
+    },
+    {
+      "bytes": 226,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-asan/clock.json",
+      "sha256": "d157b36ce37fce9cc4fad091e93b5d608e63b5df7976dbebada2b79aa5aeb1ea"
+    },
+    {
+      "bytes": 762,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-asan/environment.json",
+      "sha256": "c3b3d47edb36891d7c0fdf1a5bbff2f6a3732d409d7175eeaabc89e61459de92"
+    },
+    {
+      "bytes": 99,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-asan/evidence.json",
+      "sha256": "89d8f607e2ed9251114e18e1e01a40ffc2f056265ab609d61ac7c92dad9c879d"
+    },
+    {
+      "bytes": 613,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-asan/faults.json",
+      "sha256": "e4410f74b7e9f707e9edfd9b5959d48038538457c799f9f6fc8d721d7e637441"
+    },
+    {
+      "bytes": 194,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-asan/invariants.json",
+      "sha256": "21f5978b83750c5368b4cda74dcdb7b26f692a57a4324a8fa08ee01aebe057e4"
+    },
+    {
+      "bytes": 67717,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-asan/inventory.json",
+      "sha256": "415851a2ab32fcd6a668b53ba12a6ec51262b7c7a176f343a4825ed04620ad43"
+    },
+    {
+      "bytes": 403,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-asan/minimize.json",
+      "sha256": "48b750611fafac1343363222a7b94c1e936ee342c90aaaf6c99d59f10e9aa496"
+    },
+    {
+      "bytes": 4326,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-asan/prior.log",
+      "sha256": "ef4e73f0d5e290c53b88ba7940391a1ea5dcb6e6ffedae74b34c5d5244b7e8cc"
+    },
+    {
+      "bytes": 2289,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-asan/qualification.json",
+      "sha256": "dcee48d0f1a24d69aa7b35032f8bcf562873e29c7a3892a2b6141a5e8d906eac"
+    },
+    {
+      "bytes": 1182,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-asan/replay.json",
+      "sha256": "f3b6f981bf193dbccfb367b0ba2448d26c2bc3363907f279ff38c42d9aff800f"
+    },
+    {
+      "bytes": 940,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-asan/stress.json",
+      "sha256": "466a6812ddd6a035f5e9935f7adb7982c702013ba09ddabfe4f13c557680d008"
+    },
+    {
+      "bytes": 3193,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-asan/tests.xml",
+      "sha256": "82b08744fa70b49a01432b865d039ed4e6b7044a309efee180f1f9ed20409daa"
+    },
+    {
+      "bytes": 5117,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-debug/acceptance.log",
+      "sha256": "1c6d96b2428a83bcac2777dc86bdd6e5dfbdf0dabf55dd4691595b38c5b9b38b"
+    },
+    {
+      "bytes": 226,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-debug/clock.json",
+      "sha256": "d157b36ce37fce9cc4fad091e93b5d608e63b5df7976dbebada2b79aa5aeb1ea"
+    },
+    {
+      "bytes": 710,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-debug/environment.json",
+      "sha256": "ee850e8b60641ced1ace950dd821f92635a48055d0e32d3bb1d2ec6e084ab08e"
+    },
+    {
+      "bytes": 99,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-debug/evidence.json",
+      "sha256": "89d8f607e2ed9251114e18e1e01a40ffc2f056265ab609d61ac7c92dad9c879d"
+    },
+    {
+      "bytes": 613,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-debug/faults.json",
+      "sha256": "e4410f74b7e9f707e9edfd9b5959d48038538457c799f9f6fc8d721d7e637441"
+    },
+    {
+      "bytes": 194,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-debug/invariants.json",
+      "sha256": "21f5978b83750c5368b4cda74dcdb7b26f692a57a4324a8fa08ee01aebe057e4"
+    },
+    {
+      "bytes": 67847,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-debug/inventory.json",
+      "sha256": "681ff865cb6f0aa4497230ded52277f3bda334117af3c478432376887703a6c6"
+    },
+    {
+      "bytes": 403,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-debug/minimize.json",
+      "sha256": "48b750611fafac1343363222a7b94c1e936ee342c90aaaf6c99d59f10e9aa496"
+    },
+    {
+      "bytes": 4327,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-debug/prior.log",
+      "sha256": "ac36592725acb0517ee953e740507f77a33e276b9591a74f871feed228514297"
+    },
+    {
+      "bytes": 2289,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-debug/qualification.json",
+      "sha256": "dcee48d0f1a24d69aa7b35032f8bcf562873e29c7a3892a2b6141a5e8d906eac"
+    },
+    {
+      "bytes": 1182,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-debug/replay.json",
+      "sha256": "f3b6f981bf193dbccfb367b0ba2448d26c2bc3363907f279ff38c42d9aff800f"
+    },
+    {
+      "bytes": 939,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-debug/stress.json",
+      "sha256": "b6c74c4434655d162c4fd418f62a8d98d772b8a82ca2fc4c64140a547fcc9299"
+    },
+    {
+      "bytes": 3198,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-debug/tests.xml",
+      "sha256": "d5e2efb6e90c853e476e1ae285a9d60bab072cec106e243d6569db6a77c0db47"
+    },
+    {
+      "bytes": 5151,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-release/acceptance.log",
+      "sha256": "ce399c3c98b71f6c7412d76cd1d934d3df6e377cfc54dacf160a84c36a296cad"
+    },
+    {
+      "bytes": 226,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-release/clock.json",
+      "sha256": "d157b36ce37fce9cc4fad091e93b5d608e63b5df7976dbebada2b79aa5aeb1ea"
+    },
+    {
+      "bytes": 724,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-release/environment.json",
+      "sha256": "fca275deef66c0bbe20a5790e8b3585962c65a66e4167c894037c809d471d11b"
+    },
+    {
+      "bytes": 99,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-release/evidence.json",
+      "sha256": "89d8f607e2ed9251114e18e1e01a40ffc2f056265ab609d61ac7c92dad9c879d"
+    },
+    {
+      "bytes": 613,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-release/faults.json",
+      "sha256": "e4410f74b7e9f707e9edfd9b5959d48038538457c799f9f6fc8d721d7e637441"
+    },
+    {
+      "bytes": 194,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-release/invariants.json",
+      "sha256": "21f5978b83750c5368b4cda74dcdb7b26f692a57a4324a8fa08ee01aebe057e4"
+    },
+    {
+      "bytes": 68119,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-release/inventory.json",
+      "sha256": "d47ed04af4abc45076eec6a14cc1de6aeedce434c530e4069bfc0a67361a7324"
+    },
+    {
+      "bytes": 403,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-release/minimize.json",
+      "sha256": "48b750611fafac1343363222a7b94c1e936ee342c90aaaf6c99d59f10e9aa496"
+    },
+    {
+      "bytes": 4329,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-release/prior.log",
+      "sha256": "4113dfb39cecaff6f4ddd7194f36ade5e7df6adf958144b6f16ee2d4d489ac08"
+    },
+    {
+      "bytes": 2289,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-release/qualification.json",
+      "sha256": "dcee48d0f1a24d69aa7b35032f8bcf562873e29c7a3892a2b6141a5e8d906eac"
+    },
+    {
+      "bytes": 1182,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-release/replay.json",
+      "sha256": "f3b6f981bf193dbccfb367b0ba2448d26c2bc3363907f279ff38c42d9aff800f"
+    },
+    {
+      "bytes": 937,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-release/stress.json",
+      "sha256": "9d490c16d63bcb5586ad72f3f086651ebec3feaf3303872a0ef5ec1aa587cd04"
+    },
+    {
+      "bytes": 3195,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-release/tests.xml",
+      "sha256": "38a87a6583db12f41375b87b03039263fa7dab7869ff8ca6abd12066cba69c15"
+    },
+    {
+      "bytes": 5100,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-tsan/acceptance.log",
+      "sha256": "09a5a6ef54c7731dc71377de55142494605c951f3c46abd41ee554851b2a0195"
+    },
+    {
+      "bytes": 226,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-tsan/clock.json",
+      "sha256": "d157b36ce37fce9cc4fad091e93b5d608e63b5df7976dbebada2b79aa5aeb1ea"
+    },
+    {
+      "bytes": 751,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-tsan/environment.json",
+      "sha256": "3893dad8ef034414d34fef64c14f08410d603758ab0fcdac09722d10ac3b21dd"
+    },
+    {
+      "bytes": 99,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-tsan/evidence.json",
+      "sha256": "89d8f607e2ed9251114e18e1e01a40ffc2f056265ab609d61ac7c92dad9c879d"
+    },
+    {
+      "bytes": 613,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-tsan/faults.json",
+      "sha256": "e4410f74b7e9f707e9edfd9b5959d48038538457c799f9f6fc8d721d7e637441"
+    },
+    {
+      "bytes": 194,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-tsan/invariants.json",
+      "sha256": "21f5978b83750c5368b4cda74dcdb7b26f692a57a4324a8fa08ee01aebe057e4"
+    },
+    {
+      "bytes": 67717,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-tsan/inventory.json",
+      "sha256": "440eca955cefa775496caa3ad5f0e5280b5b86bada9eeaa902fdb70983527854"
+    },
+    {
+      "bytes": 403,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-tsan/minimize.json",
+      "sha256": "48b750611fafac1343363222a7b94c1e936ee342c90aaaf6c99d59f10e9aa496"
+    },
+    {
+      "bytes": 4326,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-tsan/prior.log",
+      "sha256": "23727137f95e648c9ba3cc715157b3c42784dae05f00b007946c3e0ccef59005"
+    },
+    {
+      "bytes": 2289,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-tsan/qualification.json",
+      "sha256": "dcee48d0f1a24d69aa7b35032f8bcf562873e29c7a3892a2b6141a5e8d906eac"
+    },
+    {
+      "bytes": 1182,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-tsan/replay.json",
+      "sha256": "f3b6f981bf193dbccfb367b0ba2448d26c2bc3363907f279ff38c42d9aff800f"
+    },
+    {
+      "bytes": 940,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-tsan/stress.json",
+      "sha256": "210d11f5ff7ef0e712770c97caddf0c7d2a14a5c88d62fc444a66680663977b6"
+    },
+    {
+      "bytes": 3195,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/linux-arm64-tsan/tests.xml",
+      "sha256": "6dfd583d43ed8883f77b4a355972ff8ddb4f15bdd1915742a81beb66a6cce6ca"
+    },
+    {
+      "bytes": 4635,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-debug/acceptance.log",
+      "sha256": "0f3521d50d7ae94001dccf281c5a6a3fd8f2858dd5c0e77579e59bc16e85e8f2"
+    },
+    {
+      "bytes": 226,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-debug/clock.json",
+      "sha256": "d157b36ce37fce9cc4fad091e93b5d608e63b5df7976dbebada2b79aa5aeb1ea"
+    },
+    {
+      "bytes": 543,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-debug/environment.json",
+      "sha256": "6a7d19a89e53b0233dfea814035ac9a26dbb8bd2d74b652e8bf91bf32cceed3b"
+    },
+    {
+      "bytes": 99,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-debug/evidence.json",
+      "sha256": "89d8f607e2ed9251114e18e1e01a40ffc2f056265ab609d61ac7c92dad9c879d"
+    },
+    {
+      "bytes": 613,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-debug/faults.json",
+      "sha256": "e4410f74b7e9f707e9edfd9b5959d48038538457c799f9f6fc8d721d7e637441"
+    },
+    {
+      "bytes": 194,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-debug/invariants.json",
+      "sha256": "21f5978b83750c5368b4cda74dcdb7b26f692a57a4324a8fa08ee01aebe057e4"
+    },
+    {
+      "bytes": 64424,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-debug/inventory.json",
+      "sha256": "1fcd57d621ea4203f233676e6cde64664c544d9231144f5a1b437fb8e9a3ac3d"
+    },
+    {
+      "bytes": 403,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-debug/minimize.json",
+      "sha256": "48b750611fafac1343363222a7b94c1e936ee342c90aaaf6c99d59f10e9aa496"
+    },
+    {
+      "bytes": 4304,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-debug/prior.log",
+      "sha256": "7460a306e63bf7ba7136b3af24e28897fcf8118dde6b09f5e6762c0663ba0dba"
+    },
+    {
+      "bytes": 2289,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-debug/qualification.json",
+      "sha256": "dcee48d0f1a24d69aa7b35032f8bcf562873e29c7a3892a2b6141a5e8d906eac"
+    },
+    {
+      "bytes": 1182,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-debug/replay.json",
+      "sha256": "f3b6f981bf193dbccfb367b0ba2448d26c2bc3363907f279ff38c42d9aff800f"
+    },
+    {
+      "bytes": 939,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-debug/stress.json",
+      "sha256": "c6572aaee198aa27c84a3cac12a206f0c3e2fe6f8573afadd36bba84db293131"
+    },
+    {
+      "bytes": 3006,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-debug/tests.xml",
+      "sha256": "04f609a5948626f18e9ab44e35bdccd602e04943caa7a1c8bb0a71840ff8c03f"
+    },
+    {
+      "bytes": 30425,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-mlx/device-controls.log",
+      "sha256": "1390dfb284e0b9c7dbebd8453da317831029e544aeb49293db6ab1a4783be808"
+    },
+    {
+      "bytes": 4667,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-release/acceptance.log",
+      "sha256": "1247fb18167da458363f8abd56b7cde24eb8bc0c49f40d1509210b47db67f9ef"
+    },
+    {
+      "bytes": 226,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-release/clock.json",
+      "sha256": "d157b36ce37fce9cc4fad091e93b5d608e63b5df7976dbebada2b79aa5aeb1ea"
+    },
+    {
+      "bytes": 557,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-release/environment.json",
+      "sha256": "de79d3fa7144e9c046f258252dae19ac4add82940507169217a0c78069e39e92"
+    },
+    {
+      "bytes": 99,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-release/evidence.json",
+      "sha256": "89d8f607e2ed9251114e18e1e01a40ffc2f056265ab609d61ac7c92dad9c879d"
+    },
+    {
+      "bytes": 613,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-release/faults.json",
+      "sha256": "e4410f74b7e9f707e9edfd9b5959d48038538457c799f9f6fc8d721d7e637441"
+    },
+    {
+      "bytes": 194,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-release/invariants.json",
+      "sha256": "21f5978b83750c5368b4cda74dcdb7b26f692a57a4324a8fa08ee01aebe057e4"
+    },
+    {
+      "bytes": 64696,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-release/inventory.json",
+      "sha256": "77e7d7a3406ed4db8de37e627b2afd652a6754d8251dbf4ccb8a9d0f7e9ff20f"
+    },
+    {
+      "bytes": 403,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-release/minimize.json",
+      "sha256": "48b750611fafac1343363222a7b94c1e936ee342c90aaaf6c99d59f10e9aa496"
+    },
+    {
+      "bytes": 4306,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-release/prior.log",
+      "sha256": "b1f63a1152e5e68de9a565f844234bfbd1f42237039d544717678548c247d9d5"
+    },
+    {
+      "bytes": 2289,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-release/qualification.json",
+      "sha256": "dcee48d0f1a24d69aa7b35032f8bcf562873e29c7a3892a2b6141a5e8d906eac"
+    },
+    {
+      "bytes": 1182,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-release/replay.json",
+      "sha256": "f3b6f981bf193dbccfb367b0ba2448d26c2bc3363907f279ff38c42d9aff800f"
+    },
+    {
+      "bytes": 939,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-release/stress.json",
+      "sha256": "e19f166ab7d1c24779dfa3a18fd79bb162b35c6b827fe0e99441e00924a3b401"
+    },
+    {
+      "bytes": 3007,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/macos-arm64-release/tests.xml",
+      "sha256": "89116d940ec5fc4dc565d0129ab9a02f96d573e2e1395c896d440665b4aa3b13"
+    },
+    {
+      "bytes": 1030,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/minimal-witness/original-fixture.json",
+      "sha256": "76f28942d705584c3f67f68a97085d372d97166506a4df116a626b97f89ad418"
+    },
+    {
+      "bytes": 38,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/minimal-witness/replay.log",
+      "sha256": "c87103250a6a0af146470fd33231768ab9fbece14183994f058a98ed81b2a4d5"
+    },
+    {
+      "bytes": 826,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/minimal-witness/reproducer.json",
+      "sha256": "0c6985201f78829fa1ad0ad3084ffe64316cf89e23d6ecbb0b89ac0fc3070ce3"
+    },
+    {
+      "bytes": 3490,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/nightly/qualification.json",
+      "sha256": "48aaa3be74ef68331ba91e9e6e8a73de93095997874b7ef69f09a450e6bfbb55"
+    },
+    {
+      "bytes": 50,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/nightly/qualify.log",
+      "sha256": "47b39699ca0f3860a9ccca8bc18da16bd4545b529dddfaced54b63c1c752f74c"
+    },
+    {
+      "bytes": 2360,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/red-controls/task1-invariants-red.log",
+      "sha256": "4da3ec1984781c8911bebb370ad5581f777b9cb40fabe3213fbd32a1a0d4e2a5"
+    },
+    {
+      "bytes": 41,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/red-controls/task1-red-revision.txt",
+      "sha256": "0586b74e31c8577b2f142e46dc82e21838804f841136c744570174d5191dccea"
+    },
+    {
+      "bytes": 636,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/red-controls/task2-clock-red.log",
+      "sha256": "712a58b06cf3491153435029f85c54e0bdc604ace0cffaef897c07cfa5e1c23a"
+    },
+    {
+      "bytes": 41,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/red-controls/task2-red-revision.txt",
+      "sha256": "135d102c4e9fb7a0008c23c08ee7d85b3a292a0a59f3582a34ec730db2968328"
+    },
+    {
+      "bytes": 1515,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/red-controls/task3-capacity-red.log",
+      "sha256": "b137c3b69856d8b160dfe5861ac2c9d38026af1fafb3806e2388d4925ae666d3"
+    },
+    {
+      "bytes": 41,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/red-controls/task3-red-revision.txt",
+      "sha256": "34e5e3889e2d2428fc175ca8014158236304595ae6c4f3e872f314b2eb44e61d"
+    },
+    {
+      "bytes": 41,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/red-controls/task5-minimize-red-revision.txt",
+      "sha256": "de1de8359d62751789b812711d7e0932f6255a7fc24dec740179725cf4f89aa5"
+    },
+    {
+      "bytes": 701,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/red-controls/task5-minimize-red.log",
+      "sha256": "fef5b5d5f5d898b78f49ba808d0d5a3ace700eb0da1aaf29337b8ddd4b5ea555"
+    },
+    {
+      "bytes": 41,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/red-controls/task6-red-revision.txt",
+      "sha256": "d93ffbf2c918421639a16b4685c3f5bc99b1ead4dc8f191e23d07c383cabae0f"
+    },
+    {
+      "bytes": 612,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/red-controls/task6-stress-red.log",
+      "sha256": "6086459c93a6ac8c4e1b1666011475a80120910feeb7b00fa7b8e2e08f055992"
+    },
+    {
+      "bytes": 41,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/red-controls/task7-evidence-red-revision.txt",
+      "sha256": "bae3756dc0669d6ae6db1f81c1a406baf380172c7ce5abfc62a1f61c7e006da1"
+    },
+    {
+      "bytes": 3139,
+      "commit": "da76a9c680fe3518b49946f264c75668f87f4271",
+      "path": "artifacts/M2/M2.05/raw/red-controls/task7-evidence-red.log",
+      "sha256": "94270397523337120307ab5f11be867bf034746424d932ca26d542b7e9f1cadb"
+    }
+  ],
+  "raw_snapshot": "da76a9c680fe3518b49946f264c75668f87f4271",
+  "revision": "884449b8d2dc516a1c222370c52c12a69ad6fef8",
+  "revision_state": "revision/code_revision is the tested tree 884449b8d2dc516a1c222370c52c12a69ad6fef8 (format fix on top of the stress fence-park fix 022c471) at which Linux ARM64 CI run 53140385482 and the local macOS ARM64 debug/release and MLX device-control runs passed. evidence_revision da76a9c680fe3518b49946f264c75668f87f4271 is the raw snapshot commit; raw files are pruned from the working tree and retrievable from git history.",
+  "schema": 1,
+  "summaries": [
+    {
+      "path": "artifacts/M2/M2.05/README.md",
+      "sha256": "2983f6c094dba875bb8d7f906310c71a5da2b4954c8aece535fe4a7e1e7d6f39"
+    },
+    {
+      "path": "artifacts/M2/M2.05/replay.json",
+      "sha256": "5a59a77264e15f28b13d944367bb3cc5330e4337a005885dad84f3b76bbeccc0"
+    },
+    {
+      "path": "artifacts/M2/M2.05/stress.json",
+      "sha256": "006c25eabde94cc899e2ded0945c5c0d17ea3c677e862b3444d43383b43b26d9"
+    },
+    {
+      "path": "artifacts/M2/M2.05/gate.json",
+      "sha256": "434006a666448b9854b98d9bccea6bf1b022944acf54524e9fdec74c24e6a585"
+    }
+  ],
+  "targets": [
+    "apple-m5",
+    "linux-arm64"
+  ],
+  "work_package": "M2.05"
+}

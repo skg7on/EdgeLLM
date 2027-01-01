@@ -1,1 +1,0 @@
-{"case":"T-M2-05.invariants","check_failures":0,"illegal_reclaim":{"allocation":1,"code":"reclaim_while_leased","seq":6,"valid_witness_clean":true},"mutations_detected":14,"ok":true,"schema":1}

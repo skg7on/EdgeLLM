@@ -1,0 +1,984 @@
+{
+  "code_revision": "884449b8d2dc516a1c222370c52c12a69ad6fef8",
+  "decision": "PASS",
+  "evidence_revision": "da76a9c680fe3518b49946f264c75668f87f4271",
+  "generated": "2027-01-01T12:55:47Z",
+  "issue": 22,
+  "limitations": [
+    "Installed Qwen model capacity and Linux embedding remain M2.06/M7 evidence.",
+    "The Linux presets execute on native GitHub-hosted ubuntu-24.04-arm runners; unavailable hardware or unexecuted schedule rows are NOT_RUN."
+  ],
+  "pins": {
+    "catalog": "configs/gates/v0.1.json",
+    "gate_inputs": "artifacts/M2/M2.05/gate-inputs.json",
+    "issue": 22,
+    "linux_ci_run": "https://github.com/skg7on/EdgeLLM/actions/runs/53140385482 (success at head 884449b8d2dc516a1c222370c52c12a69ad6fef8)",
+    "nightly_manual": "da76a9c680fe3518b49946f264c75668f87f4271:artifacts/M2/M2.05/raw/nightly/",
+    "plan": "docs/superpowers/plans/2026-12-28-m2-05-deterministic-mock-replay.md",
+    "profile": "configs/test_profiles/lifecycle.json",
+    "raw_snapshot": "da76a9c680fe3518b49946f264c75668f87f4271",
+    "red_controls": "da76a9c680fe3518b49946f264c75668f87f4271:artifacts/M2/M2.05/raw/red-controls/",
+    "schema": "tools/trace_replay/schema.json",
+    "workflow": ".github/workflows/linux-arm64-ci.yml"
+  },
+  "plan": "docs/superpowers/plans/2026-12-28-m2-05-deterministic-mock-replay.md",
+  "resolved_issues": [
+    {
+      "fix": "022c471170baf5cbfcf4fc6dc98952f8fc3680a0",
+      "id": "stress-fence-park-race",
+      "reason": "First Linux ARM64 ASan run 53138139451 failed T-M2-05.stress because the fixture released the held fence before the worker entered the poll wrapper under slow sanitizer scheduling; the fixture now waits for a blocked poller before racing shutdown. Fixed-head run 53140385482 passed all four Linux presets.",
+      "severity": "resolved-required-ci-run-failure",
+      "target": "linux-arm64"
+    },
+    {
+      "fix": "884449b8d2dc516a1c222370c52c12a69ad6fef8",
+      "id": "ci-format-failure",
+      "reason": "Run 53139037948 passed the M2.05 job but the existing presets job failed T-M0-01.format because the stress fixture edit was not clang-formatted; the formatting commit fixed it and run 53140385482 passed both jobs.",
+      "severity": "resolved-required-ci-run-failure",
+      "target": "linux-arm64"
+    }
+  ],
+  "review_status": "Lifetime and accounting changes were self-reviewed within the package through six red/green review rounds; backend-owner review and M2 acceptance closeout remain with issue #21, and the overall M2 gate remains open for M2.06.",
+  "revision": "884449b8d2dc516a1c222370c52c12a69ad6fef8",
+  "rows": [
+    {
+      "backend": "mlx-off/cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/acceptance.log",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/clock.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/inventory.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/tests.xml",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/environment.json"
+      ],
+      "id": "T-M2-05.clock",
+      "preset": "macos-arm64-debug",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "backend": "mlx-off/cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/acceptance.log",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/evidence.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/inventory.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/tests.xml",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/environment.json"
+      ],
+      "id": "T-M2-05.evidence",
+      "preset": "macos-arm64-debug",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "backend": "mlx-off/cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/acceptance.log",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/faults.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/inventory.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/tests.xml",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/environment.json"
+      ],
+      "id": "T-M2-05.faults",
+      "preset": "macos-arm64-debug",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "backend": "mlx-off/cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/acceptance.log",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/invariants.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/inventory.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/tests.xml",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/environment.json"
+      ],
+      "id": "T-M2-05.invariants",
+      "preset": "macos-arm64-debug",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "backend": "mlx-off/cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/acceptance.log",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/minimize.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/inventory.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/tests.xml",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/environment.json"
+      ],
+      "id": "T-M2-05.minimize",
+      "preset": "macos-arm64-debug",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "backend": "mlx-off/cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/acceptance.log",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/qualification.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/inventory.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/tests.xml",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/environment.json"
+      ],
+      "id": "T-M2-05.qualification",
+      "preset": "macos-arm64-debug",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "backend": "mlx-off/cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/acceptance.log",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/replay.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/inventory.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/tests.xml",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/environment.json"
+      ],
+      "id": "T-M2-05.replay",
+      "preset": "macos-arm64-debug",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "backend": "mlx-off/cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/acceptance.log",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/stress.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/inventory.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/tests.xml",
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/environment.json"
+      ],
+      "id": "T-M2-05.stress",
+      "preset": "macos-arm64-debug",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "backend": "mlx-off/cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/macos-arm64-debug/prior.log"
+      ],
+      "id": "T-M2-0[1-4].prior",
+      "preset": "macos-arm64-debug",
+      "profile": "portable",
+      "reason": "predecessor suite passed under the portable filter",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "backend": "mlx-off/cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/macos-arm64-release/acceptance.log",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/clock.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/inventory.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/tests.xml",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/environment.json"
+      ],
+      "id": "T-M2-05.clock",
+      "preset": "macos-arm64-release",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "backend": "mlx-off/cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/macos-arm64-release/acceptance.log",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/evidence.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/inventory.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/tests.xml",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/environment.json"
+      ],
+      "id": "T-M2-05.evidence",
+      "preset": "macos-arm64-release",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "backend": "mlx-off/cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/macos-arm64-release/acceptance.log",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/faults.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/inventory.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/tests.xml",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/environment.json"
+      ],
+      "id": "T-M2-05.faults",
+      "preset": "macos-arm64-release",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "backend": "mlx-off/cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/macos-arm64-release/acceptance.log",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/invariants.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/inventory.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/tests.xml",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/environment.json"
+      ],
+      "id": "T-M2-05.invariants",
+      "preset": "macos-arm64-release",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "backend": "mlx-off/cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/macos-arm64-release/acceptance.log",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/minimize.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/inventory.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/tests.xml",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/environment.json"
+      ],
+      "id": "T-M2-05.minimize",
+      "preset": "macos-arm64-release",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "backend": "mlx-off/cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/macos-arm64-release/acceptance.log",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/qualification.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/inventory.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/tests.xml",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/environment.json"
+      ],
+      "id": "T-M2-05.qualification",
+      "preset": "macos-arm64-release",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "backend": "mlx-off/cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/macos-arm64-release/acceptance.log",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/replay.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/inventory.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/tests.xml",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/environment.json"
+      ],
+      "id": "T-M2-05.replay",
+      "preset": "macos-arm64-release",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "backend": "mlx-off/cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/macos-arm64-release/acceptance.log",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/stress.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/inventory.json",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/tests.xml",
+        "artifacts/M2/M2.05/raw/macos-arm64-release/environment.json"
+      ],
+      "id": "T-M2-05.stress",
+      "preset": "macos-arm64-release",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "backend": "mlx-off/cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/macos-arm64-release/prior.log"
+      ],
+      "id": "T-M2-0[1-4].prior",
+      "preset": "macos-arm64-release",
+      "profile": "portable",
+      "reason": "predecessor suite passed under the portable filter",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/clock.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/environment.json"
+      ],
+      "id": "T-M2-05.clock",
+      "preset": "linux-arm64-debug",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/evidence.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/environment.json"
+      ],
+      "id": "T-M2-05.evidence",
+      "preset": "linux-arm64-debug",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/faults.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/environment.json"
+      ],
+      "id": "T-M2-05.faults",
+      "preset": "linux-arm64-debug",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/invariants.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/environment.json"
+      ],
+      "id": "T-M2-05.invariants",
+      "preset": "linux-arm64-debug",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/minimize.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/environment.json"
+      ],
+      "id": "T-M2-05.minimize",
+      "preset": "linux-arm64-debug",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/qualification.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/environment.json"
+      ],
+      "id": "T-M2-05.qualification",
+      "preset": "linux-arm64-debug",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/replay.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/environment.json"
+      ],
+      "id": "T-M2-05.replay",
+      "preset": "linux-arm64-debug",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/stress.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/environment.json"
+      ],
+      "id": "T-M2-05.stress",
+      "preset": "linux-arm64-debug",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-debug/prior.log"
+      ],
+      "id": "T-M2-0[1-4].prior",
+      "preset": "linux-arm64-debug",
+      "profile": "portable",
+      "reason": "predecessor suite passed under the portable filter",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-release/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/clock.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/environment.json"
+      ],
+      "id": "T-M2-05.clock",
+      "preset": "linux-arm64-release",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-release/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/evidence.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/environment.json"
+      ],
+      "id": "T-M2-05.evidence",
+      "preset": "linux-arm64-release",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-release/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/faults.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/environment.json"
+      ],
+      "id": "T-M2-05.faults",
+      "preset": "linux-arm64-release",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-release/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/invariants.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/environment.json"
+      ],
+      "id": "T-M2-05.invariants",
+      "preset": "linux-arm64-release",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-release/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/minimize.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/environment.json"
+      ],
+      "id": "T-M2-05.minimize",
+      "preset": "linux-arm64-release",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-release/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/qualification.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/environment.json"
+      ],
+      "id": "T-M2-05.qualification",
+      "preset": "linux-arm64-release",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-release/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/replay.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/environment.json"
+      ],
+      "id": "T-M2-05.replay",
+      "preset": "linux-arm64-release",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-release/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/stress.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-release/environment.json"
+      ],
+      "id": "T-M2-05.stress",
+      "preset": "linux-arm64-release",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-release/prior.log"
+      ],
+      "id": "T-M2-0[1-4].prior",
+      "preset": "linux-arm64-release",
+      "profile": "portable",
+      "reason": "predecessor suite passed under the portable filter",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/clock.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/environment.json"
+      ],
+      "id": "T-M2-05.clock",
+      "preset": "linux-arm64-asan",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/evidence.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/environment.json"
+      ],
+      "id": "T-M2-05.evidence",
+      "preset": "linux-arm64-asan",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/faults.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/environment.json"
+      ],
+      "id": "T-M2-05.faults",
+      "preset": "linux-arm64-asan",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/invariants.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/environment.json"
+      ],
+      "id": "T-M2-05.invariants",
+      "preset": "linux-arm64-asan",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/minimize.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/environment.json"
+      ],
+      "id": "T-M2-05.minimize",
+      "preset": "linux-arm64-asan",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/qualification.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/environment.json"
+      ],
+      "id": "T-M2-05.qualification",
+      "preset": "linux-arm64-asan",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/replay.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/environment.json"
+      ],
+      "id": "T-M2-05.replay",
+      "preset": "linux-arm64-asan",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/stress.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/environment.json"
+      ],
+      "id": "T-M2-05.stress",
+      "preset": "linux-arm64-asan",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-asan/prior.log"
+      ],
+      "id": "T-M2-0[1-4].prior",
+      "preset": "linux-arm64-asan",
+      "profile": "portable",
+      "reason": "predecessor suite passed under the portable filter",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/clock.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/environment.json"
+      ],
+      "id": "T-M2-05.clock",
+      "preset": "linux-arm64-tsan",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/evidence.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/environment.json"
+      ],
+      "id": "T-M2-05.evidence",
+      "preset": "linux-arm64-tsan",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/faults.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/environment.json"
+      ],
+      "id": "T-M2-05.faults",
+      "preset": "linux-arm64-tsan",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/invariants.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/environment.json"
+      ],
+      "id": "T-M2-05.invariants",
+      "preset": "linux-arm64-tsan",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/minimize.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/environment.json"
+      ],
+      "id": "T-M2-05.minimize",
+      "preset": "linux-arm64-tsan",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/qualification.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/environment.json"
+      ],
+      "id": "T-M2-05.qualification",
+      "preset": "linux-arm64-tsan",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/replay.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/environment.json"
+      ],
+      "id": "T-M2-05.replay",
+      "preset": "linux-arm64-tsan",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/acceptance.log",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/stress.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/inventory.json",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/tests.xml",
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/environment.json"
+      ],
+      "id": "T-M2-05.stress",
+      "preset": "linux-arm64-tsan",
+      "profile": "portable",
+      "reason": "executed once in the focused suite with structured summary and strict evidence validation",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/linux-arm64-tsan/prior.log"
+      ],
+      "id": "T-M2-0[1-4].prior",
+      "preset": "linux-arm64-tsan",
+      "profile": "portable",
+      "reason": "predecessor suite passed under the portable filter",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/nightly/qualify.log",
+        "artifacts/M2/M2.05/raw/nightly/qualification.json"
+      ],
+      "id": "T-M2-05.qualification-nightly-manual",
+      "preset": "macos-arm64-release",
+      "profile": "portable",
+      "reason": "manual nightly path reproduced with fresh seed 180120260101 (100000 actions) plus fixed seeds (200000 distinct actions, ok)",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    },
+    {
+      "backend": "cpu+mock",
+      "evidence": [],
+      "id": "T-M2-05.qualification-nightly-ci-schedule",
+      "preset": "all",
+      "profile": "portable",
+      "reason": "the UTC nightly schedule has not yet executed; the nightly path was reproduced manually on the candidate revision",
+      "required": "OPTIONAL",
+      "status": "NOT_RUN",
+      "target": "linux-arm64"
+    },
+    {
+      "backend": "mlx",
+      "evidence": [
+        "artifacts/M2/M2.05/raw/macos-arm64-mlx/device-controls.log"
+      ],
+      "id": "T-M2-02.mlx_registration+T-M2-03.mlx_fence+T-M2-04.footprint",
+      "preset": "macos-arm64-debug",
+      "profile": "device-control",
+      "reason": "MLX-enabled predecessor device controls recorded separately from CPU/mock sanitizer rows",
+      "required": "PASS",
+      "status": "PASS",
+      "target": "apple-m5"
+    }
+  ],
+  "schema": 1,
+  "status": "PASS",
+  "targets": [
+    "apple-m5",
+    "linux-arm64"
+  ],
+  "work_package": "M2.05"
+}
