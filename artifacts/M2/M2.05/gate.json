@@ -1,8 +1,8 @@
 {
-  "code_revision": "884449b8d2dc516a1c222370c52c12a69ad6fef8",
+  "code_revision": "5e5ec3523e75c2730c1ba66507775eb196888ff5",
   "decision": "PASS",
-  "evidence_revision": "da76a9c680fe3518b49946f264c75668f87f4271",
-  "generated": "2027-01-01T12:55:47Z",
+  "evidence_revision": "53371ca1172fb3abb285fffca634b035c18ff2a4",
+  "generated": "2027-01-01T14:27:21Z",
   "issue": 22,
   "limitations": [
     "Installed Qwen model capacity and Linux embedding remain M2.06/M7 evidence.",
@@ -12,12 +12,12 @@
     "catalog": "configs/gates/v0.1.json",
     "gate_inputs": "artifacts/M2/M2.05/gate-inputs.json",
     "issue": 22,
-    "linux_ci_run": "https://github.com/skg7on/EdgeLLM/actions/runs/53140385482 (success at head 884449b8d2dc516a1c222370c52c12a69ad6fef8)",
-    "nightly_manual": "da76a9c680fe3518b49946f264c75668f87f4271:artifacts/M2/M2.05/raw/nightly/",
+    "linux_ci_run": "https://github.com/skg7on/EdgeLLM/actions/runs/53149494989 (success at head 5e5ec3523e75c2730c1ba66507775eb196888ff5)",
+    "nightly_manual": "53371ca1172fb3abb285fffca634b035c18ff2a4:artifacts/M2/M2.05/raw/nightly/",
     "plan": "docs/superpowers/plans/2026-12-28-m2-05-deterministic-mock-replay.md",
     "profile": "configs/test_profiles/lifecycle.json",
-    "raw_snapshot": "da76a9c680fe3518b49946f264c75668f87f4271",
-    "red_controls": "da76a9c680fe3518b49946f264c75668f87f4271:artifacts/M2/M2.05/raw/red-controls/",
+    "raw_snapshot": "53371ca1172fb3abb285fffca634b035c18ff2a4",
+    "red_controls": "53371ca1172fb3abb285fffca634b035c18ff2a4:artifacts/M2/M2.05/raw/red-controls/",
     "schema": "tools/trace_replay/schema.json",
     "workflow": ".github/workflows/linux-arm64-ci.yml"
   },
@@ -36,10 +36,17 @@
       "reason": "Run 53139037948 passed the M2.05 job but the existing presets job failed T-M0-01.format because the stress fixture edit was not clang-formatted; the formatting commit fixed it and run 53140385482 passed both jobs.",
       "severity": "resolved-required-ci-run-failure",
       "target": "linux-arm64"
+    },
+    {
+      "fix": "5e5ec3523e75c2730c1ba66507775eb196888ff5",
+      "id": "pr-113-review-findings",
+      "reason": "PR #113 review findings fixed in 5e5ec35: executed operations counted after dispatch with explicit executed/rejected/skipped outcomes and a 99,999 stale-padding non-qualification test; readiness tied to the accepted command identity and checked virtual cost (stale ready ignored, elapsed time measured); lease, acceptance, fence and teardown observed independently with full proof-identity validation, physical-peak cap and final-drain reconciliation; failure episodes preserved with first differing field and exact-target reduction; stress holds a producer across shutdown with a barrier, requires typed cancellation rejection, independently audits owner publications per accepted ID including detached readers, observes post-terminal polls and requires concurrent submits >= 2; mandatory faults and sink drops fail the run; raw evidence redacted with XML/JSON-safe placeholders and each archived preset validated. Fixed-head Linux ARM64 CI run 53149494989 passed both jobs on all four presets.",
+      "severity": "resolved-review-required",
+      "target": "linux-arm64"
     }
   ],
-  "review_status": "Lifetime and accounting changes were self-reviewed within the package through six red/green review rounds; backend-owner review and M2 acceptance closeout remain with issue #21, and the overall M2 gate remains open for M2.06.",
-  "revision": "884449b8d2dc516a1c222370c52c12a69ad6fef8",
+  "review_status": "PR #113 review findings addressed in 5e5ec35 and refreshed evidence at raw snapshot 53371ca1172fb3abb285fffca634b035c18ff2a4; fixed-head Linux ARM64 CI run 53149494989 passed all four presets with strict per-preset validation of the sanitized archived bytes. Backend-owner review and overall M2 acceptance closeout remain with issue #21; M2.06 remains pending.",
+  "revision": "5e5ec3523e75c2730c1ba66507775eb196888ff5",
   "rows": [
     {
       "backend": "mlx-off/cpu+mock",

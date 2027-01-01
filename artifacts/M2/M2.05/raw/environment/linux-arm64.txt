@@ -1,7 +1,0 @@
-revision: 5e5ec3523e75c2730c1ba66507775eb196888ff5
-target: linux-arm64 (GitHub Actions ubuntu-24.04-arm)
-kernel: Linux 7.0.0-1020-azure aarch64
-cmake: 3.31.6
-ninja: 1.13.2
-compiler: c++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
-clang-format: 20.1.8
