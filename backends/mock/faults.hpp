@@ -55,6 +55,8 @@ enum class Fault : std::uint8_t {
   partial_write,
   bad_processed_count,
   bad_generation,
+  bad_epoch,
+  lost_event,
   device_lost,
   failed_teardown,
   refused_close,

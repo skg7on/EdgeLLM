@@ -367,6 +367,22 @@ set_tests_properties(T-M2-05.clock PROPERTIES
   LABELS "property;unit"
   TIMEOUT 60)
 
+# The finite mock capacity and scripted transaction-failure boundary test:
+# capacity before physical growth, aliases, refused release retry, partial
+# failure refund and every scripted fault family through the real table.
+add_executable(edgellm_m2_mock_lifecycle tests/fault/mock_lifecycle.cpp)
+edgellm_configure_cxx(edgellm_m2_mock_lifecycle PRIVATE)
+target_link_libraries(edgellm_m2_mock_lifecycle PRIVATE edgellm_builtins_portable)
+target_include_directories(edgellm_m2_mock_lifecycle PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_compile_definitions(edgellm_m2_mock_lifecycle PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME T-M2-05.faults COMMAND edgellm_m2_mock_lifecycle)
+set_tests_properties(T-M2-05.faults PROPERTIES
+  LABELS "property;fault"
+  TIMEOUT 120)
+
 edgellm_add_fixture_test(edgellm_m1_tokenizer T-M1-06.tokenizer
   tests/golden/tokenizer.cpp edgellm_core "golden;unit" 60)
 edgellm_use_json(edgellm_m1_tokenizer)

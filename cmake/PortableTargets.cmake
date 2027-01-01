@@ -74,7 +74,8 @@ add_library(edgellm_mock STATIC
   backends/mock/registration.cpp
   backends/mock/clock.cpp
   backends/mock/executor.cpp
-  backends/mock/faults.cpp)
+  backends/mock/faults.cpp
+  backends/mock/memory.cpp)
 edgellm_configure_cxx(edgellm_mock PUBLIC)
 target_include_directories(edgellm_mock PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/backends")

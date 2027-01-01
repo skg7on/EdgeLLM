@@ -73,6 +73,10 @@ std::string_view fault_name(Fault fault) noexcept {
     return "bad_processed_count";
   case Fault::bad_generation:
     return "bad_generation";
+  case Fault::bad_epoch:
+    return "bad_epoch";
+  case Fault::lost_event:
+    return "lost_event";
   case Fault::device_lost:
     return "device_lost";
   case Fault::failed_teardown:
@@ -88,7 +92,8 @@ std::optional<Fault> fault_from(std::string_view name) {
        {Fault::oom, Fault::failed_prepare, Fault::submit_no_work,
         Fault::delayed_ready, Fault::poll_timeout, Fault::cancelled,
         Fault::partial_write, Fault::bad_processed_count, Fault::bad_generation,
-        Fault::device_lost, Fault::failed_teardown, Fault::refused_close}) {
+        Fault::bad_epoch, Fault::lost_event, Fault::device_lost,
+        Fault::failed_teardown, Fault::refused_close}) {
     if (fault_name(fault) == name) {
       return fault;
     }

@@ -29,6 +29,7 @@
 #include <vector>
 
 #include <edgellm/backend/mock_events.hpp>
+#include <edgellm/engine.hpp>
 
 #include "mock/clock.hpp"
 #include "mock/executor.hpp"
@@ -707,6 +708,47 @@ void test_profile_cost_and_tokens() {
   CHECK(profile.costs.per_query_ns == 20);
   CHECK(profile.costs.per_context_ns == 3);
   CHECK(profile.costs.per_item_ns == 5);
+
+  // Resolved merged host + load budgets pinned separately in the profile:
+  // host baseline 157200 + model metadata 64 + load margin 256 + maximum
+  // step KV 256*64 + simultaneous temporary 128*2 + logits 1040 = 175200.
+  // Device limit: model 64 + plan 80 + old root 16384 + candidate 16384 +
+  // scratch 256 + logits 1040 = 34208.
+  CHECK(profile.application_bytes == 175200);
+  CHECK(profile.device_bytes == 34208);
+  CHECK(profile.slot_limit == 4);
+  {
+    const std::uint64_t ingress = 3u * profile.max_prompt_bytes;
+    const std::uint64_t history =
+        static_cast<std::uint64_t>(profile.slots) *
+        (profile.max_prompt_tokens + profile.max_new_tokens) *
+        sizeof(edgellm::TokenId);
+    const std::uint64_t mailbox =
+        static_cast<std::uint64_t>(profile.slots) *
+        (profile.mailbox_tokens * sizeof(edgellm::TokenEvent) +
+         sizeof(edgellm::TerminalEvent));
+    const std::uint64_t controls =
+        static_cast<std::uint64_t>(profile.slots) * 256u;
+    const std::uint64_t plan =
+        static_cast<std::uint64_t>(profile.query_limit) *
+            (sizeof(edgellm::TokenId) + sizeof(std::uint32_t)) +
+        256u;
+    const std::uint64_t ledger_rows =
+        (static_cast<std::uint64_t>(profile.slots) + 4u) +
+        3u * (static_cast<std::uint64_t>(profile.slots) * 2u + 8u);
+    const std::uint64_t report = 128u * 48u + 512u * 88u + 128u +
+                                 3u * 256u * 88u + 256u * 80u + 2u * 4096u +
+                                 256u;
+    const std::uint64_t host = ingress + history + mailbox + controls + plan +
+                               ledger_rows * 128u + report;
+    CHECK(host == 157200);
+    CHECK(profile.application_bytes == host + 64u + 256u +
+                                           256u * profile.context +
+                                           128u * profile.query_limit + 1040u);
+    CHECK(profile.device_bytes == 64u + (8u * profile.query_limit + 64u) +
+                                      2u * (256u * profile.context) +
+                                      128u * profile.query_limit + 1040u);
+  }
 
   auto cost = edgellm::mock::cost_ns(profile.costs, Shape{2, 4, 1});
   CHECK(cost.has_value());

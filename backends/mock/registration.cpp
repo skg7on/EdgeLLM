@@ -20,10 +20,13 @@
 // evidence.
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -34,12 +37,19 @@
 #include <common/handle_table.hpp>
 #include <common/memory_report.hpp>
 #include <common/registration_support.hpp>
+#include <mock/memory.hpp>
 
 namespace edgellm {
 namespace {
 
 using backend::HandleTable;
 using backend::OwnerIdAllocator;
+using mock::BackingId;
+using mock::CommandKey;
+using mock::Fault;
+using mock::kHandleKindCount;
+using mock::Phase;
+using mock::Simulation;
 
 // Synthetic shape shared with the tiny-gqa fixture, used only to derive real
 // estimate numbers; the mock loads no weights.
@@ -79,10 +89,12 @@ struct ModelState {};
 
 struct SequenceState {
   std::uint32_t prior_kv = 0;
+  CommandKey key{};
 };
 
 struct ReservationState {
   ellm_handle model = ELLM_HANDLE_INVALID;
+  CommandKey key{};
 };
 
 struct PlanState {
@@ -91,6 +103,7 @@ struct PlanState {
   ellm_handle sequence = ELLM_HANDLE_INVALID;
   ellm_batch_item item{};
   std::uint64_t epoch = 0;
+  CommandKey key{};
   std::vector<std::int32_t> tokens;
   std::vector<std::uint32_t> positions;
   // At most one accepted submission per plan, and a back-pointer so verified
@@ -101,6 +114,8 @@ struct PlanState {
 
 struct ResultState {
   ellm_handle model = ELLM_HANDLE_INVALID;
+  ellm_handle handle = ELLM_HANDLE_INVALID;
+  CommandKey key{};
   std::uint32_t selection_mode = ELLM_SELECTION_NONE;
   std::vector<ellm_result_item> rows;
   std::vector<float> logits;
@@ -110,6 +125,26 @@ struct EventState {
   std::vector<MockEventStep> steps;
   MockEventStream stream;
   ellm_handle result = ELLM_HANDLE_INVALID;
+  ellm_handle event = ELLM_HANDLE_INVALID;
+  ellm_handle candidate = ELLM_HANDLE_INVALID;
+  CommandKey key{};
+  std::uint32_t query_count = 0;
+  // Programmable boundary behaviour. Each flag is applied once per event.
+  std::uint32_t delayed_polls = 0;
+  std::uint32_t timeout_polls = 0;
+  bool never_ready = false;
+  bool device_lost = false;
+  bool partial_write = false;
+  bool bad_processed_count = false;
+  bool bad_generation = false;
+  bool bad_epoch = false;
+  bool completed = false;
+  bool poll_fault_checked = false;
+  // Simultaneous temporary scratch held until the fenced completion or the
+  // event's own physical release.
+  std::optional<backend::MemoryTracker::Identity> scratch;
+  ellm_handle scratch_subject = ELLM_HANDLE_INVALID;
+  std::uint64_t scratch_serial = 0;
 
   explicit EventState(std::vector<MockEventStep> script)
       : steps(std::move(script)), stream(steps) {}
@@ -124,11 +159,24 @@ struct Slot {
   std::unique_ptr<ResultState> result;
 };
 
+// One allocation mirrored between the M2.04 allocation table (the physical
+// source of truth) and the simulation budget that enforces the device cap.
+struct TrackedBacking {
+  BackingId backing{};
+  ellm_handle subject = ELLM_HANDLE_INVALID;
+  std::uint64_t subject_serial = 0;
+  backend::MemoryTracker::Identity identity{};
+};
+
 struct DeviceState {
   OwnerIdAllocator::Lease lease;
   HandleTable table;
   std::vector<Slot> slots;
   backend::MemoryTracker memory;
+  // Optional finite-capacity simulation bound by the worker before open.
+  std::shared_ptr<Simulation> simulation;
+  std::uint64_t next_backing = 1;
+  std::map<std::uint64_t, TrackedBacking> tracked;
 
   explicit DeviceState(OwnerIdAllocator::Lease value)
       : lease(value), table(value.owner, value.generation_base, kHandleSlots),
@@ -167,6 +215,243 @@ void erase_device(std::uint32_t owner) {
 
 [[nodiscard]] Slot &slot_of(DeviceState &state, ellm_handle handle) noexcept {
   return state.slots[ellm_handle_index(handle)];
+}
+
+[[nodiscard]] CommandKey
+key_from_batch(const ellm_batch_desc &batch,
+               std::uint64_t fallback_epoch = 0) noexcept {
+  CommandKey key{};
+  if (batch.items != nullptr && batch.item_count > 0) {
+    key.request = static_cast<std::uint64_t>(batch.items[0].request.slot) + 1;
+    key.step =
+        batch.items[0].epoch != 0 ? batch.items[0].epoch : fallback_epoch;
+  } else {
+    key.step = fallback_epoch;
+  }
+  return key;
+}
+
+[[nodiscard]] CommandKey key_for_handle(DeviceState &state,
+                                        ellm_handle handle) noexcept {
+  if (handle == ELLM_HANDLE_INVALID ||
+      ellm_handle_index(handle) >= state.slots.size()) {
+    return CommandKey{};
+  }
+  Slot &slot = state.slots[ellm_handle_index(handle)];
+  switch (ellm_handle_kind(handle)) {
+  case ELLM_HANDLE_PLAN:
+    return slot.plan ? slot.plan->key : CommandKey{};
+  case ELLM_HANDLE_EVENT:
+    return slot.event ? slot.event->key : CommandKey{};
+  case ELLM_HANDLE_RESULT:
+    return slot.result ? slot.result->key : CommandKey{};
+  case ELLM_HANDLE_SEQUENCE:
+    return slot.sequence ? slot.sequence->key : CommandKey{};
+  case ELLM_HANDLE_RESERVATION:
+    return slot.reservation ? slot.reservation->key : CommandKey{};
+  default:
+    return CommandKey{};
+  }
+}
+
+void publish_observation(DeviceState &state) noexcept {
+  if (!state.simulation) {
+    return;
+  }
+  std::array<std::uint64_t, kHandleKindCount> handles{};
+  handles[0] = 1; // the open device itself
+  std::uint64_t active_leases = 0;
+  for (const Slot &slot : state.slots) {
+    handles[1] += slot.model ? 1u : 0u;
+    handles[2] += slot.sequence ? 1u : 0u;
+    handles[3] += slot.reservation ? 1u : 0u;
+    handles[4] += slot.plan ? 1u : 0u;
+    handles[5] += slot.event ? 1u : 0u;
+    handles[6] += slot.result ? 1u : 0u;
+    if (slot.event) {
+      ++active_leases;
+    }
+  }
+  state.simulation->observe_device(
+      state.memory.live_bytes(), state.memory.peak_bytes(),
+      state.memory.live_allocations(), 0, handles, active_leases);
+}
+
+void publish_closed(DeviceState &state) noexcept {
+  if (!state.simulation) {
+    return;
+  }
+  const std::array<std::uint64_t, kHandleKindCount> handles{};
+  state.simulation->observe_device(
+      state.memory.live_bytes(), state.memory.peak_bytes(),
+      state.memory.live_allocations(), 0, handles, 0);
+}
+
+[[nodiscard]] std::optional<backend::MemoryTracker::Identity>
+tracked_allocate(DeviceState &state, ellm_handle subject,
+                 std::uint64_t subject_serial, std::uint32_t class_id,
+                 std::uint64_t capacity) {
+  if (!state.simulation) {
+    return state.memory.allocate(subject, subject_serial, class_id, capacity);
+  }
+  const BackingId backing{state.next_backing++, 1};
+  if (!state.simulation->acquire(backing, capacity)) {
+    publish_observation(state);
+    return std::nullopt;
+  }
+  auto identity =
+      state.memory.allocate(subject, subject_serial, class_id, capacity);
+  if (!identity) {
+    (void)state.simulation->release(backing);
+    publish_observation(state);
+    return std::nullopt;
+  }
+  TrackedBacking entry;
+  entry.backing = backing;
+  entry.subject = subject;
+  entry.subject_serial = subject_serial;
+  entry.identity = *identity;
+  state.tracked[identity->index] = entry;
+  publish_observation(state);
+  return identity;
+}
+
+bool tracked_release(DeviceState &state, ellm_handle subject,
+                     std::uint64_t subject_serial,
+                     const backend::MemoryTracker::Identity &identity) {
+  const bool released = state.memory.release(subject, subject_serial, identity);
+  if (!released) {
+    return false;
+  }
+  if (state.simulation) {
+    const auto found = state.tracked.find(identity.index);
+    if (found != state.tracked.end() &&
+        found->second.identity.generation == identity.generation) {
+      (void)state.simulation->release(found->second.backing);
+      state.tracked.erase(found);
+    }
+    publish_observation(state);
+  }
+  return true;
+}
+
+std::size_t tracked_release_subject(DeviceState &state, ellm_handle subject,
+                                    std::uint64_t subject_serial) {
+  if (!state.simulation) {
+    return state.memory.release_subject(subject, subject_serial);
+  }
+  std::vector<TrackedBacking> matching;
+  for (const auto &[index, entry] : state.tracked) {
+    (void)index;
+    if (entry.subject == subject) {
+      matching.push_back(entry);
+    }
+  }
+  std::size_t released = 0;
+  for (const TrackedBacking &entry : matching) {
+    if (state.memory.release(entry.subject, entry.subject_serial,
+                             entry.identity)) {
+      (void)state.simulation->release(entry.backing);
+      state.tracked.erase(entry.identity.index);
+      ++released;
+    }
+  }
+  publish_observation(state);
+  return released;
+}
+
+std::size_t tracked_release_all(DeviceState &state, ellm_handle subject,
+                                std::uint64_t subject_serial) {
+  if (!state.simulation) {
+    return state.memory.release_all(subject, subject_serial);
+  }
+  std::vector<TrackedBacking> entries;
+  entries.reserve(state.tracked.size());
+  for (const auto &[index, entry] : state.tracked) {
+    (void)index;
+    entries.push_back(entry);
+  }
+  std::size_t released = 0;
+  for (const TrackedBacking &entry : entries) {
+    if (state.memory.release(subject, subject_serial, entry.identity)) {
+      (void)state.simulation->release(entry.backing);
+      state.tracked.erase(entry.identity.index);
+      ++released;
+    }
+  }
+  publish_observation(state);
+  return released;
+}
+
+[[nodiscard]] std::optional<Fault> take_fault(DeviceState &state,
+                                              CommandKey key, Phase phase) {
+  if (!state.simulation) {
+    return std::nullopt;
+  }
+  return state.simulation->take(key, phase);
+}
+
+void apply_result_fault(DeviceState &state, EventState &event, Fault fault) {
+  if (event.result == ELLM_HANDLE_INVALID) {
+    return;
+  }
+  ResultState *result = slot_of(state, event.result).result.get();
+  if (result == nullptr || result->rows.empty()) {
+    return;
+  }
+  switch (fault) {
+  case Fault::partial_write:
+    event.partial_write = true;
+    result->rows[0].state_disposition = ELLM_STATE_PRESERVED;
+    result->rows[0].processed_count =
+        event.query_count > 0 ? event.query_count - 1 : 0;
+    if (event.candidate != ELLM_HANDLE_INVALID) {
+      Slot &candidate_slot = slot_of(state, event.candidate);
+      if (candidate_slot.sequence) {
+        candidate_slot.sequence->prior_kv = 0;
+      }
+    }
+    break;
+  case Fault::bad_processed_count:
+    event.bad_processed_count = true;
+    result->rows[0].processed_count = event.query_count + 1;
+    break;
+  case Fault::bad_generation:
+    event.bad_generation = true;
+    result->rows[0].request.generation += 1;
+    break;
+  case Fault::bad_epoch:
+    event.bad_epoch = true;
+    result->rows[0].epoch += 1;
+    break;
+  default:
+    break;
+  }
+}
+
+bool apply_event_fault(DeviceState &state, EventState &event, Fault fault) {
+  switch (fault) {
+  case Fault::delayed_ready:
+    event.delayed_polls = 3;
+    return true;
+  case Fault::poll_timeout:
+    event.timeout_polls = 3;
+    return true;
+  case Fault::lost_event:
+    event.never_ready = true;
+    return true;
+  case Fault::device_lost:
+    event.device_lost = true;
+    return true;
+  case Fault::partial_write:
+  case Fault::bad_processed_count:
+  case Fault::bad_generation:
+  case Fault::bad_epoch:
+    apply_result_fault(state, event, fault);
+    return true;
+  default:
+    return false;
+  }
 }
 
 [[nodiscard]] ellm_status
@@ -259,6 +544,9 @@ validate_dense_batch(DeviceState &state, ellm_handle model,
 }
 
 ellm_status open_device_thunk(const ellm_open_device_desc *desc) noexcept {
+  // A scoped simulation binding is consumed once by the next open on this
+  // thread, including a failed open, so an uninstrumented mock stays plain.
+  auto bound_simulation = mock::detail::take_bound_simulation();
   return backend::guarded_thunk(desc, [&]() -> ellm_status {
     if (desc->device_out == nullptr || desc->device_ordinal != 0 ||
         desc->reserved != 0) {
@@ -276,6 +564,10 @@ ellm_status open_device_thunk(const ellm_open_device_desc *desc) noexcept {
       allocator.release(lease.value().owner, 0);
       throw;
     }
+    if (bound_simulation) {
+      state->simulation = std::move(*bound_simulation);
+    }
+    DeviceState *raw_state = state.get();
     auto handle = state->table.allocate(HandleKind::device);
     if (!handle) {
       allocator.release(lease.value().owner, 0);
@@ -289,6 +581,7 @@ ellm_status open_device_thunk(const ellm_open_device_desc *desc) noexcept {
       allocator.release(lease.value().owner, 0);
       throw;
     }
+    publish_observation(*raw_state);
     *desc->device_out = handle.value();
     return ELLM_STATUS_OK;
   });
@@ -339,8 +632,8 @@ ellm_status load_model_thunk(const ellm_load_model_desc *desc) noexcept {
     if (!handle) {
       return abi_status(handle.error());
     }
-    const auto metadata = state->memory.allocate(
-        handle.value(), 0, ELLM_MEMORY_CLASS_HOST, kModelMetadataBytes);
+    const auto metadata = tracked_allocate(
+        *state, handle.value(), 0, ELLM_MEMORY_CLASS_HOST, kModelMetadataBytes);
     if (!metadata) {
       (void)state->table.release(handle.value());
       return ELLM_STATUS_RESOURCE_EXHAUSTED;
@@ -349,10 +642,11 @@ ellm_status load_model_thunk(const ellm_load_model_desc *desc) noexcept {
     try {
       state->slots[slot].model = std::make_unique<ModelState>();
     } catch (...) {
-      (void)state->memory.release(handle.value(), 0, *metadata);
+      (void)tracked_release(*state, handle.value(), 0, *metadata);
       (void)state->table.release(handle.value());
       throw;
     }
+    publish_observation(*state);
     *desc->model_out = handle.value();
     return ELLM_STATUS_OK;
   });
@@ -412,6 +706,7 @@ create_sequence_thunk(const ellm_create_sequence_desc *desc) noexcept {
       (void)state->table.release(handle.value());
       throw;
     }
+    publish_observation(*state);
     *desc->sequence_out = handle.value();
     return ELLM_STATUS_OK;
   });
@@ -430,6 +725,12 @@ ellm_status estimate_thunk(const ellm_estimate_desc *desc) noexcept {
         validate_dense_batch(*state, desc->model, desc->batch);
     if (batch_status != ELLM_STATUS_OK) {
       return batch_status;
+    }
+    if (auto fault =
+            take_fault(*state, key_from_batch(*desc->batch), Phase::estimate)) {
+      if (*fault == Fault::oom) {
+        return ELLM_STATUS_RESOURCE_EXHAUSTED;
+      }
     }
     const ellm_batch_item &item = desc->batch->items[0];
     const std::uint64_t query = item.query_count;
@@ -478,6 +779,12 @@ ellm_status reserve_thunk(const ellm_reserve_desc *desc) noexcept {
                               ellm_memory_estimate))) != ELLM_STATUS_OK) {
       return ELLM_STATUS_ABI_MISMATCH;
     }
+    const CommandKey key = key_from_batch(*desc->batch);
+    if (auto fault = take_fault(*state, key, Phase::reserve)) {
+      if (*fault == Fault::oom) {
+        return ELLM_STATUS_RESOURCE_EXHAUSTED;
+      }
+    }
     auto handle = state->table.allocate(HandleKind::reservation, desc->model);
     if (!handle) {
       return abi_status(handle.error());
@@ -486,11 +793,13 @@ ellm_status reserve_thunk(const ellm_reserve_desc *desc) noexcept {
     try {
       auto reservation = std::make_unique<ReservationState>();
       reservation->model = desc->model;
+      reservation->key = key;
       state->slots[slot].reservation = std::move(reservation);
     } catch (...) {
       (void)state->table.release(handle.value());
       throw;
     }
+    publish_observation(*state);
     *desc->reservation_out = handle.value();
     return ELLM_STATUS_OK;
   });
@@ -515,6 +824,12 @@ ellm_status prepare_thunk(const ellm_prepare_desc *desc) noexcept {
     if (batch_status != ELLM_STATUS_OK) {
       return batch_status;
     }
+    const CommandKey key = key_from_batch(*desc->batch, desc->epoch);
+    if (auto fault = take_fault(*state, key, Phase::prepare)) {
+      if (*fault == Fault::failed_prepare || *fault == Fault::oom) {
+        return ELLM_STATUS_RESOURCE_EXHAUSTED;
+      }
+    }
     const ellm_batch_item &item = desc->batch->items[0];
     // The plan depends directly on both the reservation and the sequence, so
     // neither may be released while it is live.
@@ -527,8 +842,8 @@ ellm_status prepare_thunk(const ellm_prepare_desc *desc) noexcept {
         static_cast<std::uint64_t>(item.query_count) *
             (sizeof(std::int32_t) + sizeof(std::uint32_t)) +
         kPlanMetadataOverhead;
-    const auto metadata = state->memory.allocate(
-        handle.value(), desc->epoch, ELLM_MEMORY_CLASS_HOST, plan_bytes);
+    const auto metadata = tracked_allocate(*state, handle.value(), desc->epoch,
+                                           ELLM_MEMORY_CLASS_HOST, plan_bytes);
     if (!metadata) {
       (void)state->table.release(handle.value());
       return ELLM_STATUS_RESOURCE_EXHAUSTED;
@@ -541,6 +856,7 @@ ellm_status prepare_thunk(const ellm_prepare_desc *desc) noexcept {
       plan->sequence = item.sequence_state;
       plan->item = item;
       plan->epoch = desc->epoch;
+      plan->key = key;
       const std::size_t query = item.query_count;
       plan->tokens.assign(desc->batch->tokens + item.token_range.offset,
                           desc->batch->tokens + item.token_range.offset +
@@ -550,10 +866,11 @@ ellm_status prepare_thunk(const ellm_prepare_desc *desc) noexcept {
           desc->batch->positions + item.position_range.offset + query);
       state->slots[slot].plan = std::move(plan);
     } catch (...) {
-      (void)state->memory.release(handle.value(), desc->epoch, *metadata);
+      (void)tracked_release(*state, handle.value(), desc->epoch, *metadata);
       (void)state->table.release(handle.value());
       throw;
     }
+    publish_observation(*state);
     *desc->plan_out = handle.value();
     return ELLM_STATUS_OK;
   });
@@ -673,15 +990,49 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
     const std::uint64_t kv_bytes = static_cast<std::uint64_t>(kLayers) *
                                    kKvHeads * kHeadDim * kv_tokens * 2u *
                                    sizeof(float);
+    // The simultaneous temporary bytes for this shape: hidden-state scratch
+    // plus the selected logits row.
+    const std::uint64_t scratch_bytes =
+        static_cast<std::uint64_t>(plan.item.query_count) * kHidden *
+        sizeof(float);
+    candidate.key = plan.key;
+
+    const CommandKey submit_key = plan.key;
+    const auto submit_fault = take_fault(*state, submit_key, Phase::submit);
+    if (submit_fault) {
+      switch (*submit_fault) {
+      case Fault::submit_no_work:
+        return reject_no_work(ELLM_STATUS_UNSUPPORTED_CAPABILITY);
+      case Fault::cancelled:
+        return reject_no_work(ELLM_STATUS_CANCELLED);
+      case Fault::oom: {
+        // Fail after the first successful allocation and refund it only after
+        // its physical release: no unpublished candidate escapes.
+        if (!terminal_error) {
+          auto kv = tracked_allocate(*state, tx.candidate, plan.epoch,
+                                     ELLM_MEMORY_CLASS_KV, kv_bytes);
+          if (kv) {
+            (void)tracked_release(*state, tx.candidate, plan.epoch, *kv);
+          }
+        }
+        return reject_no_work(ELLM_STATUS_RESOURCE_EXHAUSTED);
+      }
+      default:
+        break;
+      }
+    }
+    const bool partial_write_fault =
+        submit_fault && *submit_fault == Fault::partial_write;
 
     // The destination is pinned through the event as a second parent, so neither
     // the empty candidate nor its new state can be released while the command
     // is outstanding.
     std::optional<backend::MemoryTracker::Identity> kv_identity;
     std::optional<backend::MemoryTracker::Identity> logits_identity;
+    std::optional<backend::MemoryTracker::Identity> scratch_identity;
     if (!terminal_error) {
-      auto kv = state->memory.allocate(tx.candidate, plan.epoch,
-                                       ELLM_MEMORY_CLASS_KV, kv_bytes);
+      auto kv = tracked_allocate(*state, tx.candidate, plan.epoch,
+                                 ELLM_MEMORY_CLASS_KV, kv_bytes);
       if (!kv) {
         return reject_no_work(ELLM_STATUS_RESOURCE_EXHAUSTED);
       }
@@ -691,7 +1042,7 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
         state->table.allocate(HandleKind::event, desc->plan, tx.candidate);
     if (!event_handle) {
       if (kv_identity) {
-        (void)state->memory.release(tx.candidate, plan.epoch, *kv_identity);
+        (void)tracked_release(*state, tx.candidate, plan.epoch, *kv_identity);
       }
       return abi_status(event_handle.error());
     }
@@ -701,25 +1052,37 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
       try {
         result = std::make_unique<ResultState>();
         result->model = plan.model;
+        result->key = plan.key;
         const bool emit = plan.item.emit_policy == ELLM_EMIT_NEXT_TOKEN;
         result->selection_mode =
             emit ? ELLM_SELECTION_LOGITS : ELLM_SELECTION_NONE;
         ellm_result_item row{};
         row.request = plan.item.request;
         row.epoch = plan.epoch;
-        row.processed_count = plan.item.query_count;
+        row.processed_count =
+            partial_write_fault
+                ? (plan.item.query_count > 0 ? plan.item.query_count - 1 : 0)
+                : plan.item.query_count;
         // The candidate holds the new prefix; the source stays unchanged.
-        row.state_disposition = ELLM_STATE_REPLACED;
+        row.state_disposition =
+            partial_write_fault ? ELLM_STATE_PRESERVED : ELLM_STATE_REPLACED;
         if (emit) {
           row.selected.offset = 0;
           row.selected.length = kVocabSize;
           row.selected_count = kVocabSize;
         }
+        if (submit_fault && *submit_fault == Fault::bad_processed_count) {
+          row.processed_count = plan.item.query_count + 1;
+        } else if (submit_fault && *submit_fault == Fault::bad_generation) {
+          row.request.generation += 1;
+        } else if (submit_fault && *submit_fault == Fault::bad_epoch) {
+          row.epoch += 1;
+        }
         result->rows.push_back(row);
         result->logits = synthetic_logits(plan.tokens.back());
       } catch (...) {
         if (kv_identity) {
-          (void)state->memory.release(tx.candidate, plan.epoch, *kv_identity);
+          (void)tracked_release(*state, tx.candidate, plan.epoch, *kv_identity);
         }
         (void)state->table.release(event_handle.value());
         throw;
@@ -728,26 +1091,41 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
           state->table.allocate(HandleKind::result, event_handle.value());
       if (!allocated) {
         if (kv_identity) {
-          (void)state->memory.release(tx.candidate, plan.epoch, *kv_identity);
+          (void)tracked_release(*state, tx.candidate, plan.epoch, *kv_identity);
         }
         (void)state->table.release(event_handle.value());
         return abi_status(allocated.error());
       }
       result_handle = allocated.value();
+      result->handle = result_handle;
       result->rows[0].selected_data =
           result->selection_mode == ELLM_SELECTION_LOGITS ? result_handle
                                                           : ELLM_HANDLE_INVALID;
-      auto logits = state->memory.allocate(
-          result_handle, plan.epoch, ELLM_MEMORY_CLASS_EXECUTION, kLogitsBytes);
+      auto logits = tracked_allocate(*state, result_handle, plan.epoch,
+                                     ELLM_MEMORY_CLASS_EXECUTION, kLogitsBytes);
       if (!logits) {
         if (kv_identity) {
-          (void)state->memory.release(tx.candidate, plan.epoch, *kv_identity);
+          (void)tracked_release(*state, tx.candidate, plan.epoch, *kv_identity);
         }
         (void)state->table.release(result_handle);
         (void)state->table.release(event_handle.value());
         return reject_no_work(ELLM_STATUS_RESOURCE_EXHAUSTED);
       }
       logits_identity = *logits;
+      auto scratch =
+          tracked_allocate(*state, event_handle.value(), plan.epoch,
+                           ELLM_MEMORY_CLASS_EXECUTION, scratch_bytes);
+      if (!scratch) {
+        (void)tracked_release(*state, result_handle, plan.epoch,
+                              *logits_identity);
+        if (kv_identity) {
+          (void)tracked_release(*state, tx.candidate, plan.epoch, *kv_identity);
+        }
+        (void)state->table.release(result_handle);
+        (void)state->table.release(event_handle.value());
+        return reject_no_work(ELLM_STATUS_RESOURCE_EXHAUSTED);
+      }
+      scratch_identity = *scratch;
     }
 
     try {
@@ -755,12 +1133,54 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
       if (terminal_error) {
         script = {{CompletionState::pending, StatusCode::ok, 0},
                   {CompletionState::error, StatusCode::invalid_argument, 0}};
+      } else if (partial_write_fault) {
+        script = {{CompletionState::pending, StatusCode::ok, 0},
+                  {CompletionState::error, StatusCode::io_error, 0}};
       } else {
         script = {{CompletionState::pending, StatusCode::ok, 0},
                   {CompletionState::ok, StatusCode::ok, 0}};
       }
       auto event = std::make_unique<EventState>(std::move(script));
       event->result = result_handle;
+      event->event = event_handle.value();
+      event->candidate = tx.candidate;
+      event->key = plan.key;
+      event->query_count = plan.item.query_count;
+      if (scratch_identity) {
+        event->scratch = *scratch_identity;
+        event->scratch_subject = event_handle.value();
+        event->scratch_serial = plan.epoch;
+      }
+      if (submit_fault) {
+        switch (*submit_fault) {
+        case Fault::delayed_ready:
+          event->delayed_polls = 3;
+          break;
+        case Fault::poll_timeout:
+          event->timeout_polls = 3;
+          break;
+        case Fault::lost_event:
+          event->never_ready = true;
+          break;
+        case Fault::device_lost:
+          event->device_lost = true;
+          break;
+        case Fault::partial_write:
+          event->partial_write = true;
+          break;
+        case Fault::bad_processed_count:
+          event->bad_processed_count = true;
+          break;
+        case Fault::bad_generation:
+          event->bad_generation = true;
+          break;
+        case Fault::bad_epoch:
+          event->bad_epoch = true;
+          break;
+        default:
+          break;
+        }
+      }
       if (result) {
         state->slots[ellm_handle_index(result_handle)].result =
             std::move(result);
@@ -768,12 +1188,16 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
       state->slots[ellm_handle_index(event_handle.value())].event =
           std::move(event);
     } catch (...) {
+      if (scratch_identity) {
+        (void)tracked_release(*state, event_handle.value(), plan.epoch,
+                              *scratch_identity);
+      }
       if (logits_identity && result_handle != ELLM_HANDLE_INVALID) {
-        (void)state->memory.release(result_handle, plan.epoch,
-                                    *logits_identity);
+        (void)tracked_release(*state, result_handle, plan.epoch,
+                              *logits_identity);
       }
       if (kv_identity) {
-        (void)state->memory.release(tx.candidate, plan.epoch, *kv_identity);
+        (void)tracked_release(*state, tx.candidate, plan.epoch, *kv_identity);
       }
       if (result_handle != ELLM_HANDLE_INVALID) {
         (void)state->table.release(result_handle);
@@ -783,14 +1207,15 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
     }
 
     // Stage the new prefix in the private destination only. A terminal error
-    // leaves both sequences untouched.
-    if (!terminal_error) {
+    // or a fenced partial write leaves both sequences untouched.
+    if (!terminal_error && !partial_write_fault) {
       candidate.prior_kv = plan.item.prior_kv + plan.item.query_count;
     }
     plan.submitted = true;
     plan.event = event_handle.value();
     *tx.outcome_out = ELLM_TX_ACCEPTED;
     *desc->event_out = event_handle.value();
+    publish_observation(*state);
     return ELLM_STATUS_OK;
   });
 }
@@ -819,16 +1244,62 @@ ellm_status poll_thunk(const ellm_poll_desc *desc) noexcept {
         ELLM_STATUS_OK) {
       return ELLM_STATUS_ABI_MISMATCH;
     }
-    const MockEventPoll step = event->stream.poll();
+    EventState &event_state = *event;
+    if (!event_state.poll_fault_checked) {
+      event_state.poll_fault_checked = true;
+      if (auto fault = take_fault(*state, event_state.key, Phase::poll)) {
+        (void)apply_event_fault(*state, event_state, *fault);
+      }
+    }
+    if (event_state.timeout_polls > 0) {
+      --event_state.timeout_polls;
+      return ELLM_STATUS_TIMEOUT;
+    }
+    if (!event_state.completed &&
+        (event_state.never_ready || event_state.delayed_polls > 0)) {
+      if (!event_state.never_ready) {
+        --event_state.delayed_polls;
+      }
+      completion.completion_state = ELLM_COMPLETION_PENDING;
+      completion.operation_status = ELLM_STATUS_OK;
+      completion.result = ELLM_HANDLE_INVALID;
+      return ELLM_STATUS_OK;
+    }
+    const MockEventPoll step = event_state.stream.poll();
+    const bool terminal_step = step.state != CompletionState::pending;
+    if (terminal_step && !event_state.completed) {
+      event_state.completed = true;
+      if (!event_state.device_lost && event_state.scratch) {
+        (void)tracked_release(*state, event_state.scratch_subject,
+                              event_state.scratch_serial, *event_state.scratch);
+        event_state.scratch.reset();
+      }
+    }
     completion.operation_status = to_abi_status(step.operation_status);
+    if (event_state.device_lost) {
+      completion.completion_state = ELLM_COMPLETION_ERROR;
+      completion.operation_status = ELLM_STATUS_DEVICE_LOST;
+      completion.result = ELLM_HANDLE_INVALID;
+      return ELLM_STATUS_OK;
+    }
+    if (step.state == CompletionState::ok && event_state.partial_write) {
+      completion.completion_state = ELLM_COMPLETION_ERROR;
+      completion.operation_status = ELLM_STATUS_IO_ERROR;
+      completion.result = event_state.result;
+      return ELLM_STATUS_OK;
+    }
     switch (step.state) {
     case CompletionState::ok:
       completion.completion_state = ELLM_COMPLETION_OK;
-      completion.result = event->result;
+      completion.result = event_state.result;
       break;
     case CompletionState::error:
       completion.completion_state = ELLM_COMPLETION_ERROR;
-      completion.result = ELLM_HANDLE_INVALID;
+      completion.operation_status = event_state.partial_write
+                                        ? to_abi_status(StatusCode::io_error)
+                                        : completion.operation_status;
+      completion.result =
+          event_state.partial_write ? event_state.result : ELLM_HANDLE_INVALID;
       break;
     default:
       completion.completion_state = ELLM_COMPLETION_PENDING;
@@ -856,6 +1327,15 @@ ellm_status read_result_thunk(const ellm_read_result_desc *desc) noexcept {
     const auto &result = slot_of(*state, desc->result).result;
     if (!result) {
       return ELLM_STATUS_INVALID_ARGUMENT;
+    }
+    if (auto fault = take_fault(*state, key_for_handle(*state, desc->result),
+                                Phase::read_result)) {
+      if (*fault == Fault::device_lost) {
+        return ELLM_STATUS_DEVICE_LOST;
+      }
+      if (*fault == Fault::oom) {
+        return ELLM_STATUS_RESOURCE_EXHAUSTED;
+      }
     }
     ellm_result_desc &out = *desc->items_out;
     if (ellm_check_header(&out.header, static_cast<std::uint32_t>(
@@ -939,20 +1419,33 @@ ellm_status release_thunk(const ellm_release_desc *desc) noexcept {
     if (index >= state->slots.size()) {
       return ELLM_STATUS_INVALID_ARGUMENT;
     }
+    if (auto fault = take_fault(*state, key_for_handle(*state, desc->handle),
+                                Phase::release)) {
+      if (*fault == Fault::refused_close) {
+        state->simulation->record_refused_close();
+        return ELLM_STATUS_RESOURCE_EXHAUSTED;
+      }
+      if (*fault == Fault::device_lost) {
+        return ELLM_STATUS_DEVICE_LOST;
+      }
+    }
     auto released = state->table.release(desc->handle);
     if (!released) {
       return abi_status(released.error());
     }
     if (kind == ELLM_HANDLE_DEVICE) {
-      (void)state->memory.release_all(desc->handle, 0);
+      (void)tracked_release_all(*state, desc->handle, 0);
     } else {
-      (void)state->memory.release_subject(desc->handle, 0);
+      (void)tracked_release_subject(*state, desc->handle, 0);
     }
     state->slots[index] = Slot{};
     if (kind == ELLM_HANDLE_DEVICE) {
+      publish_closed(*state);
       const std::uint32_t high = state->table.generation_high_water();
       erase_device(owner);
       OwnerIdAllocator::process().release(owner, high);
+    } else {
+      publish_observation(*state);
     }
     return ELLM_STATUS_OK;
   });
@@ -1047,25 +1540,67 @@ ellm_status drain_thunk(const ellm_drain_desc *desc) noexcept {
       return abi_status(valid.error());
     }
     if (tx_status == backend::TxRecordStatus::present) {
+      if (auto fault = take_fault(*state, CommandKey{}, Phase::teardown)) {
+        if (*fault == Fault::failed_teardown) {
+          return ELLM_STATUS_IO_ERROR;
+        }
+      }
       // An explicit teardown stops pending work and reclaims unreachable
       // children: events and results whose handles the caller lost. Parent
       // records the owner still holds are then released by the owner
       // child-first. Proof is reported only after those children are gone.
-      const std::size_t cleared =
-          state->table.release_kinds({HandleKind::event, HandleKind::result});
-      for (Slot &slot : state->slots) {
+      std::vector<ellm_handle> child_results;
+      std::vector<ellm_handle> child_events;
+      for (const Slot &slot : state->slots) {
         if (slot.event) {
-          slot.event.reset();
+          child_events.push_back(slot.event->event);
+          if (slot.event->result != ELLM_HANDLE_INVALID) {
+            child_results.push_back(slot.event->result);
+          }
         }
-        if (slot.result) {
-          slot.result.reset();
+        if (slot.result && slot.result->handle != ELLM_HANDLE_INVALID) {
+          child_results.push_back(slot.result->handle);
         }
       }
-      (void)cleared;
-      // The production mock still does not claim context destruction by
-      // itself; the test wrapper reports proof only after independently
-      // confirming no events or results remain live in telemetry.
-      *backend::tx_teardown_of(desc)->destroyed_out = 0;
+      const auto release_child = [&](ellm_handle handle) {
+        if (handle == ELLM_HANDLE_INVALID) {
+          return;
+        }
+        const std::uint32_t index = ellm_handle_index(handle);
+        if (index >= state->slots.size()) {
+          return;
+        }
+        auto released = state->table.release(handle);
+        if (released) {
+          (void)tracked_release_subject(*state, handle, 0);
+        }
+        Slot &slot = state->slots[index];
+        if (slot.event && slot.event->event == handle) {
+          slot.event.reset();
+        }
+        if (slot.result && slot.result->handle == handle) {
+          slot.result.reset();
+        }
+      };
+      for (const ellm_handle handle : child_results) {
+        release_child(handle);
+      }
+      for (const ellm_handle handle : child_events) {
+        release_child(handle);
+      }
+      bool children_gone = true;
+      for (const Slot &slot : state->slots) {
+        if (slot.event || slot.result) {
+          children_gone = false;
+          break;
+        }
+      }
+      publish_observation(*state);
+      // The plain mock still does not claim context destruction by itself; the
+      // test wrapper reports proof independently. An instrumented simulation
+      // owns the verified destruction proof once every child is gone.
+      *backend::tx_teardown_of(desc)->destroyed_out =
+          state->simulation && children_gone ? 1 : 0;
     }
     return ELLM_STATUS_OK;
   });
