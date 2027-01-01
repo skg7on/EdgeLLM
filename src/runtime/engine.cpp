@@ -1157,9 +1157,11 @@ void absorb_worker_changes(EngineImpl &impl,
     impl.last_reply_violation = false;
     return;
   }
-  const ellm_handle model = impl.worker->model_handle();
-  const std::uint32_t owner =
-      model == ELLM_HANDLE_INVALID ? 0 : ellm_handle_owner(model);
+  // The device owner identifies every handle reported by this session. It is
+  // preserved across closure retries so a report emitted after the model was
+  // released still validates against the still-open device rather than owner
+  // zero.
+  const std::uint32_t owner = impl.worker->device_owner();
   bool bad = !reply.changes_complete;
   for (const ellm_memory_change &change : reply.changes) {
     if (owner == 0 || ellm_handle_owner(change.subject) != owner ||
@@ -1360,6 +1362,34 @@ bool confirm_session_closure(EngineImpl &impl) {
   impl.session_closed = true;
   settle_model_weights(impl);
   return true;
+}
+
+// Confirms model and device closure for a worker whose startup failed before
+// an owner existed. A refused release keeps the session and its handles owned
+// on the worker, so the same close command is retried until both closures are
+// acknowledged or the bounded startup cleanup window is exhausted.
+bool close_startup_session(execution::DeviceWorker &worker) {
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  for (int attempt = 0; attempt < 4096; ++attempt) {
+    if (std::chrono::steady_clock::now() >= deadline) {
+      break;
+    }
+    auto posted = worker.post_close_session();
+    if (posted) {
+      std::optional<execution::WorkerReply> reply;
+      while (!reply && std::chrono::steady_clock::now() < deadline) {
+        reply = worker.try_take_reply(std::chrono::milliseconds(10));
+      }
+      if (reply &&
+          reply->kind == execution::WorkerReply::Kind::session_closed &&
+          reply->status == StatusCode::ok) {
+        return true;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return false;
 }
 
 // Sends one retire/cleanup command and records a refused child close for
@@ -1939,9 +1969,16 @@ StepChargeOutcome materialize_step(EngineImpl &impl,
     return out;
   }
   std::vector<AllocationFact> facts;
-  std::vector<AllocationFact> execution_facts;
-  std::vector<AllocationId> execution_ids;
-  std::vector<AllocationId> released_execution;
+  struct ReportedAllocation {
+    AllocationId id{};
+    ellm_handle subject = ELLM_HANDLE_INVALID;
+    std::uint64_t serial = 0;
+    std::uint32_t class_id = 0;
+    std::uint64_t capacity_bytes = 0;
+    bool released = false;
+  };
+  std::vector<ReportedAllocation> reported;
+  reported.reserve(reply.changes.size());
   std::uint64_t resident_bytes = 0;
   std::uint64_t execution_bytes = 0;
   std::uint64_t host_bytes = 0;
@@ -1960,21 +1997,36 @@ StepChargeOutcome materialize_step(EngineImpl &impl,
     return AllocationId{change.domain, change.arena, change.index,
                         change.generation};
   };
-  // Physical releases reported in this same reply (a result closed before the
-  // reply was published). An execution allocation released before publication
-  // never becomes resident; one still live stays charged until its release is
-  // reported by a later reply.
+  // The report is ordered by ascending serial. Every physical release must
+  // match a preceding allocation record in this same reply — same backing
+  // identity, subject, class and capacity — before it can drop a charge; a
+  // release is applied only after its allocation was accepted in order, so a
+  // forged or stale release can never refund a live execution buffer.
   for (const ellm_memory_change &change : reply.changes) {
-    if (change.kind == ELLM_MEMORY_CHANGE_PHYSICAL_RELEASE &&
-        change.class_id == ELLM_MEMORY_CLASS_EXECUTION) {
-      released_execution.push_back(id_of(change));
+    if (change.kind == ELLM_MEMORY_CHANGE_PHYSICAL_RELEASE) {
+      ReportedAllocation *matched = nullptr;
+      for (ReportedAllocation &entry : reported) {
+        if (entry.id == id_of(change) && !entry.released &&
+            entry.serial < change.serial) {
+          matched = &entry;
+          break;
+        }
+      }
+      if (matched == nullptr || matched->subject != change.subject ||
+          matched->class_id != change.class_id ||
+          matched->capacity_bytes != change.capacity_bytes) {
+        out.violation = true;
+        out.exposure_bytes =
+            change.class_id == ELLM_MEMORY_CLASS_EXECUTION ||
+                    (matched != nullptr &&
+                     matched->class_id == ELLM_MEMORY_CLASS_EXECUTION)
+                ? execution_bytes
+                : resident_bytes;
+        return out;
+      }
+      matched->released = true;
+      continue;
     }
-  }
-  const auto released_in_reply = [&](const AllocationId &id) {
-    return std::find(released_execution.begin(), released_execution.end(),
-                     id) != released_execution.end();
-  };
-  for (const ellm_memory_change &change : reply.changes) {
     if (change.kind != ELLM_MEMORY_CHANGE_ALLOCATION) {
       continue;
     }
@@ -2003,6 +2055,9 @@ StepChargeOutcome materialize_step(EngineImpl &impl,
       has_kv = true;
       facts.push_back(AllocationFact{id_of(change), AllocationClass::kv,
                                      change.capacity_bytes});
+      reported.push_back(ReportedAllocation{id_of(change), change.subject,
+                                            change.serial, change.class_id,
+                                            change.capacity_bytes, false});
       break;
     }
     case ELLM_MEMORY_CLASS_EXECUTION: {
@@ -2013,13 +2068,9 @@ StepChargeOutcome materialize_step(EngineImpl &impl,
         out.exposure_bytes = execution_bytes;
         return out;
       }
-      const AllocationFact fact{id_of(change), AllocationClass::execution,
-                                change.capacity_bytes};
-      if (released_in_reply(fact.id)) {
-        break;
-      }
-      execution_ids.push_back(fact.id);
-      execution_facts.push_back(fact);
+      reported.push_back(ReportedAllocation{id_of(change), change.subject,
+                                            change.serial, change.class_id,
+                                            change.capacity_bytes, false});
       break;
     }
     case ELLM_MEMORY_CLASS_HOST:
@@ -2031,6 +2082,9 @@ StepChargeOutcome materialize_step(EngineImpl &impl,
         out.exposure_bytes = host_bytes;
         return out;
       }
+      reported.push_back(ReportedAllocation{id_of(change), change.subject,
+                                            change.serial, change.class_id,
+                                            change.capacity_bytes, false});
       break;
     case ELLM_MEMORY_CLASS_ALLOCATOR_RETAINED:
       // Retained allocator capacity is charged once as resident bytes against
@@ -2044,6 +2098,9 @@ StepChargeOutcome materialize_step(EngineImpl &impl,
       facts.push_back(AllocationFact{id_of(change),
                                      AllocationClass::allocator_retained,
                                      change.capacity_bytes});
+      reported.push_back(ReportedAllocation{id_of(change), change.subject,
+                                            change.serial, change.class_id,
+                                            change.capacity_bytes, false});
       break;
     default:
       out.violation = true;
@@ -2059,9 +2116,16 @@ StepChargeOutcome materialize_step(EngineImpl &impl,
   }
   // Execution buffers still live at publication are materialized as resident
   // X charges: they stay charged until the worker reports their physical
-  // release, never refunded while the result allocation remains live.
-  for (const AllocationFact &fact : execution_facts) {
-    facts.push_back(fact);
+  // release, never refunded while the result allocation remains live. A
+  // verified same-reply release above keeps its allocation out of the charge.
+  std::vector<AllocationId> execution_ids;
+  for (const ReportedAllocation &entry : reported) {
+    if (entry.class_id != ELLM_MEMORY_CLASS_EXECUTION || entry.released) {
+      continue;
+    }
+    facts.push_back(AllocationFact{entry.id, AllocationClass::execution,
+                                   entry.capacity_bytes});
+    execution_ids.push_back(entry.id);
   }
   auto prepared = impl.ledger->prepare(
       reservation.grant(),
@@ -2141,6 +2205,15 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
                      staged.status == StatusCode::ok
                          ? StatusCode::internal_invariant
                          : staged.status);
+    return;
+  }
+  if (!staged.changes_complete || impl.last_reply_violation) {
+    // A failed or malformed change report on the staged reply is a
+    // reconciliation violation. Abort the staged command and enter containment
+    // before any advance can submit or publish a token; never let the later
+    // advance reply overwrite the violation flag.
+    (void)abort_staged(impl, step_id);
+    enter_quarantine(impl, StatusCode::internal_invariant);
     return;
   }
 
@@ -3359,14 +3432,41 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   load_estimate.required_free_slots = quote.required_free_slots;
   load_estimate.confidence_margin =
       std::max(quote.confidence_margin, kLoadMarginBytes);
-  auto load_reservation = ledger->try_reserve(load_estimate);
-  if (!load_reservation) {
+  auto reserved = ledger->try_reserve(load_estimate);
+  if (!reserved) {
     // Reject the quote before any weight payload is read.
     worker->reject_load(StatusCode::resource_exhausted);
-    return fail<std::unique_ptr<Engine>>(load_reservation.error());
+    return fail<std::unique_ptr<Engine>>(reserved.error());
   }
+  std::optional<LedgerReservation> load_reservation =
+      std::move(reserved).value();
+  ChargeSet weights_charge;
+
+  // Failed startup must not destroy a loaded session without a confirmed
+  // closure. Retry the confirmed model/device release; if it stays refused,
+  // park the grant, charges, ledger and handles for the process lifetime so
+  // nothing is released without proof.
+  const auto fail_startup =
+      [&](Error error) -> Result<std::unique_ptr<Engine>> {
+    if (!close_startup_session(*worker)) {
+      execution::AbandonPackage package;
+      if (!host_charge.empty()) {
+        package.charges.push_back(std::move(host_charge));
+      }
+      if (!weights_charge.empty()) {
+        package.charges.push_back(std::move(weights_charge));
+      }
+      if (load_reservation && load_reservation->active()) {
+        package.reservations.push_back(std::move(*load_reservation));
+      }
+      package.ledger = std::move(ledger);
+      worker->abandon(std::move(package));
+    }
+    return fail<std::unique_ptr<Engine>>(std::move(error));
+  };
+
   if (auto approved = worker->approve_load(); !approved) {
-    return fail<std::unique_ptr<Engine>>(approved.error());
+    return fail_startup(approved.error());
   }
 
   // 3. Reconcile the backend's reported load allocations against the grant.
@@ -3377,14 +3477,14 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
       continue;
     }
     if (change.subject != model) {
-      return fail<std::unique_ptr<Engine>>(Error(
+      return fail_startup(Error(
           StatusCode::internal_invariant,
           "engine: load allocation is not attributed to the loaded model"));
     }
     if (change.class_id >
         static_cast<std::uint32_t>(AllocationClass::allocator_retained)) {
-      return fail<std::unique_ptr<Engine>>(Error(
-          StatusCode::internal_invariant, "engine: load allocation class"));
+      return fail_startup(Error(StatusCode::internal_invariant,
+                                "engine: load allocation class"));
     }
     facts.push_back(AllocationFact{
         AllocationId{change.domain, change.arena, change.index,
@@ -3392,21 +3492,34 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
         static_cast<AllocationClass>(change.class_id), change.capacity_bytes});
   }
   if (facts.empty()) {
-    return fail<std::unique_ptr<Engine>>(
+    return fail_startup(
         Error(StatusCode::internal_invariant,
               "engine: load report has no model allocation record"));
   }
   auto load_prepared = ledger->prepare(
-      load_reservation.value(),
+      *load_reservation,
       std::span<const AllocationFact>(facts.data(), facts.size()));
   if (!load_prepared) {
-    return fail<std::unique_ptr<Engine>>(load_prepared.error());
+    return fail_startup(load_prepared.error());
   }
-  ChargeSet weights_charge = load_prepared.value().publish();
+  weights_charge = load_prepared.value().publish();
 
   auto ingress = Ingress::create(limits);
   if (!ingress) {
-    return fail<std::unique_ptr<Engine>>(ingress.error());
+    return fail_startup(ingress.error());
+  }
+  const LedgerSnapshot startup = ledger->snapshot();
+  if (startup.resident > application_bytes) {
+    return fail_startup(Error(StatusCode::resource_exhausted,
+                              "engine: startup charges exceed limit"));
+  }
+  std::optional<BudgetGovernor> governor;
+  if (pressure_limits) {
+    auto built = BudgetGovernor::from(*pressure_limits);
+    if (!built) {
+      return fail_startup(built.error());
+    }
+    governor.emplace(std::move(built).value());
   }
 
   auto wake = std::make_shared<OwnerWake>();
@@ -3425,12 +3538,6 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   impl.ledger = std::move(ledger);
   impl.host_charge = std::move(host_charge);
   impl.weights_charge = std::move(weights_charge);
-  const LedgerSnapshot startup = impl.ledger->snapshot();
-  if (startup.resident > application_bytes) {
-    return fail<std::unique_ptr<Engine>>(
-        Error(StatusCode::resource_exhausted,
-              "engine: startup charges exceed limit"));
-  }
   // The static startup charges and every later step grant share one ledger;
   // there is no separate per-step budget partition.
   impl.writer = std::make_unique<execution::WriterSlot>();
@@ -3438,13 +3545,8 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   impl.query_limit = query_limit;
   impl.eos = eos;
   impl.host_storage = host.value().total;
-  if (pressure_limits) {
-    auto governor = BudgetGovernor::from(*pressure_limits);
-    if (!governor) {
-      return fail<std::unique_ptr<Engine>>(governor.error());
-    }
-    impl.governor =
-        std::make_unique<BudgetGovernor>(std::move(governor).value());
+  if (governor) {
+    impl.governor = std::make_unique<BudgetGovernor>(std::move(*governor));
     impl.pressure_info.configured = true;
   }
   impl.states.resize(limits.slots());

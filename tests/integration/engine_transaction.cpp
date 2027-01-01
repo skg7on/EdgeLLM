@@ -289,6 +289,11 @@ struct MockBarrier {
   std::atomic<std::uint64_t> report_kv_capacity{0};
   // Test-only: add this delta to every reported KV allocation subject serial.
   std::atomic<std::uint64_t> report_kv_subject_serial_delta{0};
+  // Test-only: fail the next CHANGES query after at least one estimate call.
+  std::atomic<bool> fail_changes_after_estimate{false};
+  // Test-only: rewrite every reported execution physical release to name the
+  // device subject with its capacity inflated by 100 bytes.
+  std::atomic<bool> tamper_execution_release{false};
   // Only return device loss from poll once this many submits have happened
   // (zero = any poll).
   std::atomic<std::uint32_t> poll_device_lost_after_submits{0};
@@ -980,6 +985,25 @@ ellm_status wrap_telemetry(const ellm_telemetry_desc *desc) noexcept {
           report->changes[index].subject_serial += serial_delta;
         }
       }
+    }
+    if (report->tag == ELLM_MEMORY_REPORT_CHANGES &&
+        g_barrier->tamper_execution_release.load() &&
+        report->changes != nullptr && report->change_count_out != nullptr) {
+      for (std::uint64_t index = 0; index < *report->change_count_out;
+           ++index) {
+        if (report->changes[index].kind ==
+                ELLM_MEMORY_CHANGE_PHYSICAL_RELEASE &&
+            report->changes[index].class_id == ELLM_MEMORY_CLASS_EXECUTION) {
+          report->changes[index].subject = report->base.device;
+          report->changes[index].capacity_bytes += 100;
+        }
+      }
+    }
+    if (report->tag == ELLM_MEMORY_REPORT_CHANGES &&
+        g_barrier->fail_changes_after_estimate.load() &&
+        g_barrier->estimate_calls.load() > 0 &&
+        g_barrier->fail_changes_after_estimate.exchange(false)) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
     }
     const int fault = g_barrier->report_fault.load();
     if (fault != 0 && report->tag == ELLM_MEMORY_REPORT_CHANGES &&
@@ -3501,6 +3525,75 @@ void test_stale_kv_subject_serial_contains() {
   CHECK(EngineAccess::ledger_snapshot(eng).pending == 0);
 }
 
+// A failed staging change report must abort the staged command and enter
+// containment before any advance: zero submits and zero tokens.
+void test_staging_report_failure_blocks_advance() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->fail_changes_after_estimate.store(true);
+  auto handle = eng.submit(make_spec({1, 2}, 1));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  auto event = eng.poll(handle.value(), 5s);
+  CHECK(event.has_value());
+  if (event) {
+    CHECK(std::holds_alternative<TerminalEvent>(event.value()));
+    const auto *terminal = std::get_if<TerminalEvent>(&event.value());
+    if (terminal) {
+      CHECK(terminal->reason() == edgellm::EndReason::failed);
+    }
+  }
+  CHECK(
+      wait_for([&] { return EngineAccess::diagnostics(eng).quarantined; }, 5s));
+  (void)EngineAccess::wait_owner_idle(eng, 5s);
+  CHECK(rig.barrier->submit_calls.load() == 0);
+  const EngineAccess::Diagnostics diagnostics = EngineAccess::diagnostics(eng);
+  CHECK(!diagnostics.admission_open);
+  CHECK(diagnostics.ledger_violations == 1);
+  rig.barrier->teardown_mode.store(1);
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(EngineAccess::ledger_snapshot(eng).resident == kDefaultHostBaseline);
+  CHECK(EngineAccess::ledger_snapshot(eng).pending == 0);
+}
+
+// An execution physical-release record whose subject or capacity does not
+// match its preceding allocation must not drop the execution charge or
+// authorize publication: output is suppressed and containment is entered.
+void test_execution_release_validation_contains() {
+  auto clock = std::make_shared<ManualClock>();
+  Rig rig = make_wrapped_engine(clock);
+  Engine &eng = *rig.engine;
+  rig.barrier->tamper_execution_release.store(true);
+  auto handle = eng.submit(make_spec({1, 2}, 1));
+  CHECK(handle.has_value());
+  if (!handle) {
+    return;
+  }
+  auto event = eng.poll(handle.value(), 5s);
+  CHECK(event.has_value());
+  if (event) {
+    CHECK(std::holds_alternative<TerminalEvent>(event.value()));
+    const auto *terminal = std::get_if<TerminalEvent>(&event.value());
+    if (terminal) {
+      CHECK(terminal->reason() == edgellm::EndReason::failed);
+    }
+  }
+  CHECK(
+      wait_for([&] { return EngineAccess::diagnostics(eng).quarantined; }, 5s));
+  (void)EngineAccess::wait_owner_idle(eng, 5s);
+  const EngineAccess::Diagnostics diagnostics = EngineAccess::diagnostics(eng);
+  CHECK(!diagnostics.admission_open);
+  CHECK(diagnostics.ledger_violations == 1);
+  rig.barrier->tamper_execution_release.store(false);
+  rig.barrier->teardown_mode.store(1);
+  CHECK(eng.shutdown(10s).has_value());
+  CHECK(EngineAccess::ledger_snapshot(eng).resident == kDefaultHostBaseline);
+  CHECK(EngineAccess::ledger_snapshot(eng).pending == 0);
+}
+
 // A refused model or device release during shutdown must not drop the model
 // weight charges: the worker reports the closure outcome, charges stay held
 // while either closure is refused, and the drain retries until both succeed.
@@ -3542,6 +3635,7 @@ void test_shutdown_release_refusal_keeps_charges() {
   if (!second) {
     CHECK(second.error().code() == StatusCode::timeout);
   }
+  CHECK(EngineAccess::diagnostics(eng).ledger_violations == 0);
   {
     const edgellm::LedgerSnapshot snapshot = EngineAccess::ledger_snapshot(eng);
     CHECK(snapshot.resident == kDefaultHostAllowance);
@@ -3558,6 +3652,7 @@ void test_shutdown_release_refusal_keeps_charges() {
   CHECK(released.pending == 0 && released.retiring == 0);
   CHECK(released.class_resident_bytes[static_cast<std::size_t>(
             edgellm::AllocationClass::host)] == kDefaultHostBaseline);
+  CHECK(EngineAccess::diagnostics(eng).ledger_violations == 0);
   CHECK(final_telemetry_clean(eng));
 }
 
@@ -3565,6 +3660,8 @@ void run_transaction_matrix() {
   test_ledger_violation_contains();
   test_step_report_violations_suppress_output();
   test_stale_kv_subject_serial_contains();
+  test_staging_report_failure_blocks_advance();
+  test_execution_release_validation_contains();
   test_shutdown_release_refusal_keeps_charges();
 }
 

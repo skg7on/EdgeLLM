@@ -1234,6 +1234,72 @@ void test_prepared_alias_pins_record() {
   CHECK(ledger.snapshot().retiring == 0);
 }
 
+void test_overlapping_prepared_aliases_count_one_slot() {
+  // Two KV aliases of one retained arena prepared before either publishes plan
+  // a slot transfer each, but only one transfer actually occurs: the backing
+  // record holds one pool slot. Publishing both must count one occupied slot,
+  // and retiring and reclaiming every reference must return it to zero.
+  auto created = make_ledger(200, 4, 16, 16);
+  CHECK(created.has_value());
+  if (!created) {
+    return;
+  }
+  Ledger &ledger = *created.value();
+  const AllocationId arena = make_id(1, 12, 1, 1);
+  auto retained = publish_one(
+      ledger, MemoryEstimate{20, 0, 0, 0},
+      AllocationFact{arena, AllocationClass::allocator_retained, 20});
+  CHECK(retained.has_value());
+  if (!retained) {
+    return;
+  }
+  CHECK(ledger.snapshot().occupied_slots == 0 &&
+        ledger.snapshot().resident == 20);
+  auto first_reservation = ledger.try_reserve(MemoryEstimate{0, 0, 1, 0});
+  auto second_reservation = ledger.try_reserve(MemoryEstimate{0, 0, 1, 0});
+  CHECK(first_reservation.has_value() && second_reservation.has_value());
+  if (!first_reservation || !second_reservation) {
+    return;
+  }
+  const std::array<AllocationFact, 1> alias{
+      AllocationFact{arena, AllocationClass::kv, 20}};
+  auto first = ledger.prepare(first_reservation.value(), alias);
+  auto second = ledger.prepare(second_reservation.value(), alias);
+  CHECK(first.has_value() && second.has_value());
+  if (!first || !second) {
+    return;
+  }
+  CHECK(ledger.snapshot().held_slots == 2 &&
+        ledger.snapshot().occupied_slots == 0);
+  ChargeSet first_set = first.value().publish();
+  ChargeSet second_set = second.value().publish();
+  CHECK(ledger.snapshot().occupied_slots == 1);
+  CHECK(ledger.snapshot().held_slots == 0);
+  CHECK(ledger.snapshot().slots == 1);
+  auto state = ledger.allocation(arena);
+  CHECK(state.has_value());
+  if (state) {
+    CHECK(state->cls == AllocationClass::kv && state->slots == 1 &&
+          state->refs == 3);
+  }
+  // Retire both aliases and the retained owner; the backing record becomes
+  // retiring only after the final reference and releases its one slot.
+  ledger.retire(std::move(first_set));
+  ledger.retire(std::move(second_set));
+  ledger.retire(std::move(retained.value()));
+  CHECK(ledger.snapshot().occupied_slots == 0);
+  CHECK(ledger.snapshot().retiring == 20);
+  auto proof = fenced(arena);
+  CHECK(proof.has_value());
+  if (proof) {
+    CHECK(ledger.reclaim(proof.value()).has_value());
+  }
+  CHECK(ledger.snapshot().resident == 0);
+  CHECK(ledger.snapshot().retiring == 0);
+  CHECK(ledger.snapshot().occupied_slots == 0);
+  CHECK(ledger.snapshot().slots == 0);
+}
+
 void test_split_charge_sets_are_independent() {
   // One report's charge set can be split by identity so an independently
   // released allocation retires and reclaims without waiting for its sibling.
@@ -1308,6 +1374,7 @@ int main() {
   test_same_batch_slot_conflict();
   test_teardown_sweeps_retiring();
   test_prepared_alias_pins_record();
+  test_overlapping_prepared_aliases_count_one_slot();
   test_split_charge_sets_are_independent();
   return edgellm::test::failures == 0 ? 0 : 1;
 }

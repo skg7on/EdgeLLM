@@ -134,6 +134,7 @@ close_sequence_owned(std::optional<SequenceHandle> &handle) noexcept {
 struct ParkedWorkerState {
   std::vector<SequenceHandle> extra;
   std::unique_ptr<Ledger> ledger;
+  std::vector<LedgerReservation> reservations;
   std::vector<ChargeSet> charges;
   std::vector<ChargeSet> held_charges;
   std::unique_ptr<WriterSlot> writer;
@@ -609,6 +610,7 @@ void DeviceWorker::park_quarantined(AbandonPackage package) noexcept {
   auto parked = std::make_unique<ParkedWorkerState>();
   parked->extra = std::move(package.handles);
   parked->ledger = std::move(package.ledger);
+  parked->reservations = std::move(package.reservations);
   parked->charges = std::move(package.charges);
   parked->held_charges = std::move(package.held_charges);
   parked->writer = std::move(package.writer);
@@ -765,6 +767,8 @@ void DeviceWorker::loop(std::stop_token token) {
         negotiated_features_ = negotiated_profile_.actual.caps.feature_flags;
         domain_ = std::move(domain).value();
         session_.emplace(std::move(loaded).value());
+        device_owner_.store(ellm_handle_owner(session_->device()),
+                            std::memory_order_release);
         ellm_memory_report_desc changes{};
         changes.base.header.abi_version = ELLM_ABI_VERSION;
         changes.base.header.struct_size =
@@ -804,8 +808,12 @@ void DeviceWorker::loop(std::stop_token token) {
   }
   if (!init_error.ok()) {
     load_changes_.clear();
-    session_.reset();
-    domain_.reset();
+    // A session that was already materialized stays owned so the startup
+    // failure path can drive the confirmed model/device closure and retry a
+    // refused release instead of destroying handles on one failed attempt.
+    if (!session_) {
+      domain_.reset();
+    }
   }
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -866,8 +874,23 @@ void DeviceWorker::loop(std::stop_token token) {
   lock.unlock();
   if (!preserve_on_exit_) {
     cleanup_before_exit();
-    // Final session release runs on the worker thread.
-    session_.reset();
+    // Final session release runs on the worker thread. Retry a transiently
+    // refused closure; a closure that is still refused is parked for the
+    // process lifetime instead of destroying live handles without proof.
+    if (session_) {
+      bool closed = false;
+      for (int attempt = 0; attempt < 64 && !closed; ++attempt) {
+        closed = static_cast<bool>(session_->close());
+      }
+      if (closed) {
+        session_.reset();
+      } else {
+        auto parked = std::make_unique<ParkedWorkerState>();
+        parked->session.emplace(std::move(*session_));
+        session_.reset();
+        retain_parked_state(std::move(parked));
+      }
+    }
     domain_.reset();
   }
   config_.reset();

@@ -193,6 +193,7 @@ struct QuarantinedStep {
 struct AbandonPackage {
   std::vector<SequenceHandle> handles;
   std::unique_ptr<Ledger> ledger;
+  std::vector<LedgerReservation> reservations;
   std::vector<ChargeSet> charges;
   std::vector<ChargeSet> held_charges;
   std::unique_ptr<WriterSlot> writer;
@@ -285,6 +286,12 @@ public:
   }
   [[nodiscard]] ellm_handle model_handle() const noexcept {
     return session_ ? session_->model() : ELLM_HANDLE_INVALID;
+  }
+  // Owner id of the opened device, preserved across model/device closure
+  // retries so a report emitted while the model handle is already closed still
+  // validates its owner against the device instead of owner zero.
+  [[nodiscard]] std::uint32_t device_owner() const noexcept {
+    return device_owner_.load(std::memory_order_acquire);
   }
 
   DeviceWorker(const DeviceWorker &) = delete;
@@ -439,6 +446,7 @@ private:
   std::shared_ptr<BackendDomain> domain_;
   NegotiatedProfile negotiated_profile_{};
   std::uint32_t negotiated_features_ = 0;
+  std::atomic<std::uint32_t> device_owner_{0};
 
   // Worker-thread-only state.
   std::optional<Staged> staged_;

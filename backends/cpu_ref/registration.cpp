@@ -1086,7 +1086,8 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
           return ELLM_STATUS_RESOURCE_EXHAUSTED;
         }
         // The load keeps the parsed index and the raw tensor blob alive
-        // simultaneously while dequantizing; quote their combined storage as
+        // simultaneously while dequantizing; quote their combined backing
+        // storage, including the pre-sized allocation's capacity slack, as
         // the temporary staging peak.
         auto index_bytes =
             backend::file_size(fixture_path + "/weights/index.json");
@@ -1098,8 +1099,21 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
         if (!blob_bytes) {
           return abi_status(blob_bytes.error());
         }
-        auto staging = detail::checked_add(
-            index_bytes.value(), blob_bytes.value(), "cpu_ref: load staging");
+        auto index_staging = detail::checked_add(
+            index_bytes.value(), backend::kReadBufferCapacitySlack,
+            "cpu_ref: index staging capacity");
+        if (!index_staging) {
+          return ELLM_STATUS_RESOURCE_EXHAUSTED;
+        }
+        auto blob_staging = detail::checked_add(
+            blob_bytes.value(), backend::kReadBufferCapacitySlack,
+            "cpu_ref: blob staging capacity");
+        if (!blob_staging) {
+          return ELLM_STATUS_RESOURCE_EXHAUSTED;
+        }
+        auto staging =
+            detail::checked_add(index_staging.value(), blob_staging.value(),
+                                "cpu_ref: load staging");
         if (!staging) {
           return ELLM_STATUS_RESOURCE_EXHAUSTED;
         }

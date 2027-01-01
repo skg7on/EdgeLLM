@@ -276,7 +276,6 @@ private:
     bool used = false;
     std::uint64_t residual_pending = 0;
     std::uint64_t residual_slots = 0;
-    std::uint64_t publish_transfer_slots = 0;
   };
 
   struct RetirementRecord {

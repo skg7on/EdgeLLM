@@ -417,7 +417,7 @@ Result<PreparedCharges> Ledger::prepare(LedgerReservation &reservation,
 
     std::uint64_t materialized = 0;
     std::uint64_t new_kv = 0;
-    std::uint64_t publish_transfer_slots = 0;
+    std::uint64_t created_kv = 0;
 
     for (const AllocationFact &fact : facts) {
       if (fact.id.generation == 0) {
@@ -491,7 +491,6 @@ Result<PreparedCharges> Ledger::prepare(LedgerReservation &reservation,
             return fail<PreparedCharges>(next_kv.error());
           }
           new_kv = next_kv.value();
-          ++publish_transfer_slots;
         }
         entries.push_back(PreparationEntry{fact.id, existing, 1,
                                            fact.capacity_bytes, fact.cls, false,
@@ -525,6 +524,12 @@ Result<PreparedCharges> Ledger::prepare(LedgerReservation &reservation,
           return fail<PreparedCharges>(next_kv.error());
         }
         new_kv = next_kv.value();
+        const auto next_created = detail::checked_add(
+            created_kv, 1, "ledger: created kv allocations");
+        if (!next_created) {
+          return fail<PreparedCharges>(next_created.error());
+        }
+        created_kv = next_created.value();
       }
       const std::size_t record = free_records[next_free++];
       entries.push_back(PreparationEntry{
@@ -561,7 +566,6 @@ Result<PreparedCharges> Ledger::prepare(LedgerReservation &reservation,
           Error(StatusCode::resource_exhausted,
                 "ledger: slot disposition exceeds granted slots"));
     }
-    const std::uint64_t created_kv = new_kv - publish_transfer_slots;
     std::size_t publication = kNoRecord;
     for (std::size_t i = 0; i < publications_.size(); ++i) {
       if (!publications_[i].used) {
@@ -611,7 +615,6 @@ Result<PreparedCharges> Ledger::prepare(LedgerReservation &reservation,
         balance.value() - materialized;
     publications_[publication].residual_slots =
         estimate.required_free_slots - created_kv;
-    publications_[publication].publish_transfer_slots = publish_transfer_slots;
     reservation.active_ = false;
     reservation.ledger_ = nullptr;
     return ok(PreparedCharges(this, publication, std::move(entries),
@@ -644,11 +647,14 @@ void Ledger::complete_publication(
       record.cls = entry.cls;
     } else if (record.state == AllocationRecord::State::live &&
                record.id == entry.id) {
-      // The references were pinned at preparation; publication only applies
-      // the reported class and any pool-slot transfer.
+      // The references were pinned at preparation. Several overlapping
+      // preparations may name one backing record before any publishes, so the
+      // pool-slot transfer is applied here only when the record does not hold
+      // a slot yet: only the transfer that actually occurs is counted.
       record.cls = entry.cls;
-      if (entry.slot_transfer) {
+      if (entry.cls == AllocationClass::kv && record.slots == 0) {
         record.slots = 1;
+        ++occupied_slots_;
       }
     }
   }
@@ -659,7 +665,6 @@ void Ledger::complete_publication(
   held_slots_ = held_slots_ >= pending.residual_slots
                     ? held_slots_ - pending.residual_slots
                     : 0;
-  occupied_slots_ += pending.publish_transfer_slots;
   pending = PublicationRecord{};
 }
 

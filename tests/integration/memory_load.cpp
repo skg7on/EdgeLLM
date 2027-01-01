@@ -36,6 +36,7 @@
 #include <vector>
 
 #include <common/memory_report.hpp>
+#include <common/registration_support.hpp>
 #include <edgellm/backend/capabilities.hpp>
 #include <edgellm/backend/registry.hpp>
 #include <edgellm/engine.hpp>
@@ -76,6 +77,9 @@ using edgellm::execution::BackendConfig;
 
 constexpr std::uint32_t kQueryLimit = 8;
 constexpr std::uint64_t kLoadMargin = 256;
+// Literal per-file capacity slack independent of the backend quote: the
+// pre-sized string allocation may be rounded beyond its logical file size.
+constexpr std::uint64_t kStagingCapacitySlack = 64;
 
 RawLimits test_limits() {
   RawLimits raw;
@@ -129,14 +133,16 @@ std::uint64_t file_bytes(const std::string &path) {
 
 // Independent staging expectation: the index and tensor blob are alive
 // simultaneously while the CPU reference backend dequantizes. Calculated from
-// the fixture files rather than read back from the backend quote.
+// the fixture file lengths plus the conservative per-buffer capacity bound,
+// never read back from the backend quote.
 std::uint64_t expected_staging(const std::string &backend_id) {
   if (backend_id != "cpu_ref") {
     return 0;
   }
   const std::string root =
       std::string(EDGELLM_SOURCE_DIR) + "/fixtures/tiny-gqa/weights/";
-  return file_bytes(root + "index.json") + file_bytes(root + "tensors.bin");
+  return file_bytes(root + "index.json") + file_bytes(root + "tensors.bin") +
+         2u * kStagingCapacitySlack;
 }
 
 // Independent host allowance H: the same documented components computed
@@ -223,6 +229,10 @@ enum class Fault {
 };
 Fault g_fault = Fault::none;
 std::atomic<int> g_load_calls{0};
+std::atomic<int> g_model_close_refuse{0};
+std::atomic<int> g_model_close_attempts{0};
+std::atomic<int> g_device_close_attempts{0};
+std::atomic<int> g_device_close_ok{0};
 ellm_backend_api g_base{};
 
 ellm_status wrap_load_model(const ellm_load_model_desc *desc) noexcept {
@@ -283,6 +293,28 @@ ellm_status wrap_telemetry(const ellm_telemetry_desc *desc) noexcept {
   return status;
 }
 
+ellm_status wrap_release(const ellm_release_desc *desc) noexcept {
+  if (desc != nullptr && ellm_handle_kind(desc->handle) == ELLM_HANDLE_MODEL) {
+    g_model_close_attempts.fetch_add(1);
+    int remaining = g_model_close_refuse.load();
+    while (remaining > 0 && !g_model_close_refuse.compare_exchange_weak(
+                                remaining, remaining - 1)) {
+    }
+    if (remaining > 0) {
+      return ELLM_STATUS_RESOURCE_EXHAUSTED;
+    }
+  }
+  if (desc != nullptr && ellm_handle_kind(desc->handle) == ELLM_HANDLE_DEVICE) {
+    g_device_close_attempts.fetch_add(1);
+  }
+  const ellm_status status = g_base.release(desc);
+  if (status == ELLM_STATUS_OK && desc != nullptr &&
+      ellm_handle_kind(desc->handle) == ELLM_HANDLE_DEVICE) {
+    g_device_close_ok.fetch_add(1);
+  }
+  return status;
+}
+
 void install_wrapped(BackendRegistry &registry, const std::string &base_id,
                      const std::string &id) {
   auto found = registry.find(base_id);
@@ -291,11 +323,16 @@ void install_wrapped(BackendRegistry &registry, const std::string &base_id,
   }
   g_base = found.value().api;
   g_load_calls.store(0);
+  g_model_close_refuse.store(0);
+  g_model_close_attempts.store(0);
+  g_device_close_attempts.store(0);
+  g_device_close_ok.store(0);
   g_fault = Fault::none;
   ellm_backend_api api = g_base;
   api.load_model = &wrap_load_model;
   api.model_caps = &wrap_model_caps;
   api.telemetry = &wrap_telemetry;
+  api.release = &wrap_release;
   if (!registry.add(BackendDescriptor{
           .id = id, .device = found.value().device, .api = api})) {
     std::terminate();
@@ -338,6 +375,27 @@ void test_load_boundary(const std::string &base_id) {
   const std::uint64_t host = host_baseline(raw, kQueryLimit);
   const std::uint64_t staging = expected_staging(base_id);
   CHECK(quote.extra_peak_temp_bytes == staging);
+  if (base_id == "cpu_ref") {
+    // The quote must cover the actual pre-sized buffers held simultaneously,
+    // not only the logical file lengths.
+    const std::string root =
+        std::string(EDGELLM_SOURCE_DIR) + "/fixtures/tiny-gqa/weights/";
+    auto index = edgellm::backend::read_whole_file(root + "index.json");
+    auto blob = edgellm::backend::read_whole_file(root + "tensors.bin");
+    CHECK(index.has_value() && blob.has_value());
+    if (index && blob) {
+      std::string &index_bytes_value = index.value();
+      std::string &blob_bytes_value = blob.value();
+      CHECK(index_bytes_value.size() == file_bytes(root + "index.json"));
+      CHECK(blob_bytes_value.size() == file_bytes(root + "tensors.bin"));
+      CHECK(index_bytes_value.capacity() <=
+            file_bytes(root + "index.json") + kStagingCapacitySlack);
+      CHECK(blob_bytes_value.capacity() <=
+            file_bytes(root + "tensors.bin") + kStagingCapacitySlack);
+      CHECK(index_bytes_value.capacity() + blob_bytes_value.capacity() <=
+            quote.extra_peak_temp_bytes);
+    }
+  }
   const std::uint64_t boundary =
       host + quote.extra_resident_bytes + staging + kLoadMargin;
   CHECK(quote.extra_resident_bytes > 0);
@@ -459,6 +517,40 @@ void test_load_failure_paths(const std::string &base_id) {
     CHECK(g_load_calls.load() == 1);
     g_fault = Fault::none;
   }
+}
+
+// A startup failure after the model was materialized must use the confirmed
+// model/device closure path: a transiently refused model release is retried
+// and both handles are released before the error is returned.
+void test_failed_startup_confirms_closure(const std::string &base_id) {
+  const RawLimits raw = test_limits();
+  const ModelSource source = make_source();
+  BackendRegistry probe_registry = builtins();
+  const auto quote_opt = query_quote(probe_registry, base_id, source);
+  CHECK(quote_opt.has_value());
+  if (!quote_opt) {
+    return;
+  }
+  const std::uint64_t boundary = host_baseline(raw, kQueryLimit) +
+                                 quote_opt->extra_resident_bytes +
+                                 expected_staging(base_id) + kLoadMargin;
+  const std::string wrapped = base_id + "_load";
+  BackendRegistry registry = builtins();
+  install_wrapped(registry, base_id, wrapped);
+  g_fault = Fault::misattributed_load_subject;
+  g_model_close_refuse.store(1);
+  auto failed =
+      start_engine(std::move(registry), wrapped, source, raw, boundary + 4096);
+  CHECK(!failed.has_value());
+  if (!failed) {
+    CHECK(failed.error().code() == StatusCode::internal_invariant);
+  }
+  CHECK(g_load_calls.load() == 1);
+  CHECK(g_model_close_attempts.load() >= 2);
+  CHECK(g_device_close_attempts.load() == 1);
+  CHECK(g_device_close_ok.load() == 1);
+  g_model_close_refuse.store(0);
+  g_fault = Fault::none;
 }
 
 // The owner preserves every requirement the backend quoted. A larger quoted
@@ -605,6 +697,8 @@ int main() {
   test_load_boundary("cpu_ref");
   test_load_failure_paths("mock");
   test_load_failure_paths("cpu_ref");
+  test_failed_startup_confirms_closure("mock");
+  test_failed_startup_confirms_closure("cpu_ref");
   test_load_quote_requirements("mock");
   test_load_quote_requirements("cpu_ref");
   test_host_report_storage_sizes();
