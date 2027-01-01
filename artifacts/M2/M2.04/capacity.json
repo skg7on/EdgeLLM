@@ -13,12 +13,12 @@
       "physical_ram_bytes": 34359738368,
       "persistent_weights_bytes": 20832,
       "kv_live_peak_bytes": 2304,
-      "scratch_peak_bytes": 67872,
+      "scratch_peak_bytes": 188992,
       "retired_bytes_at_measured_phases": 0,
       "process_footprint_bytes": {
-        "min": 56722056,
-        "max": 57541256,
-        "post_unload_5s": 12534408
+        "min": 56984224,
+        "max": 57787016,
+        "post_unload_5s": 12796576
       },
       "status": "MEASURED_TINY_FIXTURE",
       "qualifies_installed_models": false,
@@ -33,7 +33,7 @@
       "physical_ram_bytes": 34359738368,
       "persistent_weights_bytes": 64,
       "kv_live_peak_bytes": 1024,
-      "scratch_peak_bytes": 40192,
+      "scratch_peak_bytes": 161312,
       "retired_bytes_at_measured_phases": 0,
       "status": "MEASURED_TINY_FIXTURE",
       "qualifies_installed_models": false,

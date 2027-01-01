@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "work_package": "M2.04",
-  "revision": "717d4bf9c1352277cb5cfdb5932c7a737ddec385",
-  "code_revision": "717d4bf9c1352277cb5cfdb5932c7a737ddec385",
-  "evidence_revision": "d20f2f2d900e32e388b2ed4814b8b2ca01a87ab7",
-  "revision_state": "`revision` and `code_revision` are the tested tree 717d4bf9c1352277cb5cfdb5932c7a737ddec385, containing Tasks 1-7 of the M2.04 plan, the leaf-mutex TSan fix and the review-fix wave for replay/preemption charge identity, slot/table sizing, step and load report reconciliation, worker report validation and stop handshake, teardown reclaim sweep, startup wake ordering, MLX staging quote and first-fit negotiation. `evidence_revision` is the raw snapshot commit d20f2f2d900e32e388b2ed4814b8b2ca01a87ab7 whose tree holds the complete raw logs, JSONL observations, inventories, environment and red controls; the working tree keeps summary evidence only (README.md, gate.json, gate-inputs.json, accounting.json, pressure.json, footprint.json, capacity.json), with raw[] digests and reproduction commands in gate-inputs.json. A later metadata commit pins this value.",
-  "generated": "2026-12-31T14:12:06Z",
+  "revision": "92b39844b55458d73fbb6c7980ac5196ba97f1f6",
+  "code_revision": "92b39844b55458d73fbb6c7980ac5196ba97f1f6",
+  "evidence_revision": "c02d3ea6cc668460488c496f8efbb86a8edd2af7",
+  "revision_state": "`revision` and `code_revision` are the tested tree 92b39844b55458d73fbb6c7980ac5196ba97f1f6 (PR #111 merged as d661b88), containing Tasks 1-7 of the M2.04 plan, the leaf-mutex TSan fix, the max code review wave and the second review round (confirmed startup closure and refused-release parking, staged-report abort before advance, serial-ordered execution release validation, overlapping prepared alias slot accounting, pre-sized staging reads with capacity slack, and device owner preservation across closure retries). `evidence_revision` is the raw snapshot commit c02d3ea6cc668460488c496f8efbb86a8edd2af7 whose tree holds the complete raw logs, JSONL observations, inventories, environment and red controls; the working tree keeps summary evidence only (README.md, gate.json, gate-inputs.json, accounting.json, pressure.json, footprint.json, capacity.json), with raw[] digests and reproduction commands in gate-inputs.json. A later metadata commit pins this value.",
+  "generated": "2027-01-01T09:52:15Z",
   "algorithm": "sha256",
   "targets": [
     "apple-m5",
@@ -37,7 +37,7 @@
       "EDGELLM_MLX=OFF",
       "EDGELLM_TESTS=ON"
     ],
-    "linux_ci_run": "https://github.com/skg7on/EdgeLLM/actions/runs/52977881914 (success at head 717d4bf9c1352277cb5cfdb5932c7a737ddec385)"
+    "linux_ci_run": "https://github.com/skg7on/EdgeLLM/actions/runs/53114130909 (success at head 92b39844b55458d73fbb6c7980ac5196ba97f1f6)"
   },
   "commands": [
     "cmake --preset macos-arm64-debug -DEDGELLM_MLX=ON -DPython3_EXECUTABLE=<root>/.venv/bin/python",
@@ -51,10 +51,10 @@
     "ctest --preset macos-arm64-release --no-tests=error --output-on-failure -R '^T-M2-04[.]' --output-log artifacts/M2/M2.04/raw/macos-arm64-release/acceptance.log",
     "ctest --preset macos-arm64-release --no-tests=error --output-on-failure -R '^T-M2-0[123][.]|^T-M1-02[.]budget$' --output-log artifacts/M2/M2.04/raw/macos-arm64-release/regression.log",
     "EDGELLM_M2_04_RAW_DIR=<raw>/<preset> ctest --preset <preset> --no-tests=error --output-on-failure -R '^T-M2-04[.]'  # emits cycles.jsonl and footprint.jsonl/summary",
-    "gh run view 52977881914 --log  # fixed-head Linux ARM64 CI, all four presets, 7/7 T-M2-04",
+    "gh run view 53114130909 --job 164474423179 --log  # fixed-head Linux ARM64 CI, all four presets, 7/7 T-M2-04",
     "red controls: temporarily mutate compiled admission/alias/report/governor/reclaim or fixture footprint column, rebuild target, capture observed failures, restore (raw/red-controls.json)",
     "reporting path check: withhold raw/macos-arm64-*/footprint.{jsonl,summary.json} from a scratch raw manifest; footprint row becomes NOT_RUN and package cannot pass",
-    "git show d20f2f2d900e32e388b2ed4814b8b2ca01a87ab7:artifacts/M2/M2.04/raw/<path>  # recover a pruned raw artifact"
+    "git show c02d3ea6cc668460488c496f8efbb86a8edd2af7:artifacts/M2/M2.04/raw/<path>  # recover a pruned raw artifact"
   ],
   "inputs": [
     {
@@ -107,7 +107,7 @@
     },
     {
       "path": "backends/common/memory_report.hpp",
-      "sha256": "c4870110b3d5c29816f169be2bdcb53cbff7b851aecafdae9723bfb905134a85"
+      "sha256": "8c59cd5f9e45f90ee8c6ebd8fb01c7858cf8141474bbf096d209c2eabc737806"
     },
     {
       "path": "backends/common/abi_guard.hpp",
@@ -119,7 +119,7 @@
     },
     {
       "path": "backends/cpu_ref/registration.cpp",
-      "sha256": "a9c227733ec2936e9cb9f7878a1afab2dcbe4b0a23a29b5a903f237d4b287708"
+      "sha256": "d5360b6ac3bf6927e6e69f6cf9f55eec1ad8ed503fd87ff7fb86f377d29b6946"
     },
     {
       "path": "backends/mlx/registration.cpp",
@@ -135,11 +135,11 @@
     },
     {
       "path": "src/state/ledger.hpp",
-      "sha256": "033fbe5fc99ee775158c3a4ed9ddfe60c534ef262117712406c5d4c045194e5c"
+      "sha256": "6fe3e31756200ea3f06ca291efe8f9593a0244c59d54d0890f7eca110c7a6e72"
     },
     {
       "path": "src/state/ledger.cpp",
-      "sha256": "9d0e9dfde1b5022f36fcd9d6896510e627e87b968b6f7115080817e4ea4af663"
+      "sha256": "dda0f75e1264112dc0798dc1c4daa52e2a520fe206a6bdbe6f3e4b75becc80ee"
     },
     {
       "path": "src/state/allocator.hpp",
@@ -183,15 +183,15 @@
     },
     {
       "path": "src/execution/device_worker.hpp",
-      "sha256": "8c94c958e5a289408f92cf4be686d9dddd974f5a8ce539900d59eab73b0a5a03"
+      "sha256": "1d34307ad5b6d71614a6aa9391b828796b48eaf97c15bd1804ccd20de53a4f1d"
     },
     {
       "path": "src/execution/device_worker.cpp",
-      "sha256": "17d84391dc27ba63e4d94f307479e8243d770ef2ea924d5f05e9b1f703b2da1a"
+      "sha256": "ed930b09739ae85f54b6a4e1d3e43940f9279a8374f0823285bdedb928b14893"
     },
     {
       "path": "src/execution/memory_report.hpp",
-      "sha256": "a33c350caa293495853ef2b7efd813b2abbbfd02605ccef1f642b54ff1613da1"
+      "sha256": "bcc38f2c528f41e8dd2766381be6b79316d4b2ffc6a20a55404aa72f924302ae"
     },
     {
       "path": "src/execution/memory_report.cpp",
@@ -199,15 +199,15 @@
     },
     {
       "path": "src/execution/capabilities.cpp",
-      "sha256": "554603dfb561a97fe70463862b3abea5e251a7658b7e34b0967e1af99ddef680"
+      "sha256": "581b54f4df1272883a643576e99607c191e9eed3eacef4946940b1bf32e29c1e"
     },
     {
       "path": "src/runtime/engine.cpp",
-      "sha256": "ef9f9366a77ab85f504adc7481bcc92ccb2c0373c1165ce285ea790dc7218477"
+      "sha256": "d15c190d9f92092d8d66cc4cd9a4a778487bf09a6096ff98c846db0637d16932"
     },
     {
       "path": "src/runtime/engine_internal.hpp",
-      "sha256": "c43ba22aa37f6451fec8ba917ffe152e9c98b792451317c53cabbc6cfa1714d7"
+      "sha256": "9165e5bc15a86a509a106a2caccafd668ca8608d43bd4f27848e1129dcfa3558"
     },
     {
       "path": "cmake/PortableTargets.cmake",
@@ -235,7 +235,7 @@
     },
     {
       "path": "tests/unit/allocation_ledger.cpp",
-      "sha256": "470c89e4eb27a77aead91f9471f31bb68d658a0b7af0e17ca4cbfad84958fce3"
+      "sha256": "dd76ed48459619bda0705009679107487ba131803dc8197194428a0e33c0d5bb"
     },
     {
       "path": "tests/unit/execution_plan.cpp",
@@ -251,15 +251,15 @@
     },
     {
       "path": "tests/integration/memory_load.cpp",
-      "sha256": "16d833349efe954452e4059edd0ab85cd7cd7cb31b1a510dd9625ff128ba9bc4"
+      "sha256": "f08cb1573f7098b88f9eb0edf324f22cd673f689a15cd240af90206e5df5de79"
     },
     {
       "path": "tests/integration/engine_transaction.cpp",
-      "sha256": "6df6047687eee4cf223942d6a57a0cd477067b0d91b85dd787c547a82a8b07b2"
+      "sha256": "a079318c92ce5d0dffde84b63e76405847a07242690799aaa418e9fc1f8d009f"
     },
     {
       "path": "tests/integration/memory_cycles.cpp",
-      "sha256": "b87399f4d46b0eada0334a861a83a3b733ae753bea03e4aa6ed2dd19151ecee4"
+      "sha256": "cdc010b8837656f02e2cab84d386f60e49f7efee0664780d955f3539b634400d"
     },
     {
       "path": "tests/integration/footprint.cpp",
@@ -267,7 +267,7 @@
     },
     {
       "path": "artifacts/M2/M2.04/accounting.json",
-      "sha256": "a782aba5f19eb3da9826059c3afc4e310ee77d607ae005f2c5351dfd255a9013"
+      "sha256": "401ccea964b754672934704ed52b1c1e268105f932d213a52168ea798859a831"
     },
     {
       "path": "artifacts/M2/M2.04/pressure.json",
@@ -275,19 +275,19 @@
     },
     {
       "path": "artifacts/M2/M2.04/footprint.json",
-      "sha256": "fc2aed4d73be4f1bf285c60d1979dd8d0137dc8b2692b487a3fc71c208a6f960"
+      "sha256": "bc9cad4bda789d7e772582e0bf5c76edf2b7c7334a7c86731124b24ed626a7ac"
     },
     {
       "path": "artifacts/M2/M2.04/capacity.json",
-      "sha256": "403e53c20278adef80fb2f4113596f9f729c28bde29a3d64434a3f13f4bccf82"
+      "sha256": "8b424137810edf1794d94eb6cb433bc179efd99dbdfb5ab913b0f3c5946679c1"
     },
     {
       "path": "artifacts/M2/M2.04/README.md",
-      "sha256": "b55b22bbe0ea3b4c502e38d5beee2a26b38c737cb065b6dc9a476782f0d915e3"
+      "sha256": "30122aa5412b9c54c3703251e3adb876745855a906d1cdb26da30c2e8e0582e5"
     },
     {
       "path": "artifacts/M2/M2.04/gate.json",
-      "sha256": "0fb7bf431f802644acfcd1136c3cc0bcc591740093032b25090e71b7bc123ed5"
+      "sha256": "13500ef355d1ca2bc92926d58bf756f347375584e46a12ae3983dd103faba00d"
     }
   ],
   "raw": [
@@ -298,73 +298,73 @@
     },
     {
       "path": "artifacts/M2/M2.04/raw/linux-arm64-ci-m2.04.log",
-      "sha256": "63eb78c644071f8a4ccaab98839043379ec903d708ea2769581819f06b889474",
-      "bytes": 16630
+      "sha256": "492fd44a7807d15268f221bfdf1dca6dee995fd2477b22bf7bd89ba4938a1dab",
+      "bytes": 28115
     },
     {
       "path": "artifacts/M2/M2.04/raw/linux-arm64-ci-run.json",
-      "sha256": "01412bbd90951bdd52d8e77a9473f4c4417517cbeca59ad7d41593643c923880",
-      "bytes": 316
+      "sha256": "9c2136587f84e4d41a23485ff88e79336c3faf1aabae686669941009f4a9a50e",
+      "bytes": 332
     },
     {
       "path": "artifacts/M2/M2.04/raw/macos-arm64-debug/acceptance.log",
-      "sha256": "871053bc374f5deac08d1bbf2cdb8ca492f4be557226db99b6afb774bb8d1899",
-      "bytes": 1234
+      "sha256": "36e50ec0c49f0310522453e78b6e52d0cfc97438c36ff0838879edabddb8b8fc",
+      "bytes": 1237
     },
     {
       "path": "artifacts/M2/M2.04/raw/macos-arm64-debug/cycles.jsonl",
-      "sha256": "c078c7c058435fb54ada9d71b9bcc8543d9c6b732888cddde0b57c6e88bbf319",
-      "bytes": 218810
+      "sha256": "53a3f0be679531b5ce515659a61a17fbe286f591d256995904a42bd0b8a16c82",
+      "bytes": 220410
     },
     {
       "path": "artifacts/M2/M2.04/raw/macos-arm64-debug/footprint-summary.json",
-      "sha256": "c3a66b86e74607458da5ff76bddab534640eb3a5c9cb003af727b6410707bfc8",
-      "bytes": 10243
+      "sha256": "cdad00a960bcd0a41fa27fd4844813683b0db1f713657df7c7b5b2439200484c",
+      "bytes": 10282
     },
     {
       "path": "artifacts/M2/M2.04/raw/macos-arm64-debug/footprint.jsonl",
-      "sha256": "cd13fb2074053bd42ae0ca22d33587e8940bb01a07e5e76ad2ee2f0e60135819",
-      "bytes": 65888
+      "sha256": "c0f04e0d5d9c39a4c2f2344977a2b39f4a7b2635b0b91b9e0bc27f917c5dc803",
+      "bytes": 66126
     },
     {
       "path": "artifacts/M2/M2.04/raw/macos-arm64-debug/inventory.txt",
-      "sha256": "3c7b4df550fe5b188c6486c02bf3d1e6c7b31acadb374b05aeb45f2d618c9f3a",
-      "bytes": 358
+      "sha256": "8502d9e6aff7af532d4ecdb6729cf25bf6f1e40139a3914eded58063b50eae0b",
+      "bytes": 361
     },
     {
       "path": "artifacts/M2/M2.04/raw/macos-arm64-debug/regression.log",
-      "sha256": "2449026de4f640ffe20a16781877b3f0e25c730f2923695fff5052dfa25b48cb",
-      "bytes": 2533
+      "sha256": "85dccf3018cb1e5248908138ef47d1d2b5b8c8addace2524196b1e81f79df682",
+      "bytes": 2536
     },
     {
       "path": "artifacts/M2/M2.04/raw/macos-arm64-release/acceptance.log",
-      "sha256": "dca978d9c1ac03209ef9d8b8d87f38e5c774592e6ee3ef010797a1478c62be57",
-      "bytes": 1236
+      "sha256": "c8787611cdcb23fb73d3691c5d8f4f6657133ee35ed8ba3102a1d41fb0fa683f",
+      "bytes": 1239
     },
     {
       "path": "artifacts/M2/M2.04/raw/macos-arm64-release/cycles.jsonl",
-      "sha256": "9d06061385bececdd72cd6f4999230697c72875a1d45263cf0a952d86e974420",
-      "bytes": 218810
+      "sha256": "a262cb2c9bac819548a5f81d24b7921e5639a4218eed5887207a1a5b8c6a496f",
+      "bytes": 220410
     },
     {
       "path": "artifacts/M2/M2.04/raw/macos-arm64-release/footprint-summary.json",
-      "sha256": "6fe69cab2b84f686d6484ad57f30a7c51ac028bf4b449846cb805c40ddc51f7e",
-      "bytes": 10243
+      "sha256": "43c728486064b7f0c0acb2c7b54ea2a20da076d66e5ed05de7eacb84fd2926fc",
+      "bytes": 10283
     },
     {
       "path": "artifacts/M2/M2.04/raw/macos-arm64-release/footprint.jsonl",
-      "sha256": "b488933d62ed159d76bbb94bb7ec899f1ae67707104de2cc36311896b950bf8d",
-      "bytes": 65888
+      "sha256": "df495faa704e91b3c8ca7232bde564e9a6838cc9246830069a0e7a57681117e5",
+      "bytes": 66127
     },
     {
       "path": "artifacts/M2/M2.04/raw/macos-arm64-release/inventory.txt",
-      "sha256": "dc9c4835b3533e5c91c1b30f793bc52ee0176c5812a4d505fd99bb39ea645c0f",
-      "bytes": 360
+      "sha256": "a30b435256176aa5d74b75910ce1f88fa9f5d63fecc9ac8d04f99dc174c2a458",
+      "bytes": 363
     },
     {
       "path": "artifacts/M2/M2.04/raw/macos-arm64-release/regression.log",
-      "sha256": "8d387f162fe3bfc7e0517b5738ac48da9255d40bd194115f75b21237089a153d",
-      "bytes": 2535
+      "sha256": "b739513b5e824440d9127bdcd901b77c84dd286f7de9ab397900276b4868c54b",
+      "bytes": 2538
     },
     {
       "path": "artifacts/M2/M2.04/raw/red-controls.json",
@@ -396,13 +396,13 @@
   },
   "linux_ci": {
     "conclusion": "success",
-    "createdAt": "2026-12-31T14:01:40Z",
-    "databaseId": 52977881914,
+    "createdAt": "2027-01-01T08:37:30Z",
+    "databaseId": 53114130909,
     "event": "pull_request",
-    "headSha": "717d4bf9c1352277cb5cfdb5932c7a737ddec385",
+    "headSha": "92b39844b55458d73fbb6c7980ac5196ba97f1f6",
     "status": "completed",
-    "updatedAt": "2026-12-31T14:11:02Z",
-    "url": "https://github.com/skg7on/EdgeLLM/actions/runs/52977881914",
+    "updatedAt": "2027-01-01T08:43:24Z",
+    "url": "https://github.com/skg7on/EdgeLLM/actions/runs/53114130909",
     "workflowName": "Linux ARM64 CI"
   },
   "red_controls": {
@@ -422,12 +422,12 @@
     "withheld_footprint_row_status": "NOT_RUN",
     "withheld_package_status": "NOT_RUN",
     "withheld_package_cannot_pass": true,
-    "checked": "2026-12-31T14:12:06Z"
+    "checked": "2027-01-01T09:52:15Z"
   },
   "evidence_retention": {
-    "raw_snapshot_commit": "d20f2f2d900e32e388b2ed4814b8b2ca01a87ab7",
+    "raw_snapshot_commit": "c02d3ea6cc668460488c496f8efbb86a8edd2af7",
     "working_tree": "summary evidence only; raw/ pruned in the metadata commit",
-    "retrieval": "git show d20f2f2d900e32e388b2ed4814b8b2ca01a87ab7:artifacts/M2/M2.04/raw/<path>",
+    "retrieval": "git show c02d3ea6cc668460488c496f8efbb86a8edd2af7:artifacts/M2/M2.04/raw/<path>",
     "verified": true
   },
   "metadata_files_note": "summary metadata files are hashed above from the final reviewed content excluding gate-inputs.json itself"
