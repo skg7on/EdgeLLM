@@ -1,0 +1,52 @@
+Test project /Users/skg7on/Workspace/Projects/EdgeLLM/.claude/worktrees/m2-04-evidence-refresh/build/macos-arm64-release
+      Start  3: T-M2-02.mlx_registration
+ 1/20 Test  #3: T-M2-02.mlx_registration .........   Passed    0.50 sec
+      Start 12: T-M2-03.mlx_fence
+ 2/20 Test #12: T-M2-03.mlx_fence ................   Passed    0.52 sec
+      Start 29: T-M2-02.abi_c11
+ 3/20 Test #29: T-M2-02.abi_c11 ..................   Passed    0.43 sec
+      Start 37: T-M1-02.budget
+ 4/20 Test #37: T-M1-02.budget ...................   Passed    0.49 sec
+      Start 44: T-M2-03.plan
+ 5/20 Test #44: T-M2-03.plan .....................   Passed    0.43 sec
+      Start 45: T-M2-02.registry
+ 6/20 Test #45: T-M2-02.registry .................   Passed    0.42 sec
+      Start 46: T-M2-02.handles
+ 7/20 Test #46: T-M2-02.handles ..................   Passed    0.49 sec
+      Start 47: T-M2-02.profiles
+ 8/20 Test #47: T-M2-02.profiles .................   Passed    0.51 sec
+      Start 48: T-M2-02.descriptors
+ 9/20 Test #48: T-M2-02.descriptors ..............   Passed    0.53 sec
+      Start 49: T-M2-02.cpu_ref
+10/20 Test #49: T-M2-02.cpu_ref ..................   Passed    0.44 sec
+      Start 50: T-M2-02.mock
+11/20 Test #50: T-M2-02.mock .....................   Passed    0.00 sec
+      Start 51: T-M2-01.lifecycle
+12/20 Test #51: T-M2-01.lifecycle ................   Passed    0.47 sec
+      Start 52: T-M2-01.queues
+13/20 Test #52: T-M2-01.queues ...................   Passed    0.88 sec
+      Start 54: T-M2-03.commit
+14/20 Test #54: T-M2-03.commit ...................   Passed    0.43 sec
+      Start 55: T-M2-03.protocol
+15/20 Test #55: T-M2-03.protocol .................   Passed    0.41 sec
+      Start 56: T-M2-03.trace
+16/20 Test #56: T-M2-03.trace ....................   Passed    0.01 sec
+      Start 57: T-M2-03.submission
+17/20 Test #57: T-M2-03.submission ...............   Passed    0.43 sec
+      Start 58: T-M2-03.engine
+18/20 Test #58: T-M2-03.engine ...................   Passed    6.80 sec
+      Start 59: T-M2-03.quarantine
+19/20 Test #59: T-M2-03.quarantine ...............   Passed    0.57 sec
+      Start 71: T-M2-02.core_audit
+20/20 Test #71: T-M2-02.core_audit ...............   Passed    0.22 sec
+
+100% tests passed, 0 tests failed out of 20
+
+Label Time Summary:
+conformance    =   4.83 sec*proc (12 tests)
+fault          =   8.23 sec*proc (5 tests)
+integration    =   8.77 sec*proc (4 tests)
+mlx            =   1.02 sec*proc (2 tests)
+unit           =   5.35 sec*proc (14 tests)
+
+Total Test time (real) =  15.00 sec

@@ -1,0 +1,397 @@
+2027-01-01T08:42:57.3265628Z ##[group]Run set -euo pipefail
+2027-01-01T08:42:57.3265957Z ^[[36;1mset -euo pipefail^[[0m
+2027-01-01T08:42:57.3266465Z ^[[36;1mexpected=$'T-M2-04.budget\nT-M2-04.cycles\nT-M2-04.identity\nT-M2-04.load\nT-M2-04.pressure\nT-M2-04.report\nT-M2-04.transaction'^[[0m
+2027-01-01T08:42:57.3267383Z ^[[36;1mfor preset in \^[[0m
+2027-01-01T08:42:57.3267596Z ^[[36;1m  linux-arm64-debug \^[[0m
+2027-01-01T08:42:57.3267815Z ^[[36;1m  linux-arm64-release \^[[0m
+2027-01-01T08:42:57.3268036Z ^[[36;1m  linux-arm64-asan \^[[0m
+2027-01-01T08:42:57.3268326Z ^[[36;1m  linux-arm64-tsan; do^[[0m
+2027-01-01T08:42:57.3268590Z ^[[36;1m  ctest --preset "$preset" -N -R '^T-M2-04[.]' \^[[0m
+2027-01-01T08:42:57.3268945Z ^[[36;1m    2>&1 | tee "artifacts/ci/${preset}-m2.04-inventory.log"^[[0m
+2027-01-01T08:42:57.3269343Z ^[[36;1m  observed=$(ctest --preset "$preset" -N -R '^T-M2-04[.]' \^[[0m
+2027-01-01T08:42:57.3269721Z ^[[36;1m    | sed -n 's/^ *Test *#[0-9]*: \(T-M2-04[^ ]*\).*/\1/p' | sort)^[[0m
+2027-01-01T08:42:57.3270140Z ^[[36;1m  count=$(printf '%s\n' "$observed" | sed '/^$/d' | wc -l)^[[0m
+2027-01-01T08:42:57.3270454Z ^[[36;1m  if [ "$count" -ne 7 ]; then^[[0m
+2027-01-01T08:42:57.3270827Z ^[[36;1m    echo "expected 7 portable T-M2-04 cases on $preset, found $count" >&2^[[0m
+2027-01-01T08:42:57.3271177Z ^[[36;1m    exit 1^[[0m
+2027-01-01T08:42:57.3271347Z ^[[36;1m  fi^[[0m
+2027-01-01T08:42:57.3271540Z ^[[36;1m  if [ "$observed" != "$expected" ]; then^[[0m
+2027-01-01T08:42:57.3271858Z ^[[36;1m    echo "unexpected T-M2-04 inventory on $preset" >&2^[[0m
+2027-01-01T08:42:57.3272258Z ^[[36;1m    printf 'expected:\n%s\nobserved:\n%s\n' "$expected" "$observed" >&2^[[0m
+2027-01-01T08:42:57.3272596Z ^[[36;1m    exit 1^[[0m
+2027-01-01T08:42:57.3272767Z ^[[36;1m  fi^[[0m
+2027-01-01T08:42:57.3273024Z ^[[36;1m  if printf '%s\n' "$observed" | grep -q 'footprint\|mlx'; then^[[0m
+2027-01-01T08:42:57.3273433Z ^[[36;1m    echo "an Apple-only case is registered on Linux $preset" >&2^[[0m
+2027-01-01T08:42:57.3273752Z ^[[36;1m    exit 1^[[0m
+2027-01-01T08:42:57.3273931Z ^[[36;1m  fi^[[0m
+2027-01-01T08:42:57.3274218Z ^[[36;1m  ctest --preset "$preset" --no-tests=error --output-on-failure -V \^[[0m
+2027-01-01T08:42:57.3274566Z ^[[36;1m    -R '^T-M2-04[.]' \^[[0m
+2027-01-01T08:42:57.3274821Z ^[[36;1m    2>&1 | tee "artifacts/ci/${preset}-m2.04.log"^[[0m
+2027-01-01T08:42:57.3275171Z ^[[36;1m  if ! grep -q '100% tests passed, 0 tests failed out of 7' \^[[0m
+2027-01-01T08:42:57.3275521Z ^[[36;1m    "artifacts/ci/${preset}-m2.04.log"; then^[[0m
+2027-01-01T08:42:57.3275866Z ^[[36;1m    echo "a T-M2-04 case was missing or skipped on $preset" >&2^[[0m
+2027-01-01T08:42:57.3276180Z ^[[36;1m    exit 1^[[0m
+2027-01-01T08:42:57.3276354Z ^[[36;1m  fi^[[0m
+2027-01-01T08:42:57.3276515Z ^[[36;1mdone^[[0m
+2027-01-01T08:42:57.3298972Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2027-01-01T08:42:57.3299535Z ##[endgroup]
+2027-01-01T08:42:57.3362945Z Test project /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-debug
+2027-01-01T08:42:57.3375349Z   Test #14: T-M2-04.budget
+2027-01-01T08:42:57.3375615Z   Test #15: T-M2-04.identity
+2027-01-01T08:42:57.3375831Z   Test #16: T-M2-04.cycles
+2027-01-01T08:42:57.3376024Z   Test #17: T-M2-04.load
+2027-01-01T08:42:57.3376215Z   Test #18: T-M2-04.report
+2027-01-01T08:42:57.3376416Z   Test #35: T-M2-04.transaction
+2027-01-01T08:42:57.3377473Z   Test #36: T-M2-04.pressure
+2027-01-01T08:42:57.3377646Z 
+2027-01-01T08:42:57.3377716Z Total Tests: 7
+2027-01-01T08:42:57.3482448Z UpdateCTestConfiguration  from :/home/runner/work/EdgeLLM/EdgeLLM/DartConfiguration.tcl
+2027-01-01T08:42:57.3483157Z UpdateCTestConfiguration  from :/home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-debug/DartConfiguration.tcl
+2027-01-01T08:42:57.3483759Z Test project /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-debug
+2027-01-01T08:42:57.3487274Z Constructing a list of tests
+2027-01-01T08:42:57.3494801Z Done constructing a list of tests
+2027-01-01T08:42:57.3495057Z Updating test list for fixtures
+2027-01-01T08:42:57.3495298Z Added 0 tests to meet fixture requirements
+2027-01-01T08:42:57.3497162Z Checking test dependency graph...
+2027-01-01T08:42:57.3497503Z Checking test dependency graph end
+2027-01-01T08:42:57.3497742Z test 14
+2027-01-01T08:42:57.3497903Z     Start 14: T-M2-04.budget
+2027-01-01T08:42:57.3498039Z 
+2027-01-01T08:42:57.3498295Z 14: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-debug/edgellm_m2_04_budget
+2027-01-01T08:42:57.3498838Z 14: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-debug
+2027-01-01T08:42:57.3499217Z 14: Test timeout computed to be: 60
+2027-01-01T08:42:57.3522691Z 1/7 Test #14: T-M2-04.budget ...................   Passed    0.00 sec
+2027-01-01T08:42:57.3523857Z test 15
+2027-01-01T08:42:57.3524039Z     Start 15: T-M2-04.identity
+2027-01-01T08:42:57.3524208Z 
+2027-01-01T08:42:57.3524473Z 15: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-debug/edgellm_m2_04_identity
+2027-01-01T08:42:57.3525021Z 15: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-debug
+2027-01-01T08:42:57.3525402Z 15: Test timeout computed to be: 60
+2027-01-01T08:42:57.3542792Z 2/7 Test #15: T-M2-04.identity .................   Passed    0.00 sec
+2027-01-01T08:42:57.3543562Z test 16
+2027-01-01T08:42:57.3543727Z     Start 16: T-M2-04.cycles
+2027-01-01T08:42:57.3543871Z 
+2027-01-01T08:42:57.3544125Z 16: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-debug/edgellm_m2_04_cycles
+2027-01-01T08:42:57.3544671Z 16: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-debug
+2027-01-01T08:42:57.3545047Z 16: Test timeout computed to be: 180
+2027-01-01T08:42:57.7978513Z 16: memory_cycles: 100 cycles, ledger_peak_high_water=161312 backend_peak_high_water=2968 first_mismatch=none
+2027-01-01T08:42:57.7980637Z 3/7 Test #16: T-M2-04.cycles ...................   Passed    0.44 sec
+2027-01-01T08:42:57.7985346Z test 17
+2027-01-01T08:42:57.7985552Z     Start 17: T-M2-04.load
+2027-01-01T08:42:57.7985696Z 
+2027-01-01T08:42:57.7985976Z 17: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-debug/edgellm_m2_04_load
+2027-01-01T08:42:57.7986526Z 17: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-debug
+2027-01-01T08:42:57.7987036Z 17: Test timeout computed to be: 120
+2027-01-01T08:42:57.9862292Z 4/7 Test #17: T-M2-04.load .....................   Passed    0.19 sec
+2027-01-01T08:42:57.9863043Z test 18
+2027-01-01T08:42:57.9863246Z     Start 18: T-M2-04.report
+2027-01-01T08:42:57.9865178Z 
+2027-01-01T08:42:57.9865455Z 18: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-debug/edgellm_m2_04_report
+2027-01-01T08:42:57.9866006Z 18: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-debug
+2027-01-01T08:42:57.9866382Z 18: Test timeout computed to be: 120
+2027-01-01T08:42:58.0327911Z 5/7 Test #18: T-M2-04.report ...................   Passed    0.05 sec
+2027-01-01T08:42:58.0328943Z test 35
+2027-01-01T08:42:58.0329144Z     Start 35: T-M2-04.transaction
+2027-01-01T08:42:58.0329317Z 
+2027-01-01T08:42:58.0329688Z 35: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-debug/edgellm_m2_engine_transaction "transaction"
+2027-01-01T08:42:58.0330325Z 35: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-debug
+2027-01-01T08:42:58.0330710Z 35: Test timeout computed to be: 180
+2027-01-01T08:42:58.2606894Z 35: engine_transaction transaction: pass
+2027-01-01T08:42:58.2609021Z 6/7 Test #35: T-M2-04.transaction ..............   Passed    0.23 sec
+2027-01-01T08:42:58.2610431Z test 36
+2027-01-01T08:42:58.2610925Z     Start 36: T-M2-04.pressure
+2027-01-01T08:42:58.2611126Z 
+2027-01-01T08:42:58.2611466Z 36: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-debug/edgellm_m2_engine_transaction "pressure"
+2027-01-01T08:42:58.2612097Z 36: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-debug
+2027-01-01T08:42:58.2612503Z 36: Test timeout computed to be: 180
+2027-01-01T08:42:58.4088872Z 36: engine_transaction pressure: pass
+2027-01-01T08:42:58.4091235Z 7/7 Test #36: T-M2-04.pressure .................   Passed    0.15 sec
+2027-01-01T08:42:58.4094895Z 
+2027-01-01T08:42:58.4095187Z The following tests passed:
+2027-01-01T08:42:58.4095438Z 	T-M2-04.budget
+2027-01-01T08:42:58.4095607Z 	T-M2-04.identity
+2027-01-01T08:42:58.4095779Z 	T-M2-04.cycles
+2027-01-01T08:42:58.4095946Z 	T-M2-04.load
+2027-01-01T08:42:58.4096107Z 	T-M2-04.report
+2027-01-01T08:42:58.4096274Z 	T-M2-04.transaction
+2027-01-01T08:42:58.4096454Z 	T-M2-04.pressure
+2027-01-01T08:42:58.4096725Z 
+2027-01-01T08:42:58.4096834Z 100% tests passed, 0 tests failed out of 7
+2027-01-01T08:42:58.4097018Z 
+2027-01-01T08:42:58.4097091Z Label Time Summary:
+2027-01-01T08:42:58.4097291Z conformance    =   0.05 sec*proc (3 tests)
+2027-01-01T08:42:58.4097546Z fault          =   0.38 sec*proc (2 tests)
+2027-01-01T08:42:58.4097825Z integration    =   1.01 sec*proc (4 tests)
+2027-01-01T08:42:58.4098076Z unit           =   0.68 sec*proc (5 tests)
+2027-01-01T08:42:58.4098247Z 
+2027-01-01T08:42:58.4098329Z Total Test time (real) =   1.06 sec
+2027-01-01T08:42:58.5337342Z Test project /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release
+2027-01-01T08:42:58.5349839Z   Test #14: T-M2-04.budget
+2027-01-01T08:42:58.5350088Z   Test #15: T-M2-04.identity
+2027-01-01T08:42:58.5350489Z   Test #16: T-M2-04.cycles
+2027-01-01T08:42:58.5350825Z   Test #17: T-M2-04.load
+2027-01-01T08:42:58.5351114Z   Test #18: T-M2-04.report
+2027-01-01T08:42:58.5351435Z   Test #35: T-M2-04.transaction
+2027-01-01T08:42:58.5351657Z   Test #36: T-M2-04.pressure
+2027-01-01T08:42:58.5351796Z 
+2027-01-01T08:42:58.5351862Z Total Tests: 7
+2027-01-01T08:42:58.6461163Z UpdateCTestConfiguration  from :/home/runner/work/EdgeLLM/EdgeLLM/DartConfiguration.tcl
+2027-01-01T08:42:58.6462538Z UpdateCTestConfiguration  from :/home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release/DartConfiguration.tcl
+2027-01-01T08:42:58.6463217Z Test project /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release
+2027-01-01T08:42:58.6463569Z Constructing a list of tests
+2027-01-01T08:42:58.6472641Z Done constructing a list of tests
+2027-01-01T08:42:58.6472916Z Updating test list for fixtures
+2027-01-01T08:42:58.6473166Z Added 0 tests to meet fixture requirements
+2027-01-01T08:42:58.6474319Z Checking test dependency graph...
+2027-01-01T08:42:58.6474587Z Checking test dependency graph end
+2027-01-01T08:42:58.6474814Z test 14
+2027-01-01T08:42:58.6474983Z     Start 14: T-M2-04.budget
+2027-01-01T08:42:58.6475118Z 
+2027-01-01T08:42:58.6475388Z 14: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release/edgellm_m2_04_budget
+2027-01-01T08:42:58.6475945Z 14: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release
+2027-01-01T08:42:58.6476327Z 14: Test timeout computed to be: 60
+2027-01-01T08:42:58.6495943Z 1/7 Test #14: T-M2-04.budget ...................   Passed    0.00 sec
+2027-01-01T08:42:58.6497753Z test 15
+2027-01-01T08:42:58.6497922Z     Start 15: T-M2-04.identity
+2027-01-01T08:42:58.6498064Z 
+2027-01-01T08:42:58.6498356Z 15: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release/edgellm_m2_04_identity
+2027-01-01T08:42:58.6498918Z 15: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release
+2027-01-01T08:42:58.6499307Z 15: Test timeout computed to be: 60
+2027-01-01T08:42:58.6513634Z 2/7 Test #15: T-M2-04.identity .................   Passed    0.00 sec
+2027-01-01T08:42:58.6514245Z test 16
+2027-01-01T08:42:58.6514446Z     Start 16: T-M2-04.cycles
+2027-01-01T08:42:58.6514594Z 
+2027-01-01T08:42:58.6514868Z 16: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release/edgellm_m2_04_cycles
+2027-01-01T08:42:58.6515432Z 16: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release
+2027-01-01T08:42:58.6515825Z 16: Test timeout computed to be: 180
+2027-01-01T08:42:59.0356085Z 16: memory_cycles: 100 cycles, ledger_peak_high_water=161312 backend_peak_high_water=2968 first_mismatch=none
+2027-01-01T08:42:59.0357764Z 3/7 Test #16: T-M2-04.cycles ...................   Passed    0.38 sec
+2027-01-01T08:42:59.0359569Z test 17
+2027-01-01T08:42:59.0360150Z     Start 17: T-M2-04.load
+2027-01-01T08:42:59.0361868Z 
+2027-01-01T08:42:59.0362164Z 17: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release/edgellm_m2_04_load
+2027-01-01T08:42:59.0362727Z 17: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release
+2027-01-01T08:42:59.0363115Z 17: Test timeout computed to be: 120
+2027-01-01T08:42:59.0648810Z 4/7 Test #17: T-M2-04.load .....................   Passed    0.03 sec
+2027-01-01T08:42:59.0649185Z test 18
+2027-01-01T08:42:59.0649349Z     Start 18: T-M2-04.report
+2027-01-01T08:42:59.0651436Z 
+2027-01-01T08:42:59.0651722Z 18: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release/edgellm_m2_04_report
+2027-01-01T08:42:59.0652319Z 18: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release
+2027-01-01T08:42:59.0652708Z 18: Test timeout computed to be: 120
+2027-01-01T08:42:59.0716950Z 5/7 Test #18: T-M2-04.report ...................   Passed    0.01 sec
+2027-01-01T08:42:59.0718085Z test 35
+2027-01-01T08:42:59.0718273Z     Start 35: T-M2-04.transaction
+2027-01-01T08:42:59.0718429Z 
+2027-01-01T08:42:59.0718782Z 35: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release/edgellm_m2_engine_transaction "transaction"
+2027-01-01T08:42:59.0719421Z 35: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release
+2027-01-01T08:42:59.0719809Z 35: Test timeout computed to be: 180
+2027-01-01T08:42:59.2956291Z 35: engine_transaction transaction: pass
+2027-01-01T08:42:59.2958292Z 6/7 Test #35: T-M2-04.transaction ..............   Passed    0.22 sec
+2027-01-01T08:42:59.2959732Z test 36
+2027-01-01T08:42:59.2960242Z     Start 36: T-M2-04.pressure
+2027-01-01T08:42:59.2960429Z 
+2027-01-01T08:42:59.2960817Z 36: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release/edgellm_m2_engine_transaction "pressure"
+2027-01-01T08:42:59.2963012Z 36: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-release
+2027-01-01T08:42:59.2963420Z 36: Test timeout computed to be: 180
+2027-01-01T08:42:59.4398346Z 36: engine_transaction pressure: pass
+2027-01-01T08:42:59.4400208Z 7/7 Test #36: T-M2-04.pressure .................   Passed    0.14 sec
+2027-01-01T08:42:59.4404301Z 
+2027-01-01T08:42:59.4404552Z The following tests passed:
+2027-01-01T08:42:59.4404785Z 	T-M2-04.budget
+2027-01-01T08:42:59.4404955Z 	T-M2-04.identity
+2027-01-01T08:42:59.4405124Z 	T-M2-04.cycles
+2027-01-01T08:42:59.4405288Z 	T-M2-04.load
+2027-01-01T08:42:59.4405447Z 	T-M2-04.report
+2027-01-01T08:42:59.4405614Z 	T-M2-04.transaction
+2027-01-01T08:42:59.4405791Z 	T-M2-04.pressure
+2027-01-01T08:42:59.4405899Z 
+2027-01-01T08:42:59.4406302Z 100% tests passed, 0 tests failed out of 7
+2027-01-01T08:42:59.4406534Z 
+2027-01-01T08:42:59.4407087Z Label Time Summary:
+2027-01-01T08:42:59.4407289Z conformance    =   0.01 sec*proc (3 tests)
+2027-01-01T08:42:59.4407540Z fault          =   0.37 sec*proc (2 tests)
+2027-01-01T08:42:59.4407790Z integration    =   0.78 sec*proc (4 tests)
+2027-01-01T08:42:59.4408052Z unit           =   0.42 sec*proc (5 tests)
+2027-01-01T08:42:59.4408227Z 
+2027-01-01T08:42:59.4408309Z Total Test time (real) =   0.79 sec
+2027-01-01T08:42:59.4451057Z Test project /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan
+2027-01-01T08:42:59.4463915Z   Test #14: T-M2-04.budget
+2027-01-01T08:42:59.4464565Z   Test #15: T-M2-04.identity
+2027-01-01T08:42:59.4464803Z   Test #16: T-M2-04.cycles
+2027-01-01T08:42:59.4465002Z   Test #17: T-M2-04.load
+2027-01-01T08:42:59.4465199Z   Test #18: T-M2-04.report
+2027-01-01T08:42:59.4465404Z   Test #35: T-M2-04.transaction
+2027-01-01T08:42:59.4465615Z   Test #36: T-M2-04.pressure
+2027-01-01T08:42:59.4465749Z 
+2027-01-01T08:42:59.4465822Z Total Tests: 7
+2027-01-01T08:42:59.4577881Z UpdateCTestConfiguration  from :/home/runner/work/EdgeLLM/EdgeLLM/DartConfiguration.tcl
+2027-01-01T08:42:59.4578688Z UpdateCTestConfiguration  from :/home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan/DartConfiguration.tcl
+2027-01-01T08:42:59.4579547Z Test project /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan
+2027-01-01T08:42:59.4579900Z Constructing a list of tests
+2027-01-01T08:42:59.4589913Z Done constructing a list of tests
+2027-01-01T08:42:59.4590189Z Updating test list for fixtures
+2027-01-01T08:42:59.4590430Z Added 0 tests to meet fixture requirements
+2027-01-01T08:42:59.4591054Z Checking test dependency graph...
+2027-01-01T08:42:59.4591297Z Checking test dependency graph end
+2027-01-01T08:42:59.4591707Z test 14
+2027-01-01T08:42:59.4592229Z     Start 14: T-M2-04.budget
+2027-01-01T08:42:59.4592414Z 
+2027-01-01T08:42:59.4592674Z 14: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan/edgellm_m2_04_budget
+2027-01-01T08:42:59.4593217Z 14: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan
+2027-01-01T08:42:59.4594107Z 14: Test timeout computed to be: 60
+2027-01-01T08:42:59.4749912Z 1/7 Test #14: T-M2-04.budget ...................   Passed    0.02 sec
+2027-01-01T08:42:59.4750697Z test 15
+2027-01-01T08:42:59.4750887Z     Start 15: T-M2-04.identity
+2027-01-01T08:42:59.4751048Z 
+2027-01-01T08:42:59.4751429Z 15: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan/edgellm_m2_04_identity
+2027-01-01T08:42:59.4751975Z 15: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan
+2027-01-01T08:42:59.4752476Z 15: Test timeout computed to be: 60
+2027-01-01T08:42:59.4864087Z 2/7 Test #15: T-M2-04.identity .................   Passed    0.01 sec
+2027-01-01T08:42:59.4864704Z test 16
+2027-01-01T08:42:59.4865078Z     Start 16: T-M2-04.cycles
+2027-01-01T08:42:59.4865484Z 
+2027-01-01T08:42:59.4865876Z 16: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan/edgellm_m2_04_cycles
+2027-01-01T08:42:59.4866525Z 16: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan
+2027-01-01T08:42:59.4867220Z 16: Test timeout computed to be: 180
+2027-01-01T08:43:00.2095765Z 16: memory_cycles: 100 cycles, ledger_peak_high_water=161312 backend_peak_high_water=2968 first_mismatch=none
+2027-01-01T08:43:00.2145950Z 3/7 Test #16: T-M2-04.cycles ...................   Passed    0.73 sec
+2027-01-01T08:43:00.2147585Z test 17
+2027-01-01T08:43:00.2148121Z     Start 17: T-M2-04.load
+2027-01-01T08:43:00.2148292Z 
+2027-01-01T08:43:00.2148551Z 17: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan/edgellm_m2_04_load
+2027-01-01T08:43:00.2149089Z 17: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan
+2027-01-01T08:43:00.2149462Z 17: Test timeout computed to be: 120
+2027-01-01T08:43:00.7708116Z 4/7 Test #17: T-M2-04.load .....................   Passed    0.56 sec
+2027-01-01T08:43:00.7708493Z test 18
+2027-01-01T08:43:00.7708786Z     Start 18: T-M2-04.report
+2027-01-01T08:43:00.7708926Z 
+2027-01-01T08:43:00.7709629Z 18: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan/edgellm_m2_04_report
+2027-01-01T08:43:00.7710179Z 18: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan
+2027-01-01T08:43:00.7710571Z 18: Test timeout computed to be: 120
+2027-01-01T08:43:00.9194524Z 5/7 Test #18: T-M2-04.report ...................   Passed    0.15 sec
+2027-01-01T08:43:00.9195467Z test 35
+2027-01-01T08:43:00.9195672Z     Start 35: T-M2-04.transaction
+2027-01-01T08:43:00.9195842Z 
+2027-01-01T08:43:00.9196190Z 35: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan/edgellm_m2_engine_transaction "transaction"
+2027-01-01T08:43:00.9196992Z 35: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan
+2027-01-01T08:43:00.9197366Z 35: Test timeout computed to be: 180
+2027-01-01T08:43:01.1979904Z 35: engine_transaction transaction: pass
+2027-01-01T08:43:01.2026891Z 6/7 Test #35: T-M2-04.transaction ..............   Passed    0.28 sec
+2027-01-01T08:43:01.2028939Z test 36
+2027-01-01T08:43:01.2029105Z     Start 36: T-M2-04.pressure
+2027-01-01T08:43:01.2029248Z 
+2027-01-01T08:43:01.2029719Z 36: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan/edgellm_m2_engine_transaction "pressure"
+2027-01-01T08:43:01.2030717Z 36: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-asan
+2027-01-01T08:43:01.2031238Z 36: Test timeout computed to be: 180
+2027-01-01T08:43:01.3838749Z 36: engine_transaction pressure: pass
+2027-01-01T08:43:01.3874615Z 7/7 Test #36: T-M2-04.pressure .................   Passed    0.18 sec
+2027-01-01T08:43:01.3878274Z 
+2027-01-01T08:43:01.3878568Z The following tests passed:
+2027-01-01T08:43:01.3878788Z 	T-M2-04.budget
+2027-01-01T08:43:01.3878981Z 	T-M2-04.identity
+2027-01-01T08:43:01.3879152Z 	T-M2-04.cycles
+2027-01-01T08:43:01.3879313Z 	T-M2-04.load
+2027-01-01T08:43:01.3879473Z 	T-M2-04.report
+2027-01-01T08:43:01.3879647Z 	T-M2-04.transaction
+2027-01-01T08:43:01.3879825Z 	T-M2-04.pressure
+2027-01-01T08:43:01.3879960Z 
+2027-01-01T08:43:01.3880057Z 100% tests passed, 0 tests failed out of 7
+2027-01-01T08:43:01.3880231Z 
+2027-01-01T08:43:01.3880303Z Label Time Summary:
+2027-01-01T08:43:01.3880500Z conformance    =   0.17 sec*proc (3 tests)
+2027-01-01T08:43:01.3880773Z fault          =   0.47 sec*proc (2 tests)
+2027-01-01T08:43:01.3881028Z integration    =   1.75 sec*proc (4 tests)
+2027-01-01T08:43:01.3881276Z unit           =   1.46 sec*proc (5 tests)
+2027-01-01T08:43:01.3881440Z 
+2027-01-01T08:43:01.3881520Z Total Test time (real) =   1.93 sec
+2027-01-01T08:43:01.3926802Z Test project /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-tsan
+2027-01-01T08:43:01.3940184Z   Test #14: T-M2-04.budget
+2027-01-01T08:43:01.3940728Z   Test #15: T-M2-04.identity
+2027-01-01T08:43:01.3940970Z   Test #16: T-M2-04.cycles
+2027-01-01T08:43:01.3941169Z   Test #17: T-M2-04.load
+2027-01-01T08:43:01.3941364Z   Test #18: T-M2-04.report
+2027-01-01T08:43:01.3941566Z   Test #35: T-M2-04.transaction
+2027-01-01T08:43:01.3941779Z   Test #36: T-M2-04.pressure
+2027-01-01T08:43:01.3941943Z 
+2027-01-01T08:43:01.3942011Z Total Tests: 7
+2027-01-01T08:43:01.4052881Z UpdateCTestConfiguration  from :/home/runner/work/EdgeLLM/EdgeLLM/DartConfiguration.tcl
+2027-01-01T08:43:01.4056673Z UpdateCTestConfiguration  from :/home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-tsan/DartConfiguration.tcl
+2027-01-01T08:43:01.4057310Z Test project /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-tsan
+2027-01-01T08:43:01.4057653Z Constructing a list of tests
+2027-01-01T08:43:01.4064607Z Done constructing a list of tests
+2027-01-01T08:43:01.4065019Z Updating test list for fixtures
+2027-01-01T08:43:01.4065363Z Added 0 tests to meet fixture requirements
+2027-01-01T08:43:01.4065879Z Checking test dependency graph...
+2027-01-01T08:43:01.4066164Z Checking test dependency graph end
+2027-01-01T08:43:01.4066393Z test 14
+2027-01-01T08:43:01.4066958Z     Start 14: T-M2-04.budget
+2027-01-01T08:43:01.4067104Z 
+2027-01-01T08:43:01.4067469Z 14: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-tsan/edgellm_m2_04_budget
+2027-01-01T08:43:01.4068352Z 14: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-tsan
+2027-01-01T08:43:01.4068730Z 14: Test timeout computed to be: 60
+2027-01-01T08:43:01.4277777Z 1/7 Test #14: T-M2-04.budget ...................   Passed    0.02 sec
+2027-01-01T08:43:01.4278790Z test 15
+2027-01-01T08:43:01.4278992Z     Start 15: T-M2-04.identity
+2027-01-01T08:43:01.4279150Z 
+2027-01-01T08:43:01.4279419Z 15: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-tsan/edgellm_m2_04_identity
+2027-01-01T08:43:01.4279971Z 15: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-tsan
+2027-01-01T08:43:01.4280346Z 15: Test timeout computed to be: 60
+2027-01-01T08:43:01.4441065Z 2/7 Test #15: T-M2-04.identity .................   Passed    0.02 sec
+2027-01-01T08:43:01.4443575Z test 16
+2027-01-01T08:43:01.4443781Z     Start 16: T-M2-04.cycles
+2027-01-01T08:43:01.4443922Z 
+2027-01-01T08:43:01.4444175Z 16: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-tsan/edgellm_m2_04_cycles
+2027-01-01T08:43:01.4444745Z 16: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-tsan
+2027-01-01T08:43:01.4445115Z 16: Test timeout computed to be: 180
+2027-01-01T08:43:02.1828221Z 16: memory_cycles: 100 cycles, ledger_peak_high_water=161312 backend_peak_high_water=2968 first_mismatch=none
+2027-01-01T08:43:02.1859796Z 3/7 Test #16: T-M2-04.cycles ...................   Passed    0.74 sec
+2027-01-01T08:43:02.1860855Z test 17
+2027-01-01T08:43:02.1861016Z     Start 17: T-M2-04.load
+2027-01-01T08:43:02.1861356Z 
+2027-01-01T08:43:02.1861634Z 17: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-tsan/edgellm_m2_04_load
+2027-01-01T08:43:02.1862165Z 17: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-tsan
+2027-01-01T08:43:02.1862540Z 17: Test timeout computed to be: 120
+2027-01-01T08:43:03.0223172Z 4/7 Test #17: T-M2-04.load .....................   Passed    0.84 sec
+2027-01-01T08:43:03.0223576Z test 18
+2027-01-01T08:43:03.0223748Z     Start 18: T-M2-04.report
+2027-01-01T08:43:03.0225604Z 
+2027-01-01T08:43:03.0226045Z 18: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-tsan/edgellm_m2_04_report
+2027-01-01T08:43:03.0226796Z 18: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-tsan
+2027-01-01T08:43:03.0227181Z 18: Test timeout computed to be: 120
+2027-01-01T08:43:03.2496358Z 5/7 Test #18: T-M2-04.report ...................   Passed    0.23 sec
+2027-01-01T08:43:03.2497325Z test 35
+2027-01-01T08:43:03.2497527Z     Start 35: T-M2-04.transaction
+2027-01-01T08:43:03.2497693Z 
+2027-01-01T08:43:03.2498038Z 35: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-tsan/edgellm_m2_engine_transaction "transaction"
+2027-01-01T08:43:03.2498667Z 35: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-tsan
+2027-01-01T08:43:03.2499039Z 35: Test timeout computed to be: 180
+2027-01-01T08:43:03.5247688Z 35: engine_transaction transaction: pass
+2027-01-01T08:43:03.5284022Z 6/7 Test #35: T-M2-04.transaction ..............   Passed    0.28 sec
+2027-01-01T08:43:03.5285491Z test 36
+2027-01-01T08:43:03.5285706Z     Start 36: T-M2-04.pressure
+2027-01-01T08:43:03.5288093Z 
+2027-01-01T08:43:03.5288496Z 36: Test command: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-tsan/edgellm_m2_engine_transaction "pressure"
+2027-01-01T08:43:03.5289132Z 36: Working Directory: /home/runner/work/EdgeLLM/EdgeLLM/build/linux-arm64-tsan
+2027-01-01T08:43:03.5289507Z 36: Test timeout computed to be: 180
+2027-01-01T08:43:03.7113161Z 36: engine_transaction pressure: pass
+2027-01-01T08:43:03.7153377Z 7/7 Test #36: T-M2-04.pressure .................   Passed    0.19 sec
+2027-01-01T08:43:03.7157109Z 
+2027-01-01T08:43:03.7157497Z The following tests passed:
+2027-01-01T08:43:03.7157745Z 	T-M2-04.budget
+2027-01-01T08:43:03.7157921Z 	T-M2-04.identity
+2027-01-01T08:43:03.7158093Z 	T-M2-04.cycles
+2027-01-01T08:43:03.7158255Z 	T-M2-04.load
+2027-01-01T08:43:03.7158787Z 	T-M2-04.report
+2027-01-01T08:43:03.7158955Z 	T-M2-04.transaction
+2027-01-01T08:43:03.7159152Z 	T-M2-04.pressure
+2027-01-01T08:43:03.7159260Z 
+2027-01-01T08:43:03.7159706Z 100% tests passed, 0 tests failed out of 7
+2027-01-01T08:43:03.7159902Z 
+2027-01-01T08:43:03.7160001Z Label Time Summary:
+2027-01-01T08:43:03.7160365Z conformance    =   0.26 sec*proc (3 tests)
+2027-01-01T08:43:03.7160624Z fault          =   0.47 sec*proc (2 tests)
+2027-01-01T08:43:03.7160875Z integration    =   2.04 sec*proc (4 tests)
+2027-01-01T08:43:03.7161122Z unit           =   1.84 sec*proc (5 tests)
+2027-01-01T08:43:03.7161289Z 
+2027-01-01T08:43:03.7161368Z Total Test time (real) =   2.31 sec
