@@ -316,6 +316,18 @@ bool wait_for_lease(Engine &engine, std::chrono::milliseconds timeout) {
   return EngineAccess::residency(engine).outstanding_leases > 0;
 }
 
+bool wait_for_blocked_poll(FixtureControl &control,
+                           std::chrono::milliseconds timeout) {
+  const auto until = std::chrono::steady_clock::now() + timeout;
+  while (std::chrono::steady_clock::now() < until) {
+    if (control.blocked_pollers.load() >= 1) {
+      return true;
+    }
+    std::this_thread::sleep_for(1ms);
+  }
+  return control.blocked_pollers.load() >= 1;
+}
+
 // ---------------------------------------------------------------------------
 // Focused shutdown-while-leased sensitivity test.
 // ---------------------------------------------------------------------------
@@ -345,7 +357,7 @@ void test_shutdown_while_leased() {
   RequestHandle handle = std::move(submitted).value();
   const RequestId id = handle.id();
   CHECK(wait_for_lease(*engine, 5s));
-  CHECK(control.blocked_pollers.load() >= 1);
+  CHECK(wait_for_blocked_poll(control, 5s));
 
   // A reader is blocked in poll while the fence stays held; it exclusively
   // owns the moved handle and drops it on return.
@@ -631,8 +643,10 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
     });
   }
 
-  // Wait until accepted work is leased before racing shutdown.
-  const bool leased = wait_for_lease(*engine, 10s);
+  // Wait until accepted work is leased and the worker is actually parked in
+  // the held poll before racing shutdown and cancellation against it.
+  const bool leased = wait_for_lease(*engine, 10s) &&
+                      wait_for_blocked_poll(control, 10s);
   CHECK(leased);
   std::atomic<std::uint64_t> cancels_done{0};
   std::vector<std::thread> controllers;
