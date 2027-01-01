@@ -403,7 +403,11 @@ decode_fixture(std::string_view text, const Profile &profile) {
   if (!parsed) {
     return fail<std::pair<Scenario, FailureSignature>>(parsed.error());
   }
-  const Json &document = parsed.value();
+  Json document = parsed.value();
+  if (document.is_object() && document.contains("fixture") &&
+      !document.contains("scenario")) {
+    document = document.at("fixture");
+  }
   if (!document.is_object() || !document.contains("scenario") ||
       !document.contains("signature")) {
     return fail<std::pair<Scenario, FailureSignature>>(
