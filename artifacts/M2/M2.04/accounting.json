@@ -128,7 +128,7 @@
     ],
     "macos_debug_observation_rows": 400,
     "macos_release_observation_rows": 400,
-    "max_ledger_peak_bytes": 40192,
+    "max_ledger_peak_bytes": 161312,
     "max_backend_live_peak_bytes": 2968,
     "max_slots_used": 1,
     "cap_bytes": 1048576,
@@ -141,7 +141,7 @@
       "linux-arm64-asan",
       "linux-arm64-tsan"
     ],
-    "linux_ci_result": "7/7 T-M2-04 tests passed in all four presets (run 52977881914, head 717d4bf9c1352277cb5cfdb5932c7a737ddec385)"
+    "linux_ci_result": "7/7 T-M2-04 tests passed in all four presets (run 53114130909, head 92b39844b55458d73fbb6c7980ac5196ba97f1f6)"
   },
   "retained_pool": {
     "pool_bytes": 512,

@@ -222,9 +222,9 @@ replay, and M2.06 the installed engine and CLI path.
 - [ ] Commit the ledger and pressure policy. Archive mock accounting timeline, configured limits, Mac counters and pressure decisions.
 - [ ] Use these measurements to draft the M7 capacity matrix by model, KV format, context, active requests and physical RAM. Report persistent weights, KV, scratch peak, retired-but-charged bytes, and OS footprint separately.
 
-**Result (2026-12-31)** — `PASS` at tested revision
-`717d4bf9c1352277cb5cfdb5932c7a737ddec385`, evidence revision
-`d20f2f2d900e32e388b2ed4814b8b2ca01a87ab7`; see the
+**Result (2027-01-01)** — `PASS` at tested revision
+`92b39844b55458d73fbb6c7980ac5196ba97f1f6`, evidence revision
+`c02d3ea6cc668460488c496f8efbb86a8edd2af7`; see the
 [package evidence](../../../artifacts/M2/M2.04/README.md), [gate](../../../artifacts/M2/M2.04/gate.json)
 and summary `accounting.json`, `pressure.json`, `footprint.json` and
 `capacity.json`. The ledger, allocation identity/reclaim, memory-report
@@ -235,23 +235,28 @@ sizing with matching host-baseline mailbox/ledger accounting, mandatory KV and
 model-attributed load facts, worker report validation and malformed-record
 suppression before emission, pending-decision stop resolution, same-batch slot
 conflict rejection, teardown reclaim sweep, startup wake ordering, MLX staging
-quote and first-fit negotiation). macOS debug and release pass 8/8 `T-M2-04`
-cases (seven portable plus `footprint`) and the 20-case predecessor regression;
-fixed-head GitHub Actions [Linux ARM64 CI run
-52977881914](https://github.com/skg7on/EdgeLLM/actions/runs/52977881914) at the
+quote and first-fit negotiation) and the second review round (confirmed
+startup closure with parking on refused release, staged-report abort before
+advance, serial-ordered execution release validation, overlapping prepared
+alias slot accounting, pre-sized staging reads with capacity slack, and device
+owner preservation across closure retries). macOS debug and release pass 8/8
+`T-M2-04` cases (seven portable plus `footprint`) and the 20-case predecessor
+regression; fixed-head GitHub Actions [Linux ARM64 CI run
+53114130909](https://github.com/skg7on/EdgeLLM/actions/runs/53114130909) at the
 same head passes 7/7 portable `T-M2-04` cases in debug, release, ASan/UBSan
 and TSan with no sanitizer findings. The raw snapshot commit
-`d20f2f2d900e32e388b2ed4814b8b2ca01a87ab7` preserves raw logs, JSONL
-observations, inventories, environment and red controls (the earlier review
-snapshot remains at `5552d8abf38c10e713c1373f5a5a5abeb0d6abe4`); the working
-tree keeps summary evidence only with digests and reproduction commands in
+`c02d3ea6cc668460488c496f8efbb86a8edd2af7` preserves raw logs, JSONL
+observations, inventories, environment and red controls (earlier review and
+pre-review snapshots remain at `d20f2f2d900e32e388b2ed4814b8b2ca01a87ab7` and
+`5552d8abf38c10e713c1373f5a5a5abeb0d6abe4`); the working tree keeps summary
+evidence only with digests and reproduction commands in
 `gate-inputs.json`. Deviations and handoff: optional overlap/speculation,
 scratch trimming and cache eviction are unavailable in this profile and are
 recorded as such by the governor; preemption requires explicit low-priority
 designation; the Mac footprint series uses the tiny dense MLX fixture and does
 not qualify installed Qwen models (`capacity.json` marks Qwen rows `NOT_RUN`),
-leaving installed-model capacity evidence to M2.06/M7. Backend-owner review of
-`717d4bf` is requested and not yet recorded; issue #21 remains open.
+leaving installed-model capacity evidence to M2.06/M7. PR #111 review findings
+are fixed and merged as `d661b88`; issue #21 remains open for acceptance closeout.
 
 ### M2.05 — Mock backend, deterministic trace and property tests
 

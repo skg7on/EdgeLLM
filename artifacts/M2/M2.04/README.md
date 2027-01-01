@@ -9,25 +9,26 @@ and the [M2.04 detailed package](../../../docs/implementation/detailed/M2-engine
 > summary evidence: `gate.json`, `gate-inputs.json`, `README.md`,
 > `accounting.json`, `pressure.json`, `footprint.json` and `capacity.json`, with
 > the `raw[]` digest manifest in `gate-inputs.json`. The raw snapshot remains in
-> git history at `d20f2f2d900e32e388b2ed4814b8b2ca01a87ab7` and is reproducible from the recorded commands
-> (`git show d20f2f2d900e32e388b2ed4814b8b2ca01a87ab7:artifacts/M2/M2.04/raw/<path>`). The earlier pre-review raw
+> git history at `c02d3ea6cc668460488c496f8efbb86a8edd2af7` and is reproducible from the recorded commands
+> (`git show c02d3ea6cc668460488c496f8efbb86a8edd2af7:artifacts/M2/M2.04/raw/<path>`). The earlier review raw
+> snapshot remains at `d20f2f2d900e32e388b2ed4814b8b2ca01a87ab7`, and the pre-review raw
 > snapshot remains at `5552d8abf38c10e713c1373f5a5a5abeb0d6abe4`.
 
 ## Status
 
-**`PASS`** (self-verified; backend-owner review requested and not yet recorded)
-— all eight macOS `T-M2-04` cases pass on `macos-arm64-debug` and
-`macos-arm64-release`, the 20 predecessor cases in the regression filter pass on
-both presets, and the seven portable cases pass on all four Linux ARM64 presets
-in fixed-head GitHub Actions [Linux ARM64 CI run
-52977881914](https://github.com/skg7on/EdgeLLM/actions/runs/52977881914) at the same head.
+**`PASS`** (self-verified) — all eight macOS `T-M2-04` cases pass on
+`macos-arm64-debug` and `macos-arm64-release`, the 20 predecessor cases in the
+regression filter pass on both presets, and the seven portable cases pass on all
+four Linux ARM64 presets in fixed-head GitHub Actions [Linux ARM64 CI run
+53114130909](https://github.com/skg7on/EdgeLLM/actions/runs/53114130909) at the same head.
 
-- **Tested code revision** `717d4bf9c1352277cb5cfdb5932c7a737ddec385`.
-- **Evidence revision** `d20f2f2d900e32e388b2ed4814b8b2ca01a87ab7` — raw snapshot commit; later metadata commit pins it.
+- **Tested code revision** `92b39844b55458d73fbb6c7980ac5196ba97f1f6`.
+- **Evidence revision** `c02d3ea6cc668460488c496f8efbb86a8edd2af7` — raw snapshot commit; later metadata commit pins it.
 - **Targets** `apple-m5` (required by the catalog for M2.04) and `linux-arm64`
   (portable mock/CPU invariants independently established).
-- **Review state** backend-owner review is requested and not recorded; issue #21
-  stays open. Milestone rollup is left to M2 exit.
+- **Review state** PR #111 review findings from both rounds are fixed and merged
+  to `main` as `d661b88`; issue #21 tracks acceptance closeout. Milestone rollup
+  is left to M2 exit.
 
 ## Implementation summary
 
@@ -58,8 +59,9 @@ in fixed-head GitHub Actions [Linux ARM64 CI run
   probe and return a load quote, approves the load grant before weight payloads
   and reconciles backend load records (every allocation must be attributed to the
   loaded model and at least one must exist). H charges the actual `TokenEvent` +
-  `TerminalEvent` mailbox cells and ledger grant/allocation/publication/retirement
-  rows sized from the request slots. The ledger slot limit is `slots + 1` for
+  `TerminalEvent` mailbox cells, the per-device tracker and simultaneous worker
+  report buffers, and ledger grant/allocation/publication/retirement rows sized
+  from the request slots. The ledger slot limit is `slots + 1` for
   retained roots plus one transient candidate. The dense step acquires a grant
   after staging, reconciles worker memory-change reports before publication (a KV
   fact is mandatory; HOST bytes are bounded by the baseline; ALLOCATOR_RETAINED is
@@ -112,7 +114,7 @@ in debug, release, ASan/UBSan and TSan (`raw/linux-arm64-ci-m2.04.log`).
   and 21 bytes of exposure separately, closes admission and emits nothing; the
   missing-KV and malformed/misattributed/oversized-report controls likewise
   suppress output with one recorded violation.
-- 100 mock cycles: ledger peak high-water 40192 bytes (cap 1048576), backend
+- 100 mock cycles: ledger peak high-water 161312 bytes (cap 1048576), backend
   live peak 2968 bytes, max slots 1 (limit 5), no first mismatch; every drain
   returns to the exact idle baseline and every unload to the host baseline; the
   512-byte retained pool stays at 576 live bytes across 100 cycles and returns to
@@ -139,9 +141,9 @@ footprint/pressure/swap/physical RAM from the Apple-private sampler with OS/SDK
 labels. Owner tracked bytes are identical across the 10 measured cycles in every
 phase; MLX active returns to 0 at idle and after trim (cache residue at unload
 is cleared by the explicit trim); process footprint (~57 MB) exceeds tracked
-bytes (64144 bytes at decode, MLX active 74080) because of the MLX/Metal runtime,
-allocator retention and runtime pages, and decays from ~57.4 MB at unload to
-~12.5 MB after 5 s. Required columns are validated; a missing reading fails
+bytes (185264 bytes at decode, MLX active 74080) because of the MLX/Metal runtime,
+allocator retention and runtime pages, and decays from ~57.7 MB at unload to
+~12.8 MB after 5 s. Required columns are validated; a missing reading fails
 rather than reporting zero.
 
 ## Deviations and limits
@@ -153,15 +155,19 @@ rather than reporting zero.
   (`EngineAccess::designate_low_priority`); undesignated sessions are never
   victims.
 - Linux ARM64 presets were run by the fixed-head GitHub Actions workflow, not a
-  local Linux host; all four presets passed `7/7` at head `717d4bf9c1352277cb5cfdb5932c7a737ddec385`. An earlier
+  local Linux host; all four presets passed `7/7` at head `92b39844b55458d73fbb6c7980ac5196ba97f1f6`. An earlier
   CI run (52752323167) exposed a TSan data race in `Ledger::snapshot`; it was
   fixed by a leaf ledger mutex and every later same-head rerun is clean.
 - The max code review of PR #111 found 13 important and 2 minor issues in replay /
   preemption charge identity, slot and table sizing, report reconciliation and
   validation, teardown reclaim, startup wake ordering, MLX staging quote and
-  first-fit negotiation; all are fixed in `717d4bf9c1352277cb5cfdb5932c7a737ddec385` with
-  regression coverage in the refreshed raw acceptance logs (the earlier task
-  red controls remain preserved in `raw/red-controls.json`).
+  first-fit negotiation; all were fixed in `717d4bf9c1352277cb5cfdb5932c7a737ddec385`. The
+  second review round found six further issues in failed-startup closure, failed
+  staging reports, execution release proofs, overlapping prepared aliases,
+  CPU staging buffer capacity and device-closure retry ownership; all were fixed
+  in `92b39844b55458d73fbb6c7980ac5196ba97f1f6` with regression coverage in the
+  refreshed raw acceptance logs (the earlier task red controls remain preserved
+  in `raw/red-controls.json`).
 - The Mac footprint series uses the tiny dense MLX fixture, not an installed
   Qwen checkpoint; `capacity.json` marks installed Qwen rows `NOT_RUN` and tiny
   fixture rows do not qualify them.
@@ -195,10 +201,10 @@ done
 Linux ARM64 uses presets `linux-arm64-debug`, `linux-arm64-release`,
 `linux-arm64-asan` and `linux-arm64-tsan` with `-DEDGELLM_MLX=OFF` and the exact
 `budget, cycles, identity, load, pressure, report, transaction` inventory check
-in `.github/workflows/linux-arm64-ci.yml`; the recorded run is 52977881914 at
-`717d4bf9c1352277cb5cfdb5932c7a737ddec385`. Red controls (per-task mutations, observed failures and revisions)
+in `.github/workflows/linux-arm64-ci.yml`; the recorded run is 53114130909 at
+`92b39844b55458d73fbb6c7980ac5196ba97f1f6`. Red controls (per-task mutations, observed failures and revisions)
 are preserved in the raw snapshot at
-`d20f2f2d900e32e388b2ed4814b8b2ca01a87ab7:artifacts/M2/M2.04/raw/red-controls.json`.
+`c02d3ea6cc668460488c496f8efbb86a8edd2af7:artifacts/M2/M2.04/raw/red-controls.json`.
 
 ## Reproduction inputs
 
@@ -206,4 +212,4 @@ are preserved in the raw snapshot at
 every pruned raw file, hashed code/fixture/profile inputs, commands, toolchain,
 seeds (2, 3, 7, 1801 as applicable), sample counts (100 mock cycles, 2 warm-ups +
 10 measured MLX cycles) and environment. Verify a pruned raw file with
-`git show d20f2f2d900e32e388b2ed4814b8b2ca01a87ab7:artifacts/M2/M2.04/raw/<path>` and compare its SHA-256 to `raw[]`.
+`git show c02d3ea6cc668460488c496f8efbb86a8edd2af7:artifacts/M2/M2.04/raw/<path>` and compare its SHA-256 to `raw[]`.

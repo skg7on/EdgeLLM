@@ -10,18 +10,18 @@
       "decode": {
         "cycles": 10,
         "owner_resident": {
-          "first": 64144,
+          "first": 185264,
           "first_to_last_delta": 0,
-          "last": 64144,
-          "max": 64144,
-          "min": 64144
+          "last": 185264,
+          "max": 185264,
+          "min": 185264
         },
         "owner_peak": {
-          "first": 67360,
+          "first": 188480,
           "first_to_last_delta": 0,
-          "last": 67360,
-          "max": 67360,
-          "min": 67360
+          "last": 188480,
+          "max": 188480,
+          "min": 188480
         },
         "mlx_active": {
           "first": 74080,
@@ -45,11 +45,11 @@
           "min": 106540
         },
         "macos_phys_footprint": {
-          "first": 56967816,
-          "first_to_last_delta": 376832,
-          "last": 57344648,
-          "max": 57344648,
-          "min": 56967816
+          "first": 57197216,
+          "first_to_last_delta": 425984,
+          "last": 57623200,
+          "max": 57623200,
+          "min": 57197216
         },
         "macos_swap_used": {
           "first": 262144,
@@ -85,11 +85,11 @@
           "min": 0
         },
         "macos_phys_footprint": {
-          "first": 56722056,
-          "first_to_last_delta": 442368,
-          "last": 57164424,
-          "max": 57164424,
-          "min": 56722056
+          "first": 56984224,
+          "first_to_last_delta": 458752,
+          "last": 57442976,
+          "max": 57442976,
+          "min": 56984224
         },
         "macos_swap_used": {
           "first": 262144,
@@ -102,18 +102,18 @@
       "load": {
         "cycles": 10,
         "owner_resident": {
-          "first": 61840,
+          "first": 182960,
           "first_to_last_delta": 0,
-          "last": 61840,
-          "max": 61840,
-          "min": 61840
+          "last": 182960,
+          "max": 182960,
+          "min": 182960
         },
         "owner_peak": {
-          "first": 64833,
+          "first": 185953,
           "first_to_last_delta": 0,
-          "last": 64833,
-          "max": 64833,
-          "min": 64833
+          "last": 185953,
+          "max": 185953,
+          "min": 185953
         },
         "mlx_active": {
           "first": 20832,
@@ -127,7 +127,7 @@
           "first_to_last_delta": 0,
           "last": 16,
           "max": 16,
-          "min": 16
+          "min": 8
         },
         "mlx_peak": {
           "first": 20832,
@@ -137,11 +137,11 @@
           "min": 20832
         },
         "macos_phys_footprint": {
-          "first": 56803976,
-          "first_to_last_delta": 557056,
-          "last": 57361032,
-          "max": 57361032,
-          "min": 56803976
+          "first": 57213600,
+          "first_to_last_delta": 425984,
+          "last": 57639584,
+          "max": 57639584,
+          "min": 57213600
         },
         "macos_swap_used": {
           "first": 262144,
@@ -154,18 +154,18 @@
       "prefill": {
         "cycles": 10,
         "owner_resident": {
-          "first": 63888,
+          "first": 185008,
           "first_to_last_delta": 0,
-          "last": 63888,
-          "max": 63888,
-          "min": 63888
+          "last": 185008,
+          "max": 185008,
+          "min": 185008
         },
         "owner_peak": {
-          "first": 65952,
+          "first": 187072,
           "first_to_last_delta": 0,
-          "last": 65952,
-          "max": 65952,
-          "min": 65952
+          "last": 187072,
+          "max": 187072,
+          "min": 187072
         },
         "mlx_active": {
           "first": 72032,
@@ -189,11 +189,11 @@
           "min": 106540
         },
         "macos_phys_footprint": {
-          "first": 56967816,
-          "first_to_last_delta": 376832,
-          "last": 57344648,
-          "max": 57344648,
-          "min": 56967816
+          "first": 57197216,
+          "first_to_last_delta": 425984,
+          "last": 57623200,
+          "max": 57623200,
+          "min": 57197216
         },
         "macos_swap_used": {
           "first": 262144,
@@ -206,18 +206,18 @@
       "release": {
         "cycles": 10,
         "owner_resident": {
-          "first": 61840,
+          "first": 182960,
           "first_to_last_delta": 0,
-          "last": 61840,
-          "max": 61840,
-          "min": 61840
+          "last": 182960,
+          "max": 182960,
+          "min": 182960
         },
         "owner_peak": {
-          "first": 67872,
+          "first": 188992,
           "first_to_last_delta": 0,
-          "last": 67872,
-          "max": 67872,
-          "min": 67872
+          "last": 188992,
+          "max": 188992,
+          "min": 188992
         },
         "mlx_active": {
           "first": 69984,
@@ -241,11 +241,11 @@
           "min": 106540
         },
         "macos_phys_footprint": {
-          "first": 56967816,
-          "first_to_last_delta": 376832,
-          "last": 57344648,
-          "max": 57344648,
-          "min": 56967816
+          "first": 57197216,
+          "first_to_last_delta": 425984,
+          "last": 57623200,
+          "max": 57623200,
+          "min": 57197216
         },
         "macos_swap_used": {
           "first": 262144,
@@ -281,11 +281,11 @@
           "min": 106540
         },
         "macos_phys_footprint": {
-          "first": 56803976,
-          "first_to_last_delta": 376832,
-          "last": 57180808,
-          "max": 57180808,
-          "min": 56803976
+          "first": 57033376,
+          "first_to_last_delta": 425984,
+          "last": 57459360,
+          "max": 57459360,
+          "min": 57033376
         },
         "macos_swap_used": {
           "first": 262144,
@@ -298,18 +298,18 @@
       "unload": {
         "cycles": 10,
         "owner_resident": {
-          "first": 40944,
+          "first": 162064,
           "first_to_last_delta": 0,
-          "last": 40944,
-          "max": 40944,
-          "min": 40944
+          "last": 162064,
+          "max": 162064,
+          "min": 162064
         },
         "owner_peak": {
-          "first": 67872,
+          "first": 188992,
           "first_to_last_delta": 0,
-          "last": 67872,
-          "max": 67872,
-          "min": 67872
+          "last": 188992,
+          "max": 188992,
+          "min": 188992
         },
         "mlx_active": {
           "first": 0,
@@ -333,11 +333,11 @@
           "min": 106540
         },
         "macos_phys_footprint": {
-          "first": 56803976,
-          "first_to_last_delta": 376832,
-          "last": 57180808,
-          "max": 57180808,
-          "min": 56803976
+          "first": 57033376,
+          "first_to_last_delta": 425984,
+          "last": 57459360,
+          "max": 57459360,
+          "min": 57033376
         },
         "macos_swap_used": {
           "first": 262144,
@@ -352,16 +352,16 @@
       "load": {
         "class_bytes": {
           "A": 0,
-          "H": 41008,
+          "H": 162128,
           "K": 0,
           "W": 20832,
           "X": 0
         },
-        "resident": 61840,
+        "resident": 182960,
         "pending": 0,
         "retiring": 0,
         "slots": 0,
-        "peak": 64833,
+        "peak": 185953,
         "pending_resident_bytes": 0,
         "pending_scratch_bytes": 0,
         "pending_margin_bytes": 0,
@@ -370,16 +370,16 @@
       "prefill": {
         "class_bytes": {
           "A": 0,
-          "H": 41008,
+          "H": 162128,
           "K": 2048,
           "W": 20832,
           "X": 0
         },
-        "resident": 63888,
+        "resident": 185008,
         "pending": 0,
         "retiring": 0,
         "slots": 1,
-        "peak": 65952,
+        "peak": 187072,
         "pending_resident_bytes": 0,
         "pending_scratch_bytes": 0,
         "pending_margin_bytes": 0,
@@ -388,16 +388,16 @@
       "decode": {
         "class_bytes": {
           "A": 0,
-          "H": 41008,
+          "H": 162128,
           "K": 2304,
           "W": 20832,
           "X": 0
         },
-        "resident": 64144,
+        "resident": 185264,
         "pending": 0,
         "retiring": 0,
         "slots": 1,
-        "peak": 67360,
+        "peak": 188480,
         "pending_resident_bytes": 0,
         "pending_scratch_bytes": 0,
         "pending_margin_bytes": 0,
@@ -406,16 +406,16 @@
       "release": {
         "class_bytes": {
           "A": 0,
-          "H": 41008,
+          "H": 162128,
           "K": 0,
           "W": 20832,
           "X": 0
         },
-        "resident": 61840,
+        "resident": 182960,
         "pending": 0,
         "retiring": 0,
         "slots": 0,
-        "peak": 67872,
+        "peak": 188992,
         "pending_resident_bytes": 0,
         "pending_scratch_bytes": 0,
         "pending_margin_bytes": 0,
@@ -424,16 +424,16 @@
       "unload": {
         "class_bytes": {
           "A": 0,
-          "H": 40944,
+          "H": 162064,
           "K": 0,
           "W": 0,
           "X": 0
         },
-        "resident": 40944,
+        "resident": 162064,
         "pending": 0,
         "retiring": 0,
         "slots": 0,
-        "peak": 67872,
+        "peak": 188992,
         "pending_resident_bytes": 0,
         "pending_scratch_bytes": 0,
         "pending_margin_bytes": 0,
@@ -454,21 +454,21 @@
     },
     "post_unload_series": {
       "post_unload_0s": {
-        "phys_footprint_bytes": 57442952,
+        "phys_footprint_bytes": 57705120,
         "pressure_level": 0,
         "swap_used_bytes": 262144,
         "mlx_active_bytes": 0,
         "mlx_cache_bytes": 0
       },
       "post_unload_1s": {
-        "phys_footprint_bytes": 57262728,
+        "phys_footprint_bytes": 57557664,
         "pressure_level": 0,
         "swap_used_bytes": 262144,
         "mlx_active_bytes": 0,
         "mlx_cache_bytes": 0
       },
       "post_unload_5s": {
-        "phys_footprint_bytes": 12534408,
+        "phys_footprint_bytes": 12796576,
         "pressure_level": 0,
         "swap_used_bytes": 262144,
         "mlx_active_bytes": 0,
@@ -495,18 +495,18 @@
       "decode": {
         "cycles": 10,
         "owner_resident": {
-          "first": 64144,
+          "first": 185264,
           "first_to_last_delta": 0,
-          "last": 64144,
-          "max": 64144,
-          "min": 64144
+          "last": 185264,
+          "max": 185264,
+          "min": 185264
         },
         "owner_peak": {
-          "first": 67360,
+          "first": 188480,
           "first_to_last_delta": 0,
-          "last": 67360,
-          "max": 67360,
-          "min": 67360
+          "last": 188480,
+          "max": 188480,
+          "min": 188480
         },
         "mlx_active": {
           "first": 74080,
@@ -530,11 +530,11 @@
           "min": 106540
         },
         "macos_phys_footprint": {
-          "first": 57246344,
-          "first_to_last_delta": 278528,
-          "last": 57524872,
-          "max": 57524872,
-          "min": 57246344
+          "first": 57377416,
+          "first_to_last_delta": 393216,
+          "last": 57770632,
+          "max": 57770632,
+          "min": 57377416
         },
         "macos_swap_used": {
           "first": 262144,
@@ -570,11 +570,11 @@
           "min": 0
         },
         "macos_phys_footprint": {
-          "first": 56984200,
-          "first_to_last_delta": 376832,
-          "last": 57361032,
-          "max": 57361032,
-          "min": 56984200
+          "first": 57197192,
+          "first_to_last_delta": 409600,
+          "last": 57606792,
+          "max": 57606792,
+          "min": 57197192
         },
         "macos_swap_used": {
           "first": 262144,
@@ -587,18 +587,18 @@
       "load": {
         "cycles": 10,
         "owner_resident": {
-          "first": 61840,
+          "first": 182960,
           "first_to_last_delta": 0,
-          "last": 61840,
-          "max": 61840,
-          "min": 61840
+          "last": 182960,
+          "max": 182960,
+          "min": 182960
         },
         "owner_peak": {
-          "first": 64833,
+          "first": 185953,
           "first_to_last_delta": 0,
-          "last": 64833,
-          "max": 64833,
-          "min": 64833
+          "last": 185953,
+          "max": 185953,
+          "min": 185953
         },
         "mlx_active": {
           "first": 20832,
@@ -612,7 +612,7 @@
           "first_to_last_delta": 0,
           "last": 16,
           "max": 16,
-          "min": 12
+          "min": 16
         },
         "mlx_peak": {
           "first": 20832,
@@ -622,11 +622,11 @@
           "min": 20832
         },
         "macos_phys_footprint": {
-          "first": 57262728,
-          "first_to_last_delta": 278528,
-          "last": 57541256,
-          "max": 57541256,
-          "min": 57262728
+          "first": 57361032,
+          "first_to_last_delta": 425984,
+          "last": 57787016,
+          "max": 57787016,
+          "min": 57361032
         },
         "macos_swap_used": {
           "first": 262144,
@@ -639,18 +639,18 @@
       "prefill": {
         "cycles": 10,
         "owner_resident": {
-          "first": 63888,
+          "first": 185008,
           "first_to_last_delta": 0,
-          "last": 63888,
-          "max": 63888,
-          "min": 63888
+          "last": 185008,
+          "max": 185008,
+          "min": 185008
         },
         "owner_peak": {
-          "first": 65952,
+          "first": 187072,
           "first_to_last_delta": 0,
-          "last": 65952,
-          "max": 65952,
-          "min": 65952
+          "last": 187072,
+          "max": 187072,
+          "min": 187072
         },
         "mlx_active": {
           "first": 72032,
@@ -674,11 +674,11 @@
           "min": 106540
         },
         "macos_phys_footprint": {
-          "first": 57246344,
-          "first_to_last_delta": 278528,
-          "last": 57524872,
-          "max": 57524872,
-          "min": 57246344
+          "first": 57377416,
+          "first_to_last_delta": 393216,
+          "last": 57770632,
+          "max": 57770632,
+          "min": 57377416
         },
         "macos_swap_used": {
           "first": 262144,
@@ -691,18 +691,18 @@
       "release": {
         "cycles": 10,
         "owner_resident": {
-          "first": 61840,
+          "first": 182960,
           "first_to_last_delta": 0,
-          "last": 61840,
-          "max": 61840,
-          "min": 61840
+          "last": 182960,
+          "max": 182960,
+          "min": 182960
         },
         "owner_peak": {
-          "first": 67872,
+          "first": 188992,
           "first_to_last_delta": 0,
-          "last": 67872,
-          "max": 67872,
-          "min": 67872
+          "last": 188992,
+          "max": 188992,
+          "min": 188992
         },
         "mlx_active": {
           "first": 69984,
@@ -726,11 +726,11 @@
           "min": 106540
         },
         "macos_phys_footprint": {
-          "first": 57246344,
-          "first_to_last_delta": 278528,
-          "last": 57524872,
-          "max": 57524872,
-          "min": 57246344
+          "first": 57377416,
+          "first_to_last_delta": 393216,
+          "last": 57770632,
+          "max": 57770632,
+          "min": 57377416
         },
         "macos_swap_used": {
           "first": 262144,
@@ -766,11 +766,11 @@
           "min": 106540
         },
         "macos_phys_footprint": {
-          "first": 57098888,
-          "first_to_last_delta": 278528,
-          "last": 57377416,
-          "max": 57377416,
-          "min": 57098888
+          "first": 57229960,
+          "first_to_last_delta": 409600,
+          "last": 57639560,
+          "max": 57639560,
+          "min": 57229960
         },
         "macos_swap_used": {
           "first": 262144,
@@ -783,18 +783,18 @@
       "unload": {
         "cycles": 10,
         "owner_resident": {
-          "first": 40944,
+          "first": 162064,
           "first_to_last_delta": 0,
-          "last": 40944,
-          "max": 40944,
-          "min": 40944
+          "last": 162064,
+          "max": 162064,
+          "min": 162064
         },
         "owner_peak": {
-          "first": 67872,
+          "first": 188992,
           "first_to_last_delta": 0,
-          "last": 67872,
-          "max": 67872,
-          "min": 67872
+          "last": 188992,
+          "max": 188992,
+          "min": 188992
         },
         "mlx_active": {
           "first": 0,
@@ -818,11 +818,11 @@
           "min": 106540
         },
         "macos_phys_footprint": {
-          "first": 57098888,
-          "first_to_last_delta": 278528,
-          "last": 57377416,
-          "max": 57377416,
-          "min": 57098888
+          "first": 57229960,
+          "first_to_last_delta": 393216,
+          "last": 57623176,
+          "max": 57623176,
+          "min": 57229960
         },
         "macos_swap_used": {
           "first": 262144,
@@ -837,16 +837,16 @@
       "load": {
         "class_bytes": {
           "A": 0,
-          "H": 41008,
+          "H": 162128,
           "K": 0,
           "W": 20832,
           "X": 0
         },
-        "resident": 61840,
+        "resident": 182960,
         "pending": 0,
         "retiring": 0,
         "slots": 0,
-        "peak": 64833,
+        "peak": 185953,
         "pending_resident_bytes": 0,
         "pending_scratch_bytes": 0,
         "pending_margin_bytes": 0,
@@ -855,16 +855,16 @@
       "prefill": {
         "class_bytes": {
           "A": 0,
-          "H": 41008,
+          "H": 162128,
           "K": 2048,
           "W": 20832,
           "X": 0
         },
-        "resident": 63888,
+        "resident": 185008,
         "pending": 0,
         "retiring": 0,
         "slots": 1,
-        "peak": 65952,
+        "peak": 187072,
         "pending_resident_bytes": 0,
         "pending_scratch_bytes": 0,
         "pending_margin_bytes": 0,
@@ -873,16 +873,16 @@
       "decode": {
         "class_bytes": {
           "A": 0,
-          "H": 41008,
+          "H": 162128,
           "K": 2304,
           "W": 20832,
           "X": 0
         },
-        "resident": 64144,
+        "resident": 185264,
         "pending": 0,
         "retiring": 0,
         "slots": 1,
-        "peak": 67360,
+        "peak": 188480,
         "pending_resident_bytes": 0,
         "pending_scratch_bytes": 0,
         "pending_margin_bytes": 0,
@@ -891,16 +891,16 @@
       "release": {
         "class_bytes": {
           "A": 0,
-          "H": 41008,
+          "H": 162128,
           "K": 0,
           "W": 20832,
           "X": 0
         },
-        "resident": 61840,
+        "resident": 182960,
         "pending": 0,
         "retiring": 0,
         "slots": 0,
-        "peak": 67872,
+        "peak": 188992,
         "pending_resident_bytes": 0,
         "pending_scratch_bytes": 0,
         "pending_margin_bytes": 0,
@@ -909,16 +909,16 @@
       "unload": {
         "class_bytes": {
           "A": 0,
-          "H": 40944,
+          "H": 162064,
           "K": 0,
           "W": 0,
           "X": 0
         },
-        "resident": 40944,
+        "resident": 162064,
         "pending": 0,
         "retiring": 0,
         "slots": 0,
-        "peak": 67872,
+        "peak": 188992,
         "pending_resident_bytes": 0,
         "pending_scratch_bytes": 0,
         "pending_margin_bytes": 0,
@@ -939,21 +939,21 @@
     },
     "post_unload_series": {
       "post_unload_0s": {
-        "phys_footprint_bytes": 57639560,
+        "phys_footprint_bytes": 57885320,
         "pressure_level": 0,
         "swap_used_bytes": 262144,
         "mlx_active_bytes": 0,
         "mlx_cache_bytes": 0
       },
       "post_unload_1s": {
-        "phys_footprint_bytes": 57475720,
+        "phys_footprint_bytes": 57705096,
         "pressure_level": 0,
         "swap_used_bytes": 262144,
         "mlx_active_bytes": 0,
         "mlx_cache_bytes": 0
       },
       "post_unload_5s": {
-        "phys_footprint_bytes": 12747400,
+        "phys_footprint_bytes": 12944008,
         "pressure_level": 0,
         "swap_used_bytes": 262144,
         "mlx_active_bytes": 0,
@@ -978,8 +978,8 @@
   "comparison": {
     "owner_stability": "owner tracked resident and per-class bytes are identical across all 10 measured cycles in every phase (warm-up excluded); owner peak <= byte limit and slots <= slot limit",
     "mlx_series": "MLX active at load is 20832 bytes with first-to-last delta 0; active and cache return to 0 at idle and after trim; cache retains 110344 bytes at unload before the explicit trim clears it",
-    "footprint_vs_tracked": "process phys_footprint (~57 MB) is far above tracked owner resident (64144 bytes at decode) and MLX active (74080 bytes at decode) because it also includes the MLX/Metal runtime, allocator retention, mapped libraries and stack/runtime pages; the observations are overlapping UMA signals and are never summed or treated as a ledger bound",
-    "post_unload_decay": "post-unload phys_footprint decays from about 57.4 MB immediately to about 12.5 MB after 5 s as the OS reclaims pages; MLX active and cache remain 0 throughout",
+    "footprint_vs_tracked": "process phys_footprint (~57 MB) is far above tracked owner resident (185264 bytes at decode) and MLX active (74080 bytes at decode) because it also includes the MLX/Metal runtime, allocator retention, mapped libraries and stack/runtime pages; the observations are overlapping UMA signals and are never summed or treated as a ledger bound",
+    "post_unload_decay": "post-unload phys_footprint decays from about 57.7 MB immediately to about 12.8 MB after 5 s as the OS reclaims pages; MLX active and cache remain 0 throughout",
     "peer_release": "debug and release report identical owner, MLX and native columns"
   }
 }
