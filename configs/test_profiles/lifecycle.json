@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "profile_version": 1,
+  "engine": {
+    "slots": 4,
+    "ingress_count": 3,
+    "ingress_bytes": 128,
+    "mailbox_tokens": 1,
+    "max_prompt_tokens": 16,
+    "max_prompt_bytes": 64,
+    "max_new_tokens": 8,
+    "context": 64,
+    "query_limit": 2,
+    "vocab_size": 260,
+    "sampling": "greedy",
+    "seed": 1801
+  },
+  "costs": {
+    "base_ns": 100,
+    "per_query_ns": 20,
+    "per_context_ns": 3,
+    "per_item_ns": 5
+  },
+  "memory": {
+    "application_bytes": 175200,
+    "device_bytes": 34208,
+    "slot_limit": 4
+  },
+  "generator": {
+    "version": 1,
+    "seeds": [1801, 2003, 2004, 2005],
+    "actions_per_seed": 25000,
+    "nightly_actions": 100000
+  },
+  "stress": {
+    "application_bytes": 1048576,
+    "device_bytes": 1048576,
+    "rounds": 32
+  }
+}

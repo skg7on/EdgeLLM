@@ -329,6 +329,115 @@ set_tests_properties(T-M2-04.pressure PROPERTIES
   LABELS "integration;fault"
   TIMEOUT 180)
 
+# M2.05 test-only replay library: the transition stream, the independent
+# lifecycle invariant checker and the deterministic mock/replay controls.
+add_library(edgellm_replay STATIC
+  tools/trace_replay/invariants.cpp
+  tools/trace_replay/profile.cpp
+  tools/trace_replay/trace.cpp
+  tools/trace_replay/runner.cpp
+  tools/trace_replay/generator.cpp
+  tools/trace_replay/minimize.cpp)
+edgellm_configure_cxx(edgellm_replay PUBLIC)
+target_include_directories(edgellm_replay PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/tools")
+target_include_directories(edgellm_replay PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_compile_definitions(edgellm_replay PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(edgellm_replay PUBLIC edgellm_builtins_portable)
+edgellm_use_json(edgellm_replay)
+
+# One driver with a mode per T-M2-05 case. Each mode exits non-zero on any
+# failed check, so a missing or skipped case is visible to CTest.
+add_executable(edgellm_m2_properties tests/property/lifecycle.cpp)
+edgellm_configure_cxx(edgellm_m2_properties PRIVATE)
+target_link_libraries(edgellm_m2_properties PRIVATE edgellm_replay)
+target_include_directories(edgellm_m2_properties PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tools"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_compile_definitions(edgellm_m2_properties PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+  EDGELLM_TRACE_REPLAY_BIN="$<TARGET_FILE:edgellm_trace_replay>")
+edgellm_use_json(edgellm_m2_properties)
+
+add_test(NAME T-M2-05.invariants
+  COMMAND edgellm_m2_properties invariants)
+set_tests_properties(T-M2-05.invariants PROPERTIES
+  LABELS "property;fault"
+  TIMEOUT 60)
+
+add_test(NAME T-M2-05.clock
+  COMMAND edgellm_m2_properties clock)
+set_tests_properties(T-M2-05.clock PROPERTIES
+  LABELS "property;unit"
+  TIMEOUT 60)
+
+# The finite mock capacity and scripted transaction-failure boundary test:
+# capacity before physical growth, aliases, refused release retry, partial
+# failure refund and every scripted fault family through the real table.
+add_executable(edgellm_m2_mock_lifecycle tests/fault/mock_lifecycle.cpp)
+edgellm_configure_cxx(edgellm_m2_mock_lifecycle PRIVATE)
+target_link_libraries(edgellm_m2_mock_lifecycle PRIVATE edgellm_builtins_portable)
+target_include_directories(edgellm_m2_mock_lifecycle PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_compile_definitions(edgellm_m2_mock_lifecycle PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+edgellm_use_json(edgellm_m2_mock_lifecycle)
+add_test(NAME T-M2-05.faults COMMAND edgellm_m2_mock_lifecycle)
+set_tests_properties(T-M2-05.faults PROPERTIES
+  LABELS "property;fault"
+  TIMEOUT 120)
+
+add_test(NAME T-M2-05.replay
+  COMMAND edgellm_m2_properties replay)
+set_tests_properties(T-M2-05.replay PROPERTIES
+  LABELS "property;integration"
+  TIMEOUT 180)
+
+# Uninstalled trace replay tooling: qualifying campaign, fixture replay and
+# offline failure minimization.
+add_executable(edgellm_trace_replay tools/trace_replay/main.cpp)
+edgellm_configure_cxx(edgellm_trace_replay PRIVATE)
+target_link_libraries(edgellm_trace_replay PRIVATE edgellm_replay)
+target_include_directories(edgellm_trace_replay PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tools"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_compile_definitions(edgellm_trace_replay PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+edgellm_use_json(edgellm_trace_replay)
+
+add_test(NAME T-M2-05.minimize
+  COMMAND edgellm_m2_properties minimize)
+set_tests_properties(T-M2-05.minimize PROPERTIES
+  LABELS "property"
+  TIMEOUT 300)
+
+add_test(NAME T-M2-05.qualification
+  COMMAND edgellm_m2_properties qualification)
+set_tests_properties(T-M2-05.qualification PROPERTIES
+  LABELS "property"
+  TIMEOUT 3600)
+
+# Concurrent producer / reader / cancel / shutdown stress on the CPU and
+# controlled delayed mock backends without replay permits.
+add_executable(edgellm_m2_lifecycle_stress tests/integration/lifecycle_stress.cpp)
+edgellm_configure_cxx(edgellm_m2_lifecycle_stress PRIVATE)
+target_link_libraries(edgellm_m2_lifecycle_stress PRIVATE edgellm_replay)
+target_include_directories(edgellm_m2_lifecycle_stress PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tools"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+target_compile_definitions(edgellm_m2_lifecycle_stress PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+edgellm_use_json(edgellm_m2_lifecycle_stress)
+add_test(NAME T-M2-05.stress COMMAND edgellm_m2_lifecycle_stress)
+set_tests_properties(T-M2-05.stress PROPERTIES
+  LABELS "integration;property;fault"
+  TIMEOUT 600)
+
 edgellm_add_fixture_test(edgellm_m1_tokenizer T-M1-06.tokenizer
   tests/golden/tokenizer.cpp edgellm_core "golden;unit" 60)
 edgellm_use_json(edgellm_m1_tokenizer)

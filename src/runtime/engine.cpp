@@ -322,6 +322,20 @@ Ingress::create(EngineLimits limits, std::shared_ptr<IdSource> id_source) {
 }
 
 Result<RequestHandle> Ingress::accept(RequestSpec spec) {
+  const AdmissionObserver admission_observer = admission_observer_;
+  void *const admission_context = admission_context_;
+  if (admission_observer != nullptr) {
+    admission_observer(admission_context, true);
+  }
+  struct AdmissionExit {
+    AdmissionObserver observer;
+    void *context;
+    ~AdmissionExit() {
+      if (observer != nullptr) {
+        observer(context, false);
+      }
+    }
+  } admission_exit{admission_observer, admission_context};
   const std::vector<TokenId> &prompt = spec.prompt();
   if (prompt.size() > limits_.max_prompt_tokens()) {
     return fail<RequestHandle>(Error(StatusCode::invalid_argument,
@@ -597,6 +611,9 @@ struct EngineImpl {
 
   // Device transaction state. `worker` is null on the scripted path.
   std::unique_ptr<execution::DeviceWorker> worker;
+  // Optional replay controller. When set, the owner and worker park at
+  // deterministic boundaries instead of waiting on wall-clock time.
+  std::shared_ptr<ReplayControl> replay;
   std::unique_ptr<execution::WriterSlot> writer;
   // Startup ledger and the static charges it owns: the host storage baseline
   // and the model weight allocation. Declared before the quarantine hold and
@@ -649,6 +666,11 @@ struct EngineImpl {
   std::atomic<std::uint32_t> duplicate_terminals{0};
   std::atomic<std::uint32_t> successful_restarts{0};
 
+  // Per-engine test observer for logical terminal publication order.
+  std::mutex terminal_observer_mutex;
+  EngineAccess::TerminalObserver terminal_observer = nullptr;
+  void *terminal_observer_context = nullptr;
+
   std::shared_ptr<OwnerWake> wake;
   std::shared_ptr<WakeSignal> wake_signal;
 
@@ -689,6 +711,27 @@ void record_dispatch_identity(RequestControl &control, std::uint64_t epoch,
 // Stamps and publishes one terminal. A producing step passes its own
 // provenance; a control terminal with no producing step leaves the default
 // {0,0,0}, which the trace writer renders with the claimed dispatch identity.
+void observe_replay(EngineImpl &impl,
+                    const ReplayObservation &observation) noexcept {
+  if (impl.replay) {
+    impl.replay->observe(observation);
+  }
+}
+
+void notify_terminal_observer(EngineImpl &impl, RequestId id, EndReason reason,
+                              StatusCode status) noexcept {
+  EngineAccess::TerminalObserver observer = nullptr;
+  void *context = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(impl.terminal_observer_mutex);
+    observer = impl.terminal_observer;
+    context = impl.terminal_observer_context;
+  }
+  if (observer != nullptr) {
+    observer(context, id, reason, status);
+  }
+}
+
 void publish_terminal(EngineImpl &impl, std::size_t slot, RequestId id,
                       EndReason reason, StatusCode status,
                       EventProvenance provenance = {}) {
@@ -697,16 +740,29 @@ void publish_terminal(EngineImpl &impl, std::size_t slot, RequestId id,
     return;
   }
   auto &mailbox = control->mailbox;
+  bool published = false;
   {
     std::lock_guard<std::mutex> lock(mailbox->mutex);
     TerminalEvent terminal = terminal_for(id, reason, status);
     terminal.set_provenance(provenance);
     if (mailbox->mailbox.finish(terminal)) {
       mailbox->cv.notify_all();
+      ReplayObservation observation;
+      observation.kind = ReplayObservationKind::terminal_published;
+      observation.slot = control->key.slot;
+      observation.generation = control->key.generation;
+      observation.epoch = provenance.epoch;
+      observation.reason = reason;
+      observation.status = status;
+      observe_replay(impl, observation);
+      published = true;
     } else {
       // A second terminal is a protocol defect, never a second outcome.
       impl.duplicate_terminals.fetch_add(1, std::memory_order_relaxed);
     }
+  }
+  if (published) {
+    notify_terminal_observer(impl, id, reason, status);
   }
 }
 
@@ -1152,7 +1208,8 @@ void set_inflight(EngineImpl &impl, const MemoryEstimate &estimate) {
 // release identities that match a ledger charge are remembered until a
 // matching retire proof arrives; malformed ownership is a recorded violation.
 void absorb_worker_changes(EngineImpl &impl,
-                           const execution::WorkerReply &reply) {
+                           const execution::WorkerReply &reply,
+                           const ReplayCommandKey *reply_command = nullptr) {
   if (!impl.worker) {
     impl.last_reply_violation = false;
     return;
@@ -1168,6 +1225,27 @@ void absorb_worker_changes(EngineImpl &impl,
         change.generation == 0) {
       bad = true;
       continue;
+    }
+    if (impl.replay && (change.kind == ELLM_MEMORY_CHANGE_ALLOCATION ||
+                        change.kind == ELLM_MEMORY_CHANGE_PHYSICAL_RELEASE)) {
+      ReplayObservation observation;
+      observation.kind = change.kind == ELLM_MEMORY_CHANGE_ALLOCATION
+                             ? ReplayObservationKind::allocation_acquired
+                             : ReplayObservationKind::physical_release;
+      observation.device = change.domain;
+      observation.allocation = change.index;
+      observation.allocation_generation = change.generation;
+      observation.capacity_bytes = change.capacity_bytes;
+      observation.allocation_class =
+          static_cast<std::uint16_t>(change.class_id);
+      observation.epoch = change.subject_serial;
+      if (reply_command != nullptr) {
+        observation.slot = reply_command->slot;
+        observation.generation = reply_command->generation;
+        observation.epoch = reply_command->epoch;
+        observation.serial = reply_command->serial;
+      }
+      observe_replay(impl, observation);
     }
     if (change.kind == ELLM_MEMORY_CHANGE_PHYSICAL_RELEASE && impl.ledger) {
       const AllocationId id{change.domain, change.arena, change.index,
@@ -1311,7 +1389,8 @@ void reclaim_proven_worker_charges(EngineImpl &impl) {
 // shutdown request drains the table once and tells the worker that the next
 // serialized prepared-to-submit decision is lost; the wait never abandons an
 // outstanding command, because only a real reply can resolve its lease.
-execution::WorkerReply wait_worker(EngineImpl &impl) {
+execution::WorkerReply
+wait_worker(EngineImpl &impl, const ReplayCommandKey *reply_command = nullptr) {
   bool drained = false;
   while (true) {
     if (!drained && impl.shutdown_requested.load(std::memory_order_acquire)) {
@@ -1319,16 +1398,25 @@ execution::WorkerReply wait_worker(EngineImpl &impl) {
       impl.worker->set_control(execution::WorkerControl::shutdown, 0);
       drained = true;
     }
-    auto reply = impl.worker->try_take_reply(std::chrono::milliseconds(2));
+    auto reply =
+        impl.worker->try_take_reply(impl.replay ? std::chrono::milliseconds(0)
+                                                : std::chrono::milliseconds(2));
     if (reply) {
       execution::WorkerReply value = std::move(reply).value();
-      absorb_worker_changes(impl, value);
+      if (impl.replay) {
+        impl.replay->reply_consumed();
+      }
+      absorb_worker_changes(impl, value, reply_command);
       return value;
     }
     // Admit queued work and answer deadlines while the worker is busy. Neither
     // path performs a backend call, so an outstanding fence is never delayed.
     drain_ingress(impl);
     process_controls(impl, impl.clock->now());
+    if (impl.replay) {
+      impl.replay->checkpoint(ReplayPhase::owner_waiting_worker,
+                              ReplayCommandKey{});
+    }
   }
 }
 
@@ -2267,6 +2355,28 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     (void)abort_staged(impl, step_id);
     return;
   }
+  if (impl.replay) {
+    ReplayObservation observation;
+    observation.kind = ReplayObservationKind::command_leased;
+    observation.slot = ticket.key.slot;
+    observation.generation = ticket.key.generation;
+    observation.epoch = ticket.epoch;
+    observation.serial = lease.serial();
+    observe_replay(impl, observation);
+  }
+  const auto emit_no_work = [&]() {
+    if (!impl.replay) {
+      return;
+    }
+    ReplayObservation observation;
+    observation.kind = ReplayObservationKind::command_no_work;
+    observation.slot = ticket.key.slot;
+    observation.generation = ticket.key.generation;
+    observation.epoch = ticket.epoch;
+    observation.serial = lease.serial();
+    observation.status = StatusCode::ok;
+    observe_replay(impl, observation);
+  };
 
   // Snapshot the owner controls for the serialized prepared-to-submit decision
   // on the worker. No backend call is made while this snapshot is taken.
@@ -2282,8 +2392,8 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
 
   auto advance_posted = impl.worker->post_advance(execution::AdvanceRequest{
       step_id, lease.serial(), impl.worker->negotiated_features(), estimate,
-      control->gate, state.deadline, impl.clock.get(),
-      &impl.shutdown_requested});
+      control->gate, state.deadline, impl.clock.get(), &impl.shutdown_requested,
+      impl.replay.get()});
   if (!advance_posted) {
     // The advance never reached the worker: proven no work. Resolve the claim
     // before failing so a successor can use the stream.
@@ -2292,13 +2402,16 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
                                lease.serial(),
                                ticket.epoch,
                                {}});
+    emit_no_work();
     reservation.rollback();
     clear_inflight(impl);
     fail_device_step(impl, slot, ticket, StatusCode::resource_exhausted);
     (void)abort_staged(impl, step_id);
     return;
   }
-  execution::WorkerReply reply = wait_worker(impl);
+  const ReplayCommandKey reply_command{ticket.key.slot, ticket.key.generation,
+                                       ticket.epoch, lease.serial()};
+  execution::WorkerReply reply = wait_worker(impl, &reply_command);
   const bool reply_violation = impl.last_reply_violation;
 
   const auto retire = [&](bool commit) {
@@ -2313,6 +2426,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
             : execution::ObservationKind::Cancel;
     (void)lease.observe(
         execution::Observation{observation, lease.serial(), ticket.epoch, {}});
+    emit_no_work();
     const EndReason reason =
         kind == execution::WorkerControl::shutdown   ? EndReason::shutdown
         : kind == execution::WorkerControl::deadline ? EndReason::deadline
@@ -2365,6 +2479,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
                                lease.serial(),
                                ticket.epoch,
                                {}});
+    emit_no_work();
     (void)fenced.pinned;
     reservation.rollback();
     clear_inflight(impl);
@@ -2382,6 +2497,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
                                lease.serial(),
                                ticket.epoch,
                                {}});
+    emit_no_work();
     (void)fenced.pinned;
     reservation.rollback();
     clear_inflight(impl);
@@ -2454,6 +2570,27 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     enter_quarantine(impl, StatusCode::internal_invariant);
     return;
   }
+  if (impl.replay) {
+    ReplayObservation observation;
+    observation.kind = ReplayObservationKind::command_fenced;
+    observation.slot = ticket.key.slot;
+    observation.generation = ticket.key.generation;
+    observation.epoch = ticket.epoch;
+    observation.serial = lease.serial();
+    for (const ellm_memory_change &change : reply.changes) {
+      if (change.kind == ELLM_MEMORY_CHANGE_ALLOCATION &&
+          change.class_id == ELLM_MEMORY_CLASS_KV) {
+        observation.device = change.domain;
+        observation.allocation = change.index;
+        observation.allocation_generation = change.generation;
+        observation.capacity_bytes = change.capacity_bytes;
+        observation.allocation_class =
+            static_cast<std::uint16_t>(change.class_id);
+        break;
+      }
+    }
+    observe_replay(impl, observation);
+  }
 
   // Validate the backend's memory-report changes against the approved grant
   // before any publication. A missing record, unauthorized allocation or
@@ -2470,6 +2607,25 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     notify_owner_decision(ticket.key.slot, ticket.key.generation, ticket.epoch,
                           ticket.prior_kv, ticket.prior_kv + ticket.query_count,
                           false);
+    if (impl.replay) {
+      const Cursor cursor = state.device->cursor();
+      ReplayObservation observation;
+      observation.kind = ReplayObservationKind::step_decision;
+      observation.slot = ticket.key.slot;
+      observation.generation = ticket.key.generation;
+      observation.epoch = ticket.epoch;
+      observation.serial = lease.serial();
+      observation.prior_kv = ticket.prior_kv;
+      observation.query_count = ticket.query_count;
+      observation.prompt_before = observation.prompt_after = cursor.prompt_len;
+      observation.history_before = observation.history_after =
+          cursor.history_len;
+      observation.committed_before = observation.committed_after =
+          cursor.committed_kv;
+      observation.emitted_before = observation.emitted_after = cursor.emitted;
+      observation.committed = false;
+      observe_replay(impl, observation);
+    }
     hold_violation(impl, slot, reservation, std::move(fenced.plan),
                    std::move(fenced.candidate), charge_out.exposure_bytes,
                    !reply_violation);
@@ -2492,6 +2648,25 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     notify_owner_decision(ticket.key.slot, ticket.key.generation, ticket.epoch,
                           ticket.prior_kv, ticket.prior_kv + ticket.query_count,
                           false);
+    if (impl.replay) {
+      const Cursor cursor = state.device->cursor();
+      ReplayObservation observation;
+      observation.kind = ReplayObservationKind::step_decision;
+      observation.slot = ticket.key.slot;
+      observation.generation = ticket.key.generation;
+      observation.epoch = ticket.epoch;
+      observation.serial = lease.serial();
+      observation.prior_kv = ticket.prior_kv;
+      observation.query_count = ticket.query_count;
+      observation.prompt_before = observation.prompt_after = cursor.prompt_len;
+      observation.history_before = observation.history_after =
+          cursor.history_len;
+      observation.committed_before = observation.committed_after =
+          cursor.committed_kv;
+      observation.emitted_before = observation.emitted_after = cursor.emitted;
+      observation.committed = false;
+      observe_replay(impl, observation);
+    }
     // The candidate was written and must be closed before its charge can be
     // reclaimed; carry the materialized charge to the close ack, or retain it
     // in the slot when the worker keeps the pinned candidate.
@@ -2552,6 +2727,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   // and the noexcept publication, then notify the reader after unlocking, as
   // the scripted path does.
   MailboxControl &mailbox = *control->mailbox;
+  const Cursor decision_before = state.device->cursor();
   std::unique_lock<std::mutex> reader_lock(mailbox.mutex);
   auto prepared =
       state.device->apply_completion(plan, std::move(*result), context);
@@ -2564,6 +2740,26 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     notify_owner_decision(ticket.key.slot, ticket.key.generation, ticket.epoch,
                           ticket.prior_kv, ticket.prior_kv + ticket.query_count,
                           false);
+    if (impl.replay) {
+      ReplayObservation observation;
+      observation.kind = ReplayObservationKind::step_decision;
+      observation.slot = ticket.key.slot;
+      observation.generation = ticket.key.generation;
+      observation.epoch = ticket.epoch;
+      observation.serial = lease.serial();
+      observation.prior_kv = ticket.prior_kv;
+      observation.query_count = ticket.query_count;
+      observation.prompt_before = observation.prompt_after =
+          decision_before.prompt_len;
+      observation.history_before = observation.history_after =
+          decision_before.history_len;
+      observation.committed_before = observation.committed_after =
+          decision_before.committed_kv;
+      observation.emitted_before = observation.emitted_after =
+          decision_before.emitted;
+      observation.committed = false;
+      observe_replay(impl, observation);
+    }
     // Keep the candidate's charge until its physical close is acknowledged.
     if (!candidate || !*candidate) {
       retain_worker_charge(impl, slot, std::move(step_charge));
@@ -2579,6 +2775,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
 
   execution::PreparedPublication publication = std::move(prepared).value();
   const execution::PublicationKind kind = publication.kind();
+  const Effects decision_effects = publication.effects();
   // Publication populates `displaced_`; take it only after publish, so the
   // replaced owner is routed back to the worker instead of being destroyed on
   // the owner thread.
@@ -2591,6 +2788,52 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   notify_owner_decision(ticket.key.slot, ticket.key.generation, ticket.epoch,
                         ticket.prior_kv, ticket.prior_kv + ticket.query_count,
                         committed);
+  const bool decision_terminal =
+      ((kind == execution::PublicationKind::Tokens ||
+        kind == execution::PublicationKind::Suppressed) &&
+       decision_effects.kind == EffectKind::PublishTerminal) ||
+      kind == execution::PublicationKind::Overflow ||
+      kind == execution::PublicationKind::Fatal;
+  const EndReason decision_reason =
+      decision_effects.kind == EffectKind::PublishTerminal ||
+              kind == execution::PublicationKind::Overflow
+          ? decision_effects.terminal_reason
+          : EndReason::failed;
+  if (decision_terminal) {
+    notify_terminal_observer(impl, control->id, decision_reason,
+                             kind == execution::PublicationKind::Overflow
+                                 ? StatusCode::backpressure
+                                 : StatusCode::ok);
+  }
+  if (impl.replay) {
+    const Cursor decision_after = state.device->cursor();
+    ReplayObservation observation;
+    observation.kind = ReplayObservationKind::step_decision;
+    observation.slot = ticket.key.slot;
+    observation.generation = ticket.key.generation;
+    observation.epoch = ticket.epoch;
+    observation.serial = lease.serial();
+    observation.prior_kv = ticket.prior_kv;
+    observation.query_count = ticket.query_count;
+    observation.prompt_before = decision_before.prompt_len;
+    observation.history_before = decision_before.history_len;
+    observation.committed_before = decision_before.committed_kv;
+    observation.emitted_before = decision_before.emitted;
+    observation.prompt_after = decision_after.prompt_len;
+    observation.history_after = decision_after.history_len;
+    observation.committed_after = decision_after.committed_kv;
+    observation.emitted_after = decision_after.emitted;
+    observation.committed = committed;
+    observation.terminal = decision_terminal;
+    observation.reason =
+        decision_terminal ? decision_reason : EndReason::max_tokens;
+    if (committed && decision_after.emitted > decision_before.emitted) {
+      observation.position = decision_before.history_len;
+      observation.token =
+          static_cast<std::int32_t>(publication.emitted_token().value_or(-1));
+    }
+    observe_replay(impl, observation);
+  }
   std::optional<ChargeSet> previous;
   std::optional<ChargeSet> candidate_charge;
   if (committed) {
@@ -2939,6 +3182,12 @@ void drain_shutdown_device(EngineImpl &impl) {
           if (reply.kind == execution::WorkerReply::Kind::teardown &&
               reply.teardown.destroyed) {
             quarantine_proof = true;
+            if (impl.replay) {
+              ReplayObservation observation;
+              observation.kind = ReplayObservationKind::teardown_verified;
+              observation.status = StatusCode::ok;
+              observe_replay(impl, observation);
+            }
           }
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -3070,6 +3319,12 @@ void drain_shutdown_device(EngineImpl &impl) {
       auto reply = wait_worker(impl);
       if (reply.kind == execution::WorkerReply::Kind::teardown &&
           reply.teardown.drained && reply.teardown.clean) {
+        if (impl.replay) {
+          ReplayObservation observation;
+          observation.kind = ReplayObservationKind::teardown_verified;
+          observation.status = StatusCode::ok;
+          observe_replay(impl, observation);
+        }
         if (!confirm_session_closure(impl)) {
           std::this_thread::sleep_for(std::chrono::milliseconds(1));
           continue;
@@ -3158,7 +3413,9 @@ void owner_main(EngineImpl &impl) {
       if (wake.shutdown) {
         break;
       }
-      if (wake.work_pending) {
+      if (impl.replay) {
+        wake.work_pending = false;
+      } else if (wake.work_pending) {
         wake.work_pending = false;
       } else {
         const auto deadline = next_deadline(impl);
@@ -3192,6 +3449,12 @@ void owner_main(EngineImpl &impl) {
           wake.idle.store(false, std::memory_order_release);
           wake.work_pending = false;
         }
+      }
+    }
+    if (impl.replay) {
+      impl.replay->checkpoint(ReplayPhase::owner_idle_park, ReplayCommandKey{});
+      if (impl.shutdown_requested.load(std::memory_order_acquire)) {
+        break;
       }
     }
     run_turn(impl);
@@ -3418,6 +3681,7 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
 
   // 2. Start the worker; it probes and quotes the load without materializing
   // any weight payload.
+  std::shared_ptr<ReplayControl> replay = config.replay();
   auto started = execution::DeviceWorker::start(std::move(config));
   if (!started) {
     return fail<std::unique_ptr<Engine>>(started.error());
@@ -3503,6 +3767,23 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
     return fail_startup(load_prepared.error());
   }
   weights_charge = load_prepared.value().publish();
+  if (replay) {
+    for (const ellm_memory_change &change : worker->load_changes()) {
+      if (change.kind != ELLM_MEMORY_CHANGE_ALLOCATION) {
+        continue;
+      }
+      ReplayObservation observation;
+      observation.kind = ReplayObservationKind::allocation_acquired;
+      observation.device = change.domain;
+      observation.allocation = change.index;
+      observation.allocation_generation = change.generation;
+      observation.capacity_bytes = change.capacity_bytes;
+      observation.allocation_class =
+          static_cast<std::uint16_t>(change.class_id);
+      observation.epoch = change.subject_serial;
+      replay->observe(observation);
+    }
+  }
 
   auto ingress = Ingress::create(limits);
   if (!ingress) {
@@ -3533,6 +3814,7 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   impl.wake_signal = std::move(wake_signal);
   impl.clock = std::move(clock);
   impl.worker = std::move(worker);
+  impl.replay = std::move(replay);
   impl.ingress = std::move(ingress.value());
   impl.table = impl.ingress->table();
   impl.ledger = std::move(ledger);
@@ -3812,6 +4094,25 @@ Result<ellm_telemetry> EngineAccess::final_backend_telemetry(Engine &engine) {
         Error(StatusCode::timeout, "engine: worker has not stopped"));
   }
   return ok(*telemetry);
+}
+
+void EngineAccess::set_terminal_observer_for_test(Engine &engine,
+                                                  TerminalObserver observer,
+                                                  void *context) noexcept {
+  if (!engine.impl_) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(engine.impl_->terminal_observer_mutex);
+  engine.impl_->terminal_observer = observer;
+  engine.impl_->terminal_observer_context = context;
+}
+
+void EngineAccess::set_admission_hook_for_test(Engine &engine,
+                                               AdmissionObserver observer,
+                                               void *context) noexcept {
+  if (engine.impl_ && engine.impl_->ingress) {
+    engine.impl_->ingress->set_admission_hook_for_test(observer, context);
+  }
 }
 
 void EngineAccess::set_record_transitions(Engine &engine, bool enabled) {

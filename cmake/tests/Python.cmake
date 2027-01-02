@@ -48,4 +48,7 @@ endforeach()
 
 edgellm_add_python_test(T-M0-03.oracle_mlx golden/oracle_mlx_check.py
   "golden;mlx" 300 --repo-root "${CMAKE_CURRENT_SOURCE_DIR}")
+
+edgellm_add_python_test(T-M2-05.evidence integration/m205_evidence.py
+  "property;unit" 120 --repo-root "${CMAKE_CURRENT_SOURCE_DIR}")
 set_tests_properties(T-M0-03.oracle_mlx PROPERTIES SKIP_RETURN_CODE 77)
