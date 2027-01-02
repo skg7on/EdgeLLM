@@ -66,6 +66,17 @@ set(_build_type_args)
 if(NOT "${EDGELLM_CONFIG}" STREQUAL "")
   set(_build_type_args "-DCMAKE_BUILD_TYPE=${EDGELLM_CONFIG}")
 endif()
+# Sanitizer-instrumented producer archives require matching consumer build and
+# link flags; they stay test-side and are never installed target metadata.
+set(_sanitizer_args)
+if(DEFINED EDGELLM_CXX_FLAGS AND NOT "${EDGELLM_CXX_FLAGS}" STREQUAL "")
+  set(_sanitizer_args "-DCMAKE_CXX_FLAGS=${EDGELLM_CXX_FLAGS}")
+endif()
+if(DEFINED EDGELLM_EXE_LINKER_FLAGS
+    AND NOT "${EDGELLM_EXE_LINKER_FLAGS}" STREQUAL "")
+  list(APPEND _sanitizer_args
+    "-DCMAKE_EXE_LINKER_FLAGS=${EDGELLM_EXE_LINKER_FLAGS}")
+endif()
 
 # Clears every ambient way a package could resolve outside B or drag in the
 # tooling environment.
@@ -87,6 +98,7 @@ function(install_consumer_configure source_dir build_dir prefix out_result)
     COMMAND ${_clean_env} "${EDGELLM_CMAKE}"
       -S "${source_dir}" -B "${build_dir}"
       ${_ninja_args} ${_compiler_args} ${_build_type_args}
+      ${_sanitizer_args}
       "-DCMAKE_PREFIX_PATH=${prefix}"
       -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF
       -DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF
