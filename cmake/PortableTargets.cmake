@@ -129,7 +129,8 @@ configure_file(
   "${CMAKE_CURRENT_BINARY_DIR}/generated/builtins_portable.cpp"
   @ONLY)
 add_library(edgellm_builtins_portable STATIC
-  "${CMAKE_CURRENT_BINARY_DIR}/generated/builtins_portable.cpp")
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/builtins_portable.cpp"
+  src/runtime/embedding.cpp)
 edgellm_configure_cxx(edgellm_builtins_portable PUBLIC)
 target_link_libraries(edgellm_builtins_portable PUBLIC
   edgellm_mock

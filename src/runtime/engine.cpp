@@ -558,9 +558,22 @@ private:
 } // namespace
 
 struct EngineImpl {
-  explicit EngineImpl(EngineLimits l) : limits(std::move(l)) {}
+  explicit EngineImpl(std::optional<EngineLimits> l) : limits(std::move(l)) {}
+  EngineImpl() = default;
 
-  EngineLimits limits;
+  enum class Lifecycle : std::uint8_t { unloaded, loaded, closing, drained };
+
+  std::optional<EngineLimits> limits;
+  std::atomic<Lifecycle> lifecycle{Lifecycle::loaded};
+  // Embedding-created engines retain their validated configuration, built-in
+  // registry and single model binding. Legacy EngineAccess::start and
+  // start_backend engines begin directly in the loaded state without these.
+  std::optional<EngineConfig> engine_config;
+  std::optional<BackendRegistry> registry;
+  std::optional<ModelHandle> binding;
+  NegotiatedProfile negotiated_profile{};
+  std::uint32_t negotiated_features = 0;
+  bool has_negotiated_profile = false;
   std::shared_ptr<Clock> clock;
   std::unique_ptr<StepSource> source;
   std::unique_ptr<Ingress> ingress;
@@ -922,7 +935,8 @@ void apply_result(EngineImpl &impl, const StepResult &result) {
   const execution::StepIntent intent{ticket.key, ticket.epoch, ticket.prior_kv,
                                      ticket.query_count, emit};
   auto plan_result = execution::ExecutionPlan::from_scripted(
-      intent, cursor, impl.limits.vocab_size(), impl.limits.context(), tokens);
+      intent, cursor, impl.limits->vocab_size(), impl.limits->context(),
+      tokens);
   if (!plan_result) {
     fail_scripted(plan_result.error().code());
     return;
@@ -1055,10 +1069,10 @@ void drain_ingress(EngineImpl &impl) {
       spec.seed = accepted->seed;
       spec.eos = std::nullopt;
       spec.output_cap = accepted->max_new_tokens;
-      spec.query_limit = impl.limits.max_prompt_tokens();
+      spec.query_limit = impl.limits->max_prompt_tokens();
       spec.negotiated_features =
           ELLM_FEATURE_DENSE | ELLM_FEATURE_DEVICE_SAMPLING;
-      spec.vocab_size = impl.limits.vocab_size();
+      spec.vocab_size = impl.limits->vocab_size();
       spec.scripted = true;
       auto scripted =
           sequence ? execution::SequenceState::from(std::move(sequence).value(),
@@ -1979,7 +1993,7 @@ bool launch_device(EngineImpl &impl, std::size_t slot) {
   spec.output_cap = state.max_new_tokens;
   spec.query_limit = impl.query_limit;
   spec.negotiated_features = impl.worker->negotiated_features();
-  spec.vocab_size = impl.limits.vocab_size();
+  spec.vocab_size = impl.limits->vocab_size();
   spec.owner = std::move(reply.source).value();
   auto device = execution::SequenceState::from(std::move(sequence).value(),
                                                std::move(spec));
@@ -3472,6 +3486,9 @@ void owner_main(EngineImpl &impl) {
 // notification, so a signal that arrives between the owner's last empty poll
 // and its entry into the wait is preserved.
 void wake_owner(EngineImpl &impl) {
+  if (!impl.wake) {
+    return;
+  }
   {
     std::lock_guard<std::mutex> lock(impl.wake->mutex);
     impl.wake->work_pending = true;
@@ -3636,9 +3653,94 @@ Result<HostStorageBreakdown> host_storage_breakdown(const EngineLimits &limits,
   return ok(out);
 }
 
-Result<std::unique_ptr<Engine>>
-EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
-                            execution::BackendConfig config) {
+namespace {
+
+// The resources produced by one successful backend startup. The caller either
+// installs the whole bundle into an engine or releases it through
+// `release_started_backend`, which preserves the parking rule for a worker
+// whose session closure cannot be proven.
+struct StartedBackend {
+  std::shared_ptr<Clock> clock;
+  std::unique_ptr<execution::DeviceWorker> worker;
+  std::shared_ptr<ReplayControl> replay;
+  std::unique_ptr<Ingress> ingress;
+  std::unique_ptr<Ledger> ledger;
+  ChargeSet host_charge;
+  ChargeSet weights_charge;
+  std::unique_ptr<BudgetGovernor> governor;
+  std::uint32_t query_limit = 0;
+  std::optional<TokenId> eos;
+  std::uint64_t host_storage = 0;
+  NegotiatedProfile negotiated_profile{};
+  std::uint32_t negotiated_features = 0;
+};
+
+// Releases a started but uninstalled bundle. A worker whose model/device
+// closure cannot be confirmed is abandoned with the grant, charges and ledger
+// parked for the process lifetime; nothing is released without proof.
+void release_started_backend(StartedBackend &started) {
+  if (!started.worker) {
+    return;
+  }
+  if (!close_startup_session(*started.worker)) {
+    execution::AbandonPackage package;
+    if (!started.host_charge.empty()) {
+      package.charges.push_back(std::move(started.host_charge));
+    }
+    if (!started.weights_charge.empty()) {
+      package.charges.push_back(std::move(started.weights_charge));
+    }
+    package.ledger = std::move(started.ledger);
+    started.worker->abandon(std::move(package));
+  }
+}
+
+// Installs one started backend into an engine implementation whose wake state
+// is already attached and whose owner thread has not started yet. The engine
+// implementation address is the one the owner thread captures, so the same
+// call serves both legacy construction and embedding into an unloaded engine.
+void install_started_backend(EngineImpl &impl, const EngineLimits &limits,
+                             StartedBackend &&started) {
+  impl.clock = std::move(started.clock);
+  impl.worker = std::move(started.worker);
+  impl.replay = std::move(started.replay);
+  impl.ingress = std::move(started.ingress);
+  impl.table = impl.ingress->table();
+  impl.ledger = std::move(started.ledger);
+  impl.host_charge = std::move(started.host_charge);
+  impl.weights_charge = std::move(started.weights_charge);
+  impl.writer = std::make_unique<execution::WriterSlot>();
+  impl.commands = std::make_unique<execution::CommandStream>();
+  impl.query_limit = started.query_limit;
+  impl.eos = started.eos;
+  impl.host_storage = started.host_storage;
+  if (started.governor) {
+    impl.governor = std::move(started.governor);
+    impl.pressure_info.configured = true;
+  }
+  impl.negotiated_profile = started.negotiated_profile;
+  impl.negotiated_features = started.negotiated_features;
+  impl.has_negotiated_profile = true;
+  impl.limits = limits;
+  impl.states.resize(limits.slots());
+  impl.controls.resize(limits.slots());
+  impl.clock->set_wake_signal(impl.wake_signal);
+  impl.worker->set_wake_signal(impl.wake_signal);
+  impl.ingress->set_wake_signal(impl.wake_signal);
+  impl.lifecycle.store(EngineImpl::Lifecycle::loaded,
+                       std::memory_order_release);
+  impl.owner_thread =
+      std::jthread([&impl](std::stop_token) { owner_main(impl); });
+}
+
+// The single backend startup path shared by EngineAccess::start_backend and
+// the public engine's load_model. It opens and quotes, reserves the host
+// baseline, obtains the owner's load grant before any weight payload, starts
+// the worker, reconciles the load report and prepares the ingress and
+// governor; the caller installs the returned bundle.
+Result<StartedBackend>
+start_backend_resources(EngineLimits limits, std::shared_ptr<Clock> clock,
+                        execution::BackendConfig config) {
   const std::uint64_t application_bytes = config.application_bytes();
   const std::uint32_t query_limit = config.query_limit();
   const std::optional<TokenId> eos = config.eos();
@@ -3649,7 +3751,7 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   // bounded pool or worker is constructed.
   auto host = host_storage_breakdown(limits, query_limit);
   if (!host) {
-    return fail<std::unique_ptr<Engine>>(host.error());
+    return fail<StartedBackend>(host.error());
   }
   const std::uint64_t slots = static_cast<std::uint64_t>(limits.slots());
   Ledger::Limits ledger_limits;
@@ -3662,20 +3764,20 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   ledger_limits.max_records = host_ledger_records(slots);
   auto created_ledger = Ledger::create(ledger_limits);
   if (!created_ledger) {
-    return fail<std::unique_ptr<Engine>>(created_ledger.error());
+    return fail<StartedBackend>(created_ledger.error());
   }
   std::unique_ptr<Ledger> ledger = std::move(created_ledger).value();
   auto host_reservation =
       ledger->try_reserve(MemoryEstimate{host.value().total, 0, 0, 0});
   if (!host_reservation) {
-    return fail<std::unique_ptr<Engine>>(host_reservation.error());
+    return fail<StartedBackend>(host_reservation.error());
   }
   const AllocationFact host_fact{AllocationId{1, 0, 0, 1},
                                  AllocationClass::host, host.value().total};
   auto host_prepared = ledger->prepare(
       host_reservation.value(), std::span<const AllocationFact>(&host_fact, 1));
   if (!host_prepared) {
-    return fail<std::unique_ptr<Engine>>(host_prepared.error());
+    return fail<StartedBackend>(host_prepared.error());
   }
   ChargeSet host_charge = host_prepared.value().publish();
 
@@ -3684,7 +3786,7 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   std::shared_ptr<ReplayControl> replay = config.replay();
   auto started = execution::DeviceWorker::start(std::move(config));
   if (!started) {
-    return fail<std::unique_ptr<Engine>>(started.error());
+    return fail<StartedBackend>(started.error());
   }
   std::unique_ptr<execution::DeviceWorker> worker = std::move(started).value();
   const MemoryEstimate quote = worker->load_quote();
@@ -3700,7 +3802,7 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   if (!reserved) {
     // Reject the quote before any weight payload is read.
     worker->reject_load(StatusCode::resource_exhausted);
-    return fail<std::unique_ptr<Engine>>(reserved.error());
+    return fail<StartedBackend>(reserved.error());
   }
   std::optional<LedgerReservation> load_reservation =
       std::move(reserved).value();
@@ -3710,8 +3812,7 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   // closure. Retry the confirmed model/device release; if it stays refused,
   // park the grant, charges, ledger and handles for the process lifetime so
   // nothing is released without proof.
-  const auto fail_startup =
-      [&](Error error) -> Result<std::unique_ptr<Engine>> {
+  const auto fail_startup = [&](Error error) -> Result<StartedBackend> {
     if (!close_startup_session(*worker)) {
       execution::AbandonPackage package;
       if (!host_charge.empty()) {
@@ -3726,7 +3827,7 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
       package.ledger = std::move(ledger);
       worker->abandon(std::move(package));
     }
-    return fail<std::unique_ptr<Engine>>(std::move(error));
+    return fail<StartedBackend>(std::move(error));
   };
 
   if (auto approved = worker->approve_load(); !approved) {
@@ -3803,6 +3904,130 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
     governor.emplace(std::move(built).value());
   }
 
+  // The worker publishes the negotiated profile before approve_load returns;
+  // copy it into the bundle so the installing owner can validate and expose it.
+  StartedBackend started_backend;
+  started_backend.clock = std::move(clock);
+  started_backend.replay = std::move(replay);
+  started_backend.negotiated_profile = worker->profile();
+  started_backend.negotiated_features = worker->negotiated_features();
+  started_backend.worker = std::move(worker);
+  started_backend.ingress = std::move(ingress.value());
+  started_backend.ledger = std::move(ledger);
+  started_backend.host_charge = std::move(host_charge);
+  started_backend.weights_charge = std::move(weights_charge);
+  if (governor) {
+    started_backend.governor =
+        std::make_unique<BudgetGovernor>(std::move(*governor));
+  }
+  started_backend.query_limit = query_limit;
+  started_backend.eos = eos;
+  started_backend.host_storage = host.value().total;
+  return ok(std::move(started_backend));
+}
+
+} // namespace
+
+Result<std::unique_ptr<Engine>>
+EngineAccess::create_unloaded(EngineConfig config, BackendRegistry registry) {
+  std::unique_ptr<Engine> engine(new Engine());
+  engine->impl_ = std::make_unique<EngineImpl>();
+  EngineImpl &impl = *engine->impl_;
+  impl.lifecycle.store(EngineImpl::Lifecycle::unloaded,
+                       std::memory_order_release);
+  impl.engine_config = std::move(config);
+  impl.registry = std::move(registry);
+  return ok(std::move(engine));
+}
+
+const EngineConfig *
+EngineAccess::embedding_config(const Engine &engine) noexcept {
+  if (!engine.impl_ || !engine.impl_->engine_config) {
+    return nullptr;
+  }
+  return &*engine.impl_->engine_config;
+}
+
+bool EngineAccess::is_unloaded(const Engine &engine) noexcept {
+  if (!engine.impl_ || !engine.impl_->engine_config) {
+    return false;
+  }
+  return engine.impl_->lifecycle.load(std::memory_order_acquire) ==
+         EngineImpl::Lifecycle::unloaded;
+}
+
+const BackendRegistry *
+EngineAccess::embedding_registry(const Engine &engine) noexcept {
+  if (!engine.impl_ || !engine.impl_->registry) {
+    return nullptr;
+  }
+  return &*engine.impl_->registry;
+}
+
+Result<ModelHandle> EngineAccess::start_model(
+    Engine &engine, EngineLimits limits, std::shared_ptr<Clock> clock,
+    execution::BackendConfig config, std::string lock_id, KvPrecision kv) {
+  if (!engine.impl_ || !engine.impl_->engine_config) {
+    return fail<ModelHandle>(Error(StatusCode::invalid_argument,
+                                   "engine: not created by Engine::create"));
+  }
+  EngineImpl &impl = *engine.impl_;
+  if (impl.lifecycle.load(std::memory_order_acquire) !=
+      EngineImpl::Lifecycle::unloaded) {
+    return fail<ModelHandle>(
+        Error(StatusCode::invalid_argument,
+              "engine: model already loaded or engine is closing"));
+  }
+  const std::string backend_id(impl.engine_config->backend_id());
+  auto started =
+      start_backend_resources(limits, std::move(clock), std::move(config));
+  if (!started) {
+    return fail<ModelHandle>(started.error());
+  }
+  StartedBackend &resources = started.value();
+  // Validate the worker-published negotiation against the verified limits the
+  // owner sized before publishing any binding.
+  const ellm_profile_row &row = resources.negotiated_profile.actual;
+  constexpr std::uint32_t kRequiredFeatures = ELLM_FEATURE_DENSE |
+                                              ELLM_FEATURE_TRANSACTION |
+                                              ELLM_FEATURE_MEMORY_REPORT;
+  if ((row.caps.feature_flags & kRequiredFeatures) != kRequiredFeatures ||
+      row.caps.state_mode != ELLM_STATE_MODE_DENSE ||
+      row.caps.layout_id != ELLM_LAYOUT_DENSE ||
+      row.vocab_size != limits.vocab_size() ||
+      row.caps.max_context < limits.context() ||
+      row.caps.max_query < limits.context() || row.caps.max_batch < 1) {
+    release_started_backend(resources);
+    return fail<ModelHandle>(
+        Error(StatusCode::unsupported_capability,
+              "engine: negotiated profile does not match the verified model"));
+  }
+  ModelHandle handle(backend_id, std::move(lock_id), kv, row.caps.max_context,
+                     row.caps.max_query, row.caps.max_batch);
+  auto wake = std::make_shared<OwnerWake>();
+  auto wake_signal = std::make_shared<OwnerWakeSignal>(wake);
+  impl.wake = std::move(wake);
+  impl.wake_signal = std::move(wake_signal);
+  install_started_backend(impl, limits, std::move(resources));
+  impl.binding = handle;
+  return ok(std::move(handle));
+}
+
+std::optional<NegotiatedProfile>
+EngineAccess::negotiated_profile(const Engine &engine) noexcept {
+  if (!engine.impl_ || !engine.impl_->has_negotiated_profile) {
+    return std::nullopt;
+  }
+  return engine.impl_->negotiated_profile;
+}
+
+Result<std::unique_ptr<Engine>>
+EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
+                            execution::BackendConfig config) {
+  auto started = start_backend_resources(limits, clock, std::move(config));
+  if (!started) {
+    return fail<std::unique_ptr<Engine>>(started.error());
+  }
   auto wake = std::make_shared<OwnerWake>();
   auto wake_signal = std::make_shared<OwnerWakeSignal>(wake);
   std::unique_ptr<Engine> engine(new Engine());
@@ -3812,32 +4037,7 @@ EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
   // fails here is destroyed cleanly through request_shutdown.
   impl.wake = std::move(wake);
   impl.wake_signal = std::move(wake_signal);
-  impl.clock = std::move(clock);
-  impl.worker = std::move(worker);
-  impl.replay = std::move(replay);
-  impl.ingress = std::move(ingress.value());
-  impl.table = impl.ingress->table();
-  impl.ledger = std::move(ledger);
-  impl.host_charge = std::move(host_charge);
-  impl.weights_charge = std::move(weights_charge);
-  // The static startup charges and every later step grant share one ledger;
-  // there is no separate per-step budget partition.
-  impl.writer = std::make_unique<execution::WriterSlot>();
-  impl.commands = std::make_unique<execution::CommandStream>();
-  impl.query_limit = query_limit;
-  impl.eos = eos;
-  impl.host_storage = host.value().total;
-  if (governor) {
-    impl.governor = std::make_unique<BudgetGovernor>(std::move(*governor));
-    impl.pressure_info.configured = true;
-  }
-  impl.states.resize(limits.slots());
-  impl.controls.resize(limits.slots());
-  impl.clock->set_wake_signal(impl.wake_signal);
-  impl.worker->set_wake_signal(impl.wake_signal);
-  impl.ingress->set_wake_signal(impl.wake_signal);
-  impl.owner_thread =
-      std::jthread([&impl](std::stop_token) { owner_main(impl); });
+  install_started_backend(impl, limits, std::move(started).value());
   return ok(std::move(engine));
 }
 
@@ -4144,6 +4344,12 @@ bool EngineAccess::wait_owner_idle(Engine &engine,
 }
 
 Result<RequestHandle> Engine::submit(RequestSpec request) {
+  // An engine without a loaded model has no ingress; there is nothing that
+  // could accept or later fence the request.
+  if (!impl_->ingress) {
+    return fail<RequestHandle>(
+        Error(StatusCode::invalid_argument, "engine: model is not loaded"));
+  }
   // A quarantined or failed engine rejects new work before allocating an ID.
   if (impl_->quarantined.load(std::memory_order_acquire)) {
     const StatusCode status =
@@ -4221,6 +4427,16 @@ void Engine::cancel(RequestId id) noexcept {
 }
 
 Result<void> Engine::shutdown(std::chrono::milliseconds timeout) {
+  using Lifecycle = EngineImpl::Lifecycle;
+  const Lifecycle state = impl_->lifecycle.load(std::memory_order_acquire);
+  if (state == Lifecycle::unloaded) {
+    // No worker or owner exists; closing an unloaded engine is immediate.
+    impl_->lifecycle.store(Lifecycle::drained, std::memory_order_release);
+    return ok();
+  }
+  if (state == Lifecycle::loaded) {
+    impl_->lifecycle.store(Lifecycle::closing, std::memory_order_release);
+  }
   request_shutdown(*impl_);
   // Serialize join across retries. Once owner_done is set the owner has
   // released done_mutex for the last time.
@@ -4233,6 +4449,7 @@ Result<void> Engine::shutdown(std::chrono::milliseconds timeout) {
   if (impl_->owner_thread.joinable()) {
     impl_->owner_thread.join();
   }
+  impl_->lifecycle.store(Lifecycle::drained, std::memory_order_release);
   return ok();
 }
 

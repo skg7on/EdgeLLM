@@ -322,6 +322,27 @@ public:
   start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
                 execution::BackendConfig config);
 
+  // Portable embedding seam (M2.06). `create_unloaded` builds an engine that
+  // owns no backend yet and retains its validated configuration and built-in
+  // registry. `start_model` installs one started model binding into that
+  // engine through the same startup path as `start_backend`, leaving the
+  // engine unloaded and retryable when startup fails. The accessors expose the
+  // embedding-owned state and the negotiated profile without leaking the
+  // engine implementation.
+  static Result<std::unique_ptr<Engine>>
+  create_unloaded(EngineConfig config, BackendRegistry registry);
+  [[nodiscard]] static const EngineConfig *
+  embedding_config(const Engine &engine) noexcept;
+  [[nodiscard]] static bool is_unloaded(const Engine &engine) noexcept;
+  [[nodiscard]] static const BackendRegistry *
+  embedding_registry(const Engine &engine) noexcept;
+  [[nodiscard]] static Result<ModelHandle>
+  start_model(Engine &engine, EngineLimits limits, std::shared_ptr<Clock> clock,
+              execution::BackendConfig config, std::string lock_id,
+              KvPrecision kv);
+  [[nodiscard]] static std::optional<NegotiatedProfile>
+  negotiated_profile(const Engine &engine) noexcept;
+
   // Test seams. They observe the owner and the request table without changing
   // lifecycle behavior, so a regression can order a release against a truly
   // idle owner instead of racing a sleep.

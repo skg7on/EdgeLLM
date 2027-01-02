@@ -538,6 +538,20 @@ set_tests_properties(T-M2-02.core_audit PROPERTIES
   LABELS "unit;conformance"
   TIMEOUT 120)
 
+# The M2.06 public embedding API: binds one verified model to the existing
+# owner, device worker and ledger through the public header only.
+add_executable(edgellm_m2_06_api tests/integration/engine_parity.cpp)
+edgellm_configure_cxx(edgellm_m2_06_api PRIVATE)
+target_link_libraries(edgellm_m2_06_api PRIVATE edgellm_builtins_portable)
+target_include_directories(edgellm_m2_06_api PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+target_compile_definitions(edgellm_m2_06_api PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME T-M2-06.api COMMAND edgellm_m2_06_api)
+set_tests_properties(T-M2-06.api PROPERTIES
+  LABELS "integration;unit"
+  TIMEOUT 120)
+
 find_program(EDGELLM_CLANG_FORMAT NAMES clang-format)
 if(EDGELLM_CLANG_FORMAT)
   add_test(NAME T-M0-01.format

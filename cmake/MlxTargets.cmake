@@ -116,7 +116,8 @@ configure_file(
   "${CMAKE_CURRENT_BINARY_DIR}/generated/builtins_apple.cpp"
   @ONLY)
 add_library(edgellm_builtins_apple STATIC
-  "${CMAKE_CURRENT_BINARY_DIR}/generated/builtins_apple.cpp")
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/builtins_apple.cpp"
+  src/runtime/embedding.cpp)
 edgellm_configure_cxx(edgellm_builtins_apple PUBLIC)
 target_link_libraries(edgellm_builtins_apple PUBLIC
   edgellm_mock

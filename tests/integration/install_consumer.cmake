@@ -128,6 +128,41 @@ function(assert_under_prefix path label prefix)
   endif()
 endfunction()
 
+function(assert_output_contains output label)
+  foreach(_needle IN LISTS ARGN)
+    string(FIND "${output}" "${_needle}" _pos)
+    if(_pos EQUAL -1)
+      message(FATAL_ERROR
+        "${label}: output missing '${_needle}'\nstdout:\n${output}")
+    endif()
+  endforeach()
+endfunction()
+
+function(check_portable_links binary label)
+  if(APPLE)
+    execute_process(
+      COMMAND /usr/bin/otool -L "${binary}"
+      RESULT_VARIABLE _rc
+      OUTPUT_VARIABLE _links
+      ERROR_VARIABLE _err)
+  else()
+    execute_process(
+      COMMAND ldd "${binary}"
+      RESULT_VARIABLE _rc
+      OUTPUT_VARIABLE _links
+      ERROR_VARIABLE _err)
+  endif()
+  if(NOT _rc EQUAL 0)
+    message(FATAL_ERROR "cannot inspect linkage of ${label}: ${_err}")
+  endif()
+  foreach(_pattern IN ITEMS "[Ll]ibmlx|/mlx" "[Mm]etal" "[Aa]ccelerate" "[Pp]ython")
+    if(_links MATCHES "${_pattern}")
+      message(FATAL_ERROR
+        "portable ${label} links a forbidden runtime (${_pattern}):\n${_links}")
+    endif()
+  endforeach()
+endfunction()
+
 # ---------------------------------------------------------------------------
 # 1. Install into A, then relocate to B with a space in the path.
 # ---------------------------------------------------------------------------
@@ -169,6 +204,9 @@ endif()
 file(MAKE_DIRECTORY "${EDGELLM_WORK_DIR}/consumer")
 file(COPY "${EDGELLM_SOURCE_DIR}/tests/fixtures/consumer/"
   DESTINATION "${EDGELLM_WORK_DIR}/consumer")
+file(MAKE_DIRECTORY "${EDGELLM_WORK_DIR}/example")
+file(COPY "${EDGELLM_SOURCE_DIR}/examples/embedded/"
+  DESTINATION "${EDGELLM_WORK_DIR}/example")
 file(MAKE_DIRECTORY "${EDGELLM_WORK_DIR}/tiny-gqa")
 file(COPY "${EDGELLM_SOURCE_DIR}/fixtures/tiny-gqa/"
   DESTINATION "${EDGELLM_WORK_DIR}/tiny-gqa")
@@ -226,7 +264,7 @@ endif()
 execute_process(
   COMMAND ${_clean_env}
     "PATH=${EDGELLM_WORK_DIR}/empty-path"
-    "${_consumer_exe}"
+    "${_consumer_exe}" "${EDGELLM_WORK_DIR}/tiny-gqa"
   WORKING_DIRECTORY "${EDGELLM_WORK_DIR}/run"
   RESULT_VARIABLE _consumer_rc
   OUTPUT_VARIABLE _consumer_out
@@ -240,30 +278,86 @@ if(NOT _consumer_out MATCHES "version=[^\r\n]+")
   message(FATAL_ERROR
     "consumer produced no nonempty version_string() result:\n${_consumer_out}")
 endif()
+assert_output_contains("${_consumer_out}" "consumer"
+  "backend=cpu_ref"
+  "lock=tiny-gqa"
+  "kv=fp32"
+  "limits=64/64/1"
+  "tokens=153,237"
+  "positions=3,4"
+  "terminal=max_tokens count=1"
+  "drain=ok")
 
 # Portable linkage: no accelerator or Python runtime.
-if(APPLE)
-  execute_process(
-    COMMAND /usr/bin/otool -L "${_consumer_exe}"
-    RESULT_VARIABLE _links_rc
-    OUTPUT_VARIABLE _links
-    ERROR_VARIABLE _links_err)
-else()
-  execute_process(
-    COMMAND ldd "${_consumer_exe}"
-    RESULT_VARIABLE _links_rc
-    OUTPUT_VARIABLE _links
-    ERROR_VARIABLE _links_err)
+check_portable_links("${_consumer_exe}" "consumer")
+
+# ---------------------------------------------------------------------------
+# 3b. The standalone embedding example: normal polling, cancellation and
+#     checked drain, built and run from the relocated prefix.
+# ---------------------------------------------------------------------------
+set(_example_src "${EDGELLM_WORK_DIR}/example")
+set(_example_build "${EDGELLM_WORK_DIR}/example-build")
+install_consumer_configure("${_example_src}" "${_example_build}"
+  "${_relocated}" _example_cfg)
+if(NOT _example_cfg EQUAL 0)
+  message(FATAL_ERROR
+    "example configure failed (${_example_cfg})\n"
+    "stdout:\n${_example_cfg_OUTPUT}\nstderr:\n${_example_cfg_ERROR}")
 endif()
-if(NOT _links_rc EQUAL 0)
-  message(FATAL_ERROR "cannot inspect linkage of ${_consumer_exe}: ${_links_err}")
+execute_process(
+  COMMAND ${_clean_env} "${EDGELLM_CMAKE}" --build "${_example_build}"
+    --config "${EDGELLM_CONFIG}"
+  RESULT_VARIABLE _example_build_rc
+  OUTPUT_VARIABLE _example_build_out
+  ERROR_VARIABLE _example_build_err)
+if(NOT _example_build_rc EQUAL 0)
+  message(FATAL_ERROR
+    "example build failed (${_example_build_rc})\n"
+    "stdout:\n${_example_build_out}\nstderr:\n${_example_build_err}")
 endif()
-foreach(_pattern IN ITEMS "[Ll]ibmlx|/mlx" "[Mm]etal" "[Aa]ccelerate" "[Pp]ython")
-  if(_links MATCHES "${_pattern}")
-    message(FATAL_ERROR
-      "portable consumer links a forbidden runtime (${_pattern}):\n${_links}")
-  endif()
-endforeach()
+set(_example_exe "${_example_build}/embedded_example")
+if(NOT EXISTS "${_example_exe}")
+  message(FATAL_ERROR "example executable missing: ${_example_exe}")
+endif()
+
+execute_process(
+  COMMAND ${_clean_env}
+    "PATH=${EDGELLM_WORK_DIR}/empty-path"
+    "${_example_exe}" --model "${EDGELLM_WORK_DIR}/tiny-gqa"
+  WORKING_DIRECTORY "${EDGELLM_WORK_DIR}/run"
+  RESULT_VARIABLE _example_rc
+  OUTPUT_VARIABLE _example_out
+  ERROR_VARIABLE _example_err)
+if(NOT _example_rc EQUAL 0)
+  message(FATAL_ERROR
+    "example failed (${_example_rc})\n"
+    "stdout:\n${_example_out}\nstderr:\n${_example_err}")
+endif()
+assert_output_contains("${_example_out}" "example"
+  "backend=cpu_ref"
+  "tokens=153,237"
+  "terminal=max_tokens count=1"
+  "drain=ok")
+
+execute_process(
+  COMMAND ${_clean_env}
+    "PATH=${EDGELLM_WORK_DIR}/empty-path"
+    "${_example_exe}" --model "${EDGELLM_WORK_DIR}/tiny-gqa" --cancel
+  WORKING_DIRECTORY "${EDGELLM_WORK_DIR}/run"
+  RESULT_VARIABLE _cancel_rc
+  OUTPUT_VARIABLE _cancel_out
+  ERROR_VARIABLE _cancel_err
+  TIMEOUT 60)
+if(NOT _cancel_rc EQUAL 0)
+  message(FATAL_ERROR
+    "example cancel mode failed (${_cancel_rc})\n"
+    "stdout:\n${_cancel_out}\nstderr:\n${_cancel_err}")
+endif()
+assert_output_contains("${_cancel_out}" "example cancel"
+  "cancel=requested id="
+  "terminal=cancelled count=1"
+  "drain=ok")
+check_portable_links("${_example_exe}" "example")
 
 # ---------------------------------------------------------------------------
 # 4. Inspect installed package metadata and imported targets.
