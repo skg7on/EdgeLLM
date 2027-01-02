@@ -110,6 +110,7 @@ public:
 
 private:
   std::string path_;
+  std::string line_;
   std::ofstream output_;
   Sha256 hash_;
   bool hash_started_ = false;

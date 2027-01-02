@@ -170,6 +170,10 @@ void append_value(const Json &value, std::string &out) {
 
 } // namespace
 
+void append_json_string(std::string_view text, std::string &out) {
+  append_escaped(text, out);
+}
+
 std::string python_float_repr(double value) {
   if (value == 0.0) {
     return std::signbit(value) ? "-0.0" : "0.0";

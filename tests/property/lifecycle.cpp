@@ -1180,6 +1180,166 @@ void test_deadline_at_fence() {
   g_replay["deadline_at_fence"] = std::move(entry);
 }
 
+// Golden canonical JSON for representative rows. Trace digests are compared
+// across replays, and comparing with an earlier encoder is the contract: the
+// streaming encoder must emit byte-identical canonical JSON (sorted keys, no
+// insignificant whitespace, nullable u64 zeros as null).
+void test_trace_canonical_encoding() {
+  const auto check_row = [](const Transition &row, std::string_view expected) {
+    auto encoded = edgellm::replay::encode_row(row);
+    CHECK(encoded.has_value());
+    if (!encoded) {
+      return;
+    }
+    CHECK(encoded.value() == expected);
+    auto decoded = edgellm::replay::decode_row(encoded.value());
+    CHECK(decoded.has_value());
+    if (!decoded) {
+      return;
+    }
+    auto reencoded = edgellm::replay::encode_row(decoded.value());
+    CHECK(reencoded.has_value());
+    if (reencoded) {
+      CHECK(reencoded.value() == encoded.value());
+    }
+  };
+  {
+    Transition row;
+    row.seq = 1;
+    row.time_ns = 0;
+    row.kind = TransitionKind::admit;
+    row.request = 1;
+    row.slot = 0;
+    row.generation = 3;
+    row.cursor_after = {5, 5, 0, 0};
+    row.action = 2;
+    row.status = StatusCode::ok;
+    check_row(
+        row,
+        R"json({"accounting":null,"action":2,"allocation_class":null,"bytes":null,"capacity_bytes":null,"identity":{"allocation":null,"allocation_generation":null,"command":null,"device":null,"epoch":null,"generation":3,"lease":null,"request":1,"slot":0},"kind":"admit","outcome":{"completion_status":null,"disposition":null,"emitted_position":null,"fence_identity":null,"owner_decision":null,"physical_release_acknowledgement":null,"proof":{"allocation":null,"context_destroyed":false,"device":null,"fenced":false,"generation":null,"physical_release":false,"proven_no_work":false},"submit_proof":null,"terminal_reason":null},"path":"mock","phase":"admission","progress":{"actual_ns":null,"after":{"committed_kv":0,"emitted":0,"history_len":5,"prompt_len":5},"batch":null,"before":null,"context_len":null,"dtype":null,"page_count":null,"predicted_ns":null,"query_len":null},"schema":1,"seq":1,"slots":null,"status":"ok","time_ns":0})json");
+  }
+  {
+    Transition row;
+    row.seq = 2;
+    row.time_ns = 145;
+    row.kind = TransitionKind::emit;
+    row.request = 1;
+    row.slot = 4;
+    row.generation = 3;
+    row.epoch = 7;
+    row.command = 11;
+    row.device = 9;
+    row.allocation = 2;
+    row.allocation_generation = 4;
+    row.position = 5;
+    row.token = 42;
+    row.cursor_before = {5, 5, 3, 0};
+    row.cursor_after = {5, 6, 5, 1};
+    row.query_len = 2;
+    row.context_len = 6;
+    row.batch = 1;
+    row.predicted_ns = 310;
+    row.actual_ns = 145;
+    row.action = 5;
+    row.status = StatusCode::ok;
+    check_row(
+        row,
+        R"json({"accounting":null,"action":5,"allocation_class":null,"bytes":null,"capacity_bytes":null,"identity":{"allocation":2,"allocation_generation":4,"command":11,"device":9,"epoch":7,"generation":3,"lease":null,"request":1,"slot":4},"kind":"emit","outcome":{"completion_status":null,"disposition":null,"emitted_position":5,"fence_identity":null,"owner_decision":null,"physical_release_acknowledgement":null,"proof":{"allocation":null,"context_destroyed":false,"device":null,"fenced":false,"generation":null,"physical_release":false,"proven_no_work":false},"submit_proof":null,"terminal_reason":null},"path":"mock","phase":"publication","progress":{"actual_ns":145,"after":{"committed_kv":5,"emitted":1,"history_len":6,"prompt_len":5},"batch":1,"before":{"committed_kv":3,"emitted":0,"history_len":5,"prompt_len":5},"context_len":6,"dtype":"f32","page_count":0,"predicted_ns":310,"query_len":2},"schema":1,"seq":2,"slots":null,"status":"ok","time_ns":145})json");
+  }
+  {
+    Transition row;
+    row.seq = 3;
+    row.time_ns = 300;
+    row.kind = TransitionKind::snapshot;
+    row.resident_delta = -32;
+    row.pending_delta = 64;
+    row.retiring_delta = -8;
+    row.slot_delta = -1;
+    row.lease_delta = 2;
+    row.resident_balance = 128;
+    row.pending_balance = 64;
+    row.retiring_balance = 16;
+    row.slot_balance = 3;
+    row.lease_balance = 2;
+    row.ledger_peak = 256;
+    row.active_grants = 1;
+    row.class_resident = {10, 20, 30, 40, 50};
+    row.cap_bytes = 512;
+    row.slot_limit_bytes = 1024;
+    row.physical_live = 1000;
+    row.physical_peak = 2000;
+    row.physical_limit = 3000;
+    row.handles = {1, 2, 3, 4, 5, 6, 7};
+    row.action = 6;
+    row.status = StatusCode::ok;
+    check_row(
+        row,
+        R"json({"accounting":{"balances":{"active_grants":1,"class_resident":[10,20,30,40,50],"leases":2,"peak":256,"pending":64,"resident":128,"retiring":16,"slots":3},"deltas":{"leases":2,"pending":64,"resident":-32,"retiring":-8,"slots":-1},"handles_by_kind":{"device":1,"event":6,"model":2,"plan":5,"reservation":4,"result":7,"sequence":3},"limits":{"cap_bytes":512,"slot_limit":1024},"physical":{"limit_bytes":3000,"live_bytes":1000,"peak_bytes":2000}},"action":6,"allocation_class":null,"bytes":null,"capacity_bytes":null,"identity":{"allocation":null,"allocation_generation":null,"command":null,"device":null,"epoch":null,"generation":null,"lease":null,"request":null,"slot":null},"kind":"snapshot","outcome":{"completion_status":null,"disposition":null,"emitted_position":null,"fence_identity":null,"owner_decision":null,"physical_release_acknowledgement":null,"proof":{"allocation":null,"context_destroyed":false,"device":null,"fenced":false,"generation":null,"physical_release":false,"proven_no_work":false},"submit_proof":null,"terminal_reason":null},"path":"mock","phase":"snapshot","progress":{"actual_ns":null,"after":null,"batch":null,"before":null,"context_len":null,"dtype":null,"page_count":null,"predicted_ns":null,"query_len":null},"schema":1,"seq":3,"slots":null,"status":"ok","time_ns":300})json");
+  }
+  {
+    Transition row;
+    row.seq = 6;
+    row.time_ns = 600;
+    row.kind = TransitionKind::complete;
+    row.request = 1;
+    row.slot = 4;
+    row.generation = 3;
+    row.epoch = 7;
+    row.command = 11;
+    row.allocation = 2;
+    row.allocation_generation = 4;
+    row.device = 9;
+    row.committed = true;
+    row.proof = proof_fenced;
+    row.proof_device = 9;
+    row.proof_allocation = 2;
+    row.proof_generation = 4;
+    row.action = 9;
+    row.status = StatusCode::cancelled;
+    check_row(
+        row,
+        R"json({"accounting":null,"action":9,"allocation_class":null,"bytes":null,"capacity_bytes":null,"identity":{"allocation":2,"allocation_generation":4,"command":11,"device":9,"epoch":7,"generation":3,"lease":11,"request":1,"slot":4},"kind":"complete","outcome":{"completion_status":"cancelled","disposition":"replaced","emitted_position":null,"fence_identity":7,"owner_decision":"committed","physical_release_acknowledgement":null,"proof":{"allocation":2,"context_destroyed":false,"device":9,"fenced":true,"generation":4,"physical_release":false,"proven_no_work":false},"submit_proof":null,"terminal_reason":null},"path":"mock","phase":"decision","progress":{"actual_ns":null,"after":null,"batch":null,"before":null,"context_len":null,"dtype":null,"page_count":null,"predicted_ns":null,"query_len":null},"schema":1,"seq":6,"slots":null,"status":"cancelled","time_ns":600})json");
+  }
+  {
+    Transition row;
+    row.seq = 5;
+    row.time_ns = 500;
+    row.kind = TransitionKind::reclaim;
+    row.request = 1;
+    row.slot = 4;
+    row.generation = 3;
+    row.epoch = 7;
+    row.command = 11;
+    row.allocation = 2;
+    row.allocation_generation = 4;
+    row.device = 9;
+    row.proof = proof_fenced | proof_physical_release;
+    row.proof_device = 9;
+    row.proof_allocation = 2;
+    row.proof_generation = 4;
+    row.action = 8;
+    row.status = StatusCode::ok;
+    check_row(
+        row,
+        R"json({"accounting":null,"action":8,"allocation_class":null,"bytes":null,"capacity_bytes":null,"identity":{"allocation":2,"allocation_generation":4,"command":11,"device":9,"epoch":7,"generation":3,"lease":null,"request":1,"slot":4},"kind":"reclaim","outcome":{"completion_status":"ok","disposition":null,"emitted_position":null,"fence_identity":null,"owner_decision":null,"physical_release_acknowledgement":"reclaim","proof":{"allocation":2,"context_destroyed":false,"device":9,"fenced":true,"generation":4,"physical_release":true,"proven_no_work":false},"submit_proof":null,"terminal_reason":null},"path":"mock","phase":"reclaim","progress":{"actual_ns":null,"after":null,"batch":null,"before":null,"context_len":null,"dtype":null,"page_count":null,"predicted_ns":null,"query_len":null},"schema":1,"seq":5,"slots":null,"status":"ok","time_ns":500})json");
+  }
+  {
+    Transition row;
+    row.seq = 7;
+    row.time_ns = 700;
+    row.kind = TransitionKind::publish_terminal;
+    row.request = 1;
+    row.slot = 4;
+    row.generation = 3;
+    row.reason = TerminalReason::max_tokens;
+    row.action = 10;
+    row.status = StatusCode::ok;
+    check_row(
+        row,
+        R"json({"accounting":null,"action":10,"allocation_class":null,"bytes":null,"capacity_bytes":null,"identity":{"allocation":null,"allocation_generation":null,"command":null,"device":null,"epoch":null,"generation":3,"lease":null,"request":1,"slot":4},"kind":"publish_terminal","outcome":{"completion_status":"ok","disposition":null,"emitted_position":null,"fence_identity":null,"owner_decision":null,"physical_release_acknowledgement":null,"proof":{"allocation":null,"context_destroyed":false,"device":null,"fenced":false,"generation":null,"physical_release":false,"proven_no_work":false},"submit_proof":null,"terminal_reason":"max_tokens"},"path":"mock","phase":"publication","progress":{"actual_ns":null,"after":null,"batch":null,"before":null,"context_len":null,"dtype":null,"page_count":null,"predicted_ns":null,"query_len":null},"schema":1,"seq":7,"slots":null,"status":"ok","time_ns":700})json");
+  }
+}
+
 std::vector<ScheduledAction> pressure_scenario(bool inject_pressure) {
   std::vector<ScheduledAction> actions;
   // Request 1: prompt 5, two new tokens, low priority so pressure may preempt.
@@ -3426,6 +3586,7 @@ int main(int argc, char **argv) {
     test_invalid_script();
   } else if (mode == "replay") {
     test_deadline_at_fence();
+    test_trace_canonical_encoding();
     test_pressure_frontier();
     test_fresh_replay();
     test_trace_privacy();

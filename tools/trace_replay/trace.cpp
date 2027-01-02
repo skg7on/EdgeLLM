@@ -15,6 +15,7 @@
 #include "trace_replay/trace.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <limits>
 #include <string>
 #include <utility>
@@ -31,24 +32,6 @@ using edgellm::Json;
 
 [[nodiscard]] Error invalid(std::string context) {
   return Error(StatusCode::invalid_argument, std::move(context));
-}
-
-[[nodiscard]] Json nullable_u64(std::uint64_t value) {
-  if (value == 0) {
-    return Json(nullptr);
-  }
-  return Json(value);
-}
-
-[[nodiscard]] Json nullable_signed(std::int64_t value) { return Json(value); }
-
-[[nodiscard]] Json cursor_json(const CursorState &cursor) {
-  Json object = Json::object();
-  object["prompt_len"] = cursor.prompt_len;
-  object["history_len"] = cursor.history_len;
-  object["committed_kv"] = cursor.committed_kv;
-  object["emitted"] = cursor.emitted;
-  return object;
 }
 
 [[nodiscard]] bool is_known_status(StatusCode status) noexcept {
@@ -193,127 +176,166 @@ read_nullable_cursor(const Json &object, std::string_view key,
   return ok(std::optional<CursorState>{cursor});
 }
 
-[[nodiscard]] Json encoding_for_row(const Transition &row) {
-  const TransitionKind kind = row.kind;
-  Json document = Json::object();
-  document["schema"] = kTraceSchemaVersion;
-  document["seq"] = row.seq;
-  document["time_ns"] = row.time_ns;
-  document["action"] = nullable_u64(row.action);
-  document["kind"] = transition_kind_name(kind);
-  document["phase"] = phase_for_kind(kind);
-  document["path"] = "mock";
-  document["status"] = status_name(row.status);
-  document["allocation_class"] =
-      kind == TransitionKind::allocate
-          ? Json(static_cast<std::uint64_t>(row.allocation_class))
-          : Json(nullptr);
-  document["capacity_bytes"] = nullable_u64(row.capacity_bytes);
-  document["bytes"] = nullable_u64(row.bytes);
-  document["slots"] = nullable_u64(row.slots);
+constexpr std::size_t kInitialRowCapacity = 1024;
 
-  Json identity = Json::object();
-  const bool has_identity = row.request != 0;
-  identity["request"] = nullable_u64(row.request);
-  identity["slot"] = has_identity
-                         ? Json(row.slot)
-                         : (kind == TransitionKind::admit && row.slot == 0
-                                ? Json(0)
-                                : nullable_u64(row.slot));
-  identity["generation"] = nullable_u64(row.generation);
-  identity["epoch"] = nullable_u64(row.epoch);
-  identity["command"] = nullable_u64(row.command);
-  identity["allocation"] = nullable_u64(row.allocation);
-  identity["allocation_generation"] =
-      row.allocation == 0 ? Json(nullptr) : Json(row.allocation_generation);
-  identity["device"] = nullable_u64(row.device);
+void append_u64(std::uint64_t value, std::string &out) {
+  char buffer[24];
+  const auto converted = std::to_chars(buffer, buffer + sizeof buffer, value);
+  out.append(buffer, converted.ptr);
+}
+
+void append_i64(std::int64_t value, std::string &out) {
+  char buffer[24];
+  const auto converted = std::to_chars(buffer, buffer + sizeof buffer, value);
+  out.append(buffer, converted.ptr);
+}
+
+void append_bool(bool value, std::string &out) {
+  out += value ? "true" : "false";
+}
+
+void append_nullable_u64(std::uint64_t value, std::string &out) {
+  if (value == 0) {
+    out += "null";
+    return;
+  }
+  append_u64(value, out);
+}
+
+void append_cursor(const CursorState &cursor, std::string &out) {
+  out += "{\"committed_kv\":";
+  append_u64(cursor.committed_kv, out);
+  out += ",\"emitted\":";
+  append_u64(cursor.emitted, out);
+  out += ",\"history_len\":";
+  append_u64(cursor.history_len, out);
+  out += ",\"prompt_len\":";
+  append_u64(cursor.prompt_len, out);
+  out.push_back('}');
+}
+
+// Appends one row as canonical JSON (sorted object keys, no insignificant
+// whitespace) directly to `out`, matching the byte layout previously produced
+// by building a Json document and calling canonical_json on it.
+void append_row_json(const Transition &row, std::string &out) {
+  const TransitionKind kind = row.kind;
+
+  out += "{\"accounting\":";
+  if (kind == TransitionKind::snapshot) {
+    out += "{\"balances\":{\"active_grants\":";
+    append_u64(row.active_grants, out);
+    out += ",\"class_resident\":[";
+    for (std::size_t index = 0; index < row.class_resident.size(); ++index) {
+      if (index != 0) {
+        out.push_back(',');
+      }
+      append_u64(row.class_resident[index], out);
+    }
+    out += "],\"leases\":";
+    append_u64(row.lease_balance, out);
+    out += ",\"peak\":";
+    append_u64(row.ledger_peak, out);
+    out += ",\"pending\":";
+    append_u64(row.pending_balance, out);
+    out += ",\"resident\":";
+    append_u64(row.resident_balance, out);
+    out += ",\"retiring\":";
+    append_u64(row.retiring_balance, out);
+    out += ",\"slots\":";
+    append_u64(row.slot_balance, out);
+    out += "},\"deltas\":{\"leases\":";
+    append_i64(row.lease_delta, out);
+    out += ",\"pending\":";
+    append_i64(row.pending_delta, out);
+    out += ",\"resident\":";
+    append_i64(row.resident_delta, out);
+    out += ",\"retiring\":";
+    append_i64(row.retiring_delta, out);
+    out += ",\"slots\":";
+    append_i64(row.slot_delta, out);
+    out += "},\"handles_by_kind\":{\"device\":";
+    append_u64(row.handles[0], out);
+    out += ",\"event\":";
+    append_u64(row.handles[5], out);
+    out += ",\"model\":";
+    append_u64(row.handles[1], out);
+    out += ",\"plan\":";
+    append_u64(row.handles[4], out);
+    out += ",\"reservation\":";
+    append_u64(row.handles[3], out);
+    out += ",\"result\":";
+    append_u64(row.handles[6], out);
+    out += ",\"sequence\":";
+    append_u64(row.handles[2], out);
+    out += "},\"limits\":{\"cap_bytes\":";
+    append_u64(row.cap_bytes, out);
+    out += ",\"slot_limit\":";
+    append_u64(row.slot_limit_bytes, out);
+    out += "},\"physical\":{\"limit_bytes\":";
+    append_u64(row.physical_limit, out);
+    out += ",\"live_bytes\":";
+    append_u64(row.physical_live, out);
+    out += ",\"peak_bytes\":";
+    append_u64(row.physical_peak, out);
+    out += "}}";
+  } else {
+    out += "null";
+  }
+
+  out += ",\"action\":";
+  append_nullable_u64(row.action, out);
+  out += ",\"allocation_class\":";
+  if (kind == TransitionKind::allocate) {
+    append_u64(static_cast<std::uint64_t>(row.allocation_class), out);
+  } else {
+    out += "null";
+  }
+  out += ",\"bytes\":";
+  append_nullable_u64(row.bytes, out);
+  out += ",\"capacity_bytes\":";
+  append_nullable_u64(row.capacity_bytes, out);
+
+  out += ",\"identity\":{\"allocation\":";
+  append_nullable_u64(row.allocation, out);
+  out += ",\"allocation_generation\":";
+  if (row.allocation == 0) {
+    out += "null";
+  } else {
+    append_u64(row.allocation_generation, out);
+  }
+  out += ",\"command\":";
+  append_nullable_u64(row.command, out);
+  out += ",\"device\":";
+  append_nullable_u64(row.device, out);
+  out += ",\"epoch\":";
+  append_nullable_u64(row.epoch, out);
+  out += ",\"generation\":";
+  append_nullable_u64(row.generation, out);
+  out += ",\"lease\":";
   const bool lease_kind =
       kind == TransitionKind::lease_acquire || kind == TransitionKind::fence ||
       kind == TransitionKind::complete || kind == TransitionKind::release_lease;
-  identity["lease"] =
-      lease_kind && row.command != 0 ? Json(row.command) : Json(nullptr);
-  document["identity"] = std::move(identity);
-
-  Json progress = Json::object();
-  const bool has_before =
-      kind == TransitionKind::progress || kind == TransitionKind::emit;
-  const bool has_after = has_before || kind == TransitionKind::admit;
-  progress["before"] =
-      has_before ? cursor_json(row.cursor_before) : Json(nullptr);
-  progress["after"] = has_after ? cursor_json(row.cursor_after) : Json(nullptr);
-  const bool progress_kind =
-      kind == TransitionKind::progress || kind == TransitionKind::emit;
-  progress["query_len"] =
-      progress_kind && row.query_len != 0 ? Json(row.query_len) : Json(nullptr);
-  progress["context_len"] = progress_kind && row.context_len != 0
-                                ? Json(row.context_len)
-                                : Json(nullptr);
-  progress["batch"] =
-      progress_kind && row.batch != 0 ? Json(row.batch) : Json(nullptr);
-  progress["dtype"] = progress_kind ? Json("f32") : Json(nullptr);
-  progress["page_count"] = progress_kind ? Json(0) : Json(nullptr);
-  progress["predicted_ns"] =
-      (progress_kind || kind == TransitionKind::device_ready) &&
-              row.predicted_ns != 0
-          ? Json(row.predicted_ns)
-          : Json(nullptr);
-  progress["actual_ns"] =
-      (progress_kind || kind == TransitionKind::device_ready)
-          ? Json(row.actual_ns)
-          : Json(nullptr);
-  document["progress"] = std::move(progress);
-
-  if (kind == TransitionKind::snapshot) {
-    Json accounting = Json::object();
-    Json deltas = Json::object();
-    deltas["resident"] = nullable_signed(row.resident_delta);
-    deltas["pending"] = nullable_signed(row.pending_delta);
-    deltas["retiring"] = nullable_signed(row.retiring_delta);
-    deltas["slots"] = nullable_signed(row.slot_delta);
-    deltas["leases"] = nullable_signed(row.lease_delta);
-    accounting["deltas"] = std::move(deltas);
-    Json balances = Json::object();
-    balances["resident"] = row.resident_balance;
-    balances["pending"] = row.pending_balance;
-    balances["retiring"] = row.retiring_balance;
-    balances["slots"] = row.slot_balance;
-    balances["leases"] = row.lease_balance;
-    balances["peak"] = row.ledger_peak;
-    balances["active_grants"] = row.active_grants;
-    Json classes = Json::array();
-    for (const std::uint64_t value : row.class_resident) {
-      classes.push_back(value);
-    }
-    balances["class_resident"] = std::move(classes);
-    accounting["balances"] = std::move(balances);
-    Json limits = Json::object();
-    limits["cap_bytes"] = row.cap_bytes;
-    limits["slot_limit"] = row.slot_limit_bytes;
-    accounting["limits"] = std::move(limits);
-    Json physical = Json::object();
-    physical["live_bytes"] = row.physical_live;
-    physical["peak_bytes"] = row.physical_peak;
-    physical["limit_bytes"] = row.physical_limit;
-    accounting["physical"] = std::move(physical);
-    Json handles = Json::object();
-    const std::array<std::string_view, 7> names = {
-        "device", "model", "sequence", "reservation",
-        "plan",   "event", "result"};
-    for (std::size_t index = 0; index < names.size(); ++index) {
-      handles[std::string(names[index])] = row.handles[index];
-    }
-    accounting["handles_by_kind"] = std::move(handles);
-    document["accounting"] = std::move(accounting);
+  if (lease_kind && row.command != 0) {
+    append_u64(row.command, out);
   } else {
-    document["accounting"] = nullptr;
+    out += "null";
   }
+  out += ",\"request\":";
+  append_nullable_u64(row.request, out);
+  out += ",\"slot\":";
+  if (row.request != 0) {
+    append_u64(row.slot, out);
+  } else if (kind == TransitionKind::admit && row.slot == 0) {
+    out.push_back('0');
+  } else {
+    append_nullable_u64(row.slot, out);
+  }
+  out.push_back('}');
 
-  Json outcome = Json::object();
-  outcome["submit_proof"] =
-      kind == TransitionKind::submit_proof
-          ? Json("accepted")
-          : (kind == TransitionKind::arrival_rejected ? Json("rejected_no_work")
-                                                      : Json(nullptr));
+  out += ",\"kind\":";
+  append_json_string(transition_kind_name(kind), out);
+
+  out += ",\"outcome\":{\"completion_status\":";
   const bool status_kind = kind == TransitionKind::fence ||
                            kind == TransitionKind::complete ||
                            kind == TransitionKind::publish_terminal ||
@@ -321,44 +343,153 @@ read_nullable_cursor(const Json &object, std::string_view key,
                            kind == TransitionKind::physical_close ||
                            kind == TransitionKind::refused_close ||
                            kind == TransitionKind::teardown_destroyed;
-  outcome["completion_status"] =
-      status_kind ? Json(std::string(status_name(row.status))) : Json(nullptr);
-  outcome["disposition"] = kind == TransitionKind::complete
-                               ? Json(row.committed ? "replaced" : "preserved")
-                               : Json(nullptr);
-  outcome["owner_decision"] =
-      kind == TransitionKind::complete
-          ? Json(row.committed ? "committed" : "aborted")
-          : Json(nullptr);
-  outcome["emitted_position"] =
-      kind == TransitionKind::emit ? Json(row.position) : Json(nullptr);
-  outcome["terminal_reason"] = row.reason != TerminalReason::none
-                                   ? Json(std::string(reason_name(row.reason)))
-                                   : Json(nullptr);
-  outcome["physical_release_acknowledgement"] =
-      kind == TransitionKind::reclaim
-          ? Json("reclaim")
-          : (kind == TransitionKind::physical_close
-                 ? Json("physical_release")
-                 : (kind == TransitionKind::teardown_destroyed
-                        ? Json("context_destroyed")
-                        : Json(nullptr)));
-  outcome["fence_identity"] =
-      (kind == TransitionKind::fence || kind == TransitionKind::complete) &&
-              row.epoch != 0
-          ? Json(row.epoch)
-          : Json(nullptr);
-  Json proof = Json::object();
-  proof["fenced"] = (row.proof & proof_fenced) != 0;
-  proof["proven_no_work"] = (row.proof & proof_proven_no_work) != 0;
-  proof["physical_release"] = (row.proof & proof_physical_release) != 0;
-  proof["context_destroyed"] = (row.proof & proof_context_destroyed) != 0;
-  proof["device"] = nullable_u64(row.proof_device);
-  proof["allocation"] = nullable_u64(row.proof_allocation);
-  proof["generation"] = nullable_u64(row.proof_generation);
-  outcome["proof"] = std::move(proof);
-  document["outcome"] = std::move(outcome);
-  return document;
+  if (status_kind) {
+    append_json_string(status_name(row.status), out);
+  } else {
+    out += "null";
+  }
+  out += ",\"disposition\":";
+  if (kind == TransitionKind::complete) {
+    out += row.committed ? "\"replaced\"" : "\"preserved\"";
+  } else {
+    out += "null";
+  }
+  out += ",\"emitted_position\":";
+  if (kind == TransitionKind::emit) {
+    append_u64(row.position, out);
+  } else {
+    out += "null";
+  }
+  out += ",\"fence_identity\":";
+  if ((kind == TransitionKind::fence || kind == TransitionKind::complete) &&
+      row.epoch != 0) {
+    append_u64(row.epoch, out);
+  } else {
+    out += "null";
+  }
+  out += ",\"owner_decision\":";
+  if (kind == TransitionKind::complete) {
+    out += row.committed ? "\"committed\"" : "\"aborted\"";
+  } else {
+    out += "null";
+  }
+  out += ",\"physical_release_acknowledgement\":";
+  if (kind == TransitionKind::reclaim) {
+    out += "\"reclaim\"";
+  } else if (kind == TransitionKind::physical_close) {
+    out += "\"physical_release\"";
+  } else if (kind == TransitionKind::teardown_destroyed) {
+    out += "\"context_destroyed\"";
+  } else {
+    out += "null";
+  }
+  out += ",\"proof\":{\"allocation\":";
+  append_nullable_u64(row.proof_allocation, out);
+  out += ",\"context_destroyed\":";
+  append_bool((row.proof & proof_context_destroyed) != 0, out);
+  out += ",\"device\":";
+  append_nullable_u64(row.proof_device, out);
+  out += ",\"fenced\":";
+  append_bool((row.proof & proof_fenced) != 0, out);
+  out += ",\"generation\":";
+  append_nullable_u64(row.proof_generation, out);
+  out += ",\"physical_release\":";
+  append_bool((row.proof & proof_physical_release) != 0, out);
+  out += ",\"proven_no_work\":";
+  append_bool((row.proof & proof_proven_no_work) != 0, out);
+  out += "},\"submit_proof\":";
+  if (kind == TransitionKind::submit_proof) {
+    out += "\"accepted\"";
+  } else if (kind == TransitionKind::arrival_rejected) {
+    out += "\"rejected_no_work\"";
+  } else {
+    out += "null";
+  }
+  out += ",\"terminal_reason\":";
+  if (row.reason != TerminalReason::none) {
+    append_json_string(reason_name(row.reason), out);
+  } else {
+    out += "null";
+  }
+  out.push_back('}');
+
+  out += ",\"path\":\"mock\"";
+  out += ",\"phase\":";
+  append_json_string(phase_for_kind(kind), out);
+
+  out += ",\"progress\":{\"actual_ns\":";
+  const bool progress_kind =
+      kind == TransitionKind::progress || kind == TransitionKind::emit;
+  if (progress_kind || kind == TransitionKind::device_ready) {
+    append_u64(row.actual_ns, out);
+  } else {
+    out += "null";
+  }
+  out += ",\"after\":";
+  const bool has_before =
+      kind == TransitionKind::progress || kind == TransitionKind::emit;
+  const bool has_after = has_before || kind == TransitionKind::admit;
+  if (has_after) {
+    append_cursor(row.cursor_after, out);
+  } else {
+    out += "null";
+  }
+  out += ",\"batch\":";
+  if (progress_kind && row.batch != 0) {
+    append_u64(row.batch, out);
+  } else {
+    out += "null";
+  }
+  out += ",\"before\":";
+  if (has_before) {
+    append_cursor(row.cursor_before, out);
+  } else {
+    out += "null";
+  }
+  out += ",\"context_len\":";
+  if (progress_kind && row.context_len != 0) {
+    append_u64(row.context_len, out);
+  } else {
+    out += "null";
+  }
+  out += ",\"dtype\":";
+  if (progress_kind) {
+    out += "\"f32\"";
+  } else {
+    out += "null";
+  }
+  out += ",\"page_count\":";
+  if (progress_kind) {
+    out.push_back('0');
+  } else {
+    out += "null";
+  }
+  out += ",\"predicted_ns\":";
+  if ((progress_kind || kind == TransitionKind::device_ready) &&
+      row.predicted_ns != 0) {
+    append_u64(row.predicted_ns, out);
+  } else {
+    out += "null";
+  }
+  out += ",\"query_len\":";
+  if (progress_kind && row.query_len != 0) {
+    append_u64(row.query_len, out);
+  } else {
+    out += "null";
+  }
+  out.push_back('}');
+
+  out += ",\"schema\":";
+  append_u64(kTraceSchemaVersion, out);
+  out += ",\"seq\":";
+  append_u64(row.seq, out);
+  out += ",\"slots\":";
+  append_nullable_u64(row.slots, out);
+  out += ",\"status\":";
+  append_json_string(status_name(row.status), out);
+  out += ",\"time_ns\":";
+  append_u64(row.time_ns, out);
+  out.push_back('}');
 }
 
 [[nodiscard]] Result<void> decode_accounting(const Json &accounting,
@@ -801,7 +932,10 @@ Result<std::string> encode_row(const Transition &row) {
   if (!is_known_status(row.status)) {
     return fail<std::string>(invalid("trace: unknown status"));
   }
-  return ok(canonical_json(encoding_for_row(row)));
+  std::string line;
+  line.reserve(kInitialRowCapacity);
+  append_row_json(row, line);
+  return ok(std::move(line));
 }
 
 Result<Transition> decode_row(std::string_view line) {
@@ -1337,6 +1471,7 @@ std::string MemorySink::jsonl() const {
 std::string MemorySink::digest() const { return sha256_hex(jsonl()); }
 
 JsonlSink::JsonlSink(std::string path) : path_(std::move(path)) {
+  line_.reserve(kInitialRowCapacity);
   output_.open(path_, std::ios::binary | std::ios::trunc);
   if (!output_) {
     failed_ = true;
@@ -1348,26 +1483,27 @@ Result<void> JsonlSink::append(const Transition &row) {
     dropped_ = true;
     return fail<void>(Error(StatusCode::io_error, "trace: sink unavailable"));
   }
-  auto encoded = encode_row(row);
-  if (!encoded) {
+  if (!is_known_status(row.status)) {
     failed_ = true;
-    return fail<void>(encoded.error());
+    return fail<void>(invalid("trace: unknown status"));
   }
-  const std::string line = encoded.value() + "\n";
-  if (line.size() > kMaxTraceRowBytes) {
+  line_.clear();
+  append_row_json(row, line_);
+  line_.push_back('\n');
+  if (line_.size() > kMaxTraceRowBytes) {
     failed_ = true;
     dropped_ = true;
     return fail<void>(
         Error(StatusCode::resource_exhausted, "trace: row too large"));
   }
-  output_.write(line.data(), static_cast<std::streamsize>(line.size()));
+  output_.write(line_.data(), static_cast<std::streamsize>(line_.size()));
   if (!output_) {
     failed_ = true;
     dropped_ = true;
     return fail<void>(Error(StatusCode::io_error, "trace: write failed"));
   }
   hash_.update(std::span<const std::uint8_t>(
-      reinterpret_cast<const std::uint8_t *>(line.data()), line.size()));
+      reinterpret_cast<const std::uint8_t *>(line_.data()), line_.size()));
   hash_started_ = true;
   ++rows_;
   return ok();
