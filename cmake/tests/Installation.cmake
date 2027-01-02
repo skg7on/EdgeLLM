@@ -60,6 +60,9 @@ edgellm_add_install_test(T-M1-06 installed_generate.cmake integration
 edgellm_add_named_install_test(T-M2-06.tiny_cli engine_cli.cmake integration
   "-DEDGELLM_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
   "-DEDGELLM_MLX_ENABLED=${EDGELLM_MLX}")
+edgellm_add_named_install_test(T-M2-06.probe probe.cmake integration
+  "-DEDGELLM_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+  "-DEDGELLM_MLX_ENABLED=${EDGELLM_MLX}")
 if(EDGELLM_MLX)
   edgellm_add_install_test(T-M0-02 mlx_installed.cmake "integration;mlx"
     ${_edgellm_bundle_args})

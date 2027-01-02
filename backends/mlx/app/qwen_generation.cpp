@@ -31,6 +31,7 @@
 #include "cache/dense_cache.hpp"
 #include "model/decoder.hpp"
 #include "model/manifest_parse.hpp"
+#include "model/qwen_profile.hpp"
 #include "model/sha256.hpp"
 #include "model/spec.hpp"
 #include "model/weights.hpp"
@@ -165,286 +166,6 @@ std::pair<std::string, std::string> cache_kv_digests(const DenseCache &cache,
   }
 }
 
-Status validate_profile(const LocalRecipe &recipe,
-                        std::span<const TokenId> prompt,
-                        std::uint32_t max_new_tokens,
-                        std::uint32_t prefill_chunk_size) {
-  if (recipe.tiny) {
-    return fail<void>(unsupported("generation: verified Qwen recipe required"));
-  }
-  const ModelSpec &spec = recipe.spec;
-  DType expected_scales = DType::float16;
-  if (spec.architecture == Architecture::qwen2) {
-    if (spec.vocab_size != 151936 || spec.hidden_size != 1536 ||
-        spec.num_hidden_layers != 28 || spec.num_attention_heads != 12 ||
-        spec.num_key_value_heads != 2 || spec.head_dim != 128 ||
-        spec.intermediate_size != 8960 || !spec.attention_bias ||
-        spec.qk_norm || !spec.tie_word_embeddings ||
-        spec.max_position_embeddings < kQwen25QualificationCap) {
-      return fail<void>(
-          unsupported("model: unsupported Qwen2.5 execution profile"));
-    }
-    expected_scales = DType::float16;
-  } else if (spec.architecture == Architecture::qwen3) {
-    if (spec.vocab_size != 151936 || spec.hidden_size != 2560 ||
-        spec.num_hidden_layers != 36 || spec.num_attention_heads != 32 ||
-        spec.num_key_value_heads != 8 || spec.head_dim != 128 ||
-        spec.intermediate_size != 9728 || spec.attention_bias ||
-        !spec.qk_norm || !spec.tie_word_embeddings ||
-        spec.max_position_embeddings < kQwen3QualificationCap) {
-      return fail<void>(
-          unsupported("model: unsupported Qwen3 execution profile"));
-    }
-    expected_scales = DType::bfloat16;
-  } else {
-    return fail<void>(unsupported("model: unsupported architecture"));
-  }
-  if (spec.quantization.mode != QuantMode::affine ||
-      spec.quantization.bits != 4 || spec.quantization.group_size != 64 ||
-      spec.quantization.pack_order != PackOrder::low_nibble_first ||
-      spec.quantization.word_dtype != DType::uint32 ||
-      spec.quantization.scales_dtype != expected_scales ||
-      spec.quantization.biases_dtype != expected_scales) {
-    return fail<void>(
-        unsupported("model: unsupported Qwen quantization profile"));
-  }
-  for (const TokenId token : prompt) {
-    if (token < 0 || static_cast<std::uint64_t>(token) >= spec.vocab_size) {
-      return fail<void>(invalid("generation: token id out of vocabulary"));
-    }
-  }
-  if (prompt.empty()) {
-    return fail<void>(invalid("generation: prompt must not be empty"));
-  }
-  if (prompt.size() > kQwen25QualificationCap) {
-    return fail<void>(
-        invalid("generation: prompt exceeds the qualification context limit"));
-  }
-  if (max_new_tokens > 0 && static_cast<std::uint64_t>(max_new_tokens) - 1 >
-                                kQwen25QualificationCap - prompt.size()) {
-    return fail<void>(invalid(
-        "generation: prompt plus output exceeds the qualification context "
-        "limit"));
-  }
-  // Only full prefill and the advertised chunk envelopes are supported. The
-  // short-chunk schedules below this envelope exhibit an MLX SDPA precision
-  // cliff; reject them explicitly instead of silently using full prefill.
-  if (prefill_chunk_size != 0 && prefill_chunk_size < prompt.size()) {
-    const std::size_t chunk = prefill_chunk_size;
-    const std::size_t chunks = (prompt.size() + chunk - 1) / chunk;
-    const std::size_t last =
-        prompt.size() % chunk == 0 ? chunk : prompt.size() % chunk;
-    const bool small_prompt = prompt.size() <= 8 && chunks <= 4;
-    const bool advertised = chunks <= 4 && chunk >= 32 && last >= 32;
-    if (!small_prompt && !advertised) {
-      return fail<void>(
-          unsupported("generation: unsupported prefill chunk schedule"));
-    }
-  }
-  return ok();
-}
-
-Status check_array(const mlx::core::array &array, mlx::core::Dtype dtype,
-                   std::initializer_list<int> shape, const std::string &label) {
-  if (array.dtype() != dtype) {
-    return fail<void>(
-        internal("model: " + label + ": unexpected tensor dtype"));
-  }
-  const mlx::core::Shape &actual = array.shape();
-  if (actual.size() != shape.size()) {
-    return fail<void>(internal("model: " + label + ": unexpected tensor rank"));
-  }
-  std::size_t index = 0;
-  for (const int dimension : shape) {
-    if (actual[index] != dimension) {
-      return fail<void>(
-          internal("model: " + label + ": unexpected tensor shape"));
-    }
-    ++index;
-  }
-  return ok();
-}
-
-Status validate_model(const MlxModel &model, const MlxWeights &weights) {
-  const ModelSpec &spec = model.spec;
-  const mlx::core::Dtype weight_dtype =
-      backend_dtype(spec.quantization.scales_dtype);
-  const int hidden = static_cast<int>(spec.hidden_size);
-  const int attention_width =
-      static_cast<int>(spec.num_attention_heads * spec.head_dim);
-  const int kv_width =
-      static_cast<int>(spec.num_key_value_heads * spec.head_dim);
-  const int packed_hidden =
-      static_cast<int>(spec.hidden_size * spec.quantization.bits / 32);
-  const int packed_attention =
-      static_cast<int>(attention_width * spec.quantization.bits / 32);
-  const int packed_intermediate =
-      static_cast<int>(spec.intermediate_size * spec.quantization.bits / 32);
-  const int hidden_groups =
-      static_cast<int>(spec.hidden_size / spec.quantization.group_size);
-  const int attention_groups =
-      static_cast<int>(attention_width / spec.quantization.group_size);
-  const int intermediate_groups =
-      static_cast<int>(spec.intermediate_size / spec.quantization.group_size);
-
-  if (auto status = check_array(model.embedding, weight_dtype,
-                                {static_cast<int>(spec.vocab_size), hidden},
-                                "model.embed_tokens");
-      !status) {
-    return status;
-  }
-  if (auto status = check_array(model.final_norm_w, weight_dtype, {hidden},
-                                "model.norm.weight");
-      !status) {
-    return status;
-  }
-  const mlx::core::array *embedding = weights.find("model.embed_tokens.weight");
-  const mlx::core::array *lm_head = weights.find("lm_head.weight");
-  if (embedding == nullptr || lm_head == nullptr || lm_head != embedding) {
-    return fail<void>(
-        internal("model: tied lm_head.weight does not resolve to embedding"));
-  }
-  if (!model.lm_head_weight.has_value() || !model.lm_head_scales.has_value() ||
-      !model.lm_head_biases.has_value()) {
-    return fail<void>(
-        internal("model: tied packed embedding projection is missing"));
-  }
-  if (auto status = check_array(
-          *model.lm_head_weight, mlx::core::uint32,
-          {static_cast<int>(spec.vocab_size), packed_hidden}, "lm_head.weight");
-      !status) {
-    return status;
-  }
-  if (auto status = check_array(
-          *model.lm_head_scales, weight_dtype,
-          {static_cast<int>(spec.vocab_size), hidden_groups}, "lm_head.scales");
-      !status) {
-    return status;
-  }
-  if (auto status = check_array(
-          *model.lm_head_biases, weight_dtype,
-          {static_cast<int>(spec.vocab_size), hidden_groups}, "lm_head.biases");
-      !status) {
-    return status;
-  }
-  if (model.layers.size() != spec.num_hidden_layers) {
-    return fail<void>(internal("model: unexpected layer count"));
-  }
-  for (std::size_t layer_index = 0; layer_index < model.layers.size();
-       ++layer_index) {
-    const std::string prefix = "layers." + std::to_string(layer_index) + ".";
-    const MlxModel::Layer &layer = model.layers[layer_index];
-    auto check_linear = [&](const std::string &name,
-                            const mlx_backend::QuantizedLinear &linear,
-                            int rows, int packed_cols, int groups) -> Status {
-      if (auto status =
-              check_array(linear.weight, mlx::core::uint32, {rows, packed_cols},
-                          prefix + name + ".weight");
-          !status) {
-        return status;
-      }
-      if (auto status = check_array(linear.scales, weight_dtype, {rows, groups},
-                                    prefix + name + ".scales");
-          !status) {
-        return status;
-      }
-      return check_array(linear.biases, weight_dtype, {rows, groups},
-                         prefix + name + ".biases");
-    };
-    if (auto status = check_array(layer.attn_norm_w, weight_dtype, {hidden},
-                                  prefix + "attn_norm");
-        !status) {
-      return status;
-    }
-    if (auto status = check_array(layer.ffn_norm_w, weight_dtype, {hidden},
-                                  prefix + "ffn_norm");
-        !status) {
-      return status;
-    }
-    if (spec.qk_norm) {
-      if (!layer.q_norm_w.has_value() || !layer.k_norm_w.has_value()) {
-        return fail<void>(internal("model: Q/K norms are required"));
-      }
-      if (auto status =
-              check_array(*layer.q_norm_w, weight_dtype,
-                          {static_cast<int>(spec.head_dim)}, prefix + "q_norm");
-          !status) {
-        return status;
-      }
-      if (auto status =
-              check_array(*layer.k_norm_w, weight_dtype,
-                          {static_cast<int>(spec.head_dim)}, prefix + "k_norm");
-          !status) {
-        return status;
-      }
-    } else if (layer.q_norm_w.has_value() || layer.k_norm_w.has_value()) {
-      return fail<void>(internal("model: unexpected Q/K norms"));
-    }
-    if (spec.attention_bias) {
-      if (!layer.q_bias.has_value() || !layer.k_bias.has_value() ||
-          !layer.v_bias.has_value()) {
-        return fail<void>(internal("model: Q/K/V biases are required"));
-      }
-      if (auto status = check_array(*layer.q_bias, weight_dtype,
-                                    {attention_width}, prefix + "q_bias");
-          !status) {
-        return status;
-      }
-      if (auto status = check_array(*layer.k_bias, weight_dtype, {kv_width},
-                                    prefix + "k_bias");
-          !status) {
-        return status;
-      }
-      if (auto status = check_array(*layer.v_bias, weight_dtype, {kv_width},
-                                    prefix + "v_bias");
-          !status) {
-        return status;
-      }
-    } else if (layer.q_bias.has_value() || layer.k_bias.has_value() ||
-               layer.v_bias.has_value()) {
-      return fail<void>(internal("model: unexpected Q/K/V biases"));
-    }
-    if (auto status = check_linear("q_proj", layer.q_proj, attention_width,
-                                   packed_hidden, hidden_groups);
-        !status) {
-      return status;
-    }
-    if (auto status = check_linear("k_proj", layer.k_proj, kv_width,
-                                   packed_hidden, hidden_groups);
-        !status) {
-      return status;
-    }
-    if (auto status = check_linear("v_proj", layer.v_proj, kv_width,
-                                   packed_hidden, hidden_groups);
-        !status) {
-      return status;
-    }
-    if (auto status = check_linear("o_proj", layer.o_proj, hidden,
-                                   packed_attention, attention_groups);
-        !status) {
-      return status;
-    }
-    if (auto status = check_linear("gate_proj", layer.gate_proj,
-                                   static_cast<int>(spec.intermediate_size),
-                                   packed_hidden, hidden_groups);
-        !status) {
-      return status;
-    }
-    if (auto status = check_linear("up_proj", layer.up_proj,
-                                   static_cast<int>(spec.intermediate_size),
-                                   packed_hidden, hidden_groups);
-        !status) {
-      return status;
-    }
-    if (auto status = check_linear("down_proj", layer.down_proj, hidden,
-                                   packed_intermediate, intermediate_groups);
-        !status) {
-      return status;
-    }
-  }
-  return ok();
-}
-
 Result<TokenId> sample_logits(const mlx::core::array &logits,
                               std::uint32_t vocab_size,
                               const SamplingOptions &sampling,
@@ -470,12 +191,12 @@ Result<TokenId> sample_logits(const mlx::core::array &logits,
 
 Status validate_qwen_model(const mlx_backend::MlxModel &model,
                            const MlxWeights &weights) {
-  return validate_model(model, weights);
+  return mlx_backend::validate_bound_model(model, weights);
 }
 
 Status validate_qwen25_model(const mlx_backend::MlxModel &model,
                              const MlxWeights &weights) {
-  return validate_model(model, weights);
+  return mlx_backend::validate_bound_model(model, weights);
 }
 
 Result<GenerationRun>
@@ -486,8 +207,8 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
                     const std::function<bool()> &is_cancelled,
                     const QwenGenerationObserver *observer) {
   (void)root;
-  if (auto status = validate_profile(recipe, prompt, options.max_new_tokens,
-                                     options.prefill_chunk_size);
+  if (auto status = mlx_backend::validate_request(
+          recipe, prompt, options.max_new_tokens, options.prefill_chunk_size);
       !status) {
     return fail<GenerationRun>(status.error());
   }
@@ -539,19 +260,11 @@ run_qwen_generation(const ModelRoot &root, const LocalRecipe &recipe,
     return fail_run(model_result.error());
   }
   MlxModel model = std::move(model_result.value());
-  if (auto status = validate_model(model, weights); !status) {
+  if (auto status = mlx_backend::validate_bound_model(model, weights);
+      !status) {
     return fail_run(status.error());
   }
-  auto embedding_bytes =
-      checked_mul(static_cast<std::uint64_t>(model.spec.vocab_size),
-                  static_cast<std::uint64_t>(model.spec.hidden_size),
-                  "generation embedding table");
-  if (embedding_bytes) {
-    embedding_bytes =
-        checked_mul(embedding_bytes.value(),
-                    dtype_size(model.spec.quantization.scales_dtype),
-                    "generation embedding table");
-  }
+  auto embedding_bytes = mlx_backend::embedding_bytes(model.spec);
   if (!embedding_bytes) {
     return fail_run(embedding_bytes.error());
   }

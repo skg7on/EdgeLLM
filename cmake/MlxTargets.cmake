@@ -48,6 +48,7 @@ edgellm_add_mlx_executable(edgellm_mlx_memory_probe edgellm-mlx-memory-probe
 add_library(edgellm_mlx_registration STATIC
   backends/mlx/registration.cpp
   backends/mlx/model/decoder.cpp
+  backends/mlx/model/qwen_profile.cpp
   backends/mlx/model/linear.cpp
   backends/mlx/model/attention.cpp
   backends/mlx/model/qwen2.cpp
