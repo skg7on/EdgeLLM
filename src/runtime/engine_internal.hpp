@@ -343,6 +343,15 @@ public:
   [[nodiscard]] static std::optional<NegotiatedProfile>
   negotiated_profile(const Engine &engine) noexcept;
 
+  // Test-only built-in registrar override for the public Engine::create. The
+  // hook is process-global and returns the same typed Result as
+  // register_builtins. Production leaves it unset; the injection seam stays
+  // out of the public header.
+  using BuiltinRegistrar = Result<void> (*)(BackendRegistry &);
+  static void
+  set_builtin_registrar_for_test(BuiltinRegistrar registrar) noexcept;
+  [[nodiscard]] static BuiltinRegistrar builtin_registrar_for_test() noexcept;
+
   // Test seams. They observe the owner and the request table without changing
   // lifecycle behavior, so a regression can order a release against a truly
   // idle owner instead of racing a sleep.

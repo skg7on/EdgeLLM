@@ -44,6 +44,32 @@ The lifecycle is `unloaded -> loaded -> closing -> drained`.
   lease. A timed-out shutdown retains all live handles and charges; retry it
   after the blocking condition clears.
 
+## Shutdown timeout ownership and retry
+
+`shutdown(timeout)` closes admission and wakes blocked readers immediately, but
+a timeout is never a release. While an accepted command awaits a real fence,
+the engine, worker, every physical identity (device, model, source, destination,
+plan, event and grant) and every ledger charge stay live; the timeout returns
+`timeout` and leaves the engine in `closing` while the owner keeps retrying.
+
+The caller owns the retry:
+
+1. Retain all objects needed for a retry: the engine, the worker thread and
+   every outstanding request handle and charge. Never detach a reader, force
+   free backend resources or transparently replay the request.
+2. Remove the blocking condition (for example release the held fence and drop
+   any consumed request handle), then call `shutdown` again. Repeated calls are
+   idempotent: they join once and release each model and device handle exactly
+   once, model before device.
+3. If neither a completed drain nor verified context destruction is achievable,
+   stop admitting service and terminate the process under supervision without
+   unwinding live backend resources. An ordinary drain is not destruction proof;
+   a lost fence stays quarantined until verified teardown.
+
+Cancellation and shutdown both produce exactly one terminal: cancellation
+winning before shutdown yields a `cancelled` terminal, and shutdown alone yields
+a `shutdown` terminal (`cancelled` status).
+
 ## Threading contract
 
 Serialize setup on the caller. Do not call `create`, `load_model` or

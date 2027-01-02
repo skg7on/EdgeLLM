@@ -552,6 +552,30 @@ set_tests_properties(T-M2-06.api PROPERTIES
   LABELS "integration;unit"
   TIMEOUT 120)
 
+# The M2.06 retryable shutdown and bounded mock lifetime qualification. The
+# mock table is wrapped with a test-only poll barrier; one binary serves the
+# held-fence shutdown case and the 100-cycle lifetime case.
+add_executable(edgellm_m2_06_shutdown tests/integration/shutdown.cpp)
+edgellm_configure_cxx(edgellm_m2_06_shutdown PRIVATE)
+target_link_libraries(edgellm_m2_06_shutdown PRIVATE edgellm_builtins_portable)
+target_include_directories(edgellm_m2_06_shutdown PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+target_compile_definitions(edgellm_m2_06_shutdown PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+edgellm_use_json(edgellm_m2_06_shutdown)
+
+add_test(NAME T-M2-06.shutdown
+  COMMAND edgellm_m2_06_shutdown shutdown)
+set_tests_properties(T-M2-06.shutdown PROPERTIES
+  LABELS "integration;fault"
+  TIMEOUT 120)
+
+add_test(NAME T-M2-06.cycles
+  COMMAND edgellm_m2_06_shutdown cycles)
+set_tests_properties(T-M2-06.cycles PROPERTIES
+  LABELS "integration;unit"
+  TIMEOUT 180)
+
 find_program(EDGELLM_CLANG_FORMAT NAMES clang-format)
 if(EDGELLM_CLANG_FORMAT)
   add_test(NAME T-M0-01.format

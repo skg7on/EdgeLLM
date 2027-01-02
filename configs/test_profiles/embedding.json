@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "engine": {
+    "backend": "mock",
+    "application_bytes": 67108864,
+    "context": 64,
+    "seed": 2306
+  },
+  "cycles": {
+    "count": 100,
+    "prompt": [1, 2, 3],
+    "output_cap": 2
+  }
+}

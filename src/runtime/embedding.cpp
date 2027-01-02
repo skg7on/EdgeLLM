@@ -121,7 +121,11 @@ Result<ModelConfig> ModelConfig::from(std::string root, KvPrecision kv) {
 
 Result<std::unique_ptr<Engine>> Engine::create(EngineConfig config) {
   BackendRegistry registry;
-  if (auto registered = register_builtins(registry); !registered) {
+  const EngineAccess::BuiltinRegistrar registrar =
+      EngineAccess::builtin_registrar_for_test();
+  const Result<void> registered =
+      registrar != nullptr ? registrar(registry) : register_builtins(registry);
+  if (!registered) {
     return fail<std::unique_ptr<Engine>>(registered.error());
   }
   // Resolve the explicit backend ID against the built-in registry now; there

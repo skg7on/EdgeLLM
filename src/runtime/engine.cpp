@@ -4021,6 +4021,22 @@ EngineAccess::negotiated_profile(const Engine &engine) noexcept {
   return engine.impl_->negotiated_profile;
 }
 
+namespace {
+
+std::atomic<EngineAccess::BuiltinRegistrar> g_builtin_registrar{nullptr};
+
+} // namespace
+
+void EngineAccess::set_builtin_registrar_for_test(
+    BuiltinRegistrar registrar) noexcept {
+  g_builtin_registrar.store(registrar, std::memory_order_release);
+}
+
+EngineAccess::BuiltinRegistrar
+EngineAccess::builtin_registrar_for_test() noexcept {
+  return g_builtin_registrar.load(std::memory_order_acquire);
+}
+
 Result<std::unique_ptr<Engine>>
 EngineAccess::start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
                             execution::BackendConfig config) {
