@@ -124,16 +124,19 @@ int run_qualify(int argc, char **argv) {
   std::uint64_t total_attempts = 0;
   std::uint64_t total_rejected = 0;
   std::uint64_t total_skipped = 0;
+  std::uint64_t total_empty_polls = 0;
   std::uint64_t total_generated = 0;
   for (const SeedResult &seed : combined.seeds) {
     total_attempts += seed.attempts;
     total_rejected += seed.rejected;
     total_skipped += seed.skipped;
+    total_empty_polls += seed.empty_polls;
     total_generated += seed.generated_events;
   }
   document["attempts"] = total_attempts;
   document["rejected"] = total_rejected;
   document["skipped"] = total_skipped;
+  document["empty_polls"] = total_empty_polls;
   document["generated_events"] = total_generated;
   document["qualifies"] = combined.qualifies;
   document["ok"] = combined.ok;
@@ -147,6 +150,7 @@ int run_qualify(int argc, char **argv) {
     entry["attempts"] = seed.attempts;
     entry["rejected"] = seed.rejected;
     entry["skipped"] = seed.skipped;
+    entry["empty_polls"] = seed.empty_polls;
     entry["generated_events"] = seed.generated_events;
     entry["episodes"] = seed.episodes;
     entry["input_digest"] = seed.input_digest;
@@ -217,10 +221,15 @@ int run_replay(int argc, char **argv) {
   }
   const Scenario &scenario = fixture.value().first;
   const FailureSignature &signature = fixture.value().second;
-  if (!scenario.injections.empty()) {
+  const bool failure_bound =
+      !scenario.injections.empty() || !signature.differing_field.empty() ||
+      !signature.phase.empty() || signature.target_arrival != 0 ||
+      signature.code != Code::invalid_transition;
+  if (failure_bound) {
     std::string detail;
     const bool reproduced = reproduces_failure(scenario, signature, &detail);
-    std::printf("replay: injected_failure_reproduced=%d\n", reproduced ? 1 : 0);
+    std::printf("replay: failure_reproduced=%d detail=%s\n", reproduced ? 1 : 0,
+                detail.c_str());
     return reproduced ? 1 : 0;
   }
   for (const Episode &episode : scenario.episodes) {
@@ -272,12 +281,22 @@ int run_minimize(int argc, char **argv) {
     std::fprintf(stderr, "minimize: cannot write output\n");
     return 2;
   }
-  // A successful reduction exits 0 only if replay of its output returns the
-  // original failure.
+  // A successful reduction exits 0 only if the serialized output written to
+  // disk decodes and reproduces the original failure.
   std::string detail;
-  const bool verified = reduced.value().reduction_complete &&
-                        reproduces_failure(reduced.value().minimized,
-                                           reduced.value().signature, &detail);
+  const auto written_text = read_text(out_path);
+  auto decoded = decode_fixture(written_text, profile);
+  bool decoded_reproduces = false;
+  if (decoded) {
+    decoded_reproduces = reproduces_failure(decoded.value().first,
+                                            decoded.value().second, &detail);
+    if (!(decoded.value().second == reduced.value().signature)) {
+      decoded_reproduces = false;
+      detail = "signature mismatch";
+    }
+  }
+  const bool verified =
+      reduced.value().reduction_complete && decoded_reproduces;
   std::printf("minimize: actions=%zu reproduces=%d complete=%d\n",
               reduced.value().minimized.episodes.empty()
                   ? 0

@@ -136,6 +136,20 @@ Checker::RequestState *Checker::find_request(std::uint64_t ordinal) {
   return found == requests_.end() ? nullptr : &found->second;
 }
 
+std::optional<Violation>
+Checker::require_request_identity(const Transition &transition,
+                                  RequestState *&out) {
+  out = find_request(transition.request);
+  if (out == nullptr) {
+    return fail(Code::unknown_request, transition);
+  }
+  if (transition.slot != out->slot ||
+      transition.generation != out->generation) {
+    return fail(Code::wrong_proof_identity, transition);
+  }
+  return std::nullopt;
+}
+
 Checker::CommandState *Checker::find_command(std::uint64_t request,
                                              std::uint64_t command) {
   const auto found = commands_.find({request, command});
@@ -250,9 +264,9 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     break;
   }
   case TransitionKind::reserve: {
-    RequestState *request = find_request(t.request);
-    if (request == nullptr) {
-      return fail(Code::unknown_request, t);
+    RequestState *request = nullptr;
+    if (auto violation = require_request_identity(t, request)) {
+      return violation;
     }
     if (request->terminal) {
       return fail(Code::invalid_transition, t);
@@ -284,15 +298,15 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     break;
   }
   case TransitionKind::submit_accepted: {
-    RequestState *request = find_request(t.request);
-    if (request == nullptr) {
-      return fail(Code::unknown_request, t);
+    RequestState *request = nullptr;
+    if (auto violation = require_request_identity(t, request)) {
+      return violation;
     }
-    if (request->slot != t.slot || request->generation != t.generation ||
-        request->terminal || t.epoch == 0 || t.command == 0 ||
-        t.allocation == 0) {
+    if (request->terminal || t.epoch == 0 || t.command == 0 ||
+        t.allocation == 0 || t.device == 0) {
       return fail(Code::invalid_transition, t);
     }
+    known_devices_.insert(t.device);
     if (commands_.count({t.request, t.command}) != 0) {
       return fail(Code::invalid_transition, t);
     }
@@ -346,6 +360,7 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     command.allocation = t.allocation;
     command.allocation_generation = t.allocation_generation;
     command.device = t.device;
+    command.claimed = true;
     command.bound = true;
     command.accepted = true;
     commands_.emplace(std::make_pair(t.request, t.command), command);
@@ -355,9 +370,9 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
   case TransitionKind::cancel:
   case TransitionKind::deadline:
   case TransitionKind::preempt: {
-    const RequestState *request = find_request(t.request);
-    if (request == nullptr) {
-      return fail(Code::unknown_request, t);
+    RequestState *request = nullptr;
+    if (auto violation = require_request_identity(t, request)) {
+      return violation;
     }
     if (request->terminal) {
       return fail(Code::invalid_transition, t);
@@ -365,9 +380,9 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     break;
   }
   case TransitionKind::progress: {
-    RequestState *request = find_request(t.request);
-    if (request == nullptr) {
-      return fail(Code::unknown_request, t);
+    RequestState *request = nullptr;
+    if (auto violation = require_request_identity(t, request)) {
+      return violation;
     }
     if (t.cursor_after.emitted != request->cursor.emitted) {
       return fail(Code::invalid_transition, t);
@@ -379,9 +394,9 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     break;
   }
   case TransitionKind::emit: {
-    RequestState *request = find_request(t.request);
-    if (request == nullptr) {
-      return fail(Code::unknown_request, t);
+    RequestState *request = nullptr;
+    if (auto violation = require_request_identity(t, request)) {
+      return violation;
     }
     if (request->terminal) {
       return fail(Code::emission_after_terminal, t);
@@ -407,9 +422,9 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     break;
   }
   case TransitionKind::publish_terminal: {
-    RequestState *request = find_request(t.request);
-    if (request == nullptr) {
-      return fail(Code::unknown_request, t);
+    RequestState *request = nullptr;
+    if (auto violation = require_request_identity(t, request)) {
+      return violation;
     }
     if (request->terminal) {
       return fail(Code::duplicate_terminal, t);
@@ -420,24 +435,22 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     break;
   }
   case TransitionKind::deliver: {
-    if (find_request(t.request) == nullptr) {
-      return fail(Code::unknown_request, t);
+    RequestState *request = nullptr;
+    if (auto violation = require_request_identity(t, request)) {
+      return violation;
     }
+    (void)request;
     break;
   }
   case TransitionKind::fence: {
-    if (find_request(t.request) == nullptr) {
-      return fail(Code::unknown_request, t);
+    RequestState *request = nullptr;
+    if (auto violation = require_request_identity(t, request)) {
+      return violation;
+    }
+    if (t.command == 0) {
+      return fail(Code::wrong_proof_identity, t);
     }
     CommandState *command = find_command(t.request, t.command);
-    if (command == nullptr && t.command == 0 && t.epoch != 0) {
-      for (auto &[key, candidate] : commands_) {
-        if (key.first == t.request && candidate.epoch == t.epoch) {
-          command = &candidate;
-          break;
-        }
-      }
-    }
     if (command == nullptr || command->epoch != t.epoch) {
       return fail(Code::wrong_proof_identity, t);
     }
@@ -447,7 +460,7 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     if (command->fenced || command->resolved) {
       return fail(Code::invalid_transition, t);
     }
-    if (!command->accepted || !command->bound) {
+    if (!command->claimed || !command->accepted || !command->bound) {
       return fail(Code::wrong_proof_identity, t);
     }
     AllocationState *allocation = find_allocation(command->allocation);
@@ -461,7 +474,8 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     // command, its generation and device, and the proof's own identity fields.
     if (t.allocation != command->allocation ||
         t.allocation_generation != command->allocation_generation ||
-        t.device != command->device || t.proof_allocation != allocation->id ||
+        t.device != command->device || command->device != allocation->device ||
+        t.proof_allocation != allocation->id ||
         t.proof_generation != allocation->generation ||
         t.proof_device != allocation->device) {
       return fail(Code::wrong_proof_identity, t, command->allocation);
@@ -475,12 +489,17 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     break;
   }
   case TransitionKind::submit_proof: {
-    if (find_request(t.request) == nullptr) {
-      return fail(Code::unknown_request, t);
+    RequestState *request = nullptr;
+    if (auto violation = require_request_identity(t, request)) {
+      return violation;
     }
+    (void)request;
     CommandState *command = find_command(t.request, t.command);
     if (command == nullptr || command->epoch != t.epoch || command->resolved ||
         command->fenced) {
+      return fail(Code::wrong_proof_identity, t);
+    }
+    if (!command->claimed) {
       return fail(Code::wrong_proof_identity, t);
     }
     if (command->accepted) {
@@ -493,9 +512,11 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     break;
   }
   case TransitionKind::complete: {
-    if (find_request(t.request) == nullptr) {
-      return fail(Code::unknown_request, t);
+    RequestState *request = nullptr;
+    if (auto violation = require_request_identity(t, request)) {
+      return violation;
     }
+    (void)request;
     CommandState *command = find_command(t.request, t.command);
     if (command == nullptr) {
       return fail(Code::unknown_command, t);
@@ -516,6 +537,15 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     AllocationState *allocation = find_allocation(t.allocation);
     if (allocation == nullptr) {
       return fail(Code::unknown_allocation, t, t.allocation);
+    }
+    if (t.request != 0) {
+      RequestState *request = nullptr;
+      if (auto violation = require_request_identity(t, request)) {
+        return violation;
+      }
+      if (allocation->request != 0 && allocation->request != t.request) {
+        return fail(Code::wrong_proof_identity, t, t.allocation);
+      }
     }
     if (allocation->freed) {
       return fail(Code::duplicate_free, t, t.allocation);
@@ -539,6 +569,9 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     if (allocation->freed) {
       return fail(Code::duplicate_free, t, t.allocation);
     }
+    if (t.device != 0 && allocation->device != t.device) {
+      return fail(Code::wrong_proof_identity, t, t.allocation);
+    }
     allocation->close_refused = true;
     break;
   }
@@ -546,6 +579,18 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     AllocationState *allocation = find_allocation(t.allocation);
     if (allocation == nullptr) {
       return fail(Code::unknown_allocation, t, t.allocation);
+    }
+    if (t.device != 0 && allocation->device != t.device) {
+      return fail(Code::wrong_proof_identity, t, t.allocation);
+    }
+    if (t.request != 0) {
+      RequestState *request = nullptr;
+      if (auto violation = require_request_identity(t, request)) {
+        return violation;
+      }
+      if (allocation->request != 0 && allocation->request != t.request) {
+        return fail(Code::wrong_proof_identity, t, t.allocation);
+      }
     }
     if (allocation->freed) {
       if (allocation->teardown_freed) {
@@ -570,6 +615,18 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     AllocationState *allocation = find_allocation(t.allocation);
     if (allocation == nullptr) {
       return fail(Code::unknown_allocation, t, t.allocation);
+    }
+    if (t.request != 0) {
+      RequestState *request = nullptr;
+      if (auto violation = require_request_identity(t, request)) {
+        return violation;
+      }
+      if (allocation->request != 0 && allocation->request != t.request) {
+        return fail(Code::wrong_proof_identity, t, t.allocation);
+      }
+    }
+    if (t.device != 0 && allocation->device != t.device) {
+      return fail(Code::wrong_proof_identity, t, t.allocation);
     }
     if (allocation->freed) {
       return fail(Code::duplicate_free, t, t.allocation);
@@ -599,28 +656,31 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     break;
   }
   case TransitionKind::rollback_no_work: {
-    RequestState *request = find_request(t.request);
-    if (request == nullptr) {
-      return fail(Code::unknown_request, t);
+    RequestState *request = nullptr;
+    if (auto violation = require_request_identity(t, request)) {
+      return violation;
     }
     if ((t.proof & proof_proven_no_work) == 0) {
       return fail(Code::reclaim_without_proof, t);
     }
-    if (CommandState *command = find_command(t.request, t.command);
-        command != nullptr && command->epoch == t.epoch) {
-      if (command->fenced || command->resolved) {
+    if (t.command != 0) {
+      CommandState *command = find_command(t.request, t.command);
+      if (command == nullptr || command->epoch != t.epoch ||
+          !command->claimed) {
+        return fail(Code::wrong_proof_identity, t);
+      }
+      // A proven no-work rollback is only valid before any transfer. An
+      // accepted command proves a write transferred, so it cannot release its
+      // lease through rollback.
+      if (command->accepted || command->bound || command->fenced ||
+          command->resolved) {
         return fail(Code::invalid_transition, t);
       }
+      if (leases_ == 0) {
+        return fail(Code::lease_underflow, t);
+      }
       command->resolved = true;
-      if (command->bound) {
-        AllocationState *allocation = find_allocation(command->allocation);
-        if (allocation != nullptr && allocation->leases > 0) {
-          allocation->leases -= 1;
-        }
-      }
-      if (leases_ > 0) {
-        leases_ -= 1;
-      }
+      leases_ -= 1;
       break;
     }
     GrantState *grant = find_open_grant(*request, t.epoch);
@@ -652,10 +712,32 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     if (t.proof_device == 0) {
       return fail(Code::wrong_proof_identity, t);
     }
+    if (known_devices_.count(t.proof_device) == 0) {
+      return fail(Code::wrong_proof_identity, t);
+    }
     for (auto &[key, command] : commands_) {
       (void)key;
       if (command.fenced || command.resolved) {
         continue;
+      }
+      std::uint64_t device = command.device;
+      if (command.bound) {
+        AllocationState *allocation = find_allocation(command.allocation);
+        if (allocation == nullptr) {
+          return fail(Code::unknown_allocation, t, command.allocation);
+        }
+        if (allocation->freed) {
+          return fail(Code::duplicate_free, t, command.allocation);
+        }
+        device = allocation->device;
+      }
+      if (device == 0) {
+        // Unbound with no observed device identity: do not release it under
+        // another device's proof.
+        continue;
+      }
+      if (device != t.proof_device) {
+        return fail(Code::wrong_proof_identity, t);
       }
       command.resolved = true;
       if (command.bound) {
@@ -697,9 +779,9 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     break;
   }
   case TransitionKind::settle_grant: {
-    RequestState *request = find_request(t.request);
-    if (request == nullptr) {
-      return fail(Code::unknown_request, t);
+    RequestState *request = nullptr;
+    if (auto violation = require_request_identity(t, request)) {
+      return violation;
     }
     GrantState *grant = find_open_grant(*request, t.epoch);
     if (grant == nullptr) {
@@ -727,7 +809,7 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     break;
   }
   case TransitionKind::allocate: {
-    if (t.allocation == 0) {
+    if (t.allocation == 0 || t.device == 0) {
       return fail(Code::invalid_transition, t);
     }
     const auto existing = allocations_.find(t.allocation);
@@ -737,6 +819,35 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     if (would_overflow(physical_live_, t.capacity_bytes)) {
       return fail(Code::arithmetic_overflow, t, t.allocation);
     }
+    CommandState *tagged_command = nullptr;
+    if (t.request != 0) {
+      RequestState *request = nullptr;
+      if (auto violation = require_request_identity(t, request)) {
+        return violation;
+      }
+      (void)request;
+      if (t.command != 0 || t.epoch != 0) {
+        tagged_command = find_command(t.request, t.command);
+        if (tagged_command == nullptr || tagged_command->epoch != t.epoch) {
+          return fail(Code::wrong_proof_identity, t);
+        }
+        if (tagged_command->fenced || tagged_command->resolved) {
+          return fail(Code::invalid_transition, t);
+        }
+        if (tagged_command->device != 0 && tagged_command->device != t.device) {
+          return fail(Code::wrong_proof_identity, t);
+        }
+        if (tagged_command->device == 0) {
+          tagged_command->device = t.device;
+        }
+        if (t.allocation_class == 1 && tagged_command->accepted &&
+            tagged_command->bound &&
+            tagged_command->allocation != t.allocation) {
+          return fail(Code::invalid_transition, t);
+        }
+      }
+    }
+    known_devices_.insert(t.device);
     AllocationState allocation;
     allocation.id = t.allocation;
     allocation.generation = t.allocation_generation;
@@ -752,24 +863,27 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     if (physical_live_ > physical_peak_) {
       physical_peak_ = physical_live_;
     }
-    if (t.allocation_class == 1 && t.epoch != 0) {
-      for (auto &[key, command] : commands_) {
-        (void)key;
-        if (command.epoch == t.epoch && !command.fenced && !command.resolved &&
-            !command.bound) {
-          command.allocation = t.allocation;
-          command.allocation_generation = t.allocation_generation;
-          command.device = t.device;
-          command.bound = true;
-          allocations_[t.allocation].leases += 1;
-          break;
-        }
-      }
+    // Only an accepted (transferred) command binds a transferred KV lease to
+    // its allocation. A pre-acceptance allocation for a merely claimed command
+    // is temporary storage released without a fence (for example, OOM cleanup).
+    if (t.allocation_class == 1 && tagged_command != nullptr &&
+        tagged_command->accepted && !tagged_command->bound &&
+        !tagged_command->fenced) {
+      tagged_command->allocation = t.allocation;
+      tagged_command->allocation_generation = t.allocation_generation;
+      tagged_command->device = t.device;
+      tagged_command->bound = true;
+      allocations_[t.allocation].leases += 1;
     }
     break;
   }
   case TransitionKind::lease_acquire: {
-    if (find_request(t.request) == nullptr || t.command == 0 || t.epoch == 0) {
+    RequestState *request = nullptr;
+    if (auto violation = require_request_identity(t, request)) {
+      return violation;
+    }
+    (void)request;
+    if (t.command == 0 || t.epoch == 0) {
       return fail(Code::invalid_transition, t);
     }
     if (commands_.count({t.request, t.command}) != 0) {
@@ -779,6 +893,7 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     command.request = t.request;
     command.epoch = t.epoch;
     command.serial = t.command;
+    command.claimed = true;
     commands_.emplace(std::make_pair(t.request, t.command), command);
     leases_ += 1;
     break;
@@ -865,9 +980,11 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     break;
   }
   case TransitionKind::detach: {
-    if (find_request(t.request) == nullptr) {
-      return fail(Code::unknown_request, t);
+    RequestState *request = nullptr;
+    if (auto violation = require_request_identity(t, request)) {
+      return violation;
     }
+    (void)request;
     break;
   }
   case TransitionKind::stop:

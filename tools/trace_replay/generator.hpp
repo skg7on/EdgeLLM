@@ -88,6 +88,16 @@ enum class InjectionKind : std::uint8_t {
   duplicate_terminal = 1,
 };
 
+// Reproducible comparison recipe for a trace divergence: the second pass
+// applies this deterministic perturbation to each episode input before
+// executing it. A failure fixture serializes the recipe so `replay` and
+// `minimize` reproduce the observed comparison through the CLI.
+enum class SecondPassTransform : std::uint8_t {
+  none = 0,
+  shutdown_shift_1ns = 1,
+  first_arrival_shift_1ns = 2,
+};
+
 // A synthetic negative-control fault applied to an episode's observation
 // stream while checking it. It never alters the engine or backend.
 struct Injection {
@@ -108,9 +118,8 @@ struct Scenario {
   std::uint64_t requested_actions = 0;
   std::vector<Episode> episodes;
   std::vector<Injection> injections;
-  // Test-only seam that emulates a nondeterministic second pass by shifting
-  // shutdown action timestamps by 1 ns during the second execution.
-  bool second_pass_shift_for_test = false;
+  // Reproducible second-pass comparison recipe carried by failure fixtures.
+  SecondPassTransform second_pass_transform = SecondPassTransform::none;
 };
 
 struct FailureSignature {
@@ -164,6 +173,7 @@ struct SeedResult {
   std::uint64_t attempts = 0;
   std::uint64_t rejected = 0;
   std::uint64_t skipped = 0;
+  std::uint64_t empty_polls = 0;
   std::uint64_t generated_events = 0;
   std::uint64_t episodes = 0;
   std::string input_digest;
@@ -195,11 +205,22 @@ struct CampaignResult {
 };
 
 struct CampaignOptions {
-  // Test-only seam: shift second-pass shutdown timestamps by 1 ns so the
+  // Test-only seam: emulate a nondeterministic second pass by applying a
+  // deterministic transform from `second_pass_from_episode` onward so the
   // divergence preservation and reduction path can be exercised without
   // modifying production code.
-  bool shift_second_pass_shutdown_for_test = false;
+  SecondPassTransform second_pass_transform = SecondPassTransform::none;
+  std::uint32_t second_pass_from_episode = 0;
 };
+
+[[nodiscard]] std::string_view
+transform_name(SecondPassTransform transform) noexcept;
+[[nodiscard]] std::optional<SecondPassTransform>
+transform_from(std::string_view name) noexcept;
+// Applies the deterministic comparison perturbation to one episode input.
+[[nodiscard]] Episode
+apply_second_pass_transform(const Episode &episode,
+                            SecondPassTransform transform);
 
 // Runs each seed twice from independent generator state, generating fresh
 // bounded episodes until the seed reaches the eligible-operation floor. Each

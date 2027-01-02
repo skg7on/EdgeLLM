@@ -136,7 +136,12 @@ def validate_invariants(document):
            "invariants: valid witness not clean")
     controls = document.get("checker_negative_controls", {})
     for key in ("wrong_proof_identity", "physical_peak_over_cap",
-                "active_grants_at_final_drain"):
+                "active_grants_at_final_drain",
+                "rollback_after_accept_rejected",
+                "teardown_wrong_device_rejected",
+                "fence_request_generation_rejected",
+                "oom_temporary_cleanup_accepted",
+                "accepted_write_leased"):
         expect(controls.get(key) is True,
                "invariants: missing checker control " + key)
 
@@ -240,6 +245,17 @@ def validate_replay(document):
            and readiness.get("padding_skipped", 0) >= 99995
            and readiness.get("padding_does_not_qualify") is True,
            "replay: stale padding qualification check")
+    expect(readiness.get("live_poll_attempts") == 100001
+           and readiness.get("live_poll_executed", 100) <= 1
+           and readiness.get("live_poll_empty") == 100000
+           and readiness.get("live_poll_does_not_qualify") is True,
+           "replay: live pending poll qualification check")
+    serialization = document.get("serialization", {})
+    expect(serialization.get("scenarios_checked", 0) >= 5
+           and serialization.get("checker_results_identical") is True
+           and serialization.get("reencoded_equal") is True
+           and serialization.get("mutated_violation_preserved") is True,
+           "replay: serialized trace checker equivalence")
     fault_identity = document.get("fault_identity", {})
     expect(fault_identity.get("mandatory_unknown_fault_rejected") is True,
            "replay: mandatory missed fault accepted")
@@ -271,11 +287,32 @@ def validate_minimize(document):
     for key in ("failure_preserved", "failure_fixture_exists",
                 "pass1_trace_preserved", "pass2_trace_preserved",
                 "episode_input_preserved", "minimized_reproduces",
-                "minimized_complete", "fixture_round_trips"):
+                "minimized_complete", "fixture_round_trips",
+                "transform_recipe_preserved",
+                "minimized_fixture_round_trips"):
         expect(preserved.get(key) is True,
                "minimize: failure preservation " + key)
     expect(preserved.get("differing_field"),
            "minimize: missing differing field")
+    expect(preserved.get("cli_failure_replay_exit") == 1
+           and preserved.get("cli_minimize_exit") == 0
+           and preserved.get("cli_minimized_replay_exit") == 1,
+           "minimize: CLI failure reproduction exits")
+    later = document.get("later_failure_preservation", {})
+    for key in ("failure_preserved", "failure_fixture_exists",
+                "prefix_trimmed", "recipe_preserved", "fixture_round_trips",
+                "passing_episode_files_pruned"):
+        expect(later.get(key) is True,
+               "minimize: later failure preservation " + key)
+    expect(later.get("failing_episode") == 15
+           and later.get("fixture_episodes") == 1
+           and later.get("fixture_actions", 0) > 0
+           and later.get("fixture_actions", 1000) < 100,
+           "minimize: later failure episode prefix")
+    expect(later.get("cli_failure_replay_exit") == 1
+           and later.get("cli_minimize_exit") == 0
+           and later.get("cli_minimized_replay_exit") == 1,
+           "minimize: later failure CLI exits")
 
 
 def validate_qualification(document):
@@ -299,7 +336,7 @@ def validate_qualification(document):
     for fixed in (1801, 2003, 2004, 2005):
         expect(fixed in seed_ids, "qualification: missing fixed seed")
     totals = {"attempts": 0, "rejected": 0, "skipped": 0,
-              "generated_events": 0}
+              "empty_polls": 0, "generated_events": 0}
     for entry in seeds:
         expect(entry.get("executed_actions", 0) >= 25000,
                "qualification: seed below action floor")
@@ -309,12 +346,15 @@ def validate_qualification(document):
         executed = entry.get("executed_actions", 0)
         rejected = entry.get("rejected", 0)
         skipped = entry.get("skipped", 0)
+        empty_polls = entry.get("empty_polls", 0)
         attempts = entry.get("attempts", 0)
         expect(rejected > 0,
                "qualification: seed lacks typed rejection")
         expect(skipped > 0,
                "qualification: seed lacks skipped/shortfall accounting")
-        expect(attempts == executed + rejected + skipped,
+        expect(empty_polls > 0,
+               "qualification: seed lacks empty poll reporting")
+        expect(attempts == executed + rejected + skipped + empty_polls,
                "qualification: eligible action accounting mismatch")
         expect(entry.get("generated_events", 0) > 0,
                "qualification: missing generated events")
@@ -335,13 +375,15 @@ def validate_qualification(document):
         totals["attempts"] += attempts
         totals["rejected"] += rejected
         totals["skipped"] += skipped
+        totals["empty_polls"] += empty_polls
         totals["generated_events"] += entry.get("generated_events", 0)
     for key, value in totals.items():
         expect(document.get(key) == value,
                "qualification: aggregate " + key + " mismatch")
     expect(document.get("rejected", 0) > 0
-           and document.get("skipped", 0) > 0,
-           "qualification: missing rejected/skipped totals")
+           and document.get("skipped", 0) > 0
+           and document.get("empty_polls", 0) > 0,
+           "qualification: missing rejected/skipped/empty poll totals")
 
 
 def validate_stress(document):
@@ -373,6 +415,12 @@ def validate_stress(document):
         expect(entry.get("post_close_accepts") == 0
                and entry.get("post_close_wrong_status") == 0,
                "stress: " + name + " post-close submission accepted")
+        expect(entry.get("in_progress_rejections") ==
+               entry.get("rounds"),
+               "stress: " + name + " in-progress closure rejection")
+        expect(entry.get("in_progress_accepts") == 0
+               and entry.get("in_progress_wrong_status") == 0,
+               "stress: " + name + " in-progress closure acceptance")
         expect(entry.get("max_concurrent_submits", 0) >= 2,
                "stress: " + name + " submit overlap not witnessed")
         expect(entry.get("overlap_witnessed", 0) > 0,
@@ -407,6 +455,8 @@ def validate_stress(document):
            "stress: negative control not rejected")
     expect(document.get("owner_publications_independent") is True,
            "stress: independent publication audit not recorded")
+    expect(document.get("serialized_control_overlap_rejected") is True,
+           "stress: serialized submit control did not fail overlap")
 
 
 VALIDATORS = {

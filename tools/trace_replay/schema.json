@@ -55,7 +55,10 @@
         "progress",
         "accounting",
         "outcome",
-        "allocation_class"
+        "allocation_class",
+        "capacity_bytes",
+        "bytes",
+        "slots"
       ],
       "properties": {
         "schema": {
@@ -510,7 +513,8 @@
             "emitted_position",
             "terminal_reason",
             "physical_release_acknowledgement",
-            "fence_identity"
+            "fence_identity",
+            "proof"
           ],
           "properties": {
             "submit_proof": {
@@ -562,6 +566,54 @@
                 "null"
               ],
               "minimum": 0
+            },
+            "proof": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "fenced",
+                "proven_no_work",
+                "physical_release",
+                "context_destroyed",
+                "device",
+                "allocation",
+                "generation"
+              ],
+              "properties": {
+                "fenced": {
+                  "type": "boolean"
+                },
+                "proven_no_work": {
+                  "type": "boolean"
+                },
+                "physical_release": {
+                  "type": "boolean"
+                },
+                "context_destroyed": {
+                  "type": "boolean"
+                },
+                "device": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "allocation": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "generation": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                }
+              }
             }
           }
         },
@@ -572,6 +624,27 @@
           ],
           "minimum": 0,
           "maximum": 4
+        },
+        "capacity_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "slots": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
         }
       }
     },
@@ -685,7 +758,8 @@
         "seed",
         "requested_actions",
         "episodes",
-        "injections"
+        "injections",
+        "second_pass_transform"
       ],
       "properties": {
         "generator_version": {
@@ -755,6 +829,14 @@
               }
             }
           }
+        },
+        "second_pass_transform": {
+          "type": "string",
+          "enum": [
+            "none",
+            "shutdown_shift_1ns",
+            "first_arrival_shift_1ns"
+          ]
         }
       }
     }

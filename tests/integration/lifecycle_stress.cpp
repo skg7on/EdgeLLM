@@ -104,8 +104,12 @@ struct StressSummary {
   std::uint64_t post_close_rejections = 0;
   std::uint64_t post_close_accepts = 0;
   std::uint64_t post_close_wrong_status = 0;
+  std::uint64_t in_progress_rejections = 0;
+  std::uint64_t in_progress_accepts = 0;
+  std::uint64_t in_progress_wrong_status = 0;
   std::uint64_t max_concurrent_submits = 0;
   std::uint64_t overlap_witnessed = 0;
+  bool serialized_control_overlap_rejected = false;
   std::uint64_t release_failures = 0;
   std::uint64_t model_close_acks = 0;
   std::uint64_t device_close_acks = 0;
@@ -152,6 +156,56 @@ struct FixtureControl {
     cv.wait(lock, [&] { return released || !held; });
   }
 };
+
+// Test-owned admission observer installed through the core's inside-admission
+// hook. `active` counts submissions currently inside Ingress::accept (never
+// waiting at a client-side barrier), `peak` is the observed in-admission
+// concurrency, and the closure gate parks one submit inside admission while
+// shutdown closes ingress so its typed rejection is observed after closure.
+struct AdmissionHookState {
+  std::mutex mutex;
+  std::condition_variable cv;
+  std::atomic<std::uint64_t> active{0};
+  std::atomic<std::uint64_t> peak{0};
+  std::uint32_t entered = 0;
+  bool gate_first_two = false;
+  std::chrono::milliseconds gate_timeout{2000};
+  bool arm_in_progress = false;
+  bool in_progress_entered = false;
+  bool release_in_progress = false;
+  bool abort = false;
+};
+
+bool overlap_assertion(std::uint64_t peak_admissions) noexcept {
+  return peak_admissions >= 2;
+}
+
+void admission_hook_callback(void *context, bool entering) noexcept {
+  auto &hook = *static_cast<AdmissionHookState *>(context);
+  if (!entering) {
+    hook.active.fetch_sub(1, std::memory_order_acq_rel);
+    return;
+  }
+  const std::uint64_t active =
+      hook.active.fetch_add(1, std::memory_order_acq_rel) + 1;
+  std::uint64_t peak = hook.peak.load(std::memory_order_relaxed);
+  while (peak < active && !hook.peak.compare_exchange_weak(
+                              peak, active, std::memory_order_relaxed)) {
+  }
+  std::unique_lock<std::mutex> lock(hook.mutex);
+  ++hook.entered;
+  hook.cv.notify_all();
+  if (hook.gate_first_two && hook.entered == 1) {
+    hook.cv.wait_for(lock, hook.gate_timeout,
+                     [&hook] { return hook.entered >= 2 || hook.abort; });
+  }
+  if (hook.arm_in_progress && !hook.in_progress_entered) {
+    hook.in_progress_entered = true;
+    hook.cv.notify_all();
+    hook.cv.wait(lock,
+                 [&hook] { return hook.release_in_progress || hook.abort; });
+  }
+}
 
 FixtureControl *g_control = nullptr;
 ellm_status (*g_base_poll)(const ellm_poll_desc *) = nullptr;
@@ -561,6 +615,9 @@ struct RoundStats {
   std::uint64_t post_close_rejections = 0;
   std::uint64_t post_close_accepts = 0;
   std::uint64_t post_close_wrong_status = 0;
+  std::uint64_t in_progress_rejections = 0;
+  std::uint64_t in_progress_accepts = 0;
+  std::uint64_t in_progress_wrong_status = 0;
   std::uint64_t max_concurrent_submits = 0;
   bool overlap_witnessed = false;
   bool reader_ok = true;
@@ -582,6 +639,9 @@ struct SharedRound {
   std::uint64_t post_close_rejections = 0;
   std::uint64_t post_close_accepts = 0;
   std::uint64_t post_close_wrong_status = 0;
+  std::uint64_t in_progress_rejections = 0;
+  std::uint64_t in_progress_accepts = 0;
+  std::uint64_t in_progress_wrong_status = 0;
   PublicationAudit audit;
   std::atomic<std::uint64_t> accepted{0};
   std::atomic<std::uint64_t> rejected{0};
@@ -591,9 +651,8 @@ struct SharedRound {
   std::atomic<std::uint64_t> poll_timeouts{0};
   std::atomic<std::uint64_t> duplicate_reader_terminals{0};
   std::atomic<bool> reader_ok{true};
-  std::atomic<std::uint64_t> concurrent_submits{0};
-  std::atomic<std::uint64_t> max_concurrent_submits{0};
   std::atomic<bool> gated_done{false};
+  std::atomic<bool> in_progress_done{false};
 };
 
 void observed_owner_terminal(void *context, RequestId id, EndReason reason,
@@ -620,6 +679,11 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
   }
   std::unique_ptr<Engine> engine = std::move(started).value();
   SharedRound shared;
+  AdmissionHookState hook_state;
+  hook_state.gate_first_two = true;
+  hook_state.gate_timeout = std::chrono::milliseconds(2000);
+  EngineAccess::set_admission_hook_for_test(*engine, &admission_hook_callback,
+                                            &hook_state);
   EngineAccess::set_terminal_observer_for_test(
       *engine, &observed_owner_terminal, &shared);
   const std::uint32_t variant = round_index % 4;
@@ -636,13 +700,6 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
   for (std::uint32_t producer = 0; producer < 3; ++producer) {
     producers.emplace_back([&, producer]() {
       for (std::uint32_t attempt = 0; attempt < 4; ++attempt) {
-        const std::uint64_t active = shared.concurrent_submits.fetch_add(1) + 1;
-        std::uint64_t previous =
-            shared.max_concurrent_submits.load(std::memory_order_relaxed);
-        while (previous < active &&
-               !shared.max_concurrent_submits.compare_exchange_weak(
-                   previous, active, std::memory_order_relaxed)) {
-        }
         if (attempt == 0 && producer < 2) {
           std::unique_lock<std::mutex> lock(race_mutex);
           ++race_arrived;
@@ -655,7 +712,6 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
         }
         auto spec = make_spec(seed + producer * 31U + attempt);
         auto submitted = engine->submit(std::move(spec));
-        shared.concurrent_submits.fetch_sub(1);
         if (!submitted) {
           shared.rejected.fetch_add(1);
           continue;
@@ -809,11 +865,55 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
     });
   }
 
+  // Join the three regular producers before shutdown so the overlap witness
+  // reflects submissions actually inside admission rather than client-side
+  // waiting at a barrier.
+  for (std::size_t index = 0; index < 3; ++index) {
+    producers[index].join();
+  }
   // Wait until accepted work is leased and the worker is actually parked in
   // the held poll before racing shutdown and cancellation against it.
   const bool leased =
       wait_for_lease(*engine, 10s) && wait_for_blocked_poll(control, 10s);
   CHECK(leased);
+  // Arm the inside-admission closure gate and park one submit across the
+  // shutdown closure. It must observe closed admission and reject typed.
+  {
+    std::lock_guard<std::mutex> lock(hook_state.mutex);
+    hook_state.arm_in_progress = true;
+    hook_state.in_progress_entered = false;
+    hook_state.release_in_progress = false;
+  }
+  std::thread in_progress_producer([&]() {
+    auto submitted = engine->submit(make_spec(seed + 8080));
+    if (submitted) {
+      RequestHandle handle = std::move(submitted).value();
+      const std::uint64_t index = shared.accepted.fetch_add(1);
+      {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        shared.accepted_ids.push_back(handle.id());
+        shared.accepted_set.insert(handle.id());
+        shared.in_progress_accepts += 1;
+        shared.queues[index % 2].push_back(std::move(handle));
+      }
+      shared.cv.notify_all();
+    } else {
+      const StatusCode code = submitted.error().code();
+      std::lock_guard<std::mutex> lock(shared.mutex);
+      if (code == StatusCode::cancelled) {
+        shared.in_progress_rejections += 1;
+      } else {
+        shared.in_progress_wrong_status += 1;
+      }
+    }
+    shared.in_progress_done.store(true);
+  });
+  {
+    std::unique_lock<std::mutex> lock(hook_state.mutex);
+    const bool entered = hook_state.cv.wait_for(
+        lock, 5s, [&hook_state] { return hook_state.in_progress_entered; });
+    CHECK(entered);
+  }
   std::atomic<std::uint64_t> cancels_done{0};
   std::atomic<bool> shutdown_timed_out{false};
   std::vector<std::thread> controllers;
@@ -839,6 +939,11 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
       shared.closure_ready = true;
     }
     shared.closure_cv.notify_all();
+    {
+      std::lock_guard<std::mutex> lock(hook_state.mutex);
+      hook_state.release_in_progress = true;
+    }
+    hook_state.cv.notify_all();
   };
   if (variant % 2 == 0) {
     controllers.emplace_back(run_canceller);
@@ -853,6 +958,10 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
   for (std::thread &thread : controllers) {
     thread.join();
   }
+  while (!shared.in_progress_done.load()) {
+    std::this_thread::yield();
+  }
+  in_progress_producer.join();
   while (!shared.gated_done.load()) {
     std::this_thread::yield();
   }
@@ -863,9 +972,7 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
   // Release the fence: the accepted step resolves, then retry shutdown and
   // join every participant before destroying the engine.
   control.release();
-  for (std::thread &thread : producers) {
-    thread.join();
-  }
+  producers[3].join();
   {
     std::lock_guard<std::mutex> lock(shared.mutex);
     shared.producers_done = true;
@@ -881,16 +988,25 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
   std::uint64_t post_close_rejections = 0;
   std::uint64_t post_close_accepts = 0;
   std::uint64_t post_close_wrong_status = 0;
+  std::uint64_t in_progress_rejections = 0;
+  std::uint64_t in_progress_accepts = 0;
+  std::uint64_t in_progress_wrong_status = 0;
   {
     std::lock_guard<std::mutex> lock(shared.mutex);
     audit_result = shared.audit.audit(shared.accepted_set);
     post_close_rejections = shared.post_close_rejections;
     post_close_accepts = shared.post_close_accepts;
     post_close_wrong_status = shared.post_close_wrong_status;
+    in_progress_rejections = shared.in_progress_rejections;
+    in_progress_accepts = shared.in_progress_accepts;
+    in_progress_wrong_status = shared.in_progress_wrong_status;
   }
   CHECK(post_close_rejections == 1);
   CHECK(post_close_accepts == 0);
   CHECK(post_close_wrong_status == 0);
+  CHECK(in_progress_rejections == 1);
+  CHECK(in_progress_accepts == 0);
+  CHECK(in_progress_wrong_status == 0);
 
   stats.accepted = shared.accepted.load();
   stats.rejected = shared.rejected.load();
@@ -909,17 +1025,20 @@ RoundStats run_round(const edgellm::replay::Profile &profile, BackendKind kind,
   stats.post_close_rejections = post_close_rejections;
   stats.post_close_accepts = post_close_accepts;
   stats.post_close_wrong_status = post_close_wrong_status;
-  stats.max_concurrent_submits =
-      shared.max_concurrent_submits.load(std::memory_order_relaxed);
+  stats.in_progress_rejections = in_progress_rejections;
+  stats.in_progress_accepts = in_progress_accepts;
+  stats.in_progress_wrong_status = in_progress_wrong_status;
+  stats.max_concurrent_submits = hook_state.peak.load();
   CHECK(audit_result.ok);
   CHECK(stats.post_terminal_events == 0);
   CHECK(stats.duplicate_reader_terminals == 0);
   CHECK(audit_result.duplicate_deliveries == 0);
   stats.overlap_witnessed =
       stats.timeout_confirmations == 1 && control.blocked_pollers.load() >= 1 &&
-      stats.max_concurrent_submits >= 2 && leased &&
+      overlap_assertion(stats.max_concurrent_submits) && leased &&
       stats.post_close_rejections == 1 && stats.post_close_accepts == 0 &&
-      stats.post_close_wrong_status == 0;
+      stats.post_close_wrong_status == 0 && stats.in_progress_rejections == 1 &&
+      stats.in_progress_accepts == 0 && stats.in_progress_wrong_status == 0;
   stats.duplicate_terminals =
       EngineAccess::diagnostics(*engine).duplicate_terminals;
 
@@ -1000,6 +1119,9 @@ Result<StressSummary> run_stress(const edgellm::replay::Profile &profile,
     summary.post_close_rejections += stats.post_close_rejections;
     summary.post_close_accepts += stats.post_close_accepts;
     summary.post_close_wrong_status += stats.post_close_wrong_status;
+    summary.in_progress_rejections += stats.in_progress_rejections;
+    summary.in_progress_accepts += stats.in_progress_accepts;
+    summary.in_progress_wrong_status += stats.in_progress_wrong_status;
     if (stats.max_concurrent_submits > summary.max_concurrent_submits) {
       summary.max_concurrent_submits = stats.max_concurrent_submits;
     }
@@ -1025,9 +1147,12 @@ Result<StressSummary> run_stress(const edgellm::replay::Profile &profile,
       summary.unknown_terminals == 0 &&
       summary.post_close_rejections == rounds &&
       summary.post_close_accepts == 0 && summary.post_close_wrong_status == 0 &&
-      summary.max_concurrent_submits >= 2 && summary.overlap_witnessed > 0 &&
-      summary.repeated_positions == 0 && summary.post_terminal_events == 0 &&
-      summary.duplicate_terminals == 0 &&
+      summary.in_progress_rejections == rounds &&
+      summary.in_progress_accepts == 0 &&
+      summary.in_progress_wrong_status == 0 &&
+      overlap_assertion(summary.max_concurrent_submits) &&
+      summary.overlap_witnessed > 0 && summary.repeated_positions == 0 &&
+      summary.post_terminal_events == 0 && summary.duplicate_terminals == 0 &&
       summary.duplicate_reader_terminals == 0 && summary.clean_drain &&
       summary.handles_by_kind[0] == 0 && summary.live_bytes == 0 &&
       summary.double_releases == 0;
@@ -1086,8 +1211,81 @@ void test_publication_negative_controls() {
   CHECK(duplicate_terminal_result.duplicate_deliveries == 1);
 }
 
+// Drives two concurrent submit attempts with the same inside-admission gate
+// used by the stress rounds. A serialized control wraps every submit in one
+// mutex; the gate then times out with peak in-admission concurrency one, so
+// the overlap assertion must fail. The unserialized control must witness two
+// concurrent admissions.
+std::uint64_t probe_admission_overlap(const edgellm::replay::Profile &profile,
+                                      BackendKind kind, bool serialize,
+                                      std::uint64_t seed) {
+  FixtureControl control;
+  std::shared_ptr<edgellm::mock::Simulation> simulation;
+  auto started = start_engine(profile, kind, control, simulation);
+  CHECK(started.has_value());
+  if (!started) {
+    return 0;
+  }
+  std::unique_ptr<Engine> engine = std::move(started).value();
+  AdmissionHookState hook_state;
+  hook_state.gate_first_two = true;
+  hook_state.gate_timeout = std::chrono::milliseconds(200);
+  EngineAccess::set_admission_hook_for_test(*engine, &admission_hook_callback,
+                                            &hook_state);
+  std::mutex submit_mutex;
+  std::vector<std::thread> threads;
+  for (std::uint64_t index = 0; index < 2; ++index) {
+    threads.emplace_back([&, index]() {
+      if (serialize) {
+        submit_mutex.lock();
+      }
+      auto submitted = engine->submit(make_spec(seed + index));
+      if (serialize) {
+        submit_mutex.unlock();
+      }
+      if (submitted) {
+        RequestHandle handle = std::move(submitted).value();
+        (void)handle;
+      }
+    });
+  }
+  for (std::thread &thread : threads) {
+    thread.join();
+  }
+  const std::uint64_t peak = hook_state.peak.load();
+  CHECK(engine->shutdown(10s).has_value());
+  engine.reset();
+  g_control = nullptr;
+  return peak;
+}
+
+void test_serialized_submit_control() {
+  auto loaded = load_profile();
+  CHECK(loaded.has_value());
+  if (!loaded) {
+    return;
+  }
+  const edgellm::replay::Profile &profile = loaded.value();
+  bool serialized_rejected = true;
+  bool parallel_witnessed = true;
+  for (const BackendKind kind : {BackendKind::mock, BackendKind::cpu_ref}) {
+    const std::uint64_t serialized_peak =
+        probe_admission_overlap(profile, kind, true, 1801);
+    const std::uint64_t parallel_peak =
+        probe_admission_overlap(profile, kind, false, 1801);
+    CHECK(!overlap_assertion(serialized_peak));
+    CHECK(overlap_assertion(parallel_peak));
+    serialized_rejected =
+        serialized_rejected && !overlap_assertion(serialized_peak);
+    parallel_witnessed = parallel_witnessed && overlap_assertion(parallel_peak);
+  }
+  g_stress["serialized_control_overlap_rejected"] =
+      serialized_rejected && parallel_witnessed;
+}
+
 void test_concurrent_stress() {
   test_publication_negative_controls();
+  test_serialized_submit_control();
   auto loaded = load_profile();
   CHECK(loaded.has_value());
   if (!loaded) {
@@ -1140,7 +1338,10 @@ void test_concurrent_stress() {
     CHECK(summary.post_close_rejections == summary.rounds);
     CHECK(summary.post_close_accepts == 0);
     CHECK(summary.post_close_wrong_status == 0);
-    CHECK(summary.max_concurrent_submits >= 2);
+    CHECK(summary.in_progress_rejections == summary.rounds);
+    CHECK(summary.in_progress_accepts == 0);
+    CHECK(summary.in_progress_wrong_status == 0);
+    CHECK(overlap_assertion(summary.max_concurrent_submits));
     CHECK(summary.owner_terminals == summary.accepted);
     CHECK(summary.missing_owner_terminals == 0);
     CHECK(summary.duplicate_owner_terminals == 0);
@@ -1169,6 +1370,9 @@ void test_concurrent_stress() {
     entry["post_close_rejections"] = summary.post_close_rejections;
     entry["post_close_accepts"] = summary.post_close_accepts;
     entry["post_close_wrong_status"] = summary.post_close_wrong_status;
+    entry["in_progress_rejections"] = summary.in_progress_rejections;
+    entry["in_progress_accepts"] = summary.in_progress_accepts;
+    entry["in_progress_wrong_status"] = summary.in_progress_wrong_status;
     entry["max_concurrent_submits"] = summary.max_concurrent_submits;
     entry["overlap_witnessed"] = summary.overlap_witnessed;
     entry["timeout_confirmations"] = summary.timeout_confirmations;

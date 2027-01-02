@@ -322,6 +322,20 @@ Ingress::create(EngineLimits limits, std::shared_ptr<IdSource> id_source) {
 }
 
 Result<RequestHandle> Ingress::accept(RequestSpec spec) {
+  const AdmissionObserver admission_observer = admission_observer_;
+  void *const admission_context = admission_context_;
+  if (admission_observer != nullptr) {
+    admission_observer(admission_context, true);
+  }
+  struct AdmissionExit {
+    AdmissionObserver observer;
+    void *context;
+    ~AdmissionExit() {
+      if (observer != nullptr) {
+        observer(context, false);
+      }
+    }
+  } admission_exit{admission_observer, admission_context};
   const std::vector<TokenId> &prompt = spec.prompt();
   if (prompt.size() > limits_.max_prompt_tokens()) {
     return fail<RequestHandle>(Error(StatusCode::invalid_argument,
@@ -1194,7 +1208,8 @@ void set_inflight(EngineImpl &impl, const MemoryEstimate &estimate) {
 // release identities that match a ledger charge are remembered until a
 // matching retire proof arrives; malformed ownership is a recorded violation.
 void absorb_worker_changes(EngineImpl &impl,
-                           const execution::WorkerReply &reply) {
+                           const execution::WorkerReply &reply,
+                           const ReplayCommandKey *reply_command = nullptr) {
   if (!impl.worker) {
     impl.last_reply_violation = false;
     return;
@@ -1224,6 +1239,12 @@ void absorb_worker_changes(EngineImpl &impl,
       observation.allocation_class =
           static_cast<std::uint16_t>(change.class_id);
       observation.epoch = change.subject_serial;
+      if (reply_command != nullptr) {
+        observation.slot = reply_command->slot;
+        observation.generation = reply_command->generation;
+        observation.epoch = reply_command->epoch;
+        observation.serial = reply_command->serial;
+      }
       observe_replay(impl, observation);
     }
     if (change.kind == ELLM_MEMORY_CHANGE_PHYSICAL_RELEASE && impl.ledger) {
@@ -1368,7 +1389,8 @@ void reclaim_proven_worker_charges(EngineImpl &impl) {
 // shutdown request drains the table once and tells the worker that the next
 // serialized prepared-to-submit decision is lost; the wait never abandons an
 // outstanding command, because only a real reply can resolve its lease.
-execution::WorkerReply wait_worker(EngineImpl &impl) {
+execution::WorkerReply
+wait_worker(EngineImpl &impl, const ReplayCommandKey *reply_command = nullptr) {
   bool drained = false;
   while (true) {
     if (!drained && impl.shutdown_requested.load(std::memory_order_acquire)) {
@@ -1384,7 +1406,7 @@ execution::WorkerReply wait_worker(EngineImpl &impl) {
       if (impl.replay) {
         impl.replay->reply_consumed();
       }
-      absorb_worker_changes(impl, value);
+      absorb_worker_changes(impl, value, reply_command);
       return value;
     }
     // Admit queued work and answer deadlines while the worker is busy. Neither
@@ -2387,7 +2409,9 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     (void)abort_staged(impl, step_id);
     return;
   }
-  execution::WorkerReply reply = wait_worker(impl);
+  const ReplayCommandKey reply_command{ticket.key.slot, ticket.key.generation,
+                                       ticket.epoch, lease.serial()};
+  execution::WorkerReply reply = wait_worker(impl, &reply_command);
   const bool reply_violation = impl.last_reply_violation;
 
   const auto retire = [&](bool commit) {
@@ -4079,6 +4103,14 @@ void EngineAccess::set_terminal_observer_for_test(Engine &engine,
   std::lock_guard<std::mutex> lock(engine.impl_->terminal_observer_mutex);
   engine.impl_->terminal_observer = observer;
   engine.impl_->terminal_observer_context = context;
+}
+
+void EngineAccess::set_admission_hook_for_test(Engine &engine,
+                                               AdmissionObserver observer,
+                                               void *context) noexcept {
+  if (engine.impl_ && engine.impl_->ingress) {
+    engine.impl_->ingress->set_admission_hook_for_test(observer, context);
+  }
 }
 
 void EngineAccess::set_record_transitions(Engine &engine, bool enabled) {

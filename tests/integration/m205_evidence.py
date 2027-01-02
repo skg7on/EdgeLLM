@@ -83,7 +83,7 @@ def valid_summaries():
     }
     summaries["evidence"] = {
         **base_summary("evidence"),
-        "mutations_checked": 18,
+        "mutations_checked": 23,
     }
     summaries["faults"] = {
         **base_summary("faults"),
@@ -126,6 +126,11 @@ def valid_summaries():
             "wrong_proof_identity": True,
             "physical_peak_over_cap": True,
             "active_grants_at_final_drain": True,
+            "rollback_after_accept_rejected": True,
+            "teardown_wrong_device_rejected": True,
+            "fence_request_generation_rejected": True,
+            "oom_temporary_cleanup_accepted": True,
+            "accepted_write_leased": True,
         },
     }
     summaries["minimize"] = {
@@ -151,6 +156,25 @@ def valid_summaries():
             "minimized_reproduces": True,
             "minimized_complete": True,
             "fixture_round_trips": True,
+            "transform_recipe_preserved": True,
+            "minimized_fixture_round_trips": True,
+            "cli_failure_replay_exit": 1,
+            "cli_minimize_exit": 0,
+            "cli_minimized_replay_exit": 1,
+        },
+        "later_failure_preservation": {
+            "failure_preserved": True,
+            "failure_fixture_exists": True,
+            "failing_episode": 15,
+            "fixture_episodes": 1,
+            "fixture_actions": 2,
+            "prefix_trimmed": True,
+            "recipe_preserved": True,
+            "fixture_round_trips": True,
+            "passing_episode_files_pruned": True,
+            "cli_failure_replay_exit": 1,
+            "cli_minimize_exit": 0,
+            "cli_minimized_replay_exit": 1,
         },
     }
     seeds = []
@@ -159,9 +183,10 @@ def valid_summaries():
             "seed": seed,
             "executed_actions": 25000,
             "second_pass_actions": 25000,
-            "attempts": 25101,
+            "attempts": 25151,
             "rejected": 1,
             "skipped": 100,
+            "empty_polls": 50,
             "generated_events": 100,
             "episodes": 12,
             "input_digest": "c" * 64,
@@ -193,9 +218,10 @@ def valid_summaries():
         "passes": 2,
         "distinct_actions": 100000,
         "qualifies": True,
-        "attempts": 100404,
+        "attempts": 100604,
         "rejected": 4,
         "skipped": 400,
+        "empty_polls": 200,
         "generated_events": 400,
         "seeds": seeds,
         "coverage": coverage,
@@ -258,6 +284,16 @@ def valid_summaries():
             "padding_executed": 2,
             "padding_skipped": 99998,
             "padding_does_not_qualify": True,
+            "live_poll_attempts": 100001,
+            "live_poll_executed": 1,
+            "live_poll_empty": 100000,
+            "live_poll_does_not_qualify": True,
+        },
+        "serialization": {
+            "scenarios_checked": 5,
+            "checker_results_identical": True,
+            "reencoded_equal": True,
+            "mutated_violation_preserved": True,
         },
         "fault_identity": {
             "mandatory_unknown_fault_rejected": True,
@@ -287,6 +323,9 @@ def valid_summaries():
             "post_close_rejections": 32,
             "post_close_accepts": 0,
             "post_close_wrong_status": 0,
+            "in_progress_rejections": 32,
+            "in_progress_accepts": 0,
+            "in_progress_wrong_status": 0,
             "max_concurrent_submits": 2,
             "overlap_witnessed": 32,
             "timeout_confirmations": 32,
@@ -304,6 +343,7 @@ def valid_summaries():
         **base_summary("stress"),
         "rounds": 32,
         "owner_publications_independent": True,
+        "serialized_control_overlap_rejected": True,
         "backends": backends,
         "shutdown_while_leased": {
             "timeout": True,
@@ -395,6 +435,20 @@ class EvidenceValidatorTest(unittest.TestCase):
                  self.mutate_missing_owner_publication))
             mutations.append(
                 ("post_terminal_accept", self.mutate_post_close_accept))
+            mutations.append(
+                ("empty_poll_accounting",
+                 self.mutate_empty_poll_accounting))
+            mutations.append(
+                ("serialization_equivalence",
+                 self.mutate_serialization_equivalence))
+            mutations.append(
+                ("in_progress_closure_accept",
+                 self.mutate_in_progress_closure_accept))
+            mutations.append(
+                ("serialized_overlap_control",
+                 self.mutate_serialized_overlap_control))
+            mutations.append(
+                ("later_failure_prefix", self.mutate_later_failure_prefix))
             for name, mutator in mutations:
                 copy_dir = os.path.join(root, name)
                 shutil.copytree(valid, copy_dir)
@@ -494,6 +548,31 @@ class EvidenceValidatorTest(unittest.TestCase):
         document = self.load(directory, "stress.json")
         document["backends"][0]["post_close_accepts"] = 1
         self.store(directory, "stress.json", document)
+
+    def mutate_empty_poll_accounting(self, directory):
+        document = self.load(directory, "qualification.json")
+        document["seeds"][0]["empty_polls"] = 49
+        self.store(directory, "qualification.json", document)
+
+    def mutate_serialization_equivalence(self, directory):
+        document = self.load(directory, "replay.json")
+        document["serialization"]["checker_results_identical"] = False
+        self.store(directory, "replay.json", document)
+
+    def mutate_in_progress_closure_accept(self, directory):
+        document = self.load(directory, "stress.json")
+        document["backends"][0]["in_progress_accepts"] = 1
+        self.store(directory, "stress.json", document)
+
+    def mutate_serialized_overlap_control(self, directory):
+        document = self.load(directory, "stress.json")
+        document["serialized_control_overlap_rejected"] = False
+        self.store(directory, "stress.json", document)
+
+    def mutate_later_failure_prefix(self, directory):
+        document = self.load(directory, "minimize.json")
+        document["later_failure_preservation"]["fixture_actions"] = 500
+        self.store(directory, "minimize.json", document)
 
     def test_manifest_valid_and_mutations(self):
         with tempfile.TemporaryDirectory() as root:
@@ -601,7 +680,7 @@ def write_evidence_result(ok, failures):
         "case": "T-M2-05.evidence",
         "ok": ok,
         "check_failures": failures,
-        "mutations_checked": 18,
+        "mutations_checked": 23,
     }
     with open(os.path.join(directory, "evidence.json"), "w",
               encoding="utf-8") as handle:

@@ -62,11 +62,14 @@ struct RunSummary {
   std::uint64_t violations = 0;
   std::uint64_t sessions = 1;
   // Seeded input actions classified after dispatch: eligible executed
-  // operations, typed rejections, and skipped stale/no-op inputs. Generated
-  // deadlines and internal readiness events are counted separately.
+  // operations, typed rejections, skipped stale/no-op inputs and empty polls
+  // that returned no event while a live request was pending (waiting is not an
+  // operation). Generated deadlines and internal readiness events are counted
+  // separately.
   std::uint64_t input_executed = 0;
   std::uint64_t input_rejected = 0;
   std::uint64_t input_skipped = 0;
+  std::uint64_t input_empty_polls = 0;
   std::uint64_t input_attempts = 0;
   std::uint64_t generated_events = 0;
   // Same-tick events processed out of input serial order by class rank.
@@ -84,6 +87,11 @@ struct RunSummary {
   std::uint64_t stops = 0;
   // Stable logical arrival reference to opaque admission ordinal.
   std::vector<std::pair<std::uint64_t, std::uint64_t>> arrival_ordinals;
+  // Input action insertion serials in dispatch order, and for every trace row
+  // the number of input actions dispatched up to and including the action that
+  // produced it. Used to preserve the exact failing input prefix.
+  std::vector<std::uint64_t> dispatched_input_serials;
+  std::vector<std::uint32_t> row_input_prefix;
   std::string digest;
   std::optional<Violation> first_violation;
   bool invariants_ok = false;

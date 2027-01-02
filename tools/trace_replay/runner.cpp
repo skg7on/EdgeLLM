@@ -103,7 +103,7 @@ public:
     switch (phase) {
     case ReplayPhase::owner_idle_park:
       owner_ = GateOwner::idle_parked;
-      cv_.notify_all();
+      notify_change_locked();
       cv_.wait(lock,
                [&] { return free_run_ || aborted_ || idle_permits_ > 0; });
       if (aborted_) {
@@ -117,7 +117,7 @@ public:
       break;
     case ReplayPhase::owner_waiting_worker:
       owner_ = GateOwner::waiting_worker;
-      cv_.notify_all();
+      notify_change_locked();
       cv_.wait(lock,
                [&] { return free_run_ || aborted_ || step_permits_ > 0; });
       if (aborted_) {
@@ -135,7 +135,7 @@ public:
       pending_active_ = true;
       pending_key_ = key;
       ++pending_wait_seq_;
-      cv_.notify_all();
+      notify_change_locked();
       cv_.wait(lock, [&] { return abort_poll_ || ready_permits_ > 0; });
       if (!abort_poll_ && ready_permits_ > 0) {
         --ready_permits_;
@@ -145,16 +145,16 @@ public:
       break;
     case ReplayPhase::worker_idle:
       worker_ = GateWorker::idle;
-      cv_.notify_all();
+      notify_change_locked();
       break;
     case ReplayPhase::worker_command_begin:
       worker_ = GateWorker::busy;
       reply_ready_ = false;
-      cv_.notify_all();
+      notify_change_locked();
       break;
     case ReplayPhase::worker_command_end:
       reply_ready_ = true;
-      cv_.notify_all();
+      notify_change_locked();
       break;
     }
   }
@@ -175,21 +175,21 @@ public:
   void reply_consumed() noexcept override {
     std::lock_guard<std::mutex> lock(mutex_);
     reply_ready_ = false;
-    cv_.notify_all();
+    notify_change_locked();
   }
 
   void release_owner_idle() noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
     ++idle_permits_;
     owner_ = GateOwner::running;
-    cv_.notify_all();
+    notify_change_locked();
   }
 
   void release_owner_step() noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
     ++step_permits_;
     owner_ = GateOwner::running;
-    cv_.notify_all();
+    notify_change_locked();
   }
 
   void release_device_ready() noexcept {
@@ -199,26 +199,26 @@ public:
     if (worker_ == GateWorker::poll_pending) {
       worker_ = GateWorker::running;
     }
-    cv_.notify_all();
+    notify_change_locked();
   }
 
   void begin_free_run() noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
     free_run_ = true;
-    cv_.notify_all();
+    notify_change_locked();
   }
 
   void begin_abort_poll() noexcept {
     abort_poll_flag_.store(true, std::memory_order_release);
     std::lock_guard<std::mutex> lock(mutex_);
     abort_poll_ = true;
-    cv_.notify_all();
+    notify_change_locked();
   }
 
   void abort() noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
     aborted_ = true;
-    cv_.notify_all();
+    notify_change_locked();
   }
 
   [[nodiscard]] bool aborted() const noexcept {
@@ -242,9 +242,26 @@ public:
     return state;
   }
 
-  bool wait_change(std::chrono::milliseconds timeout) noexcept {
+  [[nodiscard]] std::pair<GateState, std::uint64_t> snapshot() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    GateState state;
+    state.owner = owner_;
+    state.worker = worker_;
+    state.reply_ready = reply_ready_;
+    state.free_run = free_run_;
+    state.pending_active = pending_active_;
+    state.pending_wait_seq = pending_wait_seq_;
+    state.pending_slot = pending_key_.slot;
+    state.pending_generation = pending_key_.generation;
+    state.pending_epoch = pending_key_.epoch;
+    state.pending_serial = pending_key_.serial;
+    return {state, change_seq_};
+  }
+
+  bool wait_change_after(std::uint64_t sequence,
+                         std::chrono::milliseconds timeout) noexcept {
     std::unique_lock<std::mutex> lock(mutex_);
-    cv_.wait_for(lock, timeout);
+    cv_.wait_for(lock, timeout, [&] { return change_seq_ != sequence; });
     return true;
   }
 
@@ -266,12 +283,18 @@ public:
   }
 
 private:
+  void notify_change_locked() noexcept {
+    ++change_seq_;
+    cv_.notify_all();
+  }
+
   std::shared_ptr<mock::Simulation> simulation_;
   mutable std::mutex mutex_;
   std::condition_variable cv_;
   GateOwner owner_ = GateOwner::starting;
   GateWorker worker_ = GateWorker::starting;
   bool reply_ready_ = false;
+  std::uint64_t change_seq_ = 0;
   bool free_run_ = false;
   bool aborted_ = false;
   bool abort_poll_ = false;
@@ -314,7 +337,13 @@ struct AllocKey {
   }
 };
 
-enum class ActionOutcome : std::uint8_t { none, executed, rejected, skipped };
+enum class ActionOutcome : std::uint8_t {
+  none,
+  executed,
+  rejected,
+  skipped,
+  empty_poll,
+};
 
 constexpr std::uint64_t kMaxPendingReleases = 8;
 
@@ -379,6 +408,9 @@ public:
           std::max(highest_serial_popped_, next.insertion_serial);
       advance_clock(current_tick_);
       current_outcome_ = ActionOutcome::none;
+      if (next.insertion_serial <= input_action_count_) {
+        dispatched_input_serials_.push_back(next.insertion_serial);
+      }
       if (!dispatch(next, queue, actions)) {
         return fail_summary(error_.empty() ? "action failed" : error_);
       }
@@ -389,6 +421,9 @@ public:
           break;
         case ActionOutcome::rejected:
           ++input_rejected_;
+          break;
+        case ActionOutcome::empty_poll:
+          ++input_empty_polls_;
           break;
         case ActionOutcome::skipped:
         case ActionOutcome::none:
@@ -436,8 +471,9 @@ public:
     summary_.input_executed = input_executed_;
     summary_.input_rejected = input_rejected_;
     summary_.input_skipped = input_skipped_;
+    summary_.input_empty_polls = input_empty_polls_;
     summary_.input_attempts =
-        input_executed_ + input_rejected_ + input_skipped_;
+        input_executed_ + input_rejected_ + input_skipped_ + input_empty_polls_;
     summary_.generated_events = generated_events_;
     summary_.reordered_events = reordered_events_;
     summary_.fault_hits = simulation_->snapshot().fault_hits;
@@ -452,6 +488,8 @@ public:
     for (const auto &[arrival, ordinal] : arrival_ordinals_) {
       summary_.arrival_ordinals.emplace_back(arrival, ordinal);
     }
+    summary_.dispatched_input_serials = dispatched_input_serials_;
+    summary_.row_input_prefix = row_input_prefix_;
     summary_.digest = sink_.digest();
     summary_.invariants_ok = !violation_.has_value();
     summary_.ok = summary_.invariants_ok && summary_.dropped == 0 &&
@@ -550,7 +588,8 @@ private:
       if (controller_->aborted()) {
         return false;
       }
-      const GateState state = controller_->state();
+      const auto snapshot = controller_->snapshot();
+      const GateState &state = snapshot.first;
       if (state.free_run) {
         return settle_shutdown(true);
       }
@@ -574,7 +613,7 @@ private:
         std::this_thread::sleep_for(
             std::chrono::microseconds(17 + (options_.perturb_seed % 29)));
       }
-      controller_->wait_change(20ms);
+      controller_->wait_change_after(snapshot.second, 1ms);
     }
   }
 
@@ -585,7 +624,8 @@ private:
         engine_done_ = true;
         return true;
       }
-      const GateState state = controller_->state();
+      const auto snapshot = controller_->snapshot();
+      const GateState &state = snapshot.first;
       if (allow_pending_stable && state.worker == GateWorker::poll_pending &&
           !state.reply_ready) {
         return true;
@@ -594,7 +634,7 @@ private:
         error_ = "replay: shutdown watchdog expired";
         return false;
       }
-      controller_->wait_change(20ms);
+      controller_->wait_change_after(snapshot.second, 1ms);
     }
   }
 
@@ -1000,10 +1040,19 @@ private:
         // handle so the owner can recycle the terminal slot.
         record.terminal = true;
         record.handle.reset();
+        wake_owner_for_action();
+        if (!settle()) {
+          return false;
+        }
+        if (!drain_observations()) {
+          return false;
+        }
       }
     } else if (event.error().code() == StatusCode::timeout &&
                !record.terminal) {
-      current_outcome_ = ActionOutcome::executed;
+      // A live pending request returned no event: this is waiting at the API
+      // boundary, reported separately and never counted as an operation.
+      current_outcome_ = ActionOutcome::empty_poll;
     } else {
       current_outcome_ = ActionOutcome::skipped;
       if (event.error().code() == StatusCode::invalid_argument) {
@@ -1148,6 +1197,8 @@ private:
     if (row.action == 0) {
       row.action = current_action_;
     }
+    row_input_prefix_.push_back(
+        static_cast<std::uint32_t>(dispatched_input_serials_.size()));
     row.seq = ++rows_;
     row.time_ns = current_tick_;
     row.session = 1;
@@ -1263,6 +1314,28 @@ private:
     return true;
   }
 
+  bool attach_observation_identity(const ReplayObservation &observation,
+                                   Transition &row) {
+    const bool tagged = observation.slot != 0 || observation.generation != 0 ||
+                        observation.serial != 0;
+    if (!tagged) {
+      return true;
+    }
+    const auto mapped =
+        slot_ordinals_.find({observation.slot, observation.generation});
+    if (mapped == slot_ordinals_.end() || observation.serial == 0 ||
+        observation.epoch == 0) {
+      error_ = "replay: allocation for unknown request identity";
+      return false;
+    }
+    row.request = mapped->second;
+    row.slot = observation.slot;
+    row.generation = observation.generation;
+    row.epoch = observation.epoch;
+    row.command = observation.serial;
+    return true;
+  }
+
   bool convert_observation(const ReplayObservation &observation) {
     switch (observation.kind) {
     case ReplayObservationKind::allocation_acquired: {
@@ -1284,6 +1357,9 @@ private:
       row.capacity_bytes = observation.capacity_bytes;
       row.allocation_class = observation.allocation_class;
       row.epoch = observation.epoch;
+      if (!attach_observation_identity(observation, row)) {
+        return false;
+      }
       return append_row(row);
     }
     case ReplayObservationKind::physical_release: {
@@ -1301,6 +1377,9 @@ private:
       row.allocation = found->second;
       row.allocation_generation = observation.allocation_generation;
       row.proof = proof_physical_release;
+      if (!attach_observation_identity(observation, row)) {
+        return false;
+      }
       return append_row(row);
     }
     case ReplayObservationKind::command_leased: {
@@ -1641,9 +1720,12 @@ private:
   std::uint64_t stale_timers_ = 0;
   std::uint64_t reported_preempted_ = 0;
   std::uint64_t input_action_count_ = 0;
+  std::vector<std::uint64_t> dispatched_input_serials_;
+  std::vector<std::uint32_t> row_input_prefix_;
   std::uint64_t input_executed_ = 0;
   std::uint64_t input_rejected_ = 0;
   std::uint64_t input_skipped_ = 0;
+  std::uint64_t input_empty_polls_ = 0;
   std::uint64_t generated_events_ = 0;
   std::uint64_t reordered_events_ = 0;
   std::uint64_t highest_serial_popped_ = 0;

@@ -142,6 +142,10 @@ private:
     std::uint64_t allocation = 0;
     std::uint64_t allocation_generation = 0;
     std::uint64_t device = 0;
+    // Claimed is the owner's pre-submit command lease; accepted is the
+    // backend's transferred write. Only an accepted command may bind a
+    // transferred KV allocation lease.
+    bool claimed = false;
     bool bound = false;
     bool accepted = false;
     bool fenced = false;
@@ -181,6 +185,10 @@ private:
   reject(Code code, const Transition &transition, std::uint64_t allocation);
 
   [[nodiscard]] RequestState *find_request(std::uint64_t ordinal);
+  // Requires the row's request to exist and its slot/generation to match the
+  // admitted lifetime exactly.
+  [[nodiscard]] std::optional<Violation>
+  require_request_identity(const Transition &transition, RequestState *&out);
   [[nodiscard]] CommandState *find_command(std::uint64_t request,
                                            std::uint64_t command);
   [[nodiscard]] AllocationState *find_allocation(std::uint64_t id);
@@ -211,6 +219,7 @@ private:
   std::unordered_map<std::uint64_t, AllocationState> allocations_;
   std::unordered_map<std::uint64_t, std::uint64_t> slot_owner_;
   std::unordered_map<std::uint64_t, std::uint64_t> slot_generation_;
+  std::unordered_set<std::uint64_t> known_devices_;
   // Snapshot consistency state for engine-derived traces.
   bool has_snapshot_ = false;
   std::uint64_t prev_resident_ = 0;

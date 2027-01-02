@@ -170,6 +170,11 @@ struct Accepted {
   std::shared_ptr<RequestControl> control;
 };
 
+// Test-only admission observer. Called on the submitting thread with
+// `entering == true` when a submit enters admission and `entering == false`
+// when it leaves; never called while holding an ingress lock.
+using AdmissionObserver = void (*)(void *context, bool entering) noexcept;
+
 // Bounded admission. `accept` reserves a slot, a cancellation cell, an ID and
 // the queued byte budget atomically under its mutex; `take` transfers the next
 // record to the owner. The public `Engine::submit` delegates to `accept`.
@@ -207,6 +212,15 @@ public:
     fail_next_storage_ = fail;
   }
 
+  // Test seam: observe submissions inside admission (entry and exit) without
+  // holding the ingress mutex. Used by the concurrent stress fixture to prove
+  // actual in-admission overlap and an in-progress submit across closure.
+  void set_admission_hook_for_test(AdmissionObserver observer,
+                                   void *context) noexcept {
+    admission_observer_ = observer;
+    admission_context_ = context;
+  }
+
 private:
   Ingress(EngineLimits limits, std::shared_ptr<RequestTable> table,
           std::shared_ptr<IdSource> id_source);
@@ -222,6 +236,8 @@ private:
   bool closed_ = false;
   std::atomic<bool> pressure_paused_{false};
   bool fail_next_storage_ = false;
+  AdmissionObserver admission_observer_ = nullptr;
+  void *admission_context_ = nullptr;
   std::weak_ptr<WakeSignal> wake_signal_;
 };
 
@@ -419,6 +435,11 @@ public:
   static void set_terminal_observer_for_test(Engine &engine,
                                              TerminalObserver observer,
                                              void *context) noexcept;
+
+  // Test-only observer of submissions inside admission.
+  static void set_admission_hook_for_test(Engine &engine,
+                                          AdmissionObserver observer,
+                                          void *context) noexcept;
 
   // Test-only lifecycle tracing used by the seeded replay.
   static void set_record_transitions(Engine &engine, bool enabled);

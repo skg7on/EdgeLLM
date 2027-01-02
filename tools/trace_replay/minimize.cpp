@@ -33,6 +33,14 @@
 namespace edgellm::replay {
 namespace {
 
+[[nodiscard]] Limits document_limits(std::size_t bytes) {
+  Limits limits;
+  limits.max_manifest_bytes =
+      std::max<std::uint64_t>(limits.max_manifest_bytes, bytes + 1);
+  limits.max_json_nodes = std::max<std::uint64_t>(limits.max_json_nodes, bytes);
+  return limits;
+}
+
 struct EpisodeOutcome {
   std::vector<Transition> rows;
   RunSummary summary;
@@ -250,23 +258,12 @@ bool validate_references(const Scenario &scenario,
   return true;
 }
 
-Episode shifted_episode_for_test(const Episode &episode) {
-  Episode shifted = episode;
-  for (ScheduledAction &action : shifted.actions) {
-    if (std::holds_alternative<mock::ShutdownAction>(action.action)) {
-      action.tick += 1;
-    }
-  }
-  return shifted;
-}
-
 bool run_second_pass(const Scenario &scenario,
                      std::vector<EpisodeOutcome> &outcomes) {
   outcomes.clear();
   for (const Episode &episode : scenario.episodes) {
-    const Episode executed = scenario.second_pass_shift_for_test
-                                 ? shifted_episode_for_test(episode)
-                                 : episode;
+    const Episode executed =
+        apply_second_pass_transform(episode, scenario.second_pass_transform);
     RunOptions options;
     options.faults = episode.faults;
     options.eos = episode.eos;
@@ -318,6 +315,14 @@ Evaluation evaluate(const Scenario &scenario,
     }
   }
   eval.trace_digest = eval_digest(outcomes);
+  std::vector<EpisodeOutcome> second;
+  bool have_second = false;
+  if (scenario.second_pass_transform != SecondPassTransform::none) {
+    if (run_second_pass(scenario, second) && second.size() == outcomes.size()) {
+      have_second = true;
+      eval.trace_digest = sha256_hex(eval.trace_digest + eval_digest(second));
+    }
+  }
   const Checker::Limits limits{scenario.profile.application_bytes,
                                scenario.profile.slot_limit};
 
@@ -371,60 +376,79 @@ Evaluation evaluate(const Scenario &scenario,
     }
   }
 
-  // 2. Observed invariant violation in a clean-input trace.
+  // 2. Observed invariant violation in a clean-input trace (base pass, or the
+  // recorded second-pass comparison input when a transform is present).
   if (signature.differing_field.empty()) {
-    for (std::size_t episode_index = 0; episode_index < outcomes.size();
-         ++episode_index) {
-      const EpisodeOutcome &outcome = outcomes[episode_index];
-      if (!outcome.summary.first_violation) {
-        continue;
-      }
-      const Violation &violation = *outcome.summary.first_violation;
-      if (violation.code != signature.code) {
-        continue;
-      }
-      if (violation.seq == 0 || violation.seq > outcome.rows.size()) {
-        continue;
-      }
-      const Transition &row =
-          outcome.rows[static_cast<std::size_t>(violation.seq - 1)];
-      const std::string phase = std::string(phase_for_kind(row.kind));
-      if (!signature.phase.empty() && phase != signature.phase) {
-        continue;
-      }
-      const std::uint64_t request =
-          row.request != 0 ? row.request : violation.request;
-      const std::uint64_t arrival =
-          arrival_of_request(outcome.arrival_ordinals, request);
-      if (signature.target_arrival != 0 &&
-          arrival != signature.target_arrival) {
-        continue;
-      }
-      Checker checker(limits);
-      bool prefix_ok = true;
-      for (std::size_t index = 0;
-           index + 1 < static_cast<std::size_t>(violation.seq); ++index) {
-        if (checker.observe(outcome.rows[index])) {
-          prefix_ok = false;
-          break;
+    const auto check_violations =
+        [&](const std::vector<EpisodeOutcome> &set) -> bool {
+      for (std::size_t episode_index = 0; episode_index < set.size();
+           ++episode_index) {
+        const EpisodeOutcome &outcome = set[episode_index];
+        if (!outcome.summary.first_violation) {
+          continue;
         }
+        const Violation &violation = *outcome.summary.first_violation;
+        if (violation.code != signature.code) {
+          continue;
+        }
+        if (violation.seq == 0 || violation.seq > outcome.rows.size()) {
+          continue;
+        }
+        const Transition &row =
+            outcome.rows[static_cast<std::size_t>(violation.seq - 1)];
+        const std::string phase = std::string(phase_for_kind(row.kind));
+        if (!signature.phase.empty() && phase != signature.phase) {
+          continue;
+        }
+        const std::uint64_t request =
+            row.request != 0 ? row.request : violation.request;
+        const std::uint64_t arrival =
+            arrival_of_request(outcome.arrival_ordinals, request);
+        if (signature.target_arrival != 0 &&
+            arrival != signature.target_arrival) {
+          continue;
+        }
+        Checker checker(limits);
+        bool prefix_ok = true;
+        for (std::size_t index = 0;
+             index + 1 < static_cast<std::size_t>(violation.seq); ++index) {
+          if (checker.observe(outcome.rows[index])) {
+            prefix_ok = false;
+            break;
+          }
+        }
+        eval.reproduced = true;
+        eval.prefix_clean = prefix_ok;
+        eval.valid = prefix_ok;
+        eval.observed.code = violation.code;
+        eval.observed.phase = phase;
+        eval.observed.target_arrival = arrival;
+        eval.target_episode = episode_index;
+        return true;
       }
-      eval.reproduced = true;
-      eval.prefix_clean = prefix_ok;
-      eval.valid = prefix_ok;
-      eval.observed.code = violation.code;
-      eval.observed.phase = phase;
-      eval.observed.target_arrival = arrival;
-      eval.target_episode = episode_index;
+      return false;
+    };
+    if (check_violations(outcomes)) {
+      return eval;
+    }
+    if (have_second && check_violations(second)) {
       return eval;
     }
   }
 
   // 3. Observed trace divergence between two independent executions.
   if (!signature.differing_field.empty() && eval.base_clean) {
-    std::vector<EpisodeOutcome> second;
-    if (run_second_pass(scenario, second) && second.size() == outcomes.size()) {
-      eval.trace_digest = sha256_hex(eval.trace_digest + eval_digest(second));
+    if (!have_second) {
+      if (run_second_pass(scenario, second) &&
+          second.size() == outcomes.size()) {
+        have_second = true;
+        if (scenario.second_pass_transform == SecondPassTransform::none) {
+          eval.trace_digest =
+              sha256_hex(eval.trace_digest + eval_digest(second));
+        }
+      }
+    }
+    if (have_second) {
       for (std::size_t episode_index = 0; episode_index < outcomes.size();
            ++episode_index) {
         const RowMismatch mismatch = compare_traces(
@@ -595,9 +619,8 @@ Result<std::string> encode_fixture(const Scenario &scenario,
   if (!encoded) {
     return fail<std::string>(encoded.error());
   }
-  Limits limits;
-  limits.max_manifest_bytes = 1U << 22;
-  auto scenario_json = parse_bounded_json(encoded.value(), limits);
+  auto scenario_json = parse_bounded_json(
+      encoded.value(), document_limits(encoded.value().size()));
   if (!scenario_json) {
     return fail<std::string>(scenario_json.error());
   }
@@ -614,7 +637,7 @@ Result<std::string> encode_fixture(const Scenario &scenario,
 
 Result<std::pair<Scenario, FailureSignature>>
 decode_fixture(std::string_view text, const Profile &profile) {
-  auto parsed = parse_bounded_json(text, Limits{});
+  auto parsed = parse_bounded_json(text, document_limits(text.size()));
   if (!parsed) {
     return fail<std::pair<Scenario, FailureSignature>>(parsed.error());
   }
@@ -664,9 +687,8 @@ Result<std::string> encode_reproducer(const Reproducer &reproducer) {
   if (!fixture) {
     return fail<std::string>(fixture.error());
   }
-  Limits limits;
-  limits.max_manifest_bytes = 1U << 23;
-  auto fixture_json = parse_bounded_json(fixture.value(), limits);
+  auto fixture_json = parse_bounded_json(
+      fixture.value(), document_limits(fixture.value().size()));
   if (!fixture_json) {
     return fail<std::string>(fixture_json.error());
   }

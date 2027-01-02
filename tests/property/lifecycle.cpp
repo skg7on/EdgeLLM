@@ -32,6 +32,10 @@
 #include <string_view>
 #include <vector>
 
+#if defined(__unix__) || defined(__APPLE__)
+#include <sys/wait.h>
+#endif
+
 #include <edgellm/backend/mock_events.hpp>
 #include <edgellm/engine.hpp>
 
@@ -71,6 +75,40 @@ edgellm::Json g_qualification = edgellm::Json::object();
 using edgellm::replay::TransitionKind;
 using edgellm::replay::Violation;
 
+std::string source_relative(const std::string &relative) {
+  return std::string(EDGELLM_SOURCE_DIR) + "/" + relative;
+}
+
+std::string m205_results_root() {
+  const char *directory = std::getenv("EDGELLM_M205_RESULTS");
+  const std::filesystem::path root =
+      directory != nullptr && *directory != '\0'
+          ? std::filesystem::path(directory)
+          : std::filesystem::current_path() / "m205-results";
+  std::error_code error;
+  std::filesystem::create_directories(root, error);
+  return root.string();
+}
+
+int run_trace_replay_cli(const std::string &arguments) {
+  const std::string command = "\"" + std::string(EDGELLM_TRACE_REPLAY_BIN) +
+                              "\" " + arguments + " >/dev/null 2>&1";
+  const int status = std::system(command.c_str());
+  if (status == -1) {
+    return -1;
+  }
+#if defined(WIFEXITED)
+  if (WIFEXITED(status)) {
+    return WEXITSTATUS(status);
+  }
+#endif
+  return -2;
+}
+
+std::string profile_argument() {
+  return "\"" + source_relative("configs/test_profiles/lifecycle.json") + "\"";
+}
+
 constexpr Checker::Limits kWitnessLimits{100, 4};
 
 Transition base_row(std::uint64_t seq, TransitionKind kind) {
@@ -97,6 +135,8 @@ std::vector<Transition> valid_witness() {
   {
     Transition row = base_row(2, TransitionKind::reserve);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 3;
     row.epoch = 7;
     row.bytes = 20;
     row.slots = 1;
@@ -118,6 +158,8 @@ std::vector<Transition> valid_witness() {
   {
     Transition row = base_row(4, TransitionKind::cancel);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 3;
     row.epoch = 7;
     row.command = 1;
     rows.push_back(row);
@@ -125,6 +167,8 @@ std::vector<Transition> valid_witness() {
   {
     Transition row = base_row(5, TransitionKind::publish_terminal);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 3;
     row.epoch = 7;
     row.reason = TerminalReason::cancelled;
     row.status = StatusCode::cancelled;
@@ -133,6 +177,8 @@ std::vector<Transition> valid_witness() {
   {
     Transition row = base_row(6, TransitionKind::fence);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 3;
     row.epoch = 7;
     row.command = 1;
     row.device = 9;
@@ -147,12 +193,17 @@ std::vector<Transition> valid_witness() {
   {
     Transition row = base_row(7, TransitionKind::discard);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 3;
     row.allocation = 1;
     rows.push_back(row);
   }
   {
     Transition row = base_row(8, TransitionKind::physical_close);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 3;
+    row.device = 9;
     row.allocation = 1;
     row.proof = proof_physical_release;
     rows.push_back(row);
@@ -160,6 +211,8 @@ std::vector<Transition> valid_witness() {
   {
     Transition row = base_row(9, TransitionKind::settle_grant);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 3;
     row.epoch = 7;
     row.command = 1;
     rows.push_back(row);
@@ -183,6 +236,8 @@ std::vector<Transition> valid_emit_trace() {
   {
     Transition row = base_row(2, TransitionKind::reserve);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
     row.epoch = 1;
     row.bytes = 20;
     row.slots = 1;
@@ -204,6 +259,8 @@ std::vector<Transition> valid_emit_trace() {
   {
     Transition row = base_row(4, TransitionKind::progress);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
     row.epoch = 1;
     row.command = 1;
     row.cursor_before = {2, 2, 0, 0};
@@ -213,6 +270,8 @@ std::vector<Transition> valid_emit_trace() {
   {
     Transition row = base_row(5, TransitionKind::fence);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
     row.epoch = 1;
     row.command = 1;
     row.device = 9;
@@ -227,6 +286,8 @@ std::vector<Transition> valid_emit_trace() {
   {
     Transition row = base_row(6, TransitionKind::complete);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
     row.epoch = 1;
     row.command = 1;
     row.status = StatusCode::ok;
@@ -236,6 +297,8 @@ std::vector<Transition> valid_emit_trace() {
   {
     Transition row = base_row(7, TransitionKind::emit);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
     row.epoch = 1;
     row.command = 1;
     row.position = 2;
@@ -247,6 +310,8 @@ std::vector<Transition> valid_emit_trace() {
   {
     Transition row = base_row(8, TransitionKind::emit);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
     row.epoch = 1;
     row.command = 1;
     row.position = 3;
@@ -258,12 +323,16 @@ std::vector<Transition> valid_emit_trace() {
   {
     Transition row = base_row(9, TransitionKind::deliver);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
     row.position = 2;
     rows.push_back(row);
   }
   {
     Transition row = base_row(10, TransitionKind::publish_terminal);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
     row.epoch = 1;
     row.reason = TerminalReason::max_tokens;
     row.status = StatusCode::ok;
@@ -272,12 +341,17 @@ std::vector<Transition> valid_emit_trace() {
   {
     Transition row = base_row(11, TransitionKind::discard);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
     row.allocation = 10;
     rows.push_back(row);
   }
   {
     Transition row = base_row(12, TransitionKind::reclaim);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
+    row.device = 9;
     row.allocation = 10;
     row.proof = proof_fenced | proof_physical_release;
     row.proof_device = 9;
@@ -288,6 +362,8 @@ std::vector<Transition> valid_emit_trace() {
   {
     Transition row = base_row(13, TransitionKind::settle_grant);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
     row.epoch = 1;
     row.command = 1;
     rows.push_back(row);
@@ -304,6 +380,9 @@ std::vector<Transition> valid_refused_retry_trace() {
   {
     Transition row = base_row(12, TransitionKind::refused_close);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
+    row.device = 9;
     row.allocation = 10;
     row.status = StatusCode::resource_exhausted;
     rows.push_back(row);
@@ -311,6 +390,9 @@ std::vector<Transition> valid_refused_retry_trace() {
   {
     Transition row = base_row(13, TransitionKind::physical_close);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
+    row.device = 9;
     row.allocation = 10;
     row.proof = proof_physical_release;
     rows.push_back(row);
@@ -318,6 +400,8 @@ std::vector<Transition> valid_refused_retry_trace() {
   {
     Transition row = base_row(14, TransitionKind::settle_grant);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
     row.epoch = 1;
     row.command = 1;
     rows.push_back(row);
@@ -359,8 +443,11 @@ void test_illegal_reclaim() {
   {
     Transition row = base_row(6, TransitionKind::reclaim);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 3;
     row.epoch = 7;
     row.command = 1;
+    row.device = 9;
     row.allocation = a;
     row.proof = proof_fenced | proof_physical_release;
     row.proof_device = 9;
@@ -419,6 +506,8 @@ void test_mutations() {
     std::vector<Transition> rows = valid_emit_trace();
     Transition row = base_row(14, TransitionKind::publish_terminal);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
     row.epoch = 2;
     row.reason = TerminalReason::cancelled;
     row.status = StatusCode::cancelled;
@@ -441,6 +530,8 @@ void test_mutations() {
     rows.resize(10); // through publish_terminal at seq 10
     Transition row = base_row(11, TransitionKind::emit);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
     row.position = 4;
     row.token = 42;
     row.cursor_before = {2, 4, 3, 2};
@@ -474,6 +565,9 @@ void test_mutations() {
     std::vector<Transition> rows = valid_refused;
     Transition row = base_row(13, TransitionKind::reclaim);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
+    row.device = 9;
     row.allocation = 10;
     row.proof = proof_fenced | proof_physical_release;
     row.proof_device = 9;
@@ -489,6 +583,9 @@ void test_mutations() {
     std::vector<Transition> rows = valid_emit_trace();
     Transition row = base_row(14, TransitionKind::physical_close);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
+    row.device = 9;
     row.allocation = 10;
     row.proof = proof_physical_release;
     rows.push_back(row);
@@ -517,6 +614,8 @@ void test_mutations() {
     std::vector<Transition> rows = valid_witness();
     Transition second = base_row(3, TransitionKind::reserve);
     second.request = 1;
+    second.slot = 0;
+    second.generation = 3;
     second.epoch = 7;
     second.bytes = std::numeric_limits<std::uint64_t>::max();
     second.slots = 0;
@@ -555,6 +654,8 @@ void test_mutations() {
     std::vector<Transition> delivered = rows;
     Transition row = base_row(14, TransitionKind::deliver);
     row.request = 1;
+    row.slot = 0;
+    row.generation = 1;
     row.position = 3;
     delivered.push_back(row);
     CHECK(!run_checker(delivered, kWitnessLimits));
@@ -574,6 +675,8 @@ void test_mutations() {
     {
       Transition row = base_row(15, TransitionKind::publish_terminal);
       row.request = 2;
+      row.slot = 0;
+      row.generation = 2;
       row.reason = TerminalReason::cancelled;
       row.status = StatusCode::cancelled;
       rows.push_back(row);
@@ -1453,6 +1556,176 @@ void test_trace_privacy() {
   g_replay["privacy"] = std::move(privacy);
 }
 
+std::optional<Violation> check_rows(const Profile &profile,
+                                    const std::vector<Transition> &rows) {
+  Checker checker(
+      Checker::Limits{profile.application_bytes, profile.slot_limit});
+  for (const Transition &row : rows) {
+    if (auto violation = checker.observe(row)) {
+      return violation;
+    }
+  }
+  return checker.finish();
+}
+
+bool violations_equal(const std::optional<Violation> &left,
+                      const std::optional<Violation> &right) {
+  if (!left && !right) {
+    return true;
+  }
+  if (!left || !right) {
+    return false;
+  }
+  return left->code == right->code && left->seq == right->seq &&
+         left->request == right->request && left->command == right->command &&
+         left->allocation == right->allocation;
+}
+
+void test_serialization_preserves_checker() {
+  auto loaded = load_profile();
+  CHECK(loaded.has_value());
+  if (!loaded) {
+    return;
+  }
+  const Profile &profile = loaded.value();
+  std::size_t scenarios = 0;
+  bool checker_identical = true;
+  bool reencoded_equal = true;
+  const auto check_scenario = [&](const std::vector<ScheduledAction> &actions,
+                                  const RunOptions &options) {
+    MemorySink sink;
+    auto summary = run_episode(profile, actions, sink, options);
+    CHECK(summary.has_value());
+    if (!summary) {
+      return;
+    }
+    const std::optional<Violation> original = check_rows(profile, sink.rows());
+    CHECK(!original.has_value());
+    auto decoded = edgellm::replay::parse_jsonl(sink.jsonl());
+    CHECK(decoded.has_value());
+    if (!decoded) {
+      return;
+    }
+    const std::optional<Violation> after = check_rows(profile, decoded.value());
+    const bool same = violations_equal(original, after) && !after;
+    CHECK(same);
+    bool lines_same = decoded.value().size() == sink.rows().size();
+    if (lines_same) {
+      for (std::size_t index = 0; index < sink.rows().size(); ++index) {
+        auto a = edgellm::replay::encode_row(sink.rows()[index]);
+        auto b = edgellm::replay::encode_row(decoded.value()[index]);
+        if (!a || !b || a.value() != b.value()) {
+          lines_same = false;
+          break;
+        }
+      }
+    }
+    CHECK(lines_same);
+    checker_identical = checker_identical && same;
+    reencoded_equal = reencoded_equal && lines_same;
+    ++scenarios;
+  };
+
+  // Short success episode with loader/plan/KV allocations and snapshots.
+  check_scenario({make_action(0, ArrivalAction{1, 2, 1, 0, false}),
+                  make_action(195, ShutdownAction{})},
+                 {});
+  check_scenario(pressure_scenario(true), {});
+  check_scenario(deadline_scenario(), {});
+  {
+    RunOptions options;
+    options.faults = {FaultRule{edgellm::mock::CommandKey{1, 1}, Phase::submit,
+                                Fault::oom, true}};
+    check_scenario({make_action(0, ArrivalAction{1, 2, 1, 0, false}),
+                    make_action(500, ShutdownAction{})},
+                   options);
+  }
+  {
+    RunOptions options;
+    options.faults = {FaultRule{edgellm::mock::CommandKey{1, 1}, Phase::submit,
+                                Fault::device_lost, true}};
+    check_scenario({make_action(0, ArrivalAction{1, 2, 1, 0, false}),
+                    make_action(500, ShutdownAction{})},
+                   options);
+  }
+  // A mutated trace keeps the same sampled violation before and after
+  // serialization.
+  bool mutated_identical = false;
+  {
+    MemorySink sink;
+    auto summary = run_episode(profile, pressure_scenario(true), sink);
+    CHECK(summary.has_value());
+    if (summary) {
+      std::vector<Transition> mutated = sink.rows();
+      std::size_t fence_index = 0;
+      bool found = false;
+      for (std::size_t index = 0; index < mutated.size(); ++index) {
+        if (mutated[index].kind == TransitionKind::fence &&
+            mutated[index].allocation != 0) {
+          fence_index = index;
+          found = true;
+          break;
+        }
+      }
+      CHECK(found);
+      if (found) {
+        const Transition fence = mutated[fence_index];
+        Transition bad;
+        bad.kind = TransitionKind::reclaim;
+        bad.request = fence.request;
+        bad.slot = fence.slot;
+        bad.generation = fence.generation;
+        bad.epoch = fence.epoch;
+        bad.command = fence.command;
+        bad.allocation = fence.allocation;
+        bad.allocation_generation = fence.allocation_generation;
+        bad.device = fence.device;
+        bad.proof = proof_fenced | proof_physical_release;
+        bad.proof_device = fence.device;
+        bad.proof_allocation = fence.allocation;
+        bad.proof_generation = fence.allocation_generation;
+        bad.time_ns = fence.time_ns;
+        mutated.insert(
+            mutated.begin() + static_cast<std::ptrdiff_t>(fence_index), bad);
+        for (std::size_t index = 0; index < mutated.size(); ++index) {
+          mutated[index].seq = index + 1;
+        }
+        std::string jsonl;
+        bool encoded_all = true;
+        for (const Transition &row : mutated) {
+          auto line = edgellm::replay::encode_row(row);
+          if (!line) {
+            encoded_all = false;
+            break;
+          }
+          jsonl += line.value();
+          jsonl += '\n';
+        }
+        CHECK(encoded_all);
+        auto decoded = edgellm::replay::parse_jsonl(jsonl);
+        CHECK(decoded.has_value());
+        if (decoded) {
+          const std::optional<Violation> before = check_rows(profile, mutated);
+          const std::optional<Violation> after =
+              check_rows(profile, decoded.value());
+          CHECK(before && before->code == Code::reclaim_while_leased);
+          CHECK(violations_equal(before, after));
+          mutated_identical = before.has_value() &&
+                              before->code == Code::reclaim_while_leased &&
+                              violations_equal(before, after);
+        }
+      }
+    }
+  }
+  CHECK(mutated_identical);
+  edgellm::Json serialization = edgellm::Json::object();
+  serialization["scenarios_checked"] = scenarios;
+  serialization["checker_results_identical"] = checker_identical;
+  serialization["reencoded_equal"] = reencoded_equal;
+  serialization["mutated_violation_preserved"] = mutated_identical;
+  g_replay["serialization"] = std::move(serialization);
+}
+
 void test_readiness_identity_and_virtual_cost() {
   auto loaded = load_profile();
   CHECK(loaded.has_value());
@@ -1567,6 +1840,36 @@ void test_readiness_identity_and_virtual_cost() {
           !edgellm::replay::qualifies(summary.value().input_executed);
     }
   }
+  {
+    // Repeated polls on a live, pending request return no event: 100,000
+    // timeouts are reported separately as empty polls and never count toward
+    // the eligible operation floor.
+    std::vector<ScheduledAction> actions;
+    actions.reserve(100001);
+    actions.push_back(make_action(0, ArrivalAction{1, 2, 1, 0, false}));
+    for (std::uint32_t index = 0; index < 100000; ++index) {
+      actions.push_back(make_action(1, ReaderPollAction{0, 0, 1}));
+    }
+    MemorySink sink;
+    auto summary = run_episode(profile, actions, sink);
+    CHECK(summary.has_value());
+    if (summary) {
+      CHECK(summary.value().ok);
+      CHECK(summary.value().input_attempts == 100001);
+      CHECK(summary.value().input_empty_polls == 100000);
+      CHECK(summary.value().input_executed <= 1);
+      CHECK(summary.value().input_executed + summary.value().input_rejected +
+                summary.value().input_skipped +
+                summary.value().input_empty_polls ==
+            summary.value().input_attempts);
+      CHECK(!edgellm::replay::qualifies(summary.value().input_executed));
+      evidence["live_poll_attempts"] = summary.value().input_attempts;
+      evidence["live_poll_executed"] = summary.value().input_executed;
+      evidence["live_poll_empty"] = summary.value().input_empty_polls;
+      evidence["live_poll_does_not_qualify"] =
+          !edgellm::replay::qualifies(summary.value().input_executed);
+    }
+  }
   g_replay["readiness_identity"] = std::move(evidence);
 }
 void test_checker_negative_controls() {
@@ -1632,10 +1935,205 @@ void test_checker_negative_controls() {
     const std::optional<Violation> first = run_checker(rows, {100, 4});
     CHECK(first && first->code == Code::unsettled_grant && first->seq == 0);
   }
+  // Release authority: rollback_no_work cannot resolve an already accepted
+  // command, and teardown for an unknown device cannot release another
+  // device's lease. Removing the completion and replacing the fence must fail.
+  {
+    std::vector<Transition> rows = valid_emit_trace();
+    Transition rollback = base_row(5, TransitionKind::rollback_no_work);
+    rollback.request = 1;
+    rollback.slot = 0;
+    rollback.generation = 1;
+    rollback.epoch = 1;
+    rollback.command = 1;
+    rollback.proof = proof_proven_no_work;
+    rollback.status = StatusCode::ok;
+    rows[4] = rollback;
+    rows.erase(rows.begin() + 5); // remove the complete row
+    for (std::size_t index = 0; index < rows.size(); ++index) {
+      rows[index].seq = index + 1;
+    }
+    CHECK(expect_violation(rows, Code::invalid_transition, 5));
+  }
+  {
+    std::vector<Transition> rows = valid_emit_trace();
+    Transition teardown = base_row(5, TransitionKind::teardown_destroyed);
+    teardown.proof = proof_context_destroyed;
+    teardown.proof_device = 999;
+    rows[4] = teardown;
+    rows.erase(rows.begin() + 5); // remove the complete row
+    for (std::size_t index = 0; index < rows.size(); ++index) {
+      rows[index].seq = index + 1;
+    }
+    CHECK(expect_violation(rows, Code::wrong_proof_identity, 5));
+  }
+  // Exact request identity on the fence: changing only the request
+  // generation must fail.
+  {
+    std::vector<Transition> rows = valid_emit_trace();
+    rows[4].generation = 2;
+    CHECK(expect_violation(rows, Code::wrong_proof_identity, 5));
+  }
+  // Legal pre-acceptance OOM cleanup: a temporary KV allocation for a merely
+  // claimed command is not a transferred write and may be physically closed
+  // before the proven no-work rollback resolves the claim.
+  {
+    std::vector<Transition> rows;
+    {
+      Transition row = base_row(1, TransitionKind::admit);
+      row.request = 1;
+      row.slot = 0;
+      row.generation = 1;
+      row.cursor_after = {2, 2, 0, 0};
+      rows.push_back(row);
+    }
+    {
+      Transition row = base_row(2, TransitionKind::lease_acquire);
+      row.request = 1;
+      row.slot = 0;
+      row.generation = 1;
+      row.epoch = 2;
+      row.command = 1;
+      rows.push_back(row);
+    }
+    {
+      Transition row = base_row(3, TransitionKind::allocate);
+      row.device = 1;
+      row.allocation = 2;
+      row.allocation_generation = 1;
+      row.capacity_bytes = 64;
+      row.allocation_class = 3;
+      row.request = 1;
+      row.slot = 0;
+      row.generation = 1;
+      row.epoch = 2;
+      row.command = 1;
+      rows.push_back(row);
+    }
+    {
+      Transition row = base_row(4, TransitionKind::allocate);
+      row.device = 1;
+      row.allocation = 3;
+      row.allocation_generation = 1;
+      row.capacity_bytes = 64;
+      row.allocation_class = 1;
+      row.request = 1;
+      row.slot = 0;
+      row.generation = 1;
+      row.epoch = 2;
+      row.command = 1;
+      rows.push_back(row);
+    }
+    {
+      Transition row = base_row(5, TransitionKind::physical_close);
+      row.request = 1;
+      row.slot = 0;
+      row.generation = 1;
+      row.device = 1;
+      row.allocation = 3;
+      row.allocation_generation = 1;
+      row.proof = proof_physical_release;
+      rows.push_back(row);
+    }
+    {
+      Transition row = base_row(6, TransitionKind::physical_close);
+      row.request = 1;
+      row.slot = 0;
+      row.generation = 1;
+      row.device = 1;
+      row.allocation = 2;
+      row.allocation_generation = 1;
+      row.proof = proof_physical_release;
+      rows.push_back(row);
+    }
+    {
+      Transition row = base_row(7, TransitionKind::rollback_no_work);
+      row.request = 1;
+      row.slot = 0;
+      row.generation = 1;
+      row.epoch = 2;
+      row.command = 1;
+      row.proof = proof_proven_no_work;
+      rows.push_back(row);
+    }
+    {
+      Transition row = base_row(8, TransitionKind::publish_terminal);
+      row.request = 1;
+      row.slot = 0;
+      row.generation = 1;
+      row.epoch = 2;
+      row.reason = TerminalReason::failed;
+      row.status = StatusCode::resource_exhausted;
+      rows.push_back(row);
+    }
+    CHECK(!run_checker(rows, {200, 4}));
+  }
+  // The same allocation after acceptance is a transferred write: closing it
+  // before the fence releases the lease is illegal.
+  {
+    std::vector<Transition> rows;
+    {
+      Transition row = base_row(1, TransitionKind::admit);
+      row.request = 1;
+      row.slot = 0;
+      row.generation = 1;
+      row.cursor_after = {2, 2, 0, 0};
+      rows.push_back(row);
+    }
+    {
+      Transition row = base_row(2, TransitionKind::lease_acquire);
+      row.request = 1;
+      row.slot = 0;
+      row.generation = 1;
+      row.epoch = 2;
+      row.command = 1;
+      rows.push_back(row);
+    }
+    {
+      Transition row = base_row(3, TransitionKind::submit_proof);
+      row.request = 1;
+      row.slot = 0;
+      row.generation = 1;
+      row.epoch = 2;
+      row.command = 1;
+      rows.push_back(row);
+    }
+    {
+      Transition row = base_row(4, TransitionKind::allocate);
+      row.device = 1;
+      row.allocation = 3;
+      row.allocation_generation = 1;
+      row.capacity_bytes = 64;
+      row.allocation_class = 1;
+      row.request = 1;
+      row.slot = 0;
+      row.generation = 1;
+      row.epoch = 2;
+      row.command = 1;
+      rows.push_back(row);
+    }
+    {
+      Transition row = base_row(5, TransitionKind::physical_close);
+      row.request = 1;
+      row.slot = 0;
+      row.generation = 1;
+      row.device = 1;
+      row.allocation = 3;
+      row.allocation_generation = 1;
+      row.proof = proof_physical_release;
+      rows.push_back(row);
+    }
+    CHECK(expect_violation(rows, Code::release_while_leased, 5, {200, 4}));
+  }
   g_invariants["checker_negative_controls"] =
       edgellm::Json::object({{"wrong_proof_identity", true},
                              {"physical_peak_over_cap", true},
-                             {"active_grants_at_final_drain", true}});
+                             {"active_grants_at_final_drain", true},
+                             {"rollback_after_accept_rejected", true},
+                             {"teardown_wrong_device_rejected", true},
+                             {"fence_request_generation_rejected", true},
+                             {"oom_temporary_cleanup_accepted", true},
+                             {"accepted_write_leased", true}});
 }
 
 void test_fault_identity_and_sink_errors() {
@@ -2073,19 +2571,17 @@ void test_failure_preservation() {
     return;
   }
   const Profile &profile = loaded.value();
-  const std::string temp_dir = (std::filesystem::temp_directory_path() /
-                                "edgellm-m205-failure-preservation")
-                                   .string();
+  const std::string temp_dir = m205_results_root() + "/failure-preservation";
   std::error_code ignored;
   std::filesystem::remove_all(temp_dir, ignored);
   edgellm::replay::CampaignOptions options;
-  options.shift_second_pass_shutdown_for_test = true;
+  options.second_pass_transform =
+      edgellm::replay::SecondPassTransform::shutdown_shift_1ns;
   const std::array<std::uint64_t, 1> seeds = {1801};
   auto result =
       edgellm::replay::run_campaign(profile, seeds, 60, temp_dir, options);
   CHECK(result.has_value());
   if (!result) {
-    std::filesystem::remove_all(temp_dir, ignored);
     return;
   }
   const edgellm::replay::CampaignResult &campaign = result.value();
@@ -2097,21 +2593,45 @@ void test_failure_preservation() {
   CHECK(std::filesystem::exists(temp_dir + "/pass1-ep0.jsonl"));
   CHECK(std::filesystem::exists(temp_dir + "/pass2-ep0.jsonl"));
   CHECK(std::filesystem::exists(temp_dir + "/pass1-ep0.input.json"));
-  CHECK(!campaign.failure_scenario.episodes.empty());
-  // The preserved fixture round-trips and the observed divergence reduces
-  // against the exact logical target with double recheck.
+  CHECK(campaign.failure_scenario.episodes.size() == 1);
+  // The preserved fixture carries the comparison recipe and round-trips; the
+  // observed divergence minimizes from the decoded fixture inputs, and the
+  // actual serialized files reproduce through the CLI.
   std::ifstream fixture_file(campaign.failure_fixture, std::ios::binary);
   std::ostringstream fixture_text;
   fixture_text << fixture_file.rdbuf();
   auto fixture = edgellm::replay::decode_fixture(fixture_text.str(), profile);
   CHECK(fixture.has_value());
+  bool transform_preserved = false;
   if (fixture) {
     CHECK(fixture.value().second.differing_field ==
           campaign.failure.differing_field);
     CHECK(fixture.value().second.phase == campaign.failure.phase);
+    transform_preserved =
+        fixture.value().first.second_pass_transform ==
+        edgellm::replay::SecondPassTransform::shutdown_shift_1ns;
+    CHECK(transform_preserved);
+  }
+  CHECK(fixture.has_value());
+  const std::string minimized_path = temp_dir + "/minimal.json";
+  const int cli_failure_replay =
+      run_trace_replay_cli("replay --profile " + profile_argument() +
+                           " --input \"" + campaign.failure_fixture + "\"");
+  const int cli_minimize = run_trace_replay_cli(
+      "minimize --profile " + profile_argument() + " --input \"" +
+      campaign.failure_fixture + "\" --out \"" + minimized_path + "\"");
+  const int cli_minimized_replay =
+      run_trace_replay_cli("replay --profile " + profile_argument() +
+                           " --input \"" + minimized_path + "\"");
+  CHECK(cli_failure_replay == 1);
+  CHECK(cli_minimize == 0);
+  CHECK(cli_minimized_replay == 1);
+  CHECK(std::filesystem::exists(minimized_path));
+  if (!fixture) {
+    return;
   }
   auto reduced =
-      edgellm::replay::minimize(campaign.failure_scenario, campaign.failure);
+      edgellm::replay::minimize(fixture.value().first, fixture.value().second);
   CHECK(reduced.has_value());
   if (reduced) {
     CHECK(reduced.value().reproduces);
@@ -2121,10 +2641,25 @@ void test_failure_preservation() {
     CHECK(reduced.value().minimized.episodes.size() == 1);
     if (!reduced.value().minimized.episodes.empty()) {
       CHECK(reduced.value().minimized.episodes.front().actions.size() <
-            campaign.failure_scenario.episodes.front().actions.size());
+            fixture.value().first.episodes.front().actions.size());
     }
     CHECK(edgellm::replay::reproduces_failure(reduced.value().minimized,
-                                              campaign.failure));
+                                              fixture.value().second));
+    std::ifstream minimized_file(minimized_path, std::ios::binary);
+    std::ostringstream minimized_text;
+    minimized_text << minimized_file.rdbuf();
+    auto decoded_minimized =
+        edgellm::replay::decode_fixture(minimized_text.str(), profile);
+    CHECK(decoded_minimized.has_value());
+    bool minimized_round_trips = false;
+    if (decoded_minimized) {
+      minimized_round_trips =
+          decoded_minimized.value().first.second_pass_transform ==
+              edgellm::replay::SecondPassTransform::shutdown_shift_1ns &&
+          edgellm::replay::reproduces_failure(decoded_minimized.value().first,
+                                              decoded_minimized.value().second);
+    }
+    CHECK(minimized_round_trips);
     edgellm::Json preserved = edgellm::Json::object();
     preserved["failure_preserved"] = campaign.failure_preserved;
     preserved["failure_fixture_exists"] =
@@ -2139,6 +2674,11 @@ void test_failure_preservation() {
     preserved["minimized_reproduces"] = reduced.value().reproduces;
     preserved["minimized_complete"] = reduced.value().reduction_complete;
     preserved["fixture_round_trips"] = fixture.has_value();
+    preserved["transform_recipe_preserved"] = transform_preserved;
+    preserved["minimized_fixture_round_trips"] = minimized_round_trips;
+    preserved["cli_failure_replay_exit"] = cli_failure_replay;
+    preserved["cli_minimize_exit"] = cli_minimize;
+    preserved["cli_minimized_replay_exit"] = cli_minimized_replay;
     CHECK(preserved["failure_preserved"].get<bool>());
     CHECK(preserved["failure_fixture_exists"].get<bool>());
     CHECK(preserved["pass1_trace_preserved"].get<bool>());
@@ -2148,8 +2688,103 @@ void test_failure_preservation() {
     CHECK(preserved["minimized_reproduces"].get<bool>());
     CHECK(preserved["minimized_complete"].get<bool>());
     CHECK(preserved["fixture_round_trips"].get<bool>());
+    CHECK(preserved["transform_recipe_preserved"].get<bool>());
+    CHECK(preserved["minimized_fixture_round_trips"].get<bool>());
     g_minimize["failure_preservation"] = std::move(preserved);
   }
+  std::filesystem::remove_all(temp_dir, ignored);
+}
+
+void test_later_failure_preservation() {
+  auto loaded = load_profile();
+  CHECK(loaded.has_value());
+  if (!loaded) {
+    return;
+  }
+  const Profile &profile = loaded.value();
+  const std::string temp_dir =
+      m205_results_root() + "/later-failure-preservation";
+  std::error_code ignored;
+  std::filesystem::remove_all(temp_dir, ignored);
+  edgellm::replay::CampaignOptions options;
+  options.second_pass_transform =
+      edgellm::replay::SecondPassTransform::first_arrival_shift_1ns;
+  options.second_pass_from_episode = 15;
+  const std::array<std::uint64_t, 1> seeds = {1801};
+  // Eligible executed actions through episode 14 are 3251, so target 3252
+  // reaches episode index 15 before the floor is met.
+  auto result =
+      edgellm::replay::run_campaign(profile, seeds, 3252, temp_dir, options);
+  CHECK(result.has_value());
+  if (!result) {
+    std::filesystem::remove_all(temp_dir, ignored);
+    return;
+  }
+  const edgellm::replay::CampaignResult &campaign = result.value();
+  CHECK(!campaign.ok);
+  CHECK(campaign.failure_preserved);
+  CHECK(!campaign.failure.differing_field.empty());
+  CHECK(!campaign.failure_fixture.empty());
+  CHECK(std::filesystem::exists(campaign.failure_fixture));
+  CHECK(campaign.failure_scenario.episodes.size() == 1);
+  CHECK(std::filesystem::exists(temp_dir + "/pass1-ep15.jsonl"));
+  CHECK(std::filesystem::exists(temp_dir + "/pass2-ep15.jsonl"));
+  CHECK(std::filesystem::exists(temp_dir + "/pass1-ep15.input.json"));
+  CHECK(!std::filesystem::exists(temp_dir + "/pass1-ep0.jsonl"));
+  std::size_t fixture_actions = 0;
+  if (!campaign.failure_scenario.episodes.empty()) {
+    fixture_actions = campaign.failure_scenario.episodes.front().actions.size();
+  }
+  CHECK(fixture_actions > 0 && fixture_actions < 100);
+  std::ifstream fixture_file(campaign.failure_fixture, std::ios::binary);
+  std::ostringstream fixture_text;
+  fixture_text << fixture_file.rdbuf();
+  auto fixture = edgellm::replay::decode_fixture(fixture_text.str(), profile);
+  CHECK(fixture.has_value());
+  bool recipe_preserved = false;
+  bool trimmed_episode = false;
+  if (fixture) {
+    CHECK(fixture.value().second.differing_field ==
+          campaign.failure.differing_field);
+    recipe_preserved =
+        fixture.value().first.second_pass_transform ==
+        edgellm::replay::SecondPassTransform::first_arrival_shift_1ns;
+    trimmed_episode = fixture.value().first.episodes.size() == 1 &&
+                      fixture.value().first.episodes.front().actions.size() ==
+                          fixture_actions;
+  }
+  CHECK(recipe_preserved);
+  CHECK(trimmed_episode);
+  const std::string minimized_path = temp_dir + "/minimal.json";
+  const int cli_failure_replay =
+      run_trace_replay_cli("replay --profile " + profile_argument() +
+                           " --input \"" + campaign.failure_fixture + "\"");
+  const int cli_minimize = run_trace_replay_cli(
+      "minimize --profile " + profile_argument() + " --input \"" +
+      campaign.failure_fixture + "\" --out \"" + minimized_path + "\"");
+  const int cli_minimized_replay =
+      run_trace_replay_cli("replay --profile " + profile_argument() +
+                           " --input \"" + minimized_path + "\"");
+  CHECK(cli_failure_replay == 1);
+  CHECK(cli_minimize == 0);
+  CHECK(cli_minimized_replay == 1);
+  edgellm::Json preserved = edgellm::Json::object();
+  preserved["failure_preserved"] = campaign.failure_preserved;
+  preserved["failure_fixture_exists"] =
+      std::filesystem::exists(campaign.failure_fixture);
+  preserved["failing_episode"] = 15;
+  preserved["fixture_episodes"] =
+      fixture ? fixture.value().first.episodes.size() : 0;
+  preserved["fixture_actions"] = fixture_actions;
+  preserved["prefix_trimmed"] = fixture_actions > 0 && fixture_actions < 100;
+  preserved["recipe_preserved"] = recipe_preserved;
+  preserved["fixture_round_trips"] = fixture.has_value();
+  preserved["passing_episode_files_pruned"] =
+      !std::filesystem::exists(temp_dir + "/pass1-ep0.jsonl");
+  preserved["cli_failure_replay_exit"] = cli_failure_replay;
+  preserved["cli_minimize_exit"] = cli_minimize;
+  preserved["cli_minimized_replay_exit"] = cli_minimized_replay;
+  g_minimize["later_failure_preservation"] = std::move(preserved);
   std::filesystem::remove_all(temp_dir, ignored);
 }
 
@@ -2182,9 +2817,8 @@ void test_qualification() {
   }
   const Profile &profile = loaded.value();
   CHECK(profile.campaign_seeds.size() == 4);
-  const auto temp_dir =
-      (std::filesystem::temp_directory_path() / "edgellm-m205-qualification")
-          .string();
+  const std::string root = m205_results_root();
+  const std::string temp_dir = root + "/qualification-campaign";
   std::error_code ignored;
   std::filesystem::remove_all(temp_dir, ignored);
   auto result = edgellm::replay::run_campaign(
@@ -2234,8 +2868,8 @@ void test_qualification() {
     CHECK(seed.inputs_equal);
     CHECK(seed.traces_equal);
     CHECK(seed.executed_actions >= profile.actions_per_seed);
-    CHECK(seed.attempts ==
-          seed.executed_actions + seed.rejected + seed.skipped);
+    CHECK(seed.attempts == seed.executed_actions + seed.rejected +
+                               seed.skipped + seed.empty_polls);
     CHECK(seed.rejected > 0);
     CHECK(seed.skipped > 0);
     CHECK(seed.violations == 0);
@@ -2256,6 +2890,7 @@ void test_qualification() {
     entry["attempts"] = seed.attempts;
     entry["rejected"] = seed.rejected;
     entry["skipped"] = seed.skipped;
+    entry["empty_polls"] = seed.empty_polls;
     entry["generated_events"] = seed.generated_events;
     entry["episodes"] = seed.episodes;
     entry["input_digest"] = seed.input_digest;
@@ -2292,13 +2927,25 @@ void test_qualification() {
         static_cast<std::uint64_t>(std::strtoull(nightly_env, nullptr, 10));
     if (nightly_seed != 0) {
       const std::array<std::uint64_t, 1> nightly{nightly_seed};
-      const std::string nightly_dir = temp_dir + "-nightly";
+      const std::string nightly_dir =
+          root + "/qualification-nightly-" + std::to_string(nightly_seed);
+      std::filesystem::remove_all(nightly_dir, ignored);
       auto extra = edgellm::replay::run_campaign(
           profile, nightly, static_cast<std::size_t>(profile.nightly_actions),
           nightly_dir);
       CHECK(extra.has_value());
       if (extra) {
         CHECK(extra.value().ok);
+        if (!extra.value().ok) {
+          // Keep the failing nightly directory (including failure.json,
+          // failing traces and episode inputs) under EDGELLM_M205_RESULTS for
+          // CI upload and offline reduction.
+          g_qualification["nightly_failure_directory"] = nightly_dir;
+          g_qualification["nightly_failure_preserved"] =
+              extra.value().failure_preserved;
+          g_qualification["nightly_failure_fixture"] =
+              extra.value().failure_fixture;
+        }
         CHECK(extra.value().qualifies);
         CHECK(extra.value().distinct_actions >= profile.nightly_actions);
         CHECK(edgellm::replay::coverage_complete(extra.value().coverage));
@@ -2311,6 +2958,7 @@ void test_qualification() {
           entry["attempts"] = seed.attempts;
           entry["rejected"] = seed.rejected;
           entry["skipped"] = seed.skipped;
+          entry["empty_polls"] = seed.empty_polls;
           entry["generated_events"] = seed.generated_events;
           entry["episodes"] = seed.episodes;
           entry["input_digest"] = seed.input_digest;
@@ -2324,14 +2972,17 @@ void test_qualification() {
           entry["ok"] = seed.ok;
           g_qualification["seeds"].push_back(std::move(entry));
         }
+        if (extra.value().ok) {
+          std::filesystem::remove_all(nightly_dir, ignored);
+        }
       }
-      std::filesystem::remove_all(nightly_dir, ignored);
     }
   }
   {
     std::uint64_t attempts = 0;
     std::uint64_t rejected = 0;
     std::uint64_t skipped = 0;
+    std::uint64_t empty_polls = 0;
     std::uint64_t generated = 0;
     for (const auto &entry : g_qualification["seeds"]) {
       if (!entry.is_object()) {
@@ -2344,17 +2995,22 @@ void test_qualification() {
       const std::uint64_t entry_rejected =
           entry["rejected"].get<std::uint64_t>();
       const std::uint64_t entry_skipped = entry["skipped"].get<std::uint64_t>();
+      const std::uint64_t entry_empty =
+          entry["empty_polls"].get<std::uint64_t>();
       attempts += entry_attempts;
       rejected += entry_rejected;
       skipped += entry_skipped;
+      empty_polls += entry_empty;
       generated += entry["generated_events"].get<std::uint64_t>();
-      CHECK(entry_attempts == entry_executed + entry_rejected + entry_skipped);
+      CHECK(entry_attempts ==
+            entry_executed + entry_rejected + entry_skipped + entry_empty);
       CHECK(entry_rejected > 0);
       CHECK(entry_skipped > 0);
     }
     g_qualification["attempts"] = attempts;
     g_qualification["rejected"] = rejected;
     g_qualification["skipped"] = skipped;
+    g_qualification["empty_polls"] = empty_polls;
     g_qualification["generated_events"] = generated;
   }
   if (campaign.ok) {
@@ -2381,6 +3037,7 @@ int main(int argc, char **argv) {
     test_pressure_frontier();
     test_fresh_replay();
     test_trace_privacy();
+    test_serialization_preserves_checker();
     test_readiness_identity_and_virtual_cost();
     test_fault_identity_and_sink_errors();
     test_scenario_matrix();
@@ -2388,6 +3045,7 @@ int main(int argc, char **argv) {
     test_golden_and_generation();
     test_minimal_repro();
     test_failure_preservation();
+    test_later_failure_preservation();
   } else if (mode == "qualification") {
     test_short_campaign();
     test_qualification();

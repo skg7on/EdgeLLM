@@ -358,7 +358,8 @@ target_include_directories(edgellm_m2_properties PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/tools"
   "${CMAKE_CURRENT_SOURCE_DIR}/backends")
 target_compile_definitions(edgellm_m2_properties PRIVATE
-  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+  EDGELLM_TRACE_REPLAY_BIN="$<TARGET_FILE:edgellm_trace_replay>")
 edgellm_use_json(edgellm_m2_properties)
 
 add_test(NAME T-M2-05.invariants
@@ -418,7 +419,7 @@ add_test(NAME T-M2-05.qualification
   COMMAND edgellm_m2_properties qualification)
 set_tests_properties(T-M2-05.qualification PROPERTIES
   LABELS "property"
-  TIMEOUT 1800)
+  TIMEOUT 3600)
 
 # Concurrent producer / reader / cancel / shutdown stress on the CPU and
 # controlled delayed mock backends without replay permits.

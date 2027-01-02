@@ -208,6 +208,9 @@ read_nullable_cursor(const Json &object, std::string_view key,
       kind == TransitionKind::allocate
           ? Json(static_cast<std::uint64_t>(row.allocation_class))
           : Json(nullptr);
+  document["capacity_bytes"] = nullable_u64(row.capacity_bytes);
+  document["bytes"] = nullable_u64(row.bytes);
+  document["slots"] = nullable_u64(row.slots);
 
   Json identity = Json::object();
   const bool has_identity = row.request != 0;
@@ -345,6 +348,15 @@ read_nullable_cursor(const Json &object, std::string_view key,
               row.epoch != 0
           ? Json(row.epoch)
           : Json(nullptr);
+  Json proof = Json::object();
+  proof["fenced"] = (row.proof & proof_fenced) != 0;
+  proof["proven_no_work"] = (row.proof & proof_proven_no_work) != 0;
+  proof["physical_release"] = (row.proof & proof_physical_release) != 0;
+  proof["context_destroyed"] = (row.proof & proof_context_destroyed) != 0;
+  proof["device"] = nullable_u64(row.proof_device);
+  proof["allocation"] = nullable_u64(row.proof_allocation);
+  proof["generation"] = nullable_u64(row.proof_generation);
+  outcome["proof"] = std::move(proof);
   document["outcome"] = std::move(outcome);
   return document;
 }
@@ -803,12 +815,12 @@ Result<Transition> decode_row(std::string_view line) {
     return fail<Transition>(parsed.error());
   }
   const Json &document = parsed.value();
-  if (auto keys =
-          expect_exact_keys(document,
-                            {"schema", "seq", "time_ns", "action", "kind",
-                             "phase", "path", "status", "identity", "progress",
-                             "accounting", "outcome", "allocation_class"},
-                            "row");
+  if (auto keys = expect_exact_keys(
+          document,
+          {"schema", "seq", "time_ns", "action", "kind", "phase", "path",
+           "status", "identity", "progress", "accounting", "outcome",
+           "allocation_class", "capacity_bytes", "bytes", "slots"},
+          "row");
       !keys) {
     return fail<Transition>(keys.error());
   }
@@ -874,6 +886,17 @@ Result<Transition> decode_row(std::string_view line) {
       }
       row.allocation_class = static_cast<std::uint8_t>(value.value());
     }
+  }
+  {
+    auto capacity = read_nullable_u64(document, "capacity_bytes", "row");
+    auto bytes = read_nullable_u64(document, "bytes", "row");
+    auto slots = read_nullable_u64(document, "slots", "row");
+    if (!capacity || !bytes || !slots) {
+      return fail<Transition>(invalid("trace: invalid row amounts"));
+    }
+    row.capacity_bytes = capacity.value();
+    row.bytes = bytes.value();
+    row.slots = slots.value();
   }
 
   {
@@ -1022,7 +1045,7 @@ Result<Transition> decode_row(std::string_view line) {
             outcome,
             {"submit_proof", "completion_status", "disposition",
              "owner_decision", "emitted_position", "terminal_reason",
-             "physical_release_acknowledgement", "fence_identity"},
+             "physical_release_acknowledgement", "fence_identity", "proof"},
             "row.outcome");
         !keys) {
       return fail<Transition>(keys.error());
@@ -1095,6 +1118,70 @@ Result<Transition> decode_row(std::string_view line) {
       }
       row.epoch = value.value();
     }
+    const auto proof_it = outcome.find("proof");
+    if (proof_it == outcome.end()) {
+      return fail<Transition>(invalid("trace: missing proof"));
+    }
+    if (auto keys = expect_exact_keys(*proof_it,
+                                      {"fenced", "proven_no_work",
+                                       "physical_release", "context_destroyed",
+                                       "device", "allocation", "generation"},
+                                      "row.outcome.proof");
+        !keys) {
+      return fail<Transition>(keys.error());
+    }
+    const Json &proof = *proof_it;
+    auto read_flag = [&](std::string_view key, bool &out) -> Result<void> {
+      const auto it = proof.find(std::string(key));
+      if (it == proof.end() || !it->is_boolean()) {
+        return fail<void>(
+            invalid("trace: invalid proof flag " + std::string(key)));
+      }
+      out = it->get<bool>();
+      return ok();
+    };
+    row.proof = proof_none;
+    bool fenced = false;
+    bool proven_no_work = false;
+    bool physical_release = false;
+    bool context_destroyed = false;
+    if (auto status = read_flag("fenced", fenced); !status) {
+      return fail<Transition>(status.error());
+    }
+    if (auto status = read_flag("proven_no_work", proven_no_work); !status) {
+      return fail<Transition>(status.error());
+    }
+    if (auto status = read_flag("physical_release", physical_release);
+        !status) {
+      return fail<Transition>(status.error());
+    }
+    if (auto status = read_flag("context_destroyed", context_destroyed);
+        !status) {
+      return fail<Transition>(status.error());
+    }
+    if (fenced) {
+      row.proof |= proof_fenced;
+    }
+    if (proven_no_work) {
+      row.proof |= proof_proven_no_work;
+    }
+    if (physical_release) {
+      row.proof |= proof_physical_release;
+    }
+    if (context_destroyed) {
+      row.proof |= proof_context_destroyed;
+    }
+    auto device = read_nullable_u64(proof, "device", "row.outcome.proof");
+    auto allocation =
+        read_nullable_u64(proof, "allocation", "row.outcome.proof");
+    auto generation =
+        read_nullable_u64(proof, "generation", "row.outcome.proof");
+    if (!device || !allocation || !generation) {
+      return fail<Transition>(invalid("trace: invalid proof identity"));
+    }
+    row.proof_device = device.value();
+    row.proof_allocation = allocation.value();
+    row.proof_generation = generation.value();
   }
   return ok(std::move(row));
 }

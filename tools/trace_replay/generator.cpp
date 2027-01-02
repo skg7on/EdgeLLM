@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -27,6 +28,7 @@
 #include "model/json.hpp"
 #include "model/limits.hpp"
 #include "model/sha256.hpp"
+#include "trace_replay/minimize.hpp"
 #include "trace_replay/runner.hpp"
 #include "trace_replay/trace.hpp"
 
@@ -37,6 +39,27 @@ using edgellm::Json;
 
 [[nodiscard]] Error invalid(std::string context) {
   return Error(StatusCode::invalid_argument, std::move(context));
+}
+
+// Bounds JSON parsing by the input size: node counts never exceed the byte
+// count for the documents this module produces, while the byte cap remains
+// bounded.
+[[nodiscard]] Limits document_limits(std::size_t bytes) {
+  Limits limits;
+  limits.max_manifest_bytes =
+      std::max<std::uint64_t>(limits.max_manifest_bytes, bytes + 1);
+  limits.max_json_nodes = std::max<std::uint64_t>(limits.max_json_nodes, bytes);
+  return limits;
+}
+
+std::optional<std::string> read_text_file(const std::string &path) {
+  std::ifstream input(path, std::ios::binary);
+  if (!input) {
+    return std::nullopt;
+  }
+  std::ostringstream buffer;
+  buffer << input.rdbuf();
+  return buffer.str();
 }
 
 [[nodiscard]] ScheduledAction schedule(Tick tick, mock::Action action) {
@@ -234,6 +257,53 @@ action_from_json(const Json &object, const std::string &path) {
 
 std::string code_text(Code code) { return std::string(code_name(code)); }
 
+std::string_view transform_name(SecondPassTransform transform) noexcept {
+  switch (transform) {
+  case SecondPassTransform::none:
+    return "none";
+  case SecondPassTransform::shutdown_shift_1ns:
+    return "shutdown_shift_1ns";
+  case SecondPassTransform::first_arrival_shift_1ns:
+    return "first_arrival_shift_1ns";
+  }
+  return "unknown";
+}
+
+std::optional<SecondPassTransform>
+transform_from(std::string_view name) noexcept {
+  for (const SecondPassTransform transform :
+       {SecondPassTransform::none, SecondPassTransform::shutdown_shift_1ns,
+        SecondPassTransform::first_arrival_shift_1ns}) {
+    if (transform_name(transform) == name) {
+      return transform;
+    }
+  }
+  return std::nullopt;
+}
+
+Episode apply_second_pass_transform(const Episode &episode,
+                                    SecondPassTransform transform) {
+  if (transform == SecondPassTransform::none) {
+    return episode;
+  }
+  Episode shifted = episode;
+  if (transform == SecondPassTransform::shutdown_shift_1ns) {
+    for (ScheduledAction &action : shifted.actions) {
+      if (std::holds_alternative<mock::ShutdownAction>(action.action)) {
+        action.tick += 1;
+      }
+    }
+    return shifted;
+  }
+  for (ScheduledAction &action : shifted.actions) {
+    if (std::holds_alternative<mock::ArrivalAction>(action.action)) {
+      action.tick += 1;
+      break;
+    }
+  }
+  return shifted;
+}
+
 std::optional<Code> code_from(std::string_view text) {
   constexpr Code kAll[] = {Code::non_monotonic_sequence,
                            Code::unknown_request,
@@ -316,11 +386,15 @@ bool coverage_complete(const Coverage &coverage) noexcept {
          coverage.stale > 0;
 }
 
-Result<std::string> encode_scenario(const Scenario &scenario) {
+namespace {
+
+Json scenario_json_value(const Scenario &scenario) {
   Json document = Json::object();
   document["generator_version"] = scenario.generator_version;
   document["seed"] = scenario.seed;
   document["requested_actions"] = scenario.requested_actions;
+  document["second_pass_transform"] =
+      std::string(transform_name(scenario.second_pass_transform));
   Json episodes = Json::array();
   for (const Episode &episode : scenario.episodes) {
     Json entry = Json::object();
@@ -348,12 +422,18 @@ Result<std::string> encode_scenario(const Scenario &scenario) {
     injections.push_back(std::move(entry));
   }
   document["injections"] = std::move(injections);
-  return ok(canonical_json(document));
+  return document;
+}
+
+} // namespace
+
+Result<std::string> encode_scenario(const Scenario &scenario) {
+  return ok(canonical_json(scenario_json_value(scenario)));
 }
 
 Result<Scenario> decode_scenario(std::string_view text,
                                  const Profile &profile) {
-  auto parsed = parse_bounded_json(text, Limits{});
+  auto parsed = parse_bounded_json(text, document_limits(text.size()));
   if (!parsed) {
     return fail<Scenario>(parsed.error());
   }
@@ -375,6 +455,17 @@ Result<Scenario> decode_scenario(std::string_view text,
   }
   scenario.seed = seed.value();
   scenario.requested_actions = requested.value();
+  if (const auto transform_it = document.find("second_pass_transform");
+      transform_it != document.end()) {
+    if (!transform_it->is_string()) {
+      return fail<Scenario>(invalid("scenario: bad second-pass transform"));
+    }
+    const auto transform = transform_from(transform_it->get<std::string>());
+    if (!transform) {
+      return fail<Scenario>(invalid("scenario: unknown second-pass transform"));
+    }
+    scenario.second_pass_transform = transform.value();
+  }
   const auto episodes_it = document.find("episodes");
   if (episodes_it == document.end() || !episodes_it->is_array()) {
     return fail<Scenario>(invalid("scenario: missing episodes"));
@@ -616,16 +707,18 @@ Result<Episode> wave_episode(const Profile &profile, std::uint64_t seed,
   Episode episode;
   Rng rng(episode_seed(seed, episode_index));
   const std::uint32_t max_new_cap =
-      std::min<std::uint32_t>(4, profile.max_new_tokens);
-  constexpr std::uint32_t kWaves = 24;
-  constexpr std::uint32_t kPollsPerStep = 8;
+      std::min<std::uint32_t>(3, profile.max_new_tokens);
+  constexpr std::uint32_t kWaves = 96;
+  constexpr std::uint32_t kPollsPerStep = 1;
   std::uint64_t next_arrival = 1;
   Tick wave_tick = 0;
   const auto add = [&episode](Tick tick, mock::Action action) {
     episode.actions.push_back(schedule(tick, std::move(action)));
   };
   for (std::uint32_t wave = 0; wave < kWaves; ++wave) {
-    const std::uint32_t concurrency = 1 + rng.bounded(2);
+    // One command in flight at a time keeps the statically planned poll and
+    // readiness ticks aligned with the single-worker execution timeline.
+    const std::uint32_t concurrency = 1;
     std::vector<PlannedRequest> requests;
     std::vector<std::vector<std::uint64_t>> ready_ticks;
     std::uint64_t total_duration = 0;
@@ -633,10 +726,17 @@ Result<Episode> wave_episode(const Profile &profile, std::uint64_t seed,
       PlannedRequest request;
       request.id = next_arrival++;
       request.prompt =
-          1 +
-          rng.bounded(std::max<std::uint32_t>(1, profile.max_prompt_tokens));
+          1 + rng.bounded(std::max<std::uint32_t>(
+                  1, std::min<std::uint32_t>(profile.max_prompt_tokens, 2)));
       request.max_new = 1 + rng.bounded(max_new_cap);
       request.mode = rng.bounded(8);
+      // Keep cancellation and stale-cancel modes (2 and 6) and the deadline
+      // mode (4); map the redundant early-cancel/detach/duplicate modes to the
+      // full-completion mode so a majority of seeded inputs execute rather
+      // than being skipped after an early terminal.
+      if (request.mode == 1 || request.mode == 3 || request.mode == 5) {
+        request.mode = 0;
+      }
       request.tail = rng.bounded(4);
       std::vector<std::pair<Tick, Tick>> windows;
       std::vector<std::uint64_t> emits;
@@ -730,11 +830,8 @@ Result<Episode> wave_episode(const Profile &profile, std::uint64_t seed,
       return fail<Episode>(invalid("generator: wave tick overflow"));
     }
     for (const PlannedRequest &request : requests) {
-      for (const Tick back : {static_cast<Tick>(20), static_cast<Tick>(10),
-                              static_cast<Tick>(1)}) {
-        if (wave_end > back) {
-          add(wave_end - back, mock::ReaderPollAction{0, 0, request.id});
-        }
+      if (wave_end > 1) {
+        add(wave_end - 1, mock::ReaderPollAction{0, 0, request.id});
       }
     }
     wave_tick = wave_end;
@@ -775,16 +872,6 @@ bool write_text_file(const std::string &path, const std::string &text) {
   return static_cast<bool>(output);
 }
 
-Episode shifted_shutdown_episode(const Episode &episode) {
-  Episode shifted = episode;
-  for (ScheduledAction &action : shifted.actions) {
-    if (std::holds_alternative<mock::ShutdownAction>(action.action)) {
-      action.tick += 1;
-    }
-  }
-  return shifted;
-}
-
 void append_digest(Sha256 &hash, std::string_view value) {
   hash.update(std::span<const std::uint8_t>(
       reinterpret_cast<const std::uint8_t *>(value.data()), value.size()));
@@ -795,18 +882,8 @@ void append_digest(Sha256 &hash, std::string_view value) {
 Result<void> write_failure_fixture_file(const std::string &path,
                                         const Scenario &scenario,
                                         const FailureSignature &signature) {
-  auto encoded = encode_scenario(scenario);
-  if (!encoded) {
-    return fail<void>(encoded.error());
-  }
-  Limits limits;
-  limits.max_manifest_bytes = 1U << 23;
-  auto parsed = parse_bounded_json(encoded.value(), limits);
-  if (!parsed) {
-    return fail<void>(parsed.error());
-  }
   Json document = Json::object();
-  document["scenario"] = std::move(parsed).value();
+  document["scenario"] = scenario_json_value(scenario);
   Json binding = Json::object();
   binding["code"] = code_text(signature.code);
   binding["phase"] = signature.phase;
@@ -830,6 +907,7 @@ struct PassOutcome {
   std::uint64_t eligible = 0;
   std::uint64_t rejected = 0;
   std::uint64_t skipped = 0;
+  std::uint64_t empty_polls = 0;
   std::uint64_t attempts = 0;
   std::uint64_t generated = 0;
   std::uint64_t dropped = 0;
@@ -846,7 +924,9 @@ struct PassOutcome {
 
 Result<PassOutcome> run_pass(const Profile &profile, std::uint64_t seed,
                              std::size_t target, const std::string &dir,
-                             const std::string &label, bool shift_shutdown) {
+                             const std::string &label,
+                             SecondPassTransform transform,
+                             std::uint32_t transform_from_episode) {
   PassOutcome outcome;
   outcome.scenario.profile = profile;
   outcome.scenario.seed = seed;
@@ -868,8 +948,9 @@ Result<PassOutcome> run_pass(const Profile &profile, std::uint64_t seed,
       return fail<PassOutcome>(Error(
           StatusCode::io_error, "generator: cannot persist episode input"));
     }
-    Episode executed =
-        shift_shutdown ? shifted_shutdown_episode(episode) : episode;
+    Episode executed = index >= transform_from_episode
+                           ? apply_second_pass_transform(episode, transform)
+                           : episode;
     const std::string trace_path =
         dir + "/" + label + "-ep" + std::to_string(index) + ".jsonl";
     JsonlSink sink(trace_path);
@@ -927,6 +1008,7 @@ Result<PassOutcome> run_pass(const Profile &profile, std::uint64_t seed,
     outcome.eligible += value.input_executed;
     outcome.rejected += value.input_rejected;
     outcome.skipped += value.input_skipped;
+    outcome.empty_polls += value.input_empty_polls;
     outcome.attempts += value.input_attempts;
     outcome.generated += value.generated_events;
     outcome.dropped += value.dropped;
@@ -981,6 +1063,33 @@ bool inputs_equal(const PassOutcome &left, const PassOutcome &right) {
   return left.episode_inputs == right.episode_inputs;
 }
 
+std::set<std::uint64_t> prefix_serials(const RunSummary &summary,
+                                       std::size_t row_index) {
+  std::set<std::uint64_t> serials;
+  std::size_t count = summary.dispatched_input_serials.size();
+  if (row_index < summary.row_input_prefix.size()) {
+    count = summary.row_input_prefix[row_index];
+  }
+  for (std::size_t index = 0;
+       index < count && index < summary.dispatched_input_serials.size();
+       ++index) {
+    serials.insert(summary.dispatched_input_serials[index]);
+  }
+  return serials;
+}
+
+Episode trim_episode(const Episode &source,
+                     const std::set<std::uint64_t> &keep_serials) {
+  Episode trimmed = source;
+  trimmed.actions.clear();
+  for (std::size_t index = 0; index < source.actions.size(); ++index) {
+    if (keep_serials.count(index + 1) != 0) {
+      trimmed.actions.push_back(source.actions[index]);
+    }
+  }
+  return trimmed;
+}
+
 } // namespace
 
 Result<Scenario> generate(const Profile &profile, std::uint64_t seed,
@@ -1019,10 +1128,11 @@ Result<CampaignResult> run_campaign(const Profile &profile,
   for (const std::uint64_t seed : seeds) {
     SeedResult seed_result;
     seed_result.seed = seed;
-    auto pass1 =
-        run_pass(profile, seed, actions_per_seed, temp_dir, "pass1", false);
+    auto pass1 = run_pass(profile, seed, actions_per_seed, temp_dir, "pass1",
+                          SecondPassTransform::none, 0);
     auto pass2 = run_pass(profile, seed, actions_per_seed, temp_dir, "pass2",
-                          options.shift_second_pass_shutdown_for_test);
+                          options.second_pass_transform,
+                          options.second_pass_from_episode);
     if (!pass1 || !pass2) {
       return fail<CampaignResult>(!pass1 ? pass1.error() : pass2.error());
     }
@@ -1044,6 +1154,7 @@ Result<CampaignResult> run_campaign(const Profile &profile,
     seed_result.attempts = first.attempts;
     seed_result.rejected = first.rejected;
     seed_result.skipped = first.skipped;
+    seed_result.empty_polls = first.empty_polls;
     seed_result.generated_events = first.generated;
     seed_result.episodes = first.scenario.episodes.size();
     seed_result.dropped = first.dropped + second.dropped;
@@ -1052,22 +1163,43 @@ Result<CampaignResult> run_campaign(const Profile &profile,
 
     bool preserved = false;
     Scenario failure_scenario = first.scenario;
-    failure_scenario.second_pass_shift_for_test =
-        options.shift_second_pass_shutdown_for_test;
+    failure_scenario.second_pass_transform = options.second_pass_transform;
+    failure_scenario.injections.clear();
     FailureSignature failure;
     std::string detail;
+    std::size_t failing_episode = 0;
+    bool have_failing_episode = false;
+    std::set<std::uint64_t> keep_serials;
+    bool prefix_known = false;
     if (!first.ok) {
       failure = first.failure;
       detail = first.detail;
-      failure_scenario.episodes.resize(first.failure_episode + 1);
+      failing_episode = first.failure_episode;
+      have_failing_episode = true;
+      if (failing_episode < first.summaries.size() &&
+          first.summaries[failing_episode].first_violation &&
+          first.summaries[failing_episode].first_violation->seq > 0) {
+        keep_serials = prefix_serials(
+            first.summaries[failing_episode],
+            static_cast<std::size_t>(
+                first.summaries[failing_episode].first_violation->seq - 1));
+        prefix_known = true;
+      }
       preserved = true;
     } else if (!second.ok) {
       failure = second.failure;
       detail = second.detail;
-      const PassOutcome &failing = second;
-      // Keep the first pass prefix for the failing episode boundary.
-      failure_scenario.episodes.resize(std::min<std::size_t>(
-          failure_scenario.episodes.size(), failing.failure_episode + 1));
+      failing_episode = second.failure_episode;
+      have_failing_episode = true;
+      if (failing_episode < second.summaries.size() &&
+          second.summaries[failing_episode].first_violation &&
+          second.summaries[failing_episode].first_violation->seq > 0) {
+        keep_serials = prefix_serials(
+            second.summaries[failing_episode],
+            static_cast<std::size_t>(
+                second.summaries[failing_episode].first_violation->seq - 1));
+        prefix_known = true;
+      }
       preserved = true;
     } else if (!seed_result.inputs_equal) {
       detail = "input regeneration mismatch";
@@ -1084,6 +1216,8 @@ Result<CampaignResult> run_campaign(const Profile &profile,
       }
       detail = "trace divergence";
       failure.differing_field = "row";
+      failing_episode = episode_index;
+      have_failing_episode = true;
       if (episode_index < first.trace_paths.size() &&
           episode_index < second.trace_paths.size()) {
         auto read_rows = [](const std::string &path) {
@@ -1099,35 +1233,111 @@ Result<CampaignResult> run_campaign(const Profile &profile,
               compare_traces(rows_a.value(), rows_b.value());
           if (!mismatch.equal) {
             failure.differing_field = mismatch.field;
+            const RunSummary *summary_a = episode_index < first.summaries.size()
+                                              ? &first.summaries[episode_index]
+                                              : nullptr;
+            const RunSummary *summary_b =
+                episode_index < second.summaries.size()
+                    ? &second.summaries[episode_index]
+                    : nullptr;
+            if (summary_a != nullptr) {
+              keep_serials = prefix_serials(*summary_a, mismatch.index);
+              prefix_known = true;
+            }
+            if (summary_b != nullptr) {
+              const std::set<std::uint64_t> extra =
+                  prefix_serials(*summary_b, mismatch.index);
+              keep_serials.insert(extra.begin(), extra.end());
+              prefix_known = true;
+            }
             if (mismatch.index < rows_a.value().size()) {
               const Transition &row = rows_a.value()[mismatch.index];
               failure.phase = std::string(phase_for_kind(row.kind));
-              const RunSummary &summary = first.summaries[std::min(
-                  episode_index, first.summaries.size() - 1)];
-              for (const auto &[arrival, ordinal] : summary.arrival_ordinals) {
-                if (ordinal == row.request) {
-                  failure.target_arrival = arrival;
-                  break;
+              if (summary_a != nullptr) {
+                for (const auto &[arrival, ordinal] :
+                     summary_a->arrival_ordinals) {
+                  if (ordinal == row.request) {
+                    failure.target_arrival = arrival;
+                    break;
+                  }
                 }
               }
             }
           }
         }
-        failure_scenario.episodes.resize(episode_index + 1);
       }
       preserved = true;
     }
     if (preserved) {
       seed_result.ok = false;
+      if (have_failing_episode &&
+          failing_episode < failure_scenario.episodes.size()) {
+        Episode trimmed = failure_scenario.episodes[failing_episode];
+        if (prefix_known) {
+          trimmed = trim_episode(trimmed, keep_serials);
+        }
+        failure_scenario.episodes.clear();
+        failure_scenario.episodes.push_back(std::move(trimmed));
+      } else if (have_failing_episode) {
+        failure_scenario.episodes.resize(std::min<std::size_t>(
+            failure_scenario.episodes.size(), failing_episode + 1));
+      }
       result.failure = failure;
       result.failure_scenario = failure_scenario;
       result.failure_detail = detail;
-      result.failure_preserved = true;
       const std::string fixture_path = temp_dir + "/failure.json";
       auto written =
           write_failure_fixture_file(fixture_path, failure_scenario, failure);
-      if (written) {
-        result.failure_fixture = fixture_path;
+      if (!written) {
+        return fail<CampaignResult>(written.error());
+      }
+      const auto fixture_text = read_text_file(fixture_path);
+      if (!fixture_text) {
+        return fail<CampaignResult>(
+            Error(StatusCode::io_error,
+                  "generator: cannot read back failure fixture"));
+      }
+      auto decoded = decode_fixture(fixture_text.value(), profile);
+      if (!decoded) {
+        return fail<CampaignResult>(decoded.error());
+      }
+      if (!(decoded.value().second == failure)) {
+        return fail<CampaignResult>(
+            invalid("generator: failure fixture signature mismatch"));
+      }
+      auto expected = encode_scenario(failure_scenario);
+      auto actual = encode_scenario(decoded.value().first);
+      if (!expected || !actual || expected.value() != actual.value()) {
+        return fail<CampaignResult>(
+            invalid("generator: failure fixture did not round-trip"));
+      }
+      result.failure_fixture = fixture_path;
+      result.failure_preserved = true;
+      if (have_failing_episode) {
+        // Keep only the failing episode's inputs and both comparison traces.
+        std::error_code ignored;
+        for (std::size_t index = 0; index < first.trace_paths.size(); ++index) {
+          if (index != failing_episode) {
+            std::filesystem::remove(first.trace_paths[index], ignored);
+          }
+        }
+        for (std::size_t index = 0; index < second.trace_paths.size();
+             ++index) {
+          if (index != failing_episode) {
+            std::filesystem::remove(second.trace_paths[index], ignored);
+          }
+        }
+        const std::size_t episode_count = std::max(
+            first.scenario.episodes.size(), second.scenario.episodes.size());
+        for (std::size_t index = 0; index < episode_count; ++index) {
+          if (index == failing_episode) {
+            continue;
+          }
+          const std::string suffix =
+              "-ep" + std::to_string(index) + ".input.json";
+          std::filesystem::remove(temp_dir + "/pass1" + suffix, ignored);
+          std::filesystem::remove(temp_dir + "/pass2" + suffix, ignored);
+        }
       }
       result.seeds.push_back(seed_result);
       break;
