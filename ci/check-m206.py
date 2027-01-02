@@ -456,8 +456,8 @@ def validate_case_result(case, result, info, host, repo_root):
             expect(model.get("max_context") == 2048 and
                    model.get("max_context") != 16384,
                    "mlx_load: device ceiling became a model context claim")
-            expect(model.get("transaction_available") is False,
-                   "mlx_load: Qwen transaction enabled before Task 6")
+            expect(model.get("transaction_available") is True,
+                   "mlx_load: Qwen transaction capability missing")
             expect(model.get("quote_resident", 0) > 0,
                    "mlx_load: missing load quote")
             expect(model.get("root_unchanged") is True,

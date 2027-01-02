@@ -64,6 +64,11 @@ struct FenceObservation {
   bool fence_proven = false;
   bool retired = false;
   std::uint32_t early_releases = 0;
+  // Qwen capacity-root audit: shape/geometry and physical KV dtype counts
+  // observed after synchronization and before the fence is proven.
+  bool root_geometry_ok = false;
+  std::uint32_t kv_dtype_mismatches = 0;
+  std::uint32_t root_capacity = 0;
 
   // The independently counted expectation and the availability actually
   // observed over the submitted roots.
@@ -110,6 +115,11 @@ public:
     (void)observation;
     (void)stage;
   }
+
+  // Whether the fence observation should copy every K/V root back to host
+  // memory. Default true for the M1 parity fixtures; the large capacity Qwen
+  // path returns false so only the selected logits are converted for sampling.
+  virtual bool wants_kv_readback() const noexcept { return true; }
 };
 
 // Installs `observer` and returns the previous one. Thread-safe.
@@ -130,6 +140,7 @@ public:
     none,
     missing_last_v,       // submit every root except the final V root
     skip_synchronize,     // never synchronize, even if availability is true
+    wrong_kv_dtype,       // submit one V root with the wrong physical dtype
     post_enqueue_barrier, // pause after enqueue until released
   };
 
@@ -163,8 +174,9 @@ public:
              std::uint32_t head_dim, std::uint32_t prior_kv,
              std::uint32_t q_len, std::vector<TokenId> tokens,
              std::uint32_t request_slot = 0,
-             std::uint32_t request_generation = 0,
-             std::uint64_t plan_epoch = 0);
+             std::uint32_t request_generation = 0, std::uint64_t plan_epoch = 0,
+             std::optional<mlx::core::Dtype> expected_root_dtype = std::nullopt,
+             std::uint32_t expected_capacity = 0);
   DenseEvent(const DenseEvent &) = delete;
   DenseEvent &operator=(const DenseEvent &) = delete;
   DenseEvent(DenseEvent &&) = delete;
@@ -200,6 +212,8 @@ private:
   std::vector<mlx::core::array> submit_v_;
   std::vector<bool> v_submitted_;
   std::optional<mlx::core::array> submit_output_;
+  std::optional<mlx::core::Dtype> expected_root_dtype_;
+  std::uint32_t expected_capacity_ = 0;
   bool enqueued_ = false;
   bool observed_ = false;
   bool fence_proven_ = false;

@@ -105,11 +105,15 @@ DenseEvent::DenseEvent(MlxStep step, std::uint32_t layers,
                        std::uint32_t prior_kv, std::uint32_t q_len,
                        std::vector<TokenId> tokens, std::uint32_t request_slot,
                        std::uint32_t request_generation,
-                       std::uint64_t plan_epoch)
-    : step_(std::move(step)) {
+                       std::uint64_t plan_epoch,
+                       std::optional<mlx::core::Dtype> expected_root_dtype,
+                       std::uint32_t expected_capacity)
+    : step_(std::move(step)), expected_root_dtype_(expected_root_dtype),
+      expected_capacity_(expected_capacity) {
   observation_.layers = layers;
   observation_.kv_heads = kv_heads;
   observation_.head_dim = head_dim;
+  observation_.root_capacity = expected_capacity;
   observation_.prior_kv = prior_kv;
   observation_.q_len = q_len;
   observation_.request_slot = request_slot;
@@ -165,10 +169,14 @@ Status DenseEvent::enqueue(MlxContext &context) {
 
   // The missing-root control omits the final V root while the expectation
   // (expected_v) keeps the geometry the model requires.
-  if (fence_test_controls().fault() ==
-          FenceTestControls::Fault::missing_last_v &&
+  const FenceTestControls::Fault fault = fence_test_controls().fault();
+  if (fault == FenceTestControls::Fault::missing_last_v &&
       !v_submitted_.empty()) {
     v_submitted_.back() = false;
+  }
+  if (fault == FenceTestControls::Fault::wrong_kv_dtype && !submit_v_.empty() &&
+      v_submitted_[0]) {
+    submit_v_[0] = mlx::core::astype(submit_v_[0], mlx::core::float32);
   }
 
   std::vector<mlx::core::array> roots;
@@ -251,6 +259,34 @@ Status DenseEvent::observe(MlxContext &context) {
   observation_.synchronized = synchronized;
   count_availability();
 
+  bool geometry_ok = true;
+  observation_.kv_dtype_mismatches = 0;
+  if (expected_root_dtype_.has_value()) {
+    const auto check_root = [&](const mlx::core::array &root,
+                                bool submitted) noexcept {
+      if (!submitted) {
+        return;
+      }
+      if (root.dtype() != *expected_root_dtype_) {
+        observation_.kv_dtype_mismatches += 1;
+      }
+      const mlx::core::Shape &shape = root.shape();
+      if (shape.size() != 4 || shape[0] != 1 ||
+          shape[1] != static_cast<int>(observation_.kv_heads) ||
+          shape[2] != static_cast<int>(expected_capacity_) ||
+          shape[3] != static_cast<int>(observation_.head_dim)) {
+        geometry_ok = false;
+      }
+    };
+    for (const mlx::core::array &root : submit_k_) {
+      check_root(root, true);
+    }
+    for (std::size_t index = 0; index < submit_v_.size(); ++index) {
+      check_root(submit_v_[index], v_submitted_[index]);
+    }
+  }
+  observation_.root_geometry_ok = geometry_ok;
+
   if (!enqueued_) {
     status_ = StatusCode::internal_invariant;
   } else if (!synchronized) {
@@ -261,6 +297,10 @@ Status DenseEvent::observe(MlxContext &context) {
                   : observation_.synchronize_status;
   } else if (observation_.synchronize_status != StatusCode::ok) {
     status_ = observation_.synchronize_status;
+  } else if (!geometry_ok) {
+    status_ = StatusCode::internal_invariant;
+  } else if (observation_.kv_dtype_mismatches != 0) {
+    status_ = StatusCode::unsupported_capability;
   } else if (observation_.available_k != observation_.expected_k ||
              observation_.available_v != observation_.expected_v ||
              observation_.available_outputs != observation_.expected_outputs) {
@@ -282,7 +322,8 @@ Status DenseEvent::observe(MlxContext &context) {
   fence_proven_ = true;
   notify_stage(FenceStage::fenced);
   try {
-    if (fence_observer_for_test() != nullptr) {
+    if (FenceObserver *observer = fence_observer_for_test();
+        observer != nullptr && observer->wants_kv_readback()) {
       observation_.k_roots.clear();
       observation_.v_roots.clear();
       for (const mlx::core::array &root : step_.k_roots) {

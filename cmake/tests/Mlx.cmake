@@ -127,14 +127,24 @@ set_tests_properties(T-M2-03.mlx_fence PROPERTIES
 add_executable(edgellm_m2_06_mlx_load tests/integration/engine_qwen.cpp)
 edgellm_configure_cxx(edgellm_m2_06_mlx_load PRIVATE)
 target_link_libraries(edgellm_m2_06_mlx_load PRIVATE edgellm_builtins_apple)
+target_include_directories(edgellm_m2_06_mlx_load SYSTEM PRIVATE
+  "${EDGELLM_MLX_INCLUDE_DIR}"
+  "${EDGELLM_MLX_INCLUDE_DIR}/metal_cpp")
 target_include_directories(edgellm_m2_06_mlx_load PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
-  "${CMAKE_CURRENT_SOURCE_DIR}/backends")
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backends/mlx")
 add_test(NAME T-M2-06.mlx_load COMMAND edgellm_m2_06_mlx_load)
 set_tests_properties(T-M2-06.mlx_load PROPERTIES
   LABELS "integration;mlx"
   SKIP_RETURN_CODE 77
   TIMEOUT 900)
+
+add_test(NAME T-M2-06.mlx_dense COMMAND edgellm_m2_06_mlx_load dense)
+set_tests_properties(T-M2-06.mlx_dense PROPERTIES
+  LABELS "integration;mlx"
+  SKIP_RETURN_CODE 77
+  TIMEOUT 1800)
 
 # M2.04 Mac memory series: separate owner ledger, MLX allocator, native Metal
 # and macOS observation columns across warm-up and measured tiny dense cycles.

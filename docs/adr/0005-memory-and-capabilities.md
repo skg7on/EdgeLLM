@@ -184,11 +184,36 @@ Built-in support (M2.04):
 |---|---|---|---|
 | `mock` | `TRANSACTION`, `MEMORY_REPORT` | independent bounded live-allocation table: model/plan metadata, full replacement KV prefix, output readback, with bounded high-water counters | tracked active and peak bytes available; OS-level series unavailable |
 | `cpu_ref` | `TRANSACTION`, `MEMORY_REPORT` | weights, model/plan host metadata, full replacement KV prefix, output logits, with physical release records | tracked active and peak bytes available; OS-level series unavailable |
-| `mlx` | `TRANSACTION`, `MEMORY_REPORT` | modeled checkpoint weights, plan metadata, replacement KV prefix and selected logits row; opaque MLX internals are a conservative documented reserved envelope | tracked active and peak bytes plus the reserved-envelope value flagged separately; OS footprint/pressure/swap unavailable in M2.04 |
+| `mlx` | `TRANSACTION`, `MEMORY_REPORT` | modeled packed checkpoint weights, retained materialized embedding, plan metadata, capacity-sized KV candidate and selected logits readback; opaque MLX internals are a conservative documented reserved envelope | tracked active and peak bytes plus the reserved-envelope value flagged separately; OS footprint/pressure/swap unavailable in M2.04 |
 
 `Ledger::prepare` consumes the validated change stream into physical charges;
 unavailable or fabricated readings are never counted as capacity and OS
 footprint, pressure and swap remain independent observations in M2.04.
+
+### 9. M2.06 verified snapshots, physical Qwen KV capacity and probe rows
+
+Native snapshot sources pass `<model_root>/config.json` and `<model_root>` and
+are resolved by content against the embedded acquisition locks at quote and
+load; existing external manifest fixtures keep the manifest path. The load
+quote and the actual model allocation facts both include the packed weights,
+model metadata, staging peak and the retained materialized embedding
+(`vocab_size × hidden_size × element_bytes`, checked). The loader-local budget
+is bounded to the quoted bytes; the engine ledger remains the authoritative
+admission and approves the quote before any weight payload materialization.
+
+The three transaction-qualified rows are tiny-GQA (FP32, 256 bytes/slot,
+context 64), Qwen2.5-1.5B-Instruct (FP16, 28,672 bytes/slot, context 2,048)
+and Qwen3-4B (BF16, 147,456 bytes/slot, context 2,048). Physical KV bytes use
+one checked calculation
+`2 × layers × KV heads × head_dim × capacity × element_bytes` for estimate,
+allocation facts and physical release. A verified Qwen sequence keeps a
+private fixed-capacity candidate buffer: a 128-token prefill allocates 128
+slots (3,670,016 / 18,874,368 bytes) and the next decode token grows to 256
+slots (7,340,032 / 37,748,736 bytes) without mutating the immutable source
+prefix until the owner accepts the fenced candidate. The probe intersects the
+verified model row — claiming 2,048 positions, never the 16,384 device
+envelope — with the probed device rows and reports transaction availability,
+KV precision and separate tokenizer/template verification.
 
 ## Consequences
 

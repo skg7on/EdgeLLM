@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include "cache/dense_cache.hpp"
 #include "model/decoder.hpp"
 
 namespace edgellm::mlx_backend {
@@ -27,5 +28,19 @@ namespace edgellm::mlx_backend {
 [[nodiscard]] Result<MlxStep> prepare_dense(const MlxModel &model,
                                             const MlxPast &past,
                                             const StepInput &input);
+
+// Builds the lazy dense Qwen candidate for one transaction step using the
+// verified recipe and the grant-backed destination capacity. The incremental
+// forward produces this step's new K/V tokens; the replacement roots append
+// them to the immutable recovered prefix and pad to `capacity` so the
+// destination buffer has the fixed capacity charged by the owner. Every K/V
+// root is validated for [1, Hkv, capacity, D] geometry and the physical KV
+// dtype of the recipe; selected logits keep their native dtype for the fence
+// readback conversion. Nothing is evaluated or enqueued here.
+[[nodiscard]] Result<MlxStep> prepare_qwen_dense(const MlxModel &model,
+                                                 const MlxPast &past,
+                                                 const StepInput &input,
+                                                 const DenseConfig &config,
+                                                 std::uint32_t capacity);
 
 } // namespace edgellm::mlx_backend

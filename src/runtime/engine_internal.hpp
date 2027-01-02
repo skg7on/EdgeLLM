@@ -342,7 +342,7 @@ public:
   [[nodiscard]] static Result<ModelHandle>
   start_model(Engine &engine, EngineLimits limits, std::shared_ptr<Clock> clock,
               execution::BackendConfig config, std::string lock_id,
-              KvPrecision kv, bool retain_eos);
+              KvPrecision kv, bool retain_eos, std::uint32_t model_layers);
   [[nodiscard]] static std::optional<NegotiatedProfile>
   negotiated_profile(const Engine &engine) noexcept;
 
@@ -372,6 +372,8 @@ public:
     EndReason terminal_reason = EndReason::failed;
     StatusCode terminal_status = StatusCode::ok;
     std::uint32_t dispatches_while_unacknowledged = 0;
+    std::uint32_t layers = 0;
+    std::uint32_t negotiated_dtype = 0;
     bool has_final_telemetry = false;
     std::uint64_t live_handles = 0;
   };
@@ -380,6 +382,9 @@ public:
   eos_token(const Engine &engine) noexcept;
   static void set_eos_policy_for_test(Engine &engine,
                                       bool retain_eos_id) noexcept;
+  // Test-only phase clamp on the engine ledger's application byte limit.
+  static void set_application_limit_for_test(Engine &engine,
+                                             std::uint64_t limit) noexcept;
 
   // Test-only built-in registrar override for the public Engine::create. The
   // hook is process-global and returns the same typed Result as

@@ -33,6 +33,15 @@ inline constexpr std::uint32_t kQwenServingContext = 2048;
 // The tiny-GQA profile both the MLX transaction path and the probe claim.
 [[nodiscard]] bool qualified_tiny_recipe(const ModelSpec &spec) noexcept;
 
+// True for the two verified Qwen serving profiles (Qwen2.5-1.5B-Instruct and
+// Qwen3-4B) with the locked quantization shape.
+[[nodiscard]] bool qualified_qwen_recipe(const ModelSpec &spec) noexcept;
+
+// Physical KV element bytes for the verified recipe (FP32 tiny, FP16 Qwen2.5,
+// BF16 Qwen3) or 0 for an unsupported dtype.
+[[nodiscard]] std::uint32_t
+physical_kv_element_bytes(const ModelSpec &spec) noexcept;
+
 // Validates the locked Qwen2.5-1.5B-Instruct / Qwen3-4B execution profile:
 // architecture shape, attention bias vs Q/K normalization, tied embedding,
 // 4-bit affine group-64 packing and scale/bias dtypes.

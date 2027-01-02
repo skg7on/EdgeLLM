@@ -575,6 +575,8 @@ struct EngineImpl {
   std::uint32_t negotiated_features = 0;
   bool has_negotiated_profile = false;
   std::string backend_id;
+  std::uint32_t model_layers = 0;
+  std::uint32_t negotiated_dtype = ELLM_DTYPE_UNSPECIFIED;
   std::shared_ptr<Clock> clock;
   std::unique_ptr<StepSource> source;
   std::unique_ptr<Ingress> ingress;
@@ -4229,12 +4231,10 @@ EngineAccess::embedding_registry(const Engine &engine) noexcept {
   return &*engine.impl_->registry;
 }
 
-Result<ModelHandle> EngineAccess::start_model(Engine &engine,
-                                              EngineLimits limits,
-                                              std::shared_ptr<Clock> clock,
-                                              execution::BackendConfig config,
-                                              std::string lock_id,
-                                              KvPrecision kv, bool retain_eos) {
+Result<ModelHandle> EngineAccess::start_model(
+    Engine &engine, EngineLimits limits, std::shared_ptr<Clock> clock,
+    execution::BackendConfig config, std::string lock_id, KvPrecision kv,
+    bool retain_eos, std::uint32_t model_layers) {
   if (!engine.impl_ || !engine.impl_->engine_config) {
     return fail<ModelHandle>(Error(StatusCode::invalid_argument,
                                    "engine: not created by Engine::create"));
@@ -4278,6 +4278,8 @@ Result<ModelHandle> EngineAccess::start_model(Engine &engine,
   impl.wake_signal = std::move(wake_signal);
   impl.eos_policy = retain_eos ? execution::EosPolicy::emit_id_then_terminate
                                : execution::EosPolicy::terminate_without_emit;
+  impl.model_layers = model_layers;
+  impl.negotiated_dtype = row.caps.dtype;
   install_started_backend(impl, limits, std::move(resources));
   impl.binding = handle;
   return ok(std::move(handle));
@@ -4361,6 +4363,8 @@ EngineAccess::execution_summary(const Engine &engine) {
   out.dispatches_while_unacknowledged =
       impl.summary_dispatches_while_unacknowledged.load(
           std::memory_order_acquire);
+  out.layers = impl.model_layers;
+  out.negotiated_dtype = impl.negotiated_dtype;
   if (impl.worker) {
     if (auto telemetry = impl.worker->final_telemetry(); telemetry) {
       out.has_final_telemetry = true;
@@ -4388,6 +4392,13 @@ void EngineAccess::set_eos_policy_for_test(Engine &engine,
   engine.impl_->eos_policy = retain_eos_id
                                  ? execution::EosPolicy::emit_id_then_terminate
                                  : execution::EosPolicy::terminate_without_emit;
+}
+
+void EngineAccess::set_application_limit_for_test(
+    Engine &engine, std::uint64_t limit) noexcept {
+  if (engine.impl_ && engine.impl_->ledger) {
+    engine.impl_->ledger->set_byte_limit_for_test(limit);
+  }
 }
 
 namespace {

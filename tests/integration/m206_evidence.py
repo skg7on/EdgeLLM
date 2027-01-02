@@ -151,7 +151,7 @@ def make_case_result(case, preset, target, mlx, receipt_suffix):
                 "lock_sha256": lock_digest(lock_key),
                 "kv": spec["kv"],
                 "max_context": 2048,
-                "transaction_available": False,
+                "transaction_available": True,
                 "quote_resident": 123456,
                 "root_unchanged": True,
                 "failed_identity_clean": True,

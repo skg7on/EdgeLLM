@@ -93,10 +93,19 @@ struct ModelState {
   std::uint64_t resident_bytes = 0;
 };
 
-// The dense source/destination sequence: one full K/V root per layer, plus the
-// committed prefix length. A fresh sequence owns no roots.
+// The dense source/destination sequence. The tiny FP32 fixture keeps M1's
+// full replacement roots in `past`; verified Qwen rows keep fixed-capacity
+// committed K/V buffers with the same physical KV dtype as the model so growth
+// allocates a private replacement capacity without mutating the source.
 struct SequenceState {
   mlx_backend::MlxPast past;
+  struct DensePrefix {
+    std::uint32_t capacity = 0;
+    std::uint32_t committed_kv = 0;
+    std::vector<mlx::core::array> k;
+    std::vector<mlx::core::array> v;
+  };
+  std::optional<DensePrefix> dense;
 };
 
 struct ReservationState {
@@ -207,6 +216,87 @@ void erase_device(std::uint32_t owner) {
 // until Task 6 proves their physical path.
 [[nodiscard]] bool qualified_recipe(const ModelSpec &spec) noexcept {
   return mlx_backend::qualified_tiny_recipe(spec);
+}
+
+[[nodiscard]] bool qualified_qwen_dense_recipe(const ModelSpec &spec) noexcept {
+  return mlx_backend::qualified_qwen_recipe(spec);
+}
+
+[[nodiscard]] bool
+qualified_transaction_recipe(const ModelSpec &spec) noexcept {
+  return qualified_recipe(spec) || qualified_qwen_dense_recipe(spec);
+}
+
+[[nodiscard]] std::uint32_t serving_context(const ModelSpec &spec) noexcept {
+  if (spec.architecture == Architecture::qwen2 ||
+      spec.architecture == Architecture::qwen3) {
+    return std::min(spec.max_position_embeddings,
+                    mlx_backend::kQwenServingContext);
+  }
+  return spec.max_position_embeddings;
+}
+
+[[nodiscard]] mlx_backend::DenseConfig
+dense_config_for(const ModelSpec &spec) noexcept {
+  mlx_backend::DenseConfig config;
+  config.max_context = serving_context(spec);
+  config.initial_capacity = 1;
+  config.num_layers = spec.num_hidden_layers;
+  config.heads_kv = spec.num_key_value_heads;
+  config.head_dim = spec.head_dim;
+  config.kv_dtype = spec.quantization.scales_dtype;
+  config.growth_factor = 2.0;
+  return config;
+}
+
+[[nodiscard]] mlx::core::Dtype mlx_kv_dtype(DType dtype) noexcept {
+  switch (dtype) {
+  case DType::float16:
+    return mlx::core::float16;
+  case DType::bfloat16:
+    return mlx::core::bfloat16;
+  case DType::float32:
+  case DType::uint32:
+  default:
+    return mlx::core::float32;
+  }
+}
+
+// One checked capacity/byte calculation shared by estimate, allocation report
+// and physical release accounting.
+[[nodiscard]] Result<std::uint64_t> dense_bytes_for(const ModelSpec &spec,
+                                                    std::uint32_t capacity) {
+  return mlx_backend::checked_dense_bytes(dense_config_for(spec), capacity);
+}
+
+[[nodiscard]] Result<std::uint32_t>
+dense_capacity_for(const ModelSpec &spec, std::uint32_t source_capacity,
+                   std::uint32_t needed) {
+  const mlx_backend::DenseConfig config = dense_config_for(spec);
+  if (needed > config.max_context) {
+    return fail<std::uint32_t>(
+        Error(StatusCode::resource_exhausted, "dense: context limit exceeded"));
+  }
+  if (needed > source_capacity) {
+    return ok(mlx_backend::next_capacity(config, source_capacity, needed));
+  }
+  return ok(source_capacity);
+}
+
+[[nodiscard]] Result<std::vector<mlx::core::array>>
+dense_prefix_slices(const std::vector<mlx::core::array> &buffers,
+                    std::uint32_t committed_kv,
+                    const mlx_backend::DenseConfig &config) {
+  std::vector<mlx::core::array> slices;
+  slices.reserve(buffers.size());
+  const mlx::core::Shape start = {0, 0, 0, 0};
+  const mlx::core::Shape stop = {1, static_cast<int>(config.heads_kv),
+                                 static_cast<int>(committed_kv),
+                                 static_cast<int>(config.head_dim)};
+  for (const mlx::core::array &buffer : buffers) {
+    slices.push_back(mlx::core::slice(buffer, start, stop));
+  }
+  return ok(std::move(slices));
 }
 
 [[nodiscard]] ellm_model_caps make_caps(std::uint32_t dtype,
@@ -687,7 +777,7 @@ validate_dense_batch(DeviceState &state, ellm_handle model,
     return ELLM_STATUS_INVALID_ARGUMENT;
   }
   const ModelSpec &spec = record->model->spec;
-  if (!qualified_recipe(spec)) {
+  if (!qualified_transaction_recipe(spec)) {
     return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
   }
   if (batch->mode != ELLM_STATE_MODE_DENSE ||
@@ -711,8 +801,8 @@ validate_dense_batch(DeviceState &state, ellm_handle model,
   if (item.query_count == 0) {
     return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
   }
-  if (item.prior_kv > spec.max_position_embeddings ||
-      item.query_count > spec.max_position_embeddings - item.prior_kv) {
+  const std::uint32_t context = serving_context(spec);
+  if (item.prior_kv > context || item.query_count > context - item.prior_kv) {
     return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
   }
   if (item.token_range.length != item.query_count ||
@@ -741,13 +831,29 @@ validate_dense_batch(DeviceState &state, ellm_handle model,
   if (!sequence) {
     return ELLM_STATUS_INVALID_ARGUMENT;
   }
-  const mlx_backend::MlxPast &past = sequence->past;
-  if (past.prior_kv != item.prior_kv) {
-    return ELLM_STATUS_INVALID_ARGUMENT;
-  }
-  if (!past.k.empty() && (past.k.size() != spec.num_hidden_layers ||
-                          past.v.size() != spec.num_hidden_layers)) {
-    return ELLM_STATUS_INVALID_ARGUMENT;
+  if (qualified_qwen_dense_recipe(spec)) {
+    std::uint32_t committed = 0;
+    if (sequence->dense.has_value()) {
+      const SequenceState::DensePrefix &dense = *sequence->dense;
+      if (dense.k.size() != spec.num_hidden_layers ||
+          dense.v.size() != spec.num_hidden_layers || dense.capacity == 0 ||
+          dense.committed_kv > dense.capacity) {
+        return ELLM_STATUS_INTERNAL_INVARIANT;
+      }
+      committed = dense.committed_kv;
+    }
+    if (committed != item.prior_kv) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
+  } else {
+    const mlx_backend::MlxPast &past = sequence->past;
+    if (past.prior_kv != item.prior_kv) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
+    if (!past.k.empty() && (past.k.size() != spec.num_hidden_layers ||
+                            past.v.size() != spec.num_hidden_layers)) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
   }
   return ELLM_STATUS_OK;
 }
@@ -773,20 +879,65 @@ ellm_status estimate_thunk(const ellm_estimate_desc *desc) noexcept {
     const ModelSpec &spec = record->model->spec;
     const ellm_batch_item &item = desc->batch->items[0];
     const std::uint64_t query = item.query_count;
-    // The private destination holds the full replacement prefix; the source
-    // prefix stays resident while the lazy candidate is built. This is
-    // 2 (K and V) x layers x Hkv x (prior + Q) x head_dim x element_bytes.
-    const std::uint64_t kv_tokens =
+    const std::uint64_t needed64 =
         static_cast<std::uint64_t>(item.prior_kv) + query;
-    const std::uint64_t kv_bytes =
-        static_cast<std::uint64_t>(spec.num_hidden_layers) *
-        spec.num_key_value_heads * spec.head_dim * kv_tokens * 2u *
-        sizeof(float);
-    // Simultaneous scratch/readback: the selected vocabulary row and one
-    // query-wide activation scratch buffer.
-    const std::uint64_t temporary =
-        static_cast<std::uint64_t>(spec.vocab_size) * sizeof(float) +
-        query * spec.hidden_size * sizeof(float);
+    if (needed64 > std::numeric_limits<std::uint32_t>::max()) {
+      return ELLM_STATUS_RESOURCE_EXHAUSTED;
+    }
+    const std::uint32_t needed = static_cast<std::uint32_t>(needed64);
+    std::uint32_t destination_capacity = needed;
+    std::uint64_t transient_bytes = 0;
+    if (qualified_qwen_dense_recipe(spec)) {
+      const auto &sequence = slot_of(*state, item.sequence_state).sequence;
+      const std::uint32_t source_capacity =
+          sequence && sequence->dense.has_value() ? sequence->dense->capacity
+                                                  : 0;
+      auto capacity = dense_capacity_for(spec, source_capacity, needed);
+      if (!capacity) {
+        return abi_status(capacity.error());
+      }
+      destination_capacity = capacity.value();
+      // The concatenated prefix+new intermediate buffer coexists with the
+      // candidate replacement capacity during materialization.
+      auto needed_bytes = dense_bytes_for(spec, needed);
+      if (!needed_bytes) {
+        return abi_status(needed_bytes.error());
+      }
+      transient_bytes = needed_bytes.value();
+    }
+    auto kv_bytes = dense_bytes_for(spec, destination_capacity);
+    if (!kv_bytes) {
+      return abi_status(kv_bytes.error());
+    }
+    const std::uint32_t element_bytes =
+        mlx_backend::physical_kv_element_bytes(spec);
+    if (element_bytes == 0) {
+      return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
+    }
+    // Simultaneous scratch/readback: the selected vocabulary row (converted
+    // to F32 for host sampling) and one query-wide activation scratch buffer.
+    auto scratch = detail::checked_mul(
+        query, static_cast<std::uint64_t>(spec.hidden_size) * element_bytes,
+        "dense estimate scratch");
+    if (!scratch) {
+      return abi_status(scratch.error());
+    }
+    auto logits =
+        detail::checked_mul(static_cast<std::uint64_t>(spec.vocab_size),
+                            sizeof(float), "dense estimate logits");
+    if (!logits) {
+      return abi_status(logits.error());
+    }
+    auto temporary = detail::checked_add(scratch.value(), logits.value(),
+                                         "dense estimate temporary");
+    if (!temporary) {
+      return abi_status(temporary.error());
+    }
+    auto total_temporary = detail::checked_add(
+        temporary.value(), transient_bytes, "dense estimate transient");
+    if (!total_temporary) {
+      return abi_status(total_temporary.error());
+    }
 
     ellm_memory_estimate &estimate = *desc->estimate_out;
     if (ellm_check_header(&estimate.header, static_cast<std::uint32_t>(sizeof(
@@ -795,8 +946,8 @@ ellm_status estimate_thunk(const ellm_estimate_desc *desc) noexcept {
       return ELLM_STATUS_ABI_MISMATCH;
     }
     // Only the known fields are written; the caller's header is preserved.
-    estimate.resident_delta = kv_bytes;
-    estimate.temporary_peak = temporary;
+    estimate.resident_delta = kv_bytes.value();
+    estimate.temporary_peak = total_temporary.value();
     estimate.slots = 1;
     estimate.margin = 0;
     return ELLM_STATUS_OK;
@@ -948,7 +1099,7 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
       return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
     }
     const ModelSpec &spec = model->model->spec;
-    if (!qualified_recipe(spec)) {
+    if (!qualified_transaction_recipe(spec)) {
       return reject_no_work(ELLM_STATUS_UNSUPPORTED_CAPABILITY);
     }
     // The reservation is a direct dependency of the plan; revalidate its
@@ -973,8 +1124,17 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
       return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
     }
     SequenceState &sequence = *sequence_slot.sequence;
-    if (plan.item.prior_kv != sequence.past.prior_kv) {
-      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+    const bool qwen_dense = qualified_qwen_dense_recipe(spec);
+    if (qwen_dense) {
+      const std::uint32_t committed =
+          sequence.dense.has_value() ? sequence.dense->committed_kv : 0;
+      if (plan.item.prior_kv != committed) {
+        return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+      }
+    } else {
+      if (plan.item.prior_kv != sequence.past.prior_kv) {
+        return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+      }
     }
     if (tx.candidate == ELLM_HANDLE_INVALID || tx.candidate == plan.sequence) {
       return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
@@ -989,7 +1149,8 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
       return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
     }
     SequenceState &candidate = *candidate_slot.sequence;
-    if (candidate.past.prior_kv != 0 || !candidate.past.k.empty()) {
+    if (candidate.past.prior_kv != 0 || !candidate.past.k.empty() ||
+        candidate.dense.has_value()) {
       return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
     }
     if (plan.item.emit_policy != ELLM_EMIT_NONE &&
@@ -1000,36 +1161,93 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
     const std::uint32_t query = plan.item.query_count;
     const bool emit = plan.item.emit_policy == ELLM_EMIT_NEXT_TOKEN;
 
-    // The private destination is a lazy full-root graph: every K/V root carries
-    // the new prefix, and only row Q-1 is selected at the frontier.
+    // Build the lazy private destination. Tiny keeps M1 full replacement
+    // roots; verified Qwen rows use the incremental forward, immutable source
+    // prefix slices, fixed-capacity replacement buffers and a growth step.
     mlx_backend::StepInput input;
     input.token_ids = plan.tokens;
     input.prior_kv = plan.item.prior_kv;
     if (emit) {
       input.selected_rows = {query - 1};
     }
-    auto prepared =
-        mlx_backend::prepare_dense(*model->model, sequence.past, input);
+    const std::uint64_t needed64 =
+        static_cast<std::uint64_t>(plan.item.prior_kv) + query;
+    if (needed64 > std::numeric_limits<std::uint32_t>::max()) {
+      return reject_no_work(ELLM_STATUS_RESOURCE_EXHAUSTED);
+    }
+    const std::uint32_t needed = static_cast<std::uint32_t>(needed64);
+    std::uint32_t destination_capacity = needed;
+    mlx_backend::DenseConfig qwen_config;
+    mlx::core::Dtype root_dtype = mlx::core::float32;
+    if (qwen_dense) {
+      qwen_config = dense_config_for(spec);
+      const std::uint32_t source_capacity =
+          sequence.dense.has_value() ? sequence.dense->capacity : 0;
+      auto capacity = dense_capacity_for(spec, source_capacity, needed);
+      if (!capacity) {
+        return reject_no_work(abi_status(capacity.error()));
+      }
+      destination_capacity = capacity.value();
+      root_dtype = mlx_kv_dtype(qwen_config.kv_dtype);
+    }
+    mlx_backend::StepInput prepared_input = input;
+    Result<mlx_backend::MlxStep> prepared = fail<mlx_backend::MlxStep>(
+        Error(StatusCode::internal_invariant, "unprepared"));
+    if (qwen_dense) {
+      mlx_backend::MlxPast past;
+      past.prior_kv = plan.item.prior_kv;
+      if (plan.item.prior_kv > 0) {
+        if (!sequence.dense.has_value() ||
+            sequence.dense->committed_kv != plan.item.prior_kv) {
+          return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+        }
+        auto k_slices = dense_prefix_slices(sequence.dense->k,
+                                            plan.item.prior_kv, qwen_config);
+        auto v_slices = dense_prefix_slices(sequence.dense->v,
+                                            plan.item.prior_kv, qwen_config);
+        if (!k_slices || !v_slices) {
+          return reject_no_work(ELLM_STATUS_INTERNAL_INVARIANT);
+        }
+        past.k = std::move(k_slices).value();
+        past.v = std::move(v_slices).value();
+      }
+      prepared =
+          mlx_backend::prepare_qwen_dense(*model->model, past, prepared_input,
+                                          qwen_config, destination_capacity);
+    } else {
+      prepared = mlx_backend::prepare_dense(*model->model, sequence.past,
+                                            prepared_input);
+    }
     if (!prepared) {
       return reject_no_work(abi_status(prepared.error()));
     }
 
-    // Modeled charges for this step: the full replacement KV prefix in the
-    // private destination, the selected logits row and a conservative reserved
-    // execution envelope for the opaque MLX graph/scratch internals. The
-    // envelope is identified separately in the sample availability flag.
-    const std::uint64_t kv_tokens =
-        static_cast<std::uint64_t>(plan.item.prior_kv) + query;
-    const std::uint64_t kv_bytes =
-        static_cast<std::uint64_t>(spec.num_hidden_layers) *
-        spec.num_key_value_heads * spec.head_dim * kv_tokens * 2u *
-        sizeof(float);
-    const std::uint64_t envelope_bytes =
-        static_cast<std::uint64_t>(query) * spec.hidden_size * sizeof(float);
-    const std::uint64_t logits_bytes =
-        emit ? static_cast<std::uint64_t>(spec.vocab_size) * sizeof(float) : 0;
-    auto kv_identity = state->memory.allocate(tx.candidate, plan.epoch,
-                                              ELLM_MEMORY_CLASS_KV, kv_bytes);
+    auto kv_bytes = dense_bytes_for(spec, destination_capacity);
+    if (!kv_bytes) {
+      return reject_no_work(abi_status(kv_bytes.error()));
+    }
+    const std::uint32_t element_bytes =
+        mlx_backend::physical_kv_element_bytes(spec);
+    if (element_bytes == 0) {
+      return reject_no_work(ELLM_STATUS_UNSUPPORTED_CAPABILITY);
+    }
+    auto envelope = detail::checked_mul(static_cast<std::uint64_t>(query) *
+                                            spec.hidden_size,
+                                        element_bytes, "dense submit envelope");
+    if (!envelope) {
+      return reject_no_work(abi_status(envelope.error()));
+    }
+    auto logits =
+        emit ? detail::checked_mul(static_cast<std::uint64_t>(spec.vocab_size),
+                                   sizeof(float), "dense submit logits")
+             : ok(std::uint64_t{0});
+    if (!logits) {
+      return reject_no_work(abi_status(logits.error()));
+    }
+    const std::uint64_t envelope_bytes = envelope.value();
+    const std::uint64_t logits_bytes = logits.value();
+    auto kv_identity = state->memory.allocate(
+        tx.candidate, plan.epoch, ELLM_MEMORY_CLASS_KV, kv_bytes.value());
     if (!kv_identity) {
       return reject_no_work(ELLM_STATUS_RESOURCE_EXHAUSTED);
     }
@@ -1102,11 +1320,19 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
     event->result = result_handle.value();
     event->emit = emit;
     try {
-      event->event.emplace(std::move(prepared).value(), spec.num_hidden_layers,
-                           spec.num_key_value_heads, spec.head_dim,
-                           plan.item.prior_kv, query, plan.tokens,
-                           plan.item.request.slot, plan.item.request.generation,
-                           plan.epoch);
+      if (qwen_dense) {
+        event->event.emplace(
+            std::move(prepared).value(), spec.num_hidden_layers,
+            spec.num_key_value_heads, spec.head_dim, plan.item.prior_kv, query,
+            plan.tokens, plan.item.request.slot, plan.item.request.generation,
+            plan.epoch, root_dtype, destination_capacity);
+      } else {
+        event->event.emplace(std::move(prepared).value(),
+                             spec.num_hidden_layers, spec.num_key_value_heads,
+                             spec.head_dim, plan.item.prior_kv, query,
+                             plan.tokens, plan.item.request.slot,
+                             plan.item.request.generation, plan.epoch);
+      }
     } catch (...) {
       if (logits_identity) {
         (void)state->memory.release(result_handle.value(), plan.epoch,
@@ -1145,13 +1371,21 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
 
     // Commit the replacement into the private destination only after every
     // allocation succeeded; the source remains at its original prefix.
-    candidate.past.prior_kv = plan.item.prior_kv + query;
-    candidate.past.k = state->slots[ellm_handle_index(event_handle.value())]
-                           .event->event->step()
-                           .k_roots;
-    candidate.past.v = state->slots[ellm_handle_index(event_handle.value())]
-                           .event->event->step()
-                           .v_roots;
+    const mlx_backend::MlxStep &committed_step =
+        state->slots[ellm_handle_index(event_handle.value())]
+            .event->event->step();
+    if (qwen_dense) {
+      SequenceState::DensePrefix dense;
+      dense.capacity = destination_capacity;
+      dense.committed_kv = plan.item.prior_kv + query;
+      dense.k = committed_step.k_roots;
+      dense.v = committed_step.v_roots;
+      candidate.dense = std::move(dense);
+    } else {
+      candidate.past.prior_kv = plan.item.prior_kv + query;
+      candidate.past.k = committed_step.k_roots;
+      candidate.past.v = committed_step.v_roots;
+    }
     plan.submitted = true;
     plan.event = event_handle.value();
     *tx.outcome_out = ELLM_TX_ACCEPTED;

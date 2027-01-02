@@ -226,9 +226,11 @@ Result<ModelHandle> Engine::load_model(ModelConfig config) {
   const bool retain_eos = recipe.spec.architecture == Architecture::qwen2 ||
                           recipe.spec.architecture == Architecture::qwen3;
   auto clock = std::make_shared<SteadyClock>();
+  const std::uint32_t model_layers = recipe.spec.num_hidden_layers;
   return EngineAccess::start_model(*this, std::move(limits).value(),
                                    std::move(clock), std::move(backend).value(),
-                                   std::move(recipe.lock_id), kv, retain_eos);
+                                   std::move(recipe.lock_id), kv, retain_eos,
+                                   model_layers);
 }
 
 } // namespace edgellm

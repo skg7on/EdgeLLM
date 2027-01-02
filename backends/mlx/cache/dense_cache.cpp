@@ -120,6 +120,15 @@ std::uint64_t dense_buffer_bytes(const DenseConfig &config,
          kv_dtype_bytes(config.kv_dtype) * slots;
 }
 
+Result<std::uint64_t> checked_dense_bytes(const DenseConfig &config,
+                                          std::uint32_t slots) {
+  auto dims = check_dimensions(config, slots);
+  if (!dims) {
+    return fail<std::uint64_t>(dims.error());
+  }
+  return checked_buffer_bytes(config, slots);
+}
+
 std::uint32_t next_capacity(const DenseConfig &config, std::uint32_t capacity,
                             std::uint32_t needed) {
   const std::uint64_t grown = static_cast<std::uint64_t>(

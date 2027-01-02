@@ -114,6 +114,48 @@ bool qualified_tiny_recipe(const ModelSpec &spec) noexcept {
          spec.qk_norm && spec.tie_word_embeddings;
 }
 
+bool qualified_qwen_recipe(const ModelSpec &spec) noexcept {
+  const bool qwen2 = spec.architecture == Architecture::qwen2;
+  const bool qwen3 = spec.architecture == Architecture::qwen3;
+  if (!qwen2 && !qwen3) {
+    return false;
+  }
+  const DType expected_scales = qwen2 ? DType::float16 : DType::bfloat16;
+  if (spec.quantization.mode != QuantMode::affine ||
+      spec.quantization.bits != 4 || spec.quantization.group_size != 64 ||
+      spec.quantization.pack_order != PackOrder::low_nibble_first ||
+      spec.quantization.word_dtype != DType::uint32 ||
+      spec.quantization.scales_dtype != expected_scales ||
+      spec.quantization.biases_dtype != expected_scales ||
+      spec.vocab_size != 151936 || spec.head_dim != 128 ||
+      !spec.tie_word_embeddings ||
+      spec.max_position_embeddings < kQwenServingContext) {
+    return false;
+  }
+  if (qwen2) {
+    return spec.hidden_size == 1536 && spec.num_hidden_layers == 28 &&
+           spec.num_attention_heads == 12 && spec.num_key_value_heads == 2 &&
+           spec.intermediate_size == 8960 && spec.attention_bias &&
+           !spec.qk_norm;
+  }
+  return spec.hidden_size == 2560 && spec.num_hidden_layers == 36 &&
+         spec.num_attention_heads == 32 && spec.num_key_value_heads == 8 &&
+         spec.intermediate_size == 9728 && !spec.attention_bias && spec.qk_norm;
+}
+
+std::uint32_t physical_kv_element_bytes(const ModelSpec &spec) noexcept {
+  switch (spec.quantization.scales_dtype) {
+  case DType::float16:
+  case DType::bfloat16:
+    return 2;
+  case DType::float32:
+    return 4;
+  case DType::uint32:
+    return 0;
+  }
+  return 0;
+}
+
 Result<void> validate_recipe_profile(const LocalRecipe &recipe) {
   if (recipe.tiny) {
     return fail<void>(unsupported("generation: verified Qwen recipe required"));
@@ -427,9 +469,10 @@ Result<ellm_profile_row> model_row_for_spec(const ModelSpec &spec) {
         spec.max_position_embeddings, kQwenServingContext);
     caps.max_context = context;
     caps.max_query = context;
-    // Task 5 keeps the Qwen transaction capability off until the physical
-    // dense Qwen transaction path is qualified in Task 6.
     caps.feature_flags = ELLM_FEATURE_DENSE | ELLM_FEATURE_MEMORY_REPORT;
+    if (qualified_qwen_recipe(spec)) {
+      caps.feature_flags |= ELLM_FEATURE_TRANSACTION;
+    }
   } else {
     return fail<ellm_profile_row>(
         unsupported("model: unsupported architecture profile"));
