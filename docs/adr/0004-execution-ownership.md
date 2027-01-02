@@ -239,6 +239,35 @@ generation and monotonic serial order before copying effects into bounded
 owned storage. LP64 sizes are `ellm_memory_change` 88, `ellm_memory_sample`
 96 and `ellm_memory_report_desc` 88 bytes.
 
+### 4.4 M2.06 embedded engine shutdown ownership
+
+`Engine::shutdown(timeout)` closes admission and wakes blocked readers
+immediately, but a shutdown timeout is not a release. While an accepted command
+is still pending a real fence, the engine, its worker, every physical identity
+(device, model, source, destination, plan, event and grant) and every ledger
+charge remain live. The timeout returns `StatusCode::timeout` to the caller and
+leaves the engine in `closing`; the owner thread keeps retrying the drain.
+
+The caller owns retry:
+
+1. Retain every object needed for a retry: the engine, the worker thread and
+   every outstanding handle and charge. Do not detach the reader, force-free
+   backend resources or replay the request transparently.
+2. Remove the blocking condition (for example release the held fence and drop
+   any consumed request handle), then call `shutdown` again. Completed retries
+   are idempotent: repeated calls join once, release each model/device handle
+   exactly once in model-before-device order, and return success.
+3. If neither a completed drain nor verified context destruction can be
+   achieved, stop admitting service and terminate the process under
+   supervision without unwinding live backend resources. A plain drain is not
+   destruction proof; a missing or lost fence keeps its work quarantined until
+   verified teardown.
+
+The public embedding engine preserves the M2.03 drain logic; `T-M2-06.shutdown`
+holds an accepted command at the mock poll barrier across two timed-out
+shutdown calls and proves the seven live identities and charges are unchanged
+before the retry drains to zero.
+
 ### 5. M2 and M6 ownership
 
 | Item | M0.06 locks | M2 may change | M6 freezes |

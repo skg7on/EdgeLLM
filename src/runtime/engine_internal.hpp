@@ -140,6 +140,9 @@ struct RequestControl {
   std::mutex dispatch_mutex;
   DispatchIdentity dispatch_identity{};
   std::atomic<bool> cancel_requested{false};
+  // Internal stream stop handoff: when set, each fenced token parks the
+  // request until its reader acknowledges the stop decision.
+  std::atomic<bool> stream_handoff{false};
   // Serializes client cancellation against the worker submit decision and the
   // owner publication decision. Every request has one.
   std::shared_ptr<execution::ControlGate> gate =
@@ -321,6 +324,76 @@ public:
   static Result<std::unique_ptr<Engine>>
   start_backend(EngineLimits limits, std::shared_ptr<Clock> clock,
                 execution::BackendConfig config);
+
+  // Portable embedding seam (M2.06). `create_unloaded` builds an engine that
+  // owns no backend yet and retains its validated configuration and built-in
+  // registry. `start_model` installs one started model binding into that
+  // engine through the same startup path as `start_backend`, leaving the
+  // engine unloaded and retryable when startup fails. The accessors expose the
+  // embedding-owned state and the negotiated profile without leaking the
+  // engine implementation.
+  static Result<std::unique_ptr<Engine>>
+  create_unloaded(EngineConfig config, BackendRegistry registry);
+  [[nodiscard]] static const EngineConfig *
+  embedding_config(const Engine &engine) noexcept;
+  [[nodiscard]] static bool is_unloaded(const Engine &engine) noexcept;
+  [[nodiscard]] static const BackendRegistry *
+  embedding_registry(const Engine &engine) noexcept;
+  [[nodiscard]] static Result<ModelHandle>
+  start_model(Engine &engine, EngineLimits limits, std::shared_ptr<Clock> clock,
+              execution::BackendConfig config, std::string lock_id,
+              KvPrecision kv, bool retain_eos, std::uint32_t model_layers);
+  [[nodiscard]] static std::optional<NegotiatedProfile>
+  negotiated_profile(const Engine &engine) noexcept;
+
+  // Internal stream stop handoff for the CLI stop-string renderer. Only the
+  // CLI uses submit_stream; the public submit/poll/cancel API and ordinary
+  // clients keep their M2.03 behavior. A stream request parks after each
+  // published token until `acknowledge` supplies the matching epoch's stop
+  // decision; at most one stream request may be outstanding per engine.
+  [[nodiscard]] static Result<RequestHandle>
+  submit_internal(Engine &engine, RequestSpec request, bool stream_handoff);
+  [[nodiscard]] static Result<RequestHandle> submit_stream(Engine &engine,
+                                                           RequestSpec request);
+  [[nodiscard]] static Result<void> acknowledge(Engine &engine,
+                                                RequestHandle &handle,
+                                                std::uint64_t epoch, bool stop);
+
+  // Bounded execution summary collected at owner commit and worker fence.
+  struct ExecutionSummary {
+    std::string backend_id;
+    std::string lock_id;
+    KvPrecision kv = KvPrecision::fp32;
+    std::uint64_t dispatches = 0;
+    std::uint64_t fenced_epochs = 0;
+    std::uint64_t committed_epochs = 0;
+    std::uint64_t terminal_count = 0;
+    bool has_terminal = false;
+    EndReason terminal_reason = EndReason::failed;
+    StatusCode terminal_status = StatusCode::ok;
+    std::uint32_t dispatches_while_unacknowledged = 0;
+    std::uint32_t layers = 0;
+    std::uint32_t negotiated_dtype = 0;
+    bool has_final_telemetry = false;
+    std::uint64_t live_handles = 0;
+  };
+  [[nodiscard]] static ExecutionSummary execution_summary(const Engine &engine);
+  [[nodiscard]] static std::optional<TokenId>
+  eos_token(const Engine &engine) noexcept;
+  static void set_eos_policy_for_test(Engine &engine,
+                                      bool retain_eos_id) noexcept;
+  // Test-only phase clamp on the engine ledger's application byte limit.
+  static void set_application_limit_for_test(Engine &engine,
+                                             std::uint64_t limit) noexcept;
+
+  // Test-only built-in registrar override for the public Engine::create. The
+  // hook is process-global and returns the same typed Result as
+  // register_builtins. Production leaves it unset; the injection seam stays
+  // out of the public header.
+  using BuiltinRegistrar = Result<void> (*)(BackendRegistry &);
+  static void
+  set_builtin_registrar_for_test(BuiltinRegistrar registrar) noexcept;
+  [[nodiscard]] static BuiltinRegistrar builtin_registrar_for_test() noexcept;
 
   // Test seams. They observe the owner and the request table without changing
   // lifecycle behavior, so a regression can order a release against a truly

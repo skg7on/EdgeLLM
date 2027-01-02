@@ -95,8 +95,8 @@ namespace {
 SequenceState::SequenceState(Sequence sequence, SequenceSpec spec) noexcept
     : sequence_(std::move(sequence)), id_(spec.id),
       owner_(std::move(spec.owner)), sampling_(spec.sampling), rng_(spec.seed),
-      eos_(spec.eos), output_cap_(spec.output_cap),
-      query_limit_(spec.query_limit),
+      eos_(spec.eos), eos_policy_(spec.eos_policy),
+      output_cap_(spec.output_cap), query_limit_(spec.query_limit),
       negotiated_features_(spec.negotiated_features),
       vocab_size_(spec.vocab_size) {}
 
@@ -484,7 +484,11 @@ SequenceState::apply_completion(ExecutionPlan &plan, ExecutionResult result,
     }
     eos_hit = eos_ && token == *eos_;
   }
-  const bool emitted = emits && !eos_hit;
+  // The tiny recipe keeps the M1 policy: an EOS sample is terminal and never
+  // emitted. Verified Qwen bindings retain the sampled ID.
+  const bool retain_eos =
+      eos_hit && eos_policy_ == EosPolicy::emit_id_then_terminate;
+  const bool emitted = emits && (!eos_hit || retain_eos);
 
   // 8. The output cap publishes the last ordinary token and then a separate
   //    terminal; a `CompletedStep` never combines terminal with emission.
@@ -493,7 +497,10 @@ SequenceState::apply_completion(ExecutionPlan &plan, ExecutionResult result,
   if (emitted) {
     const std::uint64_t next_emitted =
         static_cast<std::uint64_t>(live.emitted) + 1;
-    if (next_emitted >= output_cap_) {
+    if (eos_hit) {
+      terminal = true;
+      reason = EndReason::eos;
+    } else if (next_emitted >= output_cap_) {
       terminal = true;
       reason = EndReason::max_tokens;
     }
@@ -504,8 +511,14 @@ SequenceState::apply_completion(ExecutionPlan &plan, ExecutionResult result,
     reason = *context.forced_terminal;
   }
 
+  // A stream stop handoff defers a terminal that accompanies an emitted
+  // token until the reader acknowledges the token with its stop decision.
+  // The token commits and publishes normally; the request stays non-terminal.
+  const bool deferred = context.defer_token_terminal && emitted && terminal;
+  const bool live_terminal = terminal && !deferred;
+
   std::optional<Sequence::PreparedCommit> cursor_commit;
-  const bool commit_terminal = eos_hit || (terminal && !emitted);
+  const bool commit_terminal = live_terminal && !emitted;
   auto prepared = sequence_.prepare_commit(
       CompletedStep{intent.query_count, emitted, commit_terminal});
   if (!prepared) {
@@ -514,7 +527,7 @@ SequenceState::apply_completion(ExecutionPlan &plan, ExecutionResult result,
   cursor_commit = std::move(prepared).value();
 
   std::optional<Sequence::PreparedTerminal> terminal_commit;
-  if (emitted && terminal) {
+  if (emitted && live_terminal) {
     auto prepared_terminal = sequence_.prepare_terminal();
     if (!prepared_terminal) {
       return fail<PreparedPublication>(prepared_terminal.error());
@@ -609,7 +622,7 @@ SequenceState::apply_completion(ExecutionPlan &plan, ExecutionResult result,
   //     only noexcept swaps, the prepared cursor, preallocated history/RNG and
   //     mailbox writes remain.
   const ActionKind action =
-      terminal ? ActionKind::LastStep : ActionKind::Progress;
+      live_terminal ? ActionKind::LastStep : ActionKind::Progress;
   auto effects =
       context.table->apply(intent.key, Action{action, intent.epoch, reason});
   if (!effects) {
@@ -633,12 +646,14 @@ SequenceState::apply_completion(ExecutionPlan &plan, ExecutionResult result,
     publication.token_event_ =
         TokenEvent{id_, token, live.history_len, provenance};
   }
-  if (terminal) {
+  if (live_terminal) {
     TerminalEvent event = terminal_for(id_, reason);
     event.set_provenance(provenance);
     publication.terminal_event_ = event;
+  } else if (deferred) {
+    publication.deferred_reason_ = reason;
   }
-  publication.mark_finished_ = terminal;
+  publication.mark_finished_ = live_terminal;
   publication.control_lock_ = std::move(live_control_lock);
   return ok(std::move(publication));
 }

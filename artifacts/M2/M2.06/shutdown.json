@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "work_package": "M2.06",
+  "component": "shutdown_and_lifetimes",
+  "tested_code_revision": "1f6708c80d676ba7741b5380b0eb049b4c130bfc",
+  "status": "NOT_RUN",
+  "mock_lifetimes": {
+    "attempted": 100,
+    "completed": 100,
+    "normal": 50,
+    "cancelled": 50,
+    "baseline_bytes": 156712,
+    "status": "PASS",
+    "note": "Local macos-arm64-debug run of T-M2-06.shutdown and T-M2-06.cycles."
+  },
+  "real_device_cycles": {
+    "status": "NOT_RUN",
+    "reason": "Kept separate from mock cycles; no real Qwen checkpoint run available."
+  }
+}

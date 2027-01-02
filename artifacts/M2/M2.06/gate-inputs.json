@@ -1,0 +1,197 @@
+{
+  "code_revision": "1f6708c80d676ba7741b5380b0eb049b4c130bfc",
+  "inputs": [
+    {
+      "command": "candidate input captured for M2.06 rollup",
+      "path": "fixtures/manifests/qwen2.5-1.5b-instruct.json",
+      "sha256": "9a7a65ec20d168508ba0ea267b2a7acbea95dcfa20b95bb7e513000a6aa027ef",
+      "status": "PASS",
+      "target": "macos-arm64",
+      "tested_sha": "1f6708c80d676ba7741b5380b0eb049b4c130bfc"
+    },
+    {
+      "command": "candidate input captured for M2.06 rollup",
+      "path": "fixtures/manifests/qwen3-4b.json",
+      "sha256": "8e2a5d39ac06659d5e05f5417cbde12495103e5cc122b673d9f708ec7b797685",
+      "status": "PASS",
+      "target": "macos-arm64",
+      "tested_sha": "1f6708c80d676ba7741b5380b0eb049b4c130bfc"
+    },
+    {
+      "command": "candidate input captured for M2.06 rollup",
+      "path": "fixtures/tiny-gqa/manifest.json",
+      "sha256": "7fc98d01ff20351dcbee03d5a2eea93f5cb0caad13a474525a2ed3709f920fe4",
+      "status": "PASS",
+      "target": "macos-arm64",
+      "tested_sha": "1f6708c80d676ba7741b5380b0eb049b4c130bfc"
+    },
+    {
+      "command": "candidate input captured for M2.06 rollup",
+      "path": "configs/test_profiles/embedding.json",
+      "sha256": "175b46f2f4c8fa7646e429797d8fa21bb673f94ace9c3c4fcbed4b2c83496b3b",
+      "status": "PASS",
+      "target": "macos-arm64",
+      "tested_sha": "1f6708c80d676ba7741b5380b0eb049b4c130bfc"
+    },
+    {
+      "command": "candidate input captured for M2.06 rollup",
+      "path": "ci/check-m206.py",
+      "sha256": "caa0bf957ff3970c4dacdc713536420f91a3f8d54cc71a02422fee7a762749f5",
+      "status": "PASS",
+      "target": "macos-arm64",
+      "tested_sha": "1f6708c80d676ba7741b5380b0eb049b4c130bfc"
+    },
+    {
+      "command": "candidate input captured for M2.06 rollup",
+      "path": "tools/gates/m2.py",
+      "sha256": "57f994f667118413c5c6dd06bee0dc9add70600efa1918a41ed62c91408654a4",
+      "status": "PASS",
+      "target": "macos-arm64",
+      "tested_sha": "1f6708c80d676ba7741b5380b0eb049b4c130bfc"
+    },
+    {
+      "command": "candidate input captured for M2.06 rollup",
+      "path": "tests/integration/installed_engine_qwen.cmake",
+      "sha256": "44e8859286e0184d7f0f581b8ea325470231448a494ad8501ec51160e2fab935",
+      "status": "PASS",
+      "target": "macos-arm64",
+      "tested_sha": "1f6708c80d676ba7741b5380b0eb049b4c130bfc"
+    },
+    {
+      "command": "candidate input captured for M2.06 rollup",
+      "path": "tests/integration/probe.cmake",
+      "sha256": "8fd4b1ee1bc4224cfe6c094011b2ca5c7cc9a43c996b2bf76cdf221e54de70d7",
+      "status": "PASS",
+      "target": "macos-arm64",
+      "tested_sha": "1f6708c80d676ba7741b5380b0eb049b4c130bfc"
+    },
+    {
+      "command": "candidate input captured for M2.06 rollup",
+      "path": "tests/integration/engine_qwen.cpp",
+      "sha256": "84b6465a2d4dbf8cce39ac3d99da45284ca466747f84cf901fcf2f05ab952e7d",
+      "status": "PASS",
+      "target": "macos-arm64",
+      "tested_sha": "1f6708c80d676ba7741b5380b0eb049b4c130bfc"
+    }
+  ],
+  "m1_07_optional": {
+    "evidence": [
+      "artifacts/M1/M1.07/README.md"
+    ],
+    "reason": "prefill/decode 0.800/0.645 below 0.90 target preserved for M5",
+    "status": "FAIL"
+  },
+  "m2_05_nightly": {
+    "evidence": [
+      "artifacts/M2/M2.05/gate.json",
+      "artifacts/M2/M2.05/raw/nightly/"
+    ],
+    "reason": "scheduled nightly history not part of this M2.06 candidate capture",
+    "status": "NOT_RUN"
+  },
+  "predecessors": [
+    {
+      "id": "M2.01",
+      "revision": "b0747b92c2cb35daad7466a8fb36aacf5424853d",
+      "rows": [
+        {
+          "evidence": [
+            "artifacts/M2/M2.01/gate.json"
+          ],
+          "id": "M2.01.technical",
+          "reason": "",
+          "required_for": [
+            "M2"
+          ],
+          "status": "PASS",
+          "target": "linux-arm64"
+        }
+      ],
+      "status": "PASS",
+      "target": "portable-and-native"
+    },
+    {
+      "id": "M2.02",
+      "revision": "f47ec4e76c5bc5c1823d4938dce3af6b1ff2b926",
+      "rows": [
+        {
+          "evidence": [
+            "artifacts/M2/M2.02/gate.json"
+          ],
+          "id": "M2.02.technical",
+          "reason": "",
+          "required_for": [
+            "M2"
+          ],
+          "status": "PASS",
+          "target": "linux-arm64"
+        }
+      ],
+      "status": "PASS",
+      "target": "portable-and-native"
+    },
+    {
+      "id": "M2.03",
+      "revision": "01f9f4eb20453c619957d5c9759a60468132ab02",
+      "rows": [
+        {
+          "evidence": [
+            "artifacts/M2/M2.03/gate.json"
+          ],
+          "id": "M2.03.technical",
+          "reason": "",
+          "required_for": [
+            "M2"
+          ],
+          "status": "PASS",
+          "target": "linux-arm64"
+        }
+      ],
+      "status": "PASS",
+      "target": "portable-and-native"
+    },
+    {
+      "id": "M2.04",
+      "revision": "92b39844b55458d73fbb6c7980ac5196ba97f1f6",
+      "rows": [
+        {
+          "evidence": [
+            "artifacts/M2/M2.04/gate.json"
+          ],
+          "id": "M2.04.technical",
+          "reason": "",
+          "required_for": [
+            "M2"
+          ],
+          "status": "PASS",
+          "target": "linux-arm64"
+        }
+      ],
+      "status": "PASS",
+      "target": "portable-and-native"
+    },
+    {
+      "id": "M2.05",
+      "revision": "d70e118506ab511b0db36108b0800116abf9403a",
+      "rows": [
+        {
+          "evidence": [
+            "artifacts/M2/M2.05/gate.json"
+          ],
+          "id": "M2.05.technical",
+          "reason": "",
+          "required_for": [
+            "M2"
+          ],
+          "status": "PASS",
+          "target": "linux-arm64"
+        }
+      ],
+      "status": "PASS",
+      "target": "portable-and-native"
+    }
+  ],
+  "replay_operations": 100493,
+  "runs": [],
+  "schema": 1
+}

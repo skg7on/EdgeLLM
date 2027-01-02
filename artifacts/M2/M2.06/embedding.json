@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "work_package": "M2.06",
+  "component": "installed_embedding_and_streaming",
+  "tested_code_revision": "1f6708c80d676ba7741b5380b0eb049b4c130bfc",
+  "status": "NOT_RUN",
+  "rows": [
+    {
+      "target": "macos-arm64",
+      "preset": "macos-arm64-debug",
+      "status": "PASS",
+      "local_only": true,
+      "cases": ["T-M2-06.api", "T-M2-06.stream", "T-M2-06.shutdown", "T-M2-06.cycles", "T-M2-06.installed", "T-M2-06.probe", "T-M2-06.tiny_cli"],
+      "reason": "Local debug execution only; not captured through ci/check-m206.py result directory."
+    },
+    {
+      "target": "linux-arm64",
+      "status": "NOT_RUN",
+      "reason": "No native Linux ARM64 host available."
+    }
+  ]
+}

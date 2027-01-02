@@ -63,7 +63,13 @@ target_include_directories(edgellm_core PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/backends"
   "${CMAKE_CURRENT_SOURCE_DIR}/third_party/unicode_nfc")
 edgellm_use_json(edgellm_core)
-target_link_libraries(edgellm_core PUBLIC Threads::Threads)
+# The installed core resolves the built-in portable composition (mock and
+# cpu_ref registration) through one supported link target. Build-tree targets
+# never see this interface; they link the registration libraries explicitly.
+target_link_libraries(edgellm_core PUBLIC
+  Threads::Threads
+  "$<INSTALL_INTERFACE:EdgeLLM::_builtins_portable>")
+set_target_properties(edgellm_core PROPERTIES EXPORT_NAME core)
 
 # Integrity hashing runs over multi-hundred-megabyte shards during debug tests;
 # optimize only the SHA-256 translation unit so debug builds remain usable.
@@ -80,6 +86,7 @@ edgellm_configure_cxx(edgellm_mock PUBLIC)
 target_include_directories(edgellm_mock PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/backends")
 target_link_libraries(edgellm_mock PUBLIC edgellm_core)
+set_target_properties(edgellm_mock PROPERTIES EXPORT_NAME _mock)
 
 # The installed CLI always uses the reference decoder for tiny-gqa.
 add_library(edgellm_cpu_ref STATIC
@@ -92,6 +99,7 @@ target_link_libraries(edgellm_cpu_ref PUBLIC edgellm_core)
 target_include_directories(edgellm_cpu_ref PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/backends/cpu_ref>")
 edgellm_use_json(edgellm_cpu_ref)
+set_target_properties(edgellm_cpu_ref PROPERTIES EXPORT_NAME _cpu_ref)
 
 # Explicit built-in registration. These libraries build even when tests are
 # disabled; no static constructor and no dynamic loader decides availability.
@@ -103,6 +111,8 @@ target_include_directories(edgellm_cpu_ref_registration PRIVATE
 target_link_libraries(edgellm_cpu_ref_registration PUBLIC
   edgellm_core
   edgellm_cpu_ref)
+set_target_properties(edgellm_cpu_ref_registration PROPERTIES
+  EXPORT_NAME _cpu_ref_registration)
 
 # The portable composition registers mock then cpu_ref. The Apple composition
 # in MlxTargets.cmake appends mlx; both are generated from one template.
@@ -119,15 +129,20 @@ configure_file(
   "${CMAKE_CURRENT_BINARY_DIR}/generated/builtins_portable.cpp"
   @ONLY)
 add_library(edgellm_builtins_portable STATIC
-  "${CMAKE_CURRENT_BINARY_DIR}/generated/builtins_portable.cpp")
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/builtins_portable.cpp"
+  src/runtime/embedding.cpp)
 edgellm_configure_cxx(edgellm_builtins_portable PUBLIC)
 target_link_libraries(edgellm_builtins_portable PUBLIC
   edgellm_mock
   edgellm_cpu_ref_registration)
+set_target_properties(edgellm_builtins_portable PROPERTIES
+  EXPORT_NAME _builtins_portable)
 
 # Shared tiny/Qwen rendering and stop handling. The Apple driver links this
 # library so both routes publish IDs and text through one implementation.
-add_library(edgellm_cli_generation STATIC apps/cli/generation.cpp)
+add_library(edgellm_cli_generation STATIC
+  apps/cli/generation.cpp
+  apps/cli/engine_generation.cpp)
 edgellm_configure_cxx(edgellm_cli_generation PUBLIC)
 target_include_directories(edgellm_cli_generation PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/apps/cli")
@@ -138,8 +153,14 @@ target_link_libraries(edgellm_cli_generation PUBLIC
 add_executable(edgellm_cli apps/cli/main.cpp)
 edgellm_configure_cxx(edgellm_cli PRIVATE)
 set_target_properties(edgellm_cli PROPERTIES OUTPUT_NAME edgellm)
-target_link_libraries(edgellm_cli PRIVATE
-  edgellm_mock
-  edgellm_cpu_ref
-  edgellm_cli_generation)
+# The tiny generation route runs through the public engine, so the CLI links
+# exactly one built-in composition: portable on Linux (and MLX-disabled
+# builds), the Apple composition added in MlxTargets when MLX is enabled.
+if(EDGELLM_MLX)
+  target_link_libraries(edgellm_cli PRIVATE edgellm_cli_generation)
+else()
+  target_link_libraries(edgellm_cli PRIVATE
+    edgellm_builtins_portable
+    edgellm_cli_generation)
+endif()
 edgellm_use_json(edgellm_cli)

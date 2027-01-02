@@ -28,10 +28,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -46,7 +48,10 @@
 #include <common/memory_report.hpp>
 #include <common/registration_support.hpp>
 
+#include "model/checked_arith.hpp"
 #include "model/decoder.hpp"
+#include "model/local_recipe.hpp"
+#include "model/qwen_profile.hpp"
 #include "model/spec.hpp"
 #include "model/weights.hpp"
 #include "runtime/context.hpp"
@@ -65,19 +70,7 @@ using backend::OwnerIdAllocator;
 
 constexpr std::uint32_t kMaxBatch = 1;
 constexpr std::uint32_t kEnvelopeContext = 16384;
-constexpr std::uint64_t kApplicationBudget = 8ull << 30;
 constexpr std::size_t kHandleSlots = 16;
-
-// Verified locks for the tiny-GQA recipe. A manifest read from the model
-// directory alone cannot authorize mutation of the fenced transaction path.
-constexpr std::uint32_t kQualifiedVocab = 260;
-constexpr std::uint32_t kQualifiedPositions = 64;
-constexpr std::uint32_t kQualifiedLayers = 2;
-constexpr std::uint32_t kQualifiedKvHeads = 2;
-constexpr std::uint32_t kQualifiedHeadDim = 8;
-constexpr std::uint32_t kQualifiedHidden = 32;
-constexpr std::uint32_t kQualifiedIntermediate = 64;
-constexpr std::uint32_t kQualifiedHeads = 4;
 
 [[nodiscard]] ellm_status abi_status(const Error &error) noexcept {
   return to_abi_status(error.code());
@@ -100,10 +93,19 @@ struct ModelState {
   std::uint64_t resident_bytes = 0;
 };
 
-// The dense source/destination sequence: one full K/V root per layer, plus the
-// committed prefix length. A fresh sequence owns no roots.
+// The dense source/destination sequence. The tiny FP32 fixture keeps M1's
+// full replacement roots in `past`; verified Qwen rows keep fixed-capacity
+// committed K/V buffers with the same physical KV dtype as the model so growth
+// allocates a private replacement capacity without mutating the source.
 struct SequenceState {
   mlx_backend::MlxPast past;
+  struct DensePrefix {
+    std::uint32_t capacity = 0;
+    std::uint32_t committed_kv = 0;
+    std::vector<mlx::core::array> k;
+    std::vector<mlx::core::array> v;
+  };
+  std::optional<DensePrefix> dense;
 };
 
 struct ReservationState {
@@ -209,38 +211,92 @@ void erase_device(std::uint32_t owner) {
   return state.slots[ellm_handle_index(handle)];
 }
 
-[[nodiscard]] std::uint32_t model_dtype(const ModelSpec &spec) noexcept {
-  switch (spec.quantization.scales_dtype) {
+// The only recipe the dense transaction path is qualified for in Task 5: the
+// locked tiny-GQA FP32 fixture. Verified Qwen rows keep transaction support off
+// until Task 6 proves their physical path.
+[[nodiscard]] bool qualified_recipe(const ModelSpec &spec) noexcept {
+  return mlx_backend::qualified_tiny_recipe(spec);
+}
+
+[[nodiscard]] bool qualified_qwen_dense_recipe(const ModelSpec &spec) noexcept {
+  return mlx_backend::qualified_qwen_recipe(spec);
+}
+
+[[nodiscard]] bool
+qualified_transaction_recipe(const ModelSpec &spec) noexcept {
+  return qualified_recipe(spec) || qualified_qwen_dense_recipe(spec);
+}
+
+[[nodiscard]] std::uint32_t serving_context(const ModelSpec &spec) noexcept {
+  if (spec.architecture == Architecture::qwen2 ||
+      spec.architecture == Architecture::qwen3) {
+    return std::min(spec.max_position_embeddings,
+                    mlx_backend::kQwenServingContext);
+  }
+  return spec.max_position_embeddings;
+}
+
+[[nodiscard]] mlx_backend::DenseConfig
+dense_config_for(const ModelSpec &spec) noexcept {
+  mlx_backend::DenseConfig config;
+  config.max_context = serving_context(spec);
+  config.initial_capacity = 1;
+  config.num_layers = spec.num_hidden_layers;
+  config.heads_kv = spec.num_key_value_heads;
+  config.head_dim = spec.head_dim;
+  config.kv_dtype = spec.quantization.scales_dtype;
+  config.growth_factor = 2.0;
+  return config;
+}
+
+[[nodiscard]] mlx::core::Dtype mlx_kv_dtype(DType dtype) noexcept {
+  switch (dtype) {
   case DType::float16:
-    return ELLM_DTYPE_F16;
+    return mlx::core::float16;
   case DType::bfloat16:
-    return ELLM_DTYPE_BF16;
+    return mlx::core::bfloat16;
   case DType::float32:
   case DType::uint32:
   default:
-    return ELLM_DTYPE_F32;
+    return mlx::core::float32;
   }
 }
 
-// The only recipe this transaction path is qualified for: the locked tiny-GQA
-// FP32 fixture with exact batch 1, 64 positions, 2 layers, Hkv 2, head_dim 8.
-// Anything else is ineligible and negotiation with ELLM_FEATURE_TRANSACTION
-// fails closed.
-[[nodiscard]] bool qualified_recipe(const ModelSpec &spec) noexcept {
-  return spec.architecture == Architecture::tiny_gqa &&
-         spec.quantization.mode == QuantMode::affine &&
-         spec.quantization.bits == 4 && spec.quantization.group_size == 32 &&
-         spec.quantization.scales_dtype == DType::float32 &&
-         spec.quantization.biases_dtype == DType::float32 &&
-         spec.vocab_size == kQualifiedVocab &&
-         spec.max_position_embeddings == kQualifiedPositions &&
-         spec.num_hidden_layers == kQualifiedLayers &&
-         spec.num_key_value_heads == kQualifiedKvHeads &&
-         spec.num_attention_heads == kQualifiedHeads &&
-         spec.head_dim == kQualifiedHeadDim &&
-         spec.hidden_size == kQualifiedHidden &&
-         spec.intermediate_size == kQualifiedIntermediate && spec.qk_norm &&
-         spec.tie_word_embeddings;
+// One checked capacity/byte calculation shared by estimate, allocation report
+// and physical release accounting.
+[[nodiscard]] Result<std::uint64_t> dense_bytes_for(const ModelSpec &spec,
+                                                    std::uint32_t capacity) {
+  return mlx_backend::checked_dense_bytes(dense_config_for(spec), capacity);
+}
+
+[[nodiscard]] Result<std::uint32_t>
+dense_capacity_for(const ModelSpec &spec, std::uint32_t source_capacity,
+                   std::uint32_t needed) {
+  const mlx_backend::DenseConfig config = dense_config_for(spec);
+  if (needed > config.max_context) {
+    return fail<std::uint32_t>(
+        Error(StatusCode::resource_exhausted, "dense: context limit exceeded"));
+  }
+  if (needed > source_capacity) {
+    return ok(mlx_backend::next_capacity(config, source_capacity, needed));
+  }
+  return ok(source_capacity);
+}
+
+[[nodiscard]] Result<std::vector<mlx::core::array>>
+dense_prefix_slices(const std::vector<mlx::core::array> &buffers,
+                    std::uint32_t committed_kv,
+                    const mlx_backend::DenseConfig &config) {
+  std::vector<mlx::core::array> slices;
+  slices.reserve(buffers.size());
+  const mlx::core::Shape start = {0, 0, 0, 0};
+  const mlx::core::Shape stop = {1, static_cast<int>(config.heads_kv),
+                                 static_cast<int>(committed_kv),
+                                 static_cast<int>(config.head_dim)};
+  for (const mlx::core::array &buffer : buffers) {
+    slices.push_back(mlx::core::slice(buffer, start, stop));
+  }
+  return ok(std::move(slices));
 }
 
 [[nodiscard]] ellm_model_caps make_caps(std::uint32_t dtype,
@@ -274,22 +330,115 @@ void erase_device(std::uint32_t owner) {
           make_caps(ELLM_DTYPE_BF16, kEnvelopeContext, kFeatures)};
 }
 
-[[nodiscard]] ellm_profile_row model_row(const ModelSpec &spec) noexcept {
-  const std::uint32_t context =
-      std::min(spec.max_position_embeddings, kEnvelopeContext);
-  std::uint32_t features = ELLM_FEATURE_DENSE | ELLM_FEATURE_MEMORY_REPORT;
-  if (qualified_recipe(spec)) {
-    features |= ELLM_FEATURE_TRANSACTION;
+[[nodiscard]] Result<ellm_profile_row> model_row(const ModelSpec &spec) {
+  return mlx_backend::model_row_for_spec(spec);
+}
+
+// True when the caller passes <model_root>/config.json as the manifest path,
+// requesting embedded-lock snapshot resolution rather than a trusted local
+// manifest. Existing external manifest fixtures keep the manifest path.
+[[nodiscard]] bool is_snapshot_source(const std::string &manifest_path) {
+  return std::filesystem::path(manifest_path).filename() == "config.json";
+}
+
+// Backend-private snapshot resolution used by both quote and load. The source
+// must name the same read-only snapshot root the embedded lock resolves by
+// content; the returned recipe carries the validated checkpoint inventory.
+[[nodiscard]] Result<LocalRecipe>
+resolve_qwen_source(const ellm_model_source &source) {
+  const std::string manifest_path =
+      backend::sized_string(source.manifest_path, source.manifest_path_size);
+  const std::string fixture_path =
+      backend::sized_string(source.fixture_path, source.fixture_path_size);
+  namespace fs = std::filesystem;
+  std::error_code error;
+  const fs::path manifest_canonical = fs::canonical(manifest_path, error);
+  if (error) {
+    return fail<LocalRecipe>(
+        Error(StatusCode::io_error, "model: cannot resolve snapshot config"));
   }
-  ellm_profile_row row{};
-  row.header.abi_version = ELLM_ABI_VERSION;
-  row.header.struct_size = static_cast<std::uint32_t>(sizeof(ellm_profile_row));
-  row.caps = make_caps(model_dtype(spec), context, features);
-  row.exact_batch = kMaxBatch;
-  row.exact_query = 0;
-  row.vocab_size = spec.vocab_size;
-  row.reserved = 0;
-  return row;
+  error.clear();
+  const fs::path fixture_canonical = fs::canonical(fixture_path, error);
+  if (error) {
+    return fail<LocalRecipe>(
+        Error(StatusCode::io_error, "model: cannot resolve snapshot root"));
+  }
+  if (manifest_canonical.parent_path() != fixture_canonical ||
+      manifest_canonical.filename() != "config.json") {
+    return fail<LocalRecipe>(Error(
+        StatusCode::invalid_argument,
+        "model: native snapshot source must be <root>/config.json and <root>"));
+  }
+  auto resolved = resolve_local_recipe(ModelRoot{fixture_path}, Limits{});
+  if (!resolved) {
+    return resolved;
+  }
+  LocalRecipe recipe = std::move(resolved).value();
+  if (recipe.tiny || (recipe.spec.architecture != Architecture::qwen2 &&
+                      recipe.spec.architecture != Architecture::qwen3)) {
+    return fail<LocalRecipe>(Error(StatusCode::unsupported_capability,
+                                   "model: expected a verified Qwen snapshot"));
+  }
+  if (auto profile = mlx_backend::validate_recipe_profile(recipe); !profile) {
+    return fail<LocalRecipe>(profile.error());
+  }
+  return ok(std::move(recipe));
+}
+
+struct CheckpointLoadPlan {
+  std::uint64_t packed_bytes = 0;
+  std::uint64_t embedding_bytes = 0;
+  std::uint64_t metadata_bytes = kModelMetadataBytes;
+  std::uint64_t staging_bytes = 0;
+  std::uint64_t resident_bytes = 0;
+  std::uint64_t local_limit_bytes = 0;
+};
+
+// One checked accounting computation shared by the load quote and the actual
+// model allocation facts: packed weights, metadata, retained materialized
+// embedding and the staging bound. The loader-local budget is constrained to
+// these quoted bytes; the engine ledger remains the authoritative admission.
+[[nodiscard]] Result<CheckpointLoadPlan>
+summarize_checkpoint(const ModelSpec &spec,
+                     const ValidatedCheckpoint &checkpoint) {
+  CheckpointLoadPlan plan;
+  for (const ValidatedRange &range : checkpoint.ranges) {
+    auto sum = detail::checked_add(plan.packed_bytes, range.length,
+                                   "model: packed weight bytes");
+    if (!sum) {
+      return fail<CheckpointLoadPlan>(sum.error());
+    }
+    plan.packed_bytes = sum.value();
+  }
+  auto embedding = mlx_backend::embedding_bytes(spec);
+  if (!embedding) {
+    return fail<CheckpointLoadPlan>(embedding.error());
+  }
+  plan.embedding_bytes = embedding.value();
+  auto resident = detail::checked_add(plan.packed_bytes, plan.embedding_bytes,
+                                      "model: resident bytes");
+  if (resident) {
+    resident = detail::checked_add(resident.value(), plan.metadata_bytes,
+                                   "model: resident bytes");
+  }
+  if (!resident) {
+    return fail<CheckpointLoadPlan>(resident.error());
+  }
+  plan.resident_bytes = resident.value();
+  for (const ValidatedCheckpoint::ShardExpectation &shard : checkpoint.shards) {
+    plan.staging_bytes = std::max(plan.staging_bytes, shard.data_start);
+  }
+  auto limit = detail::checked_add(plan.packed_bytes, plan.embedding_bytes,
+                                   "model: loader budget");
+  if (limit) {
+    limit = detail::checked_add(limit.value(), plan.staging_bytes,
+                                "model: loader budget");
+  }
+  if (!limit) {
+    return fail<CheckpointLoadPlan>(limit.error());
+  }
+  plan.local_limit_bytes = limit.value();
+  return ok(plan);
 }
 
 ellm_status open_device_thunk(const ellm_open_device_desc *desc) noexcept {
@@ -381,58 +530,129 @@ ellm_status load_model_thunk(const ellm_load_model_desc *desc) noexcept {
     const std::string fixture_path =
         backend::sized_string(source.fixture_path, source.fixture_path_size);
 
-    auto manifest = backend::read_whole_file(manifest_path);
-    if (!manifest) {
-      return abi_status(manifest.error());
+    std::optional<ModelSpec> spec;
+    std::optional<ValidatedCheckpoint> checkpoint;
+    if (is_snapshot_source(manifest_path)) {
+      auto resolved = resolve_qwen_source(source);
+      if (!resolved) {
+        return abi_status(resolved.error());
+      }
+      spec = resolved.value().spec;
+      checkpoint = std::move(resolved.value().checkpoint);
+    } else {
+      auto manifest = backend::read_whole_file(manifest_path);
+      if (!manifest) {
+        return abi_status(manifest.error());
+      }
+      auto parsed_spec = parse_model_spec(manifest.value(), Limits{});
+      if (!parsed_spec) {
+        return abi_status(parsed_spec.error());
+      }
+      auto index = parse_tensor_index(manifest.value(), Limits{});
+      if (!index) {
+        return abi_status(index.error());
+      }
+      auto validated = validate_inventory(parsed_spec.value(), index.value());
+      if (!validated) {
+        return abi_status(validated.error());
+      }
+      ModelRoot root{fixture_path};
+      auto opened = open_checkpoint(root, validated.value(), ReaderLimits{});
+      if (!opened) {
+        return abi_status(opened.error());
+      }
+      spec = std::move(parsed_spec.value());
+      checkpoint = std::move(opened.value());
     }
-    auto spec = parse_model_spec(manifest.value(), Limits{});
-    if (!spec) {
-      return abi_status(spec.error());
+
+    auto plan = summarize_checkpoint(*spec, *checkpoint);
+    if (!plan) {
+      return abi_status(plan.error());
     }
-    auto index = parse_tensor_index(manifest.value(), Limits{});
-    if (!index) {
-      return abi_status(index.error());
-    }
-    auto validated = validate_inventory(spec.value(), index.value());
-    if (!validated) {
-      return abi_status(validated.error());
-    }
-    ModelRoot root{fixture_path};
-    auto checkpoint = open_checkpoint(root, validated.value(), ReaderLimits{});
-    if (!checkpoint) {
-      return abi_status(checkpoint.error());
-    }
-    auto budget = std::make_unique<LocalBudget>(kApplicationBudget);
-    auto weights = load_weights(checkpoint.value(), *budget);
+    // The loader-local budget is bounded by the quoted bytes; the engine
+    // ledger remains the authoritative admission and the owner approves this
+    // quote before the load is released.
+    auto budget = std::make_unique<LocalBudget>(plan.value().local_limit_bytes);
+    auto weights = load_weights(*checkpoint, *budget);
     if (!weights) {
       return abi_status(weights.error());
     }
-    auto bound = mlx_backend::bind_model(spec.value(), weights.value());
+    auto bound = mlx_backend::bind_model(*spec, weights.value());
     if (!bound) {
       return abi_status(bound.error());
     }
-    std::uint64_t resident = 0;
-    for (const ValidatedRange &range : checkpoint.value().ranges) {
-      resident += range.length;
+    if (spec->architecture != Architecture::tiny_gqa) {
+      if (auto valid =
+              mlx_backend::validate_bound_model(bound.value(), weights.value());
+          !valid) {
+        return abi_status(valid.error());
+      }
+    }
+
+    // Materialize the retained embedding under the approved grant.
+    const MemoryEstimate embedding_estimate{plan.value().embedding_bytes, 0, 0,
+                                            0};
+    if (!budget->reserve(embedding_estimate)) {
+      return abi_status(Error(StatusCode::resource_exhausted,
+                              "model: embedding charge exceeds load proof"));
+    }
+    budget->commit(embedding_estimate);
+    bool embedding_charged = true;
+    const auto release_embedding = [&]() noexcept {
+      if (embedding_charged) {
+        budget->release(embedding_estimate);
+        embedding_charged = false;
+      }
+    };
+    try {
+      mlx::core::eval(bound.value().embedding);
+      mlx::core::synchronize();
+    } catch (const std::bad_alloc &) {
+      release_embedding();
+      return abi_status(Error(StatusCode::resource_exhausted,
+                              "model: cannot materialize embedding table"));
+    } catch (const std::runtime_error &error) {
+      release_embedding();
+      return abi_status(Error(StatusCode::internal_invariant,
+                              std::string("model: embedding materialization "
+                                          "failed: ") +
+                                  error.what()));
+    } catch (...) {
+      release_embedding();
+      throw;
     }
 
     auto handle = state->table.allocate(HandleKind::model, desc->device);
     if (!handle) {
+      release_embedding();
       return abi_status(handle.error());
     }
     const std::uint32_t slot = ellm_handle_index(handle.value());
     const std::uint64_t load_serial = static_cast<std::uint64_t>(slot);
-    auto weight_charge = state->memory.allocate(
-        handle.value(), load_serial, ELLM_MEMORY_CLASS_WEIGHTS, resident);
-    auto metadata_charge =
-        state->memory.allocate(handle.value(), load_serial,
-                               ELLM_MEMORY_CLASS_HOST, kModelMetadataBytes);
-    if (!weight_charge || !metadata_charge) {
+    auto weight_charge = state->memory.allocate(handle.value(), load_serial,
+                                                ELLM_MEMORY_CLASS_WEIGHTS,
+                                                plan.value().packed_bytes);
+    auto embedding_charge = state->memory.allocate(
+        handle.value(), load_serial, ELLM_MEMORY_CLASS_WEIGHTS,
+        plan.value().embedding_bytes);
+    auto metadata_charge = state->memory.allocate(handle.value(), load_serial,
+                                                  ELLM_MEMORY_CLASS_HOST,
+                                                  plan.value().metadata_bytes);
+    if (!weight_charge || !embedding_charge || !metadata_charge) {
+      if (metadata_charge) {
+        (void)state->memory.release(handle.value(), load_serial,
+                                    *metadata_charge);
+      }
+      if (embedding_charge) {
+        (void)state->memory.release(handle.value(), load_serial,
+                                    *embedding_charge);
+      }
       if (weight_charge) {
         (void)state->memory.release(handle.value(), load_serial,
                                     *weight_charge);
       }
       (void)state->table.release(handle.value());
+      release_embedding();
       return ELLM_STATUS_RESOURCE_EXHAUSTED;
     }
     try {
@@ -440,15 +660,24 @@ ellm_status load_model_thunk(const ellm_load_model_desc *desc) noexcept {
       record->budget = std::move(budget);
       record->weights = std::move(weights).value();
       record->model = std::move(bound).value();
-      record->resident_bytes = resident;
-      state->resident_bytes += resident;
+      auto resident = detail::checked_add(plan.value().packed_bytes,
+                                          plan.value().embedding_bytes,
+                                          "model: resident bytes");
+      if (!resident) {
+        throw std::runtime_error("model: resident bytes overflow");
+      }
+      record->resident_bytes = resident.value();
+      state->resident_bytes += record->resident_bytes;
       state->peak_bytes = std::max(state->peak_bytes, state->resident_bytes);
       state->slots[slot].model = std::move(record);
     } catch (...) {
       (void)state->memory.release(handle.value(), load_serial,
                                   *metadata_charge);
+      (void)state->memory.release(handle.value(), load_serial,
+                                  *embedding_charge);
       (void)state->memory.release(handle.value(), load_serial, *weight_charge);
       (void)state->table.release(handle.value());
+      release_embedding();
       throw;
     }
     *desc->model_out = handle.value();
@@ -473,7 +702,11 @@ ellm_status model_caps_thunk(const ellm_model_caps_desc *desc) noexcept {
     if (!record || !record->model.has_value()) {
       return ELLM_STATUS_INVALID_ARGUMENT;
     }
-    const ellm_profile_row row = model_row(record->model->spec);
+    auto row_result = model_row(record->model->spec);
+    if (!row_result) {
+      return abi_status(row_result.error());
+    }
+    const ellm_profile_row row = row_result.value();
     return backend::write_rows(&row, 1, desc->profiles, desc->capacity,
                                desc->count_out);
   });
@@ -544,7 +777,7 @@ validate_dense_batch(DeviceState &state, ellm_handle model,
     return ELLM_STATUS_INVALID_ARGUMENT;
   }
   const ModelSpec &spec = record->model->spec;
-  if (!qualified_recipe(spec)) {
+  if (!qualified_transaction_recipe(spec)) {
     return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
   }
   if (batch->mode != ELLM_STATE_MODE_DENSE ||
@@ -568,8 +801,8 @@ validate_dense_batch(DeviceState &state, ellm_handle model,
   if (item.query_count == 0) {
     return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
   }
-  if (item.prior_kv > spec.max_position_embeddings ||
-      item.query_count > spec.max_position_embeddings - item.prior_kv) {
+  const std::uint32_t context = serving_context(spec);
+  if (item.prior_kv > context || item.query_count > context - item.prior_kv) {
     return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
   }
   if (item.token_range.length != item.query_count ||
@@ -598,13 +831,29 @@ validate_dense_batch(DeviceState &state, ellm_handle model,
   if (!sequence) {
     return ELLM_STATUS_INVALID_ARGUMENT;
   }
-  const mlx_backend::MlxPast &past = sequence->past;
-  if (past.prior_kv != item.prior_kv) {
-    return ELLM_STATUS_INVALID_ARGUMENT;
-  }
-  if (!past.k.empty() && (past.k.size() != spec.num_hidden_layers ||
-                          past.v.size() != spec.num_hidden_layers)) {
-    return ELLM_STATUS_INVALID_ARGUMENT;
+  if (qualified_qwen_dense_recipe(spec)) {
+    std::uint32_t committed = 0;
+    if (sequence->dense.has_value()) {
+      const SequenceState::DensePrefix &dense = *sequence->dense;
+      if (dense.k.size() != spec.num_hidden_layers ||
+          dense.v.size() != spec.num_hidden_layers || dense.capacity == 0 ||
+          dense.committed_kv > dense.capacity) {
+        return ELLM_STATUS_INTERNAL_INVARIANT;
+      }
+      committed = dense.committed_kv;
+    }
+    if (committed != item.prior_kv) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
+  } else {
+    const mlx_backend::MlxPast &past = sequence->past;
+    if (past.prior_kv != item.prior_kv) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
+    if (!past.k.empty() && (past.k.size() != spec.num_hidden_layers ||
+                            past.v.size() != spec.num_hidden_layers)) {
+      return ELLM_STATUS_INVALID_ARGUMENT;
+    }
   }
   return ELLM_STATUS_OK;
 }
@@ -630,20 +879,65 @@ ellm_status estimate_thunk(const ellm_estimate_desc *desc) noexcept {
     const ModelSpec &spec = record->model->spec;
     const ellm_batch_item &item = desc->batch->items[0];
     const std::uint64_t query = item.query_count;
-    // The private destination holds the full replacement prefix; the source
-    // prefix stays resident while the lazy candidate is built. This is
-    // 2 (K and V) x layers x Hkv x (prior + Q) x head_dim x element_bytes.
-    const std::uint64_t kv_tokens =
+    const std::uint64_t needed64 =
         static_cast<std::uint64_t>(item.prior_kv) + query;
-    const std::uint64_t kv_bytes =
-        static_cast<std::uint64_t>(spec.num_hidden_layers) *
-        spec.num_key_value_heads * spec.head_dim * kv_tokens * 2u *
-        sizeof(float);
-    // Simultaneous scratch/readback: the selected vocabulary row and one
-    // query-wide activation scratch buffer.
-    const std::uint64_t temporary =
-        static_cast<std::uint64_t>(spec.vocab_size) * sizeof(float) +
-        query * spec.hidden_size * sizeof(float);
+    if (needed64 > std::numeric_limits<std::uint32_t>::max()) {
+      return ELLM_STATUS_RESOURCE_EXHAUSTED;
+    }
+    const std::uint32_t needed = static_cast<std::uint32_t>(needed64);
+    std::uint32_t destination_capacity = needed;
+    std::uint64_t transient_bytes = 0;
+    if (qualified_qwen_dense_recipe(spec)) {
+      const auto &sequence = slot_of(*state, item.sequence_state).sequence;
+      const std::uint32_t source_capacity =
+          sequence && sequence->dense.has_value() ? sequence->dense->capacity
+                                                  : 0;
+      auto capacity = dense_capacity_for(spec, source_capacity, needed);
+      if (!capacity) {
+        return abi_status(capacity.error());
+      }
+      destination_capacity = capacity.value();
+      // The concatenated prefix+new intermediate buffer coexists with the
+      // candidate replacement capacity during materialization.
+      auto needed_bytes = dense_bytes_for(spec, needed);
+      if (!needed_bytes) {
+        return abi_status(needed_bytes.error());
+      }
+      transient_bytes = needed_bytes.value();
+    }
+    auto kv_bytes = dense_bytes_for(spec, destination_capacity);
+    if (!kv_bytes) {
+      return abi_status(kv_bytes.error());
+    }
+    const std::uint32_t element_bytes =
+        mlx_backend::physical_kv_element_bytes(spec);
+    if (element_bytes == 0) {
+      return ELLM_STATUS_UNSUPPORTED_CAPABILITY;
+    }
+    // Simultaneous scratch/readback: the selected vocabulary row (converted
+    // to F32 for host sampling) and one query-wide activation scratch buffer.
+    auto scratch = detail::checked_mul(
+        query, static_cast<std::uint64_t>(spec.hidden_size) * element_bytes,
+        "dense estimate scratch");
+    if (!scratch) {
+      return abi_status(scratch.error());
+    }
+    auto logits =
+        detail::checked_mul(static_cast<std::uint64_t>(spec.vocab_size),
+                            sizeof(float), "dense estimate logits");
+    if (!logits) {
+      return abi_status(logits.error());
+    }
+    auto temporary = detail::checked_add(scratch.value(), logits.value(),
+                                         "dense estimate temporary");
+    if (!temporary) {
+      return abi_status(temporary.error());
+    }
+    auto total_temporary = detail::checked_add(
+        temporary.value(), transient_bytes, "dense estimate transient");
+    if (!total_temporary) {
+      return abi_status(total_temporary.error());
+    }
 
     ellm_memory_estimate &estimate = *desc->estimate_out;
     if (ellm_check_header(&estimate.header, static_cast<std::uint32_t>(sizeof(
@@ -652,8 +946,8 @@ ellm_status estimate_thunk(const ellm_estimate_desc *desc) noexcept {
       return ELLM_STATUS_ABI_MISMATCH;
     }
     // Only the known fields are written; the caller's header is preserved.
-    estimate.resident_delta = kv_bytes;
-    estimate.temporary_peak = temporary;
+    estimate.resident_delta = kv_bytes.value();
+    estimate.temporary_peak = total_temporary.value();
     estimate.slots = 1;
     estimate.margin = 0;
     return ELLM_STATUS_OK;
@@ -805,7 +1099,7 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
       return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
     }
     const ModelSpec &spec = model->model->spec;
-    if (!qualified_recipe(spec)) {
+    if (!qualified_transaction_recipe(spec)) {
       return reject_no_work(ELLM_STATUS_UNSUPPORTED_CAPABILITY);
     }
     // The reservation is a direct dependency of the plan; revalidate its
@@ -830,8 +1124,17 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
       return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
     }
     SequenceState &sequence = *sequence_slot.sequence;
-    if (plan.item.prior_kv != sequence.past.prior_kv) {
-      return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+    const bool qwen_dense = qualified_qwen_dense_recipe(spec);
+    if (qwen_dense) {
+      const std::uint32_t committed =
+          sequence.dense.has_value() ? sequence.dense->committed_kv : 0;
+      if (plan.item.prior_kv != committed) {
+        return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+      }
+    } else {
+      if (plan.item.prior_kv != sequence.past.prior_kv) {
+        return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+      }
     }
     if (tx.candidate == ELLM_HANDLE_INVALID || tx.candidate == plan.sequence) {
       return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
@@ -846,7 +1149,8 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
       return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
     }
     SequenceState &candidate = *candidate_slot.sequence;
-    if (candidate.past.prior_kv != 0 || !candidate.past.k.empty()) {
+    if (candidate.past.prior_kv != 0 || !candidate.past.k.empty() ||
+        candidate.dense.has_value()) {
       return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
     }
     if (plan.item.emit_policy != ELLM_EMIT_NONE &&
@@ -857,36 +1161,93 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
     const std::uint32_t query = plan.item.query_count;
     const bool emit = plan.item.emit_policy == ELLM_EMIT_NEXT_TOKEN;
 
-    // The private destination is a lazy full-root graph: every K/V root carries
-    // the new prefix, and only row Q-1 is selected at the frontier.
+    // Build the lazy private destination. Tiny keeps M1 full replacement
+    // roots; verified Qwen rows use the incremental forward, immutable source
+    // prefix slices, fixed-capacity replacement buffers and a growth step.
     mlx_backend::StepInput input;
     input.token_ids = plan.tokens;
     input.prior_kv = plan.item.prior_kv;
     if (emit) {
       input.selected_rows = {query - 1};
     }
-    auto prepared =
-        mlx_backend::prepare_dense(*model->model, sequence.past, input);
+    const std::uint64_t needed64 =
+        static_cast<std::uint64_t>(plan.item.prior_kv) + query;
+    if (needed64 > std::numeric_limits<std::uint32_t>::max()) {
+      return reject_no_work(ELLM_STATUS_RESOURCE_EXHAUSTED);
+    }
+    const std::uint32_t needed = static_cast<std::uint32_t>(needed64);
+    std::uint32_t destination_capacity = needed;
+    mlx_backend::DenseConfig qwen_config;
+    mlx::core::Dtype root_dtype = mlx::core::float32;
+    if (qwen_dense) {
+      qwen_config = dense_config_for(spec);
+      const std::uint32_t source_capacity =
+          sequence.dense.has_value() ? sequence.dense->capacity : 0;
+      auto capacity = dense_capacity_for(spec, source_capacity, needed);
+      if (!capacity) {
+        return reject_no_work(abi_status(capacity.error()));
+      }
+      destination_capacity = capacity.value();
+      root_dtype = mlx_kv_dtype(qwen_config.kv_dtype);
+    }
+    mlx_backend::StepInput prepared_input = input;
+    Result<mlx_backend::MlxStep> prepared = fail<mlx_backend::MlxStep>(
+        Error(StatusCode::internal_invariant, "unprepared"));
+    if (qwen_dense) {
+      mlx_backend::MlxPast past;
+      past.prior_kv = plan.item.prior_kv;
+      if (plan.item.prior_kv > 0) {
+        if (!sequence.dense.has_value() ||
+            sequence.dense->committed_kv != plan.item.prior_kv) {
+          return reject_no_work(ELLM_STATUS_INVALID_ARGUMENT);
+        }
+        auto k_slices = dense_prefix_slices(sequence.dense->k,
+                                            plan.item.prior_kv, qwen_config);
+        auto v_slices = dense_prefix_slices(sequence.dense->v,
+                                            plan.item.prior_kv, qwen_config);
+        if (!k_slices || !v_slices) {
+          return reject_no_work(ELLM_STATUS_INTERNAL_INVARIANT);
+        }
+        past.k = std::move(k_slices).value();
+        past.v = std::move(v_slices).value();
+      }
+      prepared =
+          mlx_backend::prepare_qwen_dense(*model->model, past, prepared_input,
+                                          qwen_config, destination_capacity);
+    } else {
+      prepared = mlx_backend::prepare_dense(*model->model, sequence.past,
+                                            prepared_input);
+    }
     if (!prepared) {
       return reject_no_work(abi_status(prepared.error()));
     }
 
-    // Modeled charges for this step: the full replacement KV prefix in the
-    // private destination, the selected logits row and a conservative reserved
-    // execution envelope for the opaque MLX graph/scratch internals. The
-    // envelope is identified separately in the sample availability flag.
-    const std::uint64_t kv_tokens =
-        static_cast<std::uint64_t>(plan.item.prior_kv) + query;
-    const std::uint64_t kv_bytes =
-        static_cast<std::uint64_t>(spec.num_hidden_layers) *
-        spec.num_key_value_heads * spec.head_dim * kv_tokens * 2u *
-        sizeof(float);
-    const std::uint64_t envelope_bytes =
-        static_cast<std::uint64_t>(query) * spec.hidden_size * sizeof(float);
-    const std::uint64_t logits_bytes =
-        emit ? static_cast<std::uint64_t>(spec.vocab_size) * sizeof(float) : 0;
-    auto kv_identity = state->memory.allocate(tx.candidate, plan.epoch,
-                                              ELLM_MEMORY_CLASS_KV, kv_bytes);
+    auto kv_bytes = dense_bytes_for(spec, destination_capacity);
+    if (!kv_bytes) {
+      return reject_no_work(abi_status(kv_bytes.error()));
+    }
+    const std::uint32_t element_bytes =
+        mlx_backend::physical_kv_element_bytes(spec);
+    if (element_bytes == 0) {
+      return reject_no_work(ELLM_STATUS_UNSUPPORTED_CAPABILITY);
+    }
+    auto envelope = detail::checked_mul(static_cast<std::uint64_t>(query) *
+                                            spec.hidden_size,
+                                        element_bytes, "dense submit envelope");
+    if (!envelope) {
+      return reject_no_work(abi_status(envelope.error()));
+    }
+    auto logits =
+        emit ? detail::checked_mul(static_cast<std::uint64_t>(spec.vocab_size),
+                                   sizeof(float), "dense submit logits")
+             : ok(std::uint64_t{0});
+    if (!logits) {
+      return reject_no_work(abi_status(logits.error()));
+    }
+    const std::uint64_t envelope_bytes = envelope.value();
+    const std::uint64_t logits_bytes = logits.value();
+    auto kv_identity = state->memory.allocate(
+        tx.candidate, plan.epoch, ELLM_MEMORY_CLASS_KV, kv_bytes.value());
     if (!kv_identity) {
       return reject_no_work(ELLM_STATUS_RESOURCE_EXHAUSTED);
     }
@@ -959,11 +1320,19 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
     event->result = result_handle.value();
     event->emit = emit;
     try {
-      event->event.emplace(std::move(prepared).value(), spec.num_hidden_layers,
-                           spec.num_key_value_heads, spec.head_dim,
-                           plan.item.prior_kv, query, plan.tokens,
-                           plan.item.request.slot, plan.item.request.generation,
-                           plan.epoch);
+      if (qwen_dense) {
+        event->event.emplace(
+            std::move(prepared).value(), spec.num_hidden_layers,
+            spec.num_key_value_heads, spec.head_dim, plan.item.prior_kv, query,
+            plan.tokens, plan.item.request.slot, plan.item.request.generation,
+            plan.epoch, root_dtype, destination_capacity);
+      } else {
+        event->event.emplace(std::move(prepared).value(),
+                             spec.num_hidden_layers, spec.num_key_value_heads,
+                             spec.head_dim, plan.item.prior_kv, query,
+                             plan.tokens, plan.item.request.slot,
+                             plan.item.request.generation, plan.epoch);
+      }
     } catch (...) {
       if (logits_identity) {
         (void)state->memory.release(result_handle.value(), plan.epoch,
@@ -1002,13 +1371,21 @@ ellm_status submit_thunk(const ellm_submit_desc *desc) noexcept {
 
     // Commit the replacement into the private destination only after every
     // allocation succeeded; the source remains at its original prefix.
-    candidate.past.prior_kv = plan.item.prior_kv + query;
-    candidate.past.k = state->slots[ellm_handle_index(event_handle.value())]
-                           .event->event->step()
-                           .k_roots;
-    candidate.past.v = state->slots[ellm_handle_index(event_handle.value())]
-                           .event->event->step()
-                           .v_roots;
+    const mlx_backend::MlxStep &committed_step =
+        state->slots[ellm_handle_index(event_handle.value())]
+            .event->event->step();
+    if (qwen_dense) {
+      SequenceState::DensePrefix dense;
+      dense.capacity = destination_capacity;
+      dense.committed_kv = plan.item.prior_kv + query;
+      dense.k = committed_step.k_roots;
+      dense.v = committed_step.v_roots;
+      candidate.dense = std::move(dense);
+    } else {
+      candidate.past.prior_kv = plan.item.prior_kv + query;
+      candidate.past.k = committed_step.k_roots;
+      candidate.past.v = committed_step.v_roots;
+    }
     plan.submitted = true;
     plan.event = event_handle.value();
     *tx.outcome_out = ELLM_TX_ACCEPTED;
@@ -1213,6 +1590,20 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
             report.source->manifest_path, report.source->manifest_path_size);
         const std::string fixture_path = backend::sized_string(
             report.source->fixture_path, report.source->fixture_path_size);
+        if (is_snapshot_source(manifest_path)) {
+          auto resolved = resolve_qwen_source(*report.source);
+          if (!resolved) {
+            return abi_status(resolved.error());
+          }
+          auto plan = summarize_checkpoint(resolved.value().spec,
+                                           resolved.value().checkpoint);
+          if (!plan) {
+            return abi_status(plan.error());
+          }
+          return backend::write_quote(report.estimate_out,
+                                      plan.value().resident_bytes,
+                                      plan.value().staging_bytes, 0, 0);
+        }
         auto manifest = backend::read_whole_file(manifest_path);
         if (!manifest) {
           return abi_status(manifest.error());
@@ -1235,30 +1626,13 @@ ellm_status telemetry_thunk(const ellm_telemetry_desc *desc) noexcept {
         if (!checkpoint) {
           return abi_status(checkpoint.error());
         }
-        std::uint64_t resident = 0;
-        for (const ValidatedRange &range : checkpoint.value().ranges) {
-          if (range.length >
-              std::numeric_limits<std::uint64_t>::max() - resident) {
-            return ELLM_STATUS_RESOURCE_EXHAUSTED;
-          }
-          resident += range.length;
+        auto plan = summarize_checkpoint(spec.value(), checkpoint.value());
+        if (!plan) {
+          return abi_status(plan.error());
         }
-        if (kModelMetadataBytes >
-            std::numeric_limits<std::uint64_t>::max() - resident) {
-          return ELLM_STATUS_RESOURCE_EXHAUSTED;
-        }
-        resident += kModelMetadataBytes;
-        // Staging bound: while a shard is materialized the loader admits that
-        // shard's resident arrays plus the bounded JSON header frame
-        // (`data_start`) into its shard budget. The largest shard header is the
-        // conservative simultaneous temporary bound approved by the load grant.
-        std::uint64_t staging = 0;
-        for (const ValidatedCheckpoint::ShardExpectation &shard :
-             checkpoint.value().shards) {
-          staging = std::max(staging, shard.data_start);
-        }
-        return backend::write_quote(report.estimate_out, resident, staging, 0,
-                                    0);
+        return backend::write_quote(report.estimate_out,
+                                    plan.value().resident_bytes,
+                                    plan.value().staging_bytes, 0, 0);
       }
       case ELLM_MEMORY_REPORT_CHANGES:
         return state->memory.copy_changes(report);

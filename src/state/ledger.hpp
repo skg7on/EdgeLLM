@@ -247,6 +247,13 @@ public:
     return rejections_;
   }
 
+  // Test-only phase clamp: changes the enforced application limit after
+  // startup so a boundary test can target one phase's full quote without
+  // relaxing the earlier startup checks. Production never calls this.
+  void set_byte_limit_for_test(std::uint64_t limit) noexcept {
+    limits_.byte_limit = limit;
+  }
+
 private:
   friend class LedgerReservation;
   friend class PreparedCharges;

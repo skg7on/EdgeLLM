@@ -464,7 +464,8 @@ edgellm_add_fixture_test(edgellm_m1_cpu_decoder T-M1-03.golden
 edgellm_use_json(edgellm_m1_cpu_decoder)
 
 add_executable(edgellm_m1_generation tests/integration/cli_generation.cpp
-  apps/cli/generation.cpp)
+  apps/cli/generation.cpp
+  apps/cli/direct_generation.cpp)
 edgellm_configure_cxx(edgellm_m1_generation PRIVATE)
 target_link_libraries(edgellm_m1_generation PRIVATE edgellm_core edgellm_cpu_ref)
 target_include_directories(edgellm_m1_generation PRIVATE
@@ -537,6 +538,53 @@ add_test(NAME T-M2-02.core_audit
 set_tests_properties(T-M2-02.core_audit PROPERTIES
   LABELS "unit;conformance"
   TIMEOUT 120)
+
+# The M2.06 public embedding API: binds one verified model to the existing
+# owner, device worker and ledger through the public header only.
+add_executable(edgellm_m2_06_api tests/integration/engine_parity.cpp)
+edgellm_configure_cxx(edgellm_m2_06_api PRIVATE)
+target_link_libraries(edgellm_m2_06_api PRIVATE
+  edgellm_builtins_portable
+  edgellm_cli_generation)
+target_include_directories(edgellm_m2_06_api PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+target_compile_definitions(edgellm_m2_06_api PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME T-M2-06.api COMMAND edgellm_m2_06_api)
+set_tests_properties(T-M2-06.api PROPERTIES
+  LABELS "integration;unit"
+  TIMEOUT 120)
+
+# The engine-backed streaming surface: stop-decision handoff, EOS policies,
+# cancellation and a forced preemption/replay with unique positions.
+add_test(NAME T-M2-06.stream COMMAND edgellm_m2_06_api stream)
+set_tests_properties(T-M2-06.stream PROPERTIES
+  LABELS "integration;fault"
+  TIMEOUT 120)
+
+# The M2.06 retryable shutdown and bounded mock lifetime qualification. The
+# mock table is wrapped with a test-only poll barrier; one binary serves the
+# held-fence shutdown case and the 100-cycle lifetime case.
+add_executable(edgellm_m2_06_shutdown tests/integration/shutdown.cpp)
+edgellm_configure_cxx(edgellm_m2_06_shutdown PRIVATE)
+target_link_libraries(edgellm_m2_06_shutdown PRIVATE edgellm_builtins_portable)
+target_include_directories(edgellm_m2_06_shutdown PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+target_compile_definitions(edgellm_m2_06_shutdown PRIVATE
+  EDGELLM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+edgellm_use_json(edgellm_m2_06_shutdown)
+
+add_test(NAME T-M2-06.shutdown
+  COMMAND edgellm_m2_06_shutdown shutdown)
+set_tests_properties(T-M2-06.shutdown PROPERTIES
+  LABELS "integration;fault"
+  TIMEOUT 120)
+
+add_test(NAME T-M2-06.cycles
+  COMMAND edgellm_m2_06_shutdown cycles)
+set_tests_properties(T-M2-06.cycles PROPERTIES
+  LABELS "integration;unit"
+  TIMEOUT 180)
 
 find_program(EDGELLM_CLANG_FORMAT NAMES clang-format)
 if(EDGELLM_CLANG_FORMAT)

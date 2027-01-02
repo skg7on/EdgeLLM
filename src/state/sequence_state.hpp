@@ -58,12 +58,23 @@ struct StepQuery {
   std::vector<TokenId> tokens;
 };
 
+// Explicit EOS policy for one sequence. The tiny CPU reference recipe keeps
+// its M1 behavior: an EOS sample produces an `eos` terminal without emitting
+// its ID or text. Verified Qwen bindings retain the sampled EOS ID in history
+// and publish it once through the token-then-terminal path; the renderer hides
+// its text.
+enum class EosPolicy : std::uint8_t {
+  terminate_without_emit,
+  emit_id_then_terminate,
+};
+
 // The validated configuration of one logical sequence owner.
 struct SequenceSpec {
   RequestId id = 0;
   SamplingOptions sampling = SamplingOptions::greedy();
   std::uint64_t seed = 0;
   std::optional<TokenId> eos;
+  EosPolicy eos_policy = EosPolicy::terminate_without_emit;
   std::uint32_t output_cap = 0;
   std::uint32_t query_limit = 0;
   std::uint32_t negotiated_features = 0;
@@ -130,6 +141,11 @@ struct CommitContext {
   // source may declare its own terminal independently of the output cap.
   bool scripted = false;
   std::optional<EndReason> forced_terminal;
+  // Stream stop handoff: when a step emits a token that would also publish a
+  // terminal (output cap or retained EOS), defer the terminal until the
+  // reader acknowledges the token with its stop decision. The token commits
+  // and is published normally; the request stays non-terminal.
+  bool defer_token_terminal = false;
 };
 
 enum class PublicationKind : std::uint8_t {
@@ -164,6 +180,13 @@ public:
     return history_token_;
   }
 
+  // The terminal reason that a stream stop handoff deferred until the reader
+  // acknowledges the emitted token, if any.
+  [[nodiscard]] std::optional<EndReason>
+  deferred_terminal_reason() const noexcept {
+    return deferred_reason_;
+  }
+
   void publish() && noexcept;
 
   // Handles displaced by the publication: the source replaced by the accepted
@@ -188,6 +211,7 @@ private:
   std::optional<TokenEvent> token_event_;
   std::optional<TerminalEvent> terminal_event_;
   std::optional<TokenId> history_token_;
+  std::optional<EndReason> deferred_reason_;
   std::optional<SequenceHandle> candidate_;
   std::optional<SequenceHandle> displaced_;
   std::unique_lock<std::mutex> control_lock_;
@@ -280,6 +304,7 @@ private:
   SamplingOptions sampling_;
   RequestRng rng_;
   std::optional<TokenId> eos_;
+  EosPolicy eos_policy_ = EosPolicy::terminate_without_emit;
   std::uint32_t output_cap_ = 0;
   std::uint32_t query_limit_ = 0;
   std::uint32_t negotiated_features_ = 0;

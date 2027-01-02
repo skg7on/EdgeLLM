@@ -39,6 +39,11 @@ struct DenseConfig {
 std::uint64_t dense_buffer_bytes(const DenseConfig &config,
                                  std::uint32_t slots);
 
+// Checked total bytes for all layers' K+V at `slots` positions: rejects an
+// unsupported KV dtype, an unrepresentable MLX shape dimension or an overflow.
+[[nodiscard]] Result<std::uint64_t>
+checked_dense_bytes(const DenseConfig &config, std::uint32_t slots);
+
 // Next capacity for a needed length, grown geometrically and clamped to
 // max_context. Precondition: needed > capacity.
 std::uint32_t next_capacity(const DenseConfig &config, std::uint32_t capacity,

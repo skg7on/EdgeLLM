@@ -17,6 +17,9 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -24,6 +27,11 @@
 #include <edgellm/types.hpp>
 
 namespace edgellm {
+
+// Key/value cache precision requested for a loaded model. There is no
+// implicit conversion: a backend that cannot honor the requested precision
+// rejects the load with `unsupported_capability`.
+enum class KvPrecision : std::uint8_t { fp32, fp16, bf16 };
 
 // External request identity. Unique and monotonic across the engine lifetime,
 // independent of slot reuse; zero is never a live ID.
@@ -162,12 +170,107 @@ private:
   std::shared_ptr<struct RequestControl> control_;
 };
 
-// Bounded asynchronous engine. One owner thread mutates lifecycle state;
-// callers enqueue work through `submit` and observe through `poll`. The engine
-// is constructed through the internal `EngineAccess` until M2.06 publishes the
-// portable embedding constructor.
+// Validated engine configuration: one built-in backend identity and the
+// application byte limit enforced by the engine ledger. `from` rejects an
+// empty or NUL-embedded backend ID and a zero byte limit with
+// `invalid_argument`; backend availability is resolved by `Engine::create`.
+class EngineConfig {
+public:
+  static Result<EngineConfig> from(std::string backend_id,
+                                   std::uint64_t application_bytes);
+
+  [[nodiscard]] std::string_view backend_id() const noexcept {
+    return backend_id_;
+  }
+  [[nodiscard]] std::uint64_t application_bytes() const noexcept {
+    return application_bytes_;
+  }
+
+private:
+  EngineConfig(std::string backend_id, std::uint64_t application_bytes);
+
+  std::string backend_id_;
+  std::uint64_t application_bytes_ = 0;
+};
+
+// Validated model configuration: the local snapshot directory and the
+// requested KV precision. `from` rejects an empty or NUL-embedded root with
+// `invalid_argument`; the directory contents are resolved and verified at
+// load time.
+class ModelConfig {
+public:
+  using KvPrecision = edgellm::KvPrecision;
+
+  static Result<ModelConfig> from(std::string root, KvPrecision kv);
+
+  [[nodiscard]] std::string_view root() const noexcept { return root_; }
+  [[nodiscard]] edgellm::KvPrecision kv() const noexcept { return kv_; }
+
+private:
+  ModelConfig(std::string root, KvPrecision kv);
+
+  std::string root_;
+  KvPrecision kv_ = KvPrecision::fp32;
+};
+
+// Read-only description of the engine's single loaded model binding. It owns
+// its strings and carries no device handle or release obligation; the engine
+// owns the binding and its lifetime. The accessors return views into this
+// object.
+class ModelHandle {
+public:
+  ModelHandle(const ModelHandle &) = default;
+  ModelHandle(ModelHandle &&) noexcept = default;
+  ModelHandle &operator=(const ModelHandle &) = default;
+  ModelHandle &operator=(ModelHandle &&) noexcept = default;
+  ~ModelHandle() = default;
+
+  [[nodiscard]] std::string_view backend_id() const noexcept {
+    return backend_id_;
+  }
+  [[nodiscard]] std::string_view lock_id() const noexcept { return lock_id_; }
+  [[nodiscard]] KvPrecision kv() const noexcept { return kv_; }
+  [[nodiscard]] std::uint32_t max_context() const noexcept {
+    return max_context_;
+  }
+  [[nodiscard]] std::uint32_t max_query() const noexcept { return max_query_; }
+  [[nodiscard]] std::uint32_t max_batch() const noexcept { return max_batch_; }
+
+private:
+  friend class Engine;
+  friend class EngineAccess;
+
+  ModelHandle(std::string backend_id, std::string lock_id, KvPrecision kv,
+              std::uint32_t max_context, std::uint32_t max_query,
+              std::uint32_t max_batch)
+      : backend_id_(std::move(backend_id)), lock_id_(std::move(lock_id)),
+        kv_(kv), max_context_(max_context), max_query_(max_query),
+        max_batch_(max_batch) {}
+
+  std::string backend_id_;
+  std::string lock_id_;
+  KvPrecision kv_ = KvPrecision::fp32;
+  std::uint32_t max_context_ = 0;
+  std::uint32_t max_query_ = 0;
+  std::uint32_t max_batch_ = 0;
+};
+
+// Bounded asynchronous engine. `Engine::create` validates the backend ID
+// against the built-in registration and yields an unloaded engine;
+// `load_model` resolves one verified model and binds it to the single owner,
+// device worker and memory ledger. The lifecycle is
+// `unloaded -> loaded -> closing -> drained`: setup (`create`, `load_model`,
+// `shutdown`) is serialized by the caller before the loaded engine is shared.
+// Once loaded, `submit`, `poll` and `cancel` follow the M2.01 threading
+// contract: each `RequestHandle` has one consumer and dropped handles signal
+// cancellation.
 class Engine {
 public:
+  [[nodiscard]] static Result<std::unique_ptr<Engine>>
+  create(EngineConfig config);
+
+  [[nodiscard]] Result<ModelHandle> load_model(ModelConfig config);
+
   Result<RequestHandle> submit(RequestSpec request);
   Result<Event> poll(RequestHandle &handle, std::chrono::milliseconds timeout);
   void cancel(RequestId id) noexcept;

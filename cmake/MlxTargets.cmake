@@ -48,10 +48,12 @@ edgellm_add_mlx_executable(edgellm_mlx_memory_probe edgellm-mlx-memory-probe
 add_library(edgellm_mlx_registration STATIC
   backends/mlx/registration.cpp
   backends/mlx/model/decoder.cpp
+  backends/mlx/model/qwen_profile.cpp
   backends/mlx/model/linear.cpp
   backends/mlx/model/attention.cpp
   backends/mlx/model/qwen2.cpp
   backends/mlx/model/weights.cpp
+  backends/mlx/cache/dense_cache.cpp
   backends/mlx/runtime/context.cpp
   backends/mlx/runtime/events.cpp
   backends/mlx/runtime/executor.cpp
@@ -72,30 +74,29 @@ target_link_libraries(edgellm_mlx_registration PUBLIC
   "-framework QuartzCore"
   "-framework Accelerate")
 
-# The direct Apple Qwen driver and its dense cache build with tests disabled
-# and reuse the decoder sources already owned by edgellm_mlx_registration.
-add_library(edgellm_mlx_driver STATIC
-  backends/mlx/app/qwen_generation.cpp
-  backends/mlx/cache/dense_cache.cpp)
-edgellm_configure_cxx(edgellm_mlx_driver PUBLIC)
-target_include_directories(edgellm_mlx_driver SYSTEM PRIVATE
-  "${EDGELLM_MLX_INCLUDE_DIR}"
-  "${EDGELLM_MLX_INCLUDE_DIR}/metal_cpp")
-target_include_directories(edgellm_mlx_driver PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}/backends/mlx"
-  "${CMAKE_CURRENT_SOURCE_DIR}/backends/cpu_ref"
-  "${CMAKE_CURRENT_SOURCE_DIR}/apps/cli")
-edgellm_use_json(edgellm_mlx_driver)
-target_link_libraries(edgellm_mlx_driver PUBLIC
-  edgellm_mlx_registration
-  edgellm_cli_generation)
-
-# Select the direct route only on Apple with MLX enabled.
+# The installed Apple CLI uses the engine route only. The direct driver and
+# its dense cache remain behind EDGELLM_TESTS for the preserved M1 controls.
 target_compile_definitions(edgellm_cli PRIVATE EDGELLM_CLI_MLX=1)
-target_link_libraries(edgellm_cli PRIVATE edgellm_mlx_driver)
 set_target_properties(edgellm_cli PROPERTIES
   INSTALL_RPATH "@loader_path/../${CMAKE_INSTALL_LIBDIR}"
   INSTALL_RPATH_USE_LINK_PATH FALSE)
+
+if(EDGELLM_TESTS)
+  add_library(edgellm_mlx_driver STATIC
+    backends/mlx/app/qwen_generation.cpp)
+  edgellm_configure_cxx(edgellm_mlx_driver PUBLIC)
+  target_include_directories(edgellm_mlx_driver SYSTEM PRIVATE
+    "${EDGELLM_MLX_INCLUDE_DIR}"
+    "${EDGELLM_MLX_INCLUDE_DIR}/metal_cpp")
+  target_include_directories(edgellm_mlx_driver PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/backends/mlx"
+    "${CMAKE_CURRENT_SOURCE_DIR}/backends/cpu_ref"
+    "${CMAKE_CURRENT_SOURCE_DIR}/apps/cli")
+  edgellm_use_json(edgellm_mlx_driver)
+  target_link_libraries(edgellm_mlx_driver PUBLIC
+    edgellm_mlx_registration
+    edgellm_cli_generation)
+endif()
 
 # Apple composition: the portable calls plus mlx. Linking the portable
 # composition target itself would define register_builtins twice, so the Apple
@@ -116,12 +117,16 @@ configure_file(
   "${CMAKE_CURRENT_BINARY_DIR}/generated/builtins_apple.cpp"
   @ONLY)
 add_library(edgellm_builtins_apple STATIC
-  "${CMAKE_CURRENT_BINARY_DIR}/generated/builtins_apple.cpp")
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/builtins_apple.cpp"
+  src/runtime/embedding.cpp)
 edgellm_configure_cxx(edgellm_builtins_apple PUBLIC)
 target_link_libraries(edgellm_builtins_apple PUBLIC
   edgellm_mock
   edgellm_cpu_ref_registration
   edgellm_mlx_registration)
+# The Apple CLI resolves the public engine's built-in composition from the
+# Apple target only; the portable composition is never linked into it.
+target_link_libraries(edgellm_cli PRIVATE edgellm_builtins_apple)
 
 set(_edgellm_paged_kv_kernel_dir "${CMAKE_BINARY_DIR}/paged-kv-kernels")
 file(COPY

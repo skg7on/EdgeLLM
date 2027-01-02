@@ -1,0 +1,356 @@
+{
+  "code_revision": "1f6708c80d676ba7741b5380b0eb049b4c130bfc",
+  "decision": "NOT_RUN",
+  "packages": {
+    "M2.01": {
+      "revision": "b0747b92c2cb35daad7466a8fb36aacf5424853d",
+      "rows": [
+        "M2.01.technical"
+      ],
+      "status": "PASS"
+    },
+    "M2.02": {
+      "revision": "f47ec4e76c5bc5c1823d4938dce3af6b1ff2b926",
+      "rows": [
+        "M2.02.technical"
+      ],
+      "status": "PASS"
+    },
+    "M2.03": {
+      "revision": "01f9f4eb20453c619957d5c9759a60468132ab02",
+      "rows": [
+        "M2.03.technical"
+      ],
+      "status": "PASS"
+    },
+    "M2.04": {
+      "revision": "92b39844b55458d73fbb6c7980ac5196ba97f1f6",
+      "rows": [
+        "M2.04.technical"
+      ],
+      "status": "PASS"
+    },
+    "M2.05": {
+      "revision": "d70e118506ab511b0db36108b0800116abf9403a",
+      "rows": [
+        "M2.05.technical"
+      ],
+      "status": "PASS"
+    },
+    "M2.06": {
+      "revision": "1f6708c80d676ba7741b5380b0eb049b4c130bfc",
+      "rows": [
+        "M2.06.api.linux-arm64",
+        "M2.06.cycles.linux-arm64",
+        "M2.06.evidence.linux-arm64",
+        "M2.06.installed.linux-arm64",
+        "M2.06.probe.linux-arm64",
+        "M2.06.shutdown.linux-arm64",
+        "M2.06.stream.linux-arm64",
+        "M2.06.tiny_cli.linux-arm64",
+        "M2.06.api.macos-arm64",
+        "M2.06.cycles.macos-arm64",
+        "M2.06.evidence.macos-arm64",
+        "M2.06.installed.macos-arm64",
+        "M2.06.probe.macos-arm64",
+        "M2.06.shutdown.macos-arm64",
+        "M2.06.stream.macos-arm64",
+        "M2.06.tiny_cli.macos-arm64",
+        "M2.06.mlx_load.macos-arm64",
+        "M2.06.mlx_dense.macos-arm64",
+        "M2.06.qwen25.macos-arm64",
+        "M2.06.qwen3.macos-arm64"
+      ],
+      "status": "NOT_RUN"
+    }
+  },
+  "qwen25_status": "NOT_RUN",
+  "qwen3_status": "NOT_RUN",
+  "rows": [
+    {
+      "evidence": [
+        "artifacts/M1/M1.07/README.md"
+      ],
+      "id": "M1.07.performance",
+      "optional": true,
+      "reason": "prefill/decode 0.800/0.645 below 0.90 target preserved for M5",
+      "required_for": [],
+      "status": "FAIL",
+      "target": "macos-arm64"
+    },
+    {
+      "evidence": [
+        "artifacts/M2/M2.01/gate.json"
+      ],
+      "id": "M2.01.technical",
+      "reason": "",
+      "required_for": [
+        "M2"
+      ],
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "evidence": [
+        "artifacts/M2/M2.02/gate.json"
+      ],
+      "id": "M2.02.technical",
+      "reason": "",
+      "required_for": [
+        "M2"
+      ],
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "evidence": [
+        "artifacts/M2/M2.03/gate.json"
+      ],
+      "id": "M2.03.technical",
+      "reason": "",
+      "required_for": [
+        "M2"
+      ],
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "evidence": [
+        "artifacts/M2/M2.04/gate.json"
+      ],
+      "id": "M2.04.technical",
+      "reason": "",
+      "required_for": [
+        "M2"
+      ],
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "evidence": [
+        "artifacts/M2/M2.05/gate.json",
+        "artifacts/M2/M2.05/raw/nightly/"
+      ],
+      "id": "M2.05.nightly",
+      "optional": true,
+      "reason": "scheduled nightly history not part of this M2.06 candidate capture",
+      "required_for": [],
+      "status": "NOT_RUN",
+      "target": "linux-arm64"
+    },
+    {
+      "evidence": [
+        "artifacts/M2/M2.05/gate.json"
+      ],
+      "id": "M2.05.technical",
+      "reason": "",
+      "required_for": [
+        "M2"
+      ],
+      "status": "PASS",
+      "target": "linux-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.api.linux-arm64",
+      "reason": "preset not run; preset not run; preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "linux-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.api.macos-arm64",
+      "reason": "preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "macos-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.cycles.linux-arm64",
+      "reason": "preset not run; preset not run; preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "linux-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.cycles.macos-arm64",
+      "reason": "preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "macos-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.evidence.linux-arm64",
+      "reason": "preset not run; preset not run; preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "linux-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.evidence.macos-arm64",
+      "reason": "preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "macos-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.installed.linux-arm64",
+      "reason": "preset not run; preset not run; preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "linux-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.installed.macos-arm64",
+      "reason": "preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "macos-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.mlx_dense.macos-arm64",
+      "reason": "preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "macos-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.mlx_load.macos-arm64",
+      "reason": "preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "macos-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.probe.linux-arm64",
+      "reason": "preset not run; preset not run; preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "linux-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.probe.macos-arm64",
+      "reason": "preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "macos-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.qwen25.macos-arm64",
+      "reason": "preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "macos-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.qwen3.macos-arm64",
+      "reason": "preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "macos-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.shutdown.linux-arm64",
+      "reason": "preset not run; preset not run; preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "linux-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.shutdown.macos-arm64",
+      "reason": "preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "macos-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.stream.linux-arm64",
+      "reason": "preset not run; preset not run; preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "linux-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.stream.macos-arm64",
+      "reason": "preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "macos-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.tiny_cli.linux-arm64",
+      "reason": "preset not run; preset not run; preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "linux-arm64"
+    },
+    {
+      "evidence": [],
+      "id": "M2.06.tiny_cli.macos-arm64",
+      "reason": "preset not run; preset not run",
+      "required_for": [
+        "M2.06"
+      ],
+      "status": "NOT_RUN",
+      "target": "macos-arm64"
+    }
+  ],
+  "schema": 1,
+  "two_model_status": "NOT_RUN"
+}

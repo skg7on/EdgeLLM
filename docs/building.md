@@ -327,3 +327,18 @@ decision. Every command exits non-zero on failure. `evaluate` rejects a
 candidate whose receipts do not match the declared target. `rollup` rejects any
 required row that is `NOT_RUN`, a selected route that is not `PASS`, or a
 missing receipt.
+
+
+## M2.06 installed engine CLI and probe
+
+The installed `edgellm generate` routes both the tiny CPU fixture and the
+verified Qwen2.5-1.5B-Instruct / Qwen3-4B snapshots through the portable
+engine (`Engine::create`, `load_model`, submit, poll and checked drain). The
+Apple CLI links exactly one built-in composition (`edgellm_builtins_apple`
+when MLX is enabled); direct drivers remain only for M1 test controls.
+`edgellm probe [--backend ID] [--model ROOT] [--kv-dtype fp32|fp16|bf16]`
+prints built-in IDs, probed device rows and the negotiated verified-model
+limits as JSON. Setting `EDGELLM_EXECUTION_RECEIPT=1` adds one bounded
+`execution_receipt:` line on stderr from the running engine without changing
+stdout bytes or the ordinary stats line. Qwen snapshot runs require the
+unchanged read-only checkpoints supplied by the test environment.
