@@ -12,11 +12,51 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-install(TARGETS edgellm_core edgellm_mock edgellm_cli
-  ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+include(CMakePackageConfigHelpers)
+set(_edgellm_cmake_install_dir "${CMAKE_INSTALL_LIBDIR}/cmake/EdgeLLM")
+
+# One exported package: the portable core plus the built-in composition it
+# resolves through its install link interface. Supporting archives carry
+# internal export names so EdgeLLM::core is the one supported link target.
+install(TARGETS
+    edgellm_core
+    edgellm_builtins_portable
+    edgellm_mock
+    edgellm_cpu_ref
+    edgellm_cpu_ref_registration
+  EXPORT EdgeLLMTargets
+  ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+install(TARGETS edgellm_cli
   RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
-install(DIRECTORY include/
-  DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(EXPORT EdgeLLMTargets
+  FILE EdgeLLMTargets.cmake
+  NAMESPACE EdgeLLM::
+  DESTINATION "${_edgellm_cmake_install_dir}")
+
+configure_package_config_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EdgeLLMConfig.cmake.in"
+  "${CMAKE_CURRENT_BINARY_DIR}/EdgeLLMConfig.cmake"
+  INSTALL_DESTINATION "${_edgellm_cmake_install_dir}")
+write_basic_package_version_file(
+  "${CMAKE_CURRENT_BINARY_DIR}/EdgeLLMConfigVersion.cmake"
+  VERSION "${PROJECT_VERSION}"
+  COMPATIBILITY SameMajorVersion)
+install(FILES
+  "${CMAKE_CURRENT_BINARY_DIR}/EdgeLLMConfig.cmake"
+  "${CMAKE_CURRENT_BINARY_DIR}/EdgeLLMConfigVersion.cmake"
+  DESTINATION "${_edgellm_cmake_install_dir}")
+
+# Only the public embedding API and required ABI header travel with the
+# portable package; internal backend headers stay in the source tree.
+install(FILES
+  include/edgellm/engine.hpp
+  include/edgellm/sampling.hpp
+  include/edgellm/types.hpp
+  include/edgellm/version.hpp
+  DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/edgellm")
+install(FILES
+  include/edgellm/backend/abi.h
+  DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/edgellm/backend")
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
   DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/edgellm")
 install(FILES
