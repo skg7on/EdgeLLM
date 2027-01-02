@@ -68,6 +68,38 @@ edgellm_add_named_install_test(T-M2-06.probe probe.cmake integration
 if(EDGELLM_MLX)
   edgellm_add_install_test(T-M0-02 mlx_installed.cmake "integration;mlx"
     ${_edgellm_bundle_args})
+  edgellm_add_named_install_test(T-M2-06.qwen25 installed_engine_qwen.cmake
+    "integration;mlx"
+    "-DEDGELLM_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+    "-DQWEN_MODEL_ROOT=$ENV{QWEN25_MODEL_ROOT}"
+    "-DQWEN_CASES=$ENV{QWEN25_CASES}"
+    "-DEXPECTED_LOCK=qwen2.5-1.5b-instruct-4bit"
+    "-DEXPECTED_KV=fp16"
+    "-DEXPECTED_LAYERS=28"
+    "-DEXPECTED_PROMPT_IDS=34"
+    "-DEXPECTED_GENERATED=256"
+    "-DEXPECTED_UTF8=1162"
+    "-DORACLE_SUBDIR=acceptance"
+    "-DCASE_NAME=qwen25")
+  set_tests_properties(T-M2-06.qwen25 PROPERTIES
+    SKIP_RETURN_CODE 77
+    TIMEOUT 2400)
+  edgellm_add_named_install_test(T-M2-06.qwen3 installed_engine_qwen.cmake
+    "integration;mlx"
+    "-DEDGELLM_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+    "-DQWEN_MODEL_ROOT=$ENV{QWEN3_MODEL_ROOT}"
+    "-DQWEN_CASES=$ENV{QWEN3_CASES}"
+    "-DEXPECTED_LOCK=qwen3-4b"
+    "-DEXPECTED_KV=bf16"
+    "-DEXPECTED_LAYERS=36"
+    "-DEXPECTED_PROMPT_IDS=17"
+    "-DEXPECTED_GENERATED=256"
+    "-DEXPECTED_UTF8=1266"
+    "-DORACLE_SUBDIR=false"
+    "-DCASE_NAME=qwen3")
+  set_tests_properties(T-M2-06.qwen3 PROPERTIES
+    SKIP_RETURN_CODE 77
+    TIMEOUT 2400)
   edgellm_add_install_test(T-M1-09 installed_qwen.cmake "integration;mlx"
     "-DEDGELLM_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
     "-DQWEN25_MODEL_ROOT=$ENV{QWEN25_MODEL_ROOT}"

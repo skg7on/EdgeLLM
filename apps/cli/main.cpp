@@ -58,6 +58,10 @@ constexpr int kAddendB = 3;
 // One-slot portable engine budget for the tiny CPU recipe. The fixture's host
 // baseline, weights and staging peak are well below this bound.
 constexpr std::uint64_t kCliTinyBudget = std::uint64_t{64} << 20;
+// One-slot portable engine budget for the verified Qwen snapshots. The M2.06
+// ledger remains authoritative; this bound covers the loaded weights, retained
+// embedding and the largest bounded step grant.
+constexpr std::uint64_t kCliQwenBudget = std::uint64_t{8} << 30;
 
 constexpr int kExitUsage = 2;
 constexpr int kExitInvalidArgument = 3;
@@ -459,8 +463,8 @@ select_execution(const edgellm::LocalRecipe &recipe,
 
 // The verified model capability row before any checkpoint payload is loaded.
 // Tiny keeps the FP32 64-position transaction-qualified row; verified Qwen
-// recipes claim only the 2,048-position serving context and keep transaction
-// support off until the physical Qwen path is qualified.
+// recipes claim only the 2,048-position serving context once their physical
+// dense transaction path is qualified.
 edgellm::Result<ellm_profile_row>
 verified_model_row(const edgellm::LocalRecipe &recipe, KvPrecisionChoice kv) {
   const edgellm::ModelSpec &spec = recipe.spec;
@@ -501,7 +505,8 @@ verified_model_row(const edgellm::LocalRecipe &recipe, KvPrecisionChoice kv) {
     }
     caps.max_context = context;
     caps.max_query = context;
-    caps.feature_flags = ELLM_FEATURE_DENSE | ELLM_FEATURE_MEMORY_REPORT;
+    caps.feature_flags = ELLM_FEATURE_DENSE | ELLM_FEATURE_MEMORY_REPORT |
+                         ELLM_FEATURE_TRANSACTION;
   } else {
     return edgellm::fail<ellm_profile_row>(
         edgellm::Error(edgellm::StatusCode::unsupported_capability,
@@ -767,21 +772,99 @@ int generate_main(int argc, char **argv) {
       }
       prompt = std::move(encoded.value());
     }
-    edgellm::cli::GenerationOptions options{std::move(sampling), seed,
-                                            max_new_tokens, text_output,
-                                            std::move(stop_strings)};
-    options.prefill_chunk_size = 0;
-    options.budget_bytes = 8ull << 30;
-    const edgellm::QwenTokenizer *tokenizer_ptr =
-        qwen_tokenizer.has_value() ? &qwen_tokenizer.value() : nullptr;
+
+    // Enforce the verified 2,048-position serving context in the CLI before
+    // creating engine work.
+    const std::size_t context_limit =
+        std::min<std::size_t>(spec.max_position_embeddings, 2048);
+    if (prompt.size() > context_limit) {
+      std::fprintf(stderr, "error: prompt exceeds the model context limit\n");
+      return kExitInvalidArgument;
+    }
+    if (max_new_tokens > 0 && static_cast<std::size_t>(max_new_tokens) - 1 >
+                                  context_limit - prompt.size()) {
+      std::fprintf(stderr,
+                   "error: prompt plus output exceeds the model context "
+                   "limit\n");
+      return kExitInvalidArgument;
+    }
+
+    auto engine_config =
+        edgellm::EngineConfig::from(selection.value().backend, kCliQwenBudget);
+    if (!engine_config) {
+      std::fprintf(stderr, "error: %s\n",
+                   std::string(engine_config.error().context()).c_str());
+      return exit_code(engine_config.error().code());
+    }
+    auto created = edgellm::Engine::create(std::move(engine_config).value());
+    if (!created) {
+      std::fprintf(stderr, "error: %s\n",
+                   std::string(created.error().context()).c_str());
+      return exit_code(created.error().code());
+    }
+    std::unique_ptr<edgellm::Engine> engine = std::move(created).value();
+    const auto drain_engine = [&engine]() -> int {
+      auto drained = engine->shutdown(std::chrono::seconds(30));
+      if (!drained) {
+        std::fprintf(stderr, "error: %s\n",
+                     std::string(drained.error().context()).c_str());
+        return exit_code(drained.error().code());
+      }
+      return 0;
+    };
+    auto model_config = edgellm::ModelConfig::from(
+        model_dir, to_public_kv(selection.value().kv));
+    if (!model_config) {
+      const int code = exit_code(model_config.error().code());
+      std::fprintf(stderr, "error: %s\n",
+                   std::string(model_config.error().context()).c_str());
+      (void)drain_engine();
+      return code;
+    }
+    auto loaded = engine->load_model(std::move(model_config).value());
+    if (!loaded) {
+      const int code = exit_code(loaded.error().code());
+      std::fprintf(stderr, "error: %s\n",
+                   std::string(loaded.error().context()).c_str());
+      (void)drain_engine();
+      return code;
+    }
+    auto request = edgellm::RequestSpec::from(
+        prompt, max_new_tokens, sampling, 0, edgellm::Deadline::max(), seed);
+    if (!request) {
+      const int code = exit_code(request.error().code());
+      std::fprintf(stderr, "error: %s\n",
+                   std::string(request.error().context()).c_str());
+      (void)drain_engine();
+      return code;
+    }
+    edgellm::cli::PieceDecoder decode;
+    if (qwen_tokenizer.has_value()) {
+      const edgellm::QwenTokenizer *ptr = &qwen_tokenizer.value();
+      decode = [ptr](edgellm::TokenId token) {
+        return ptr->decode_piece(token);
+      };
+    }
+    auto renderer_result = edgellm::cli::OutputRenderer::create(
+        std::cout, text_output, std::move(stop_strings), std::move(decode),
+        edgellm::cli::RenderPolicy::qwen_locked_detokenizer);
+    if (!renderer_result) {
+      const int code = exit_code(renderer_result.error().code());
+      std::fprintf(stderr, "error: %s\n",
+                   std::string(renderer_result.error().context()).c_str());
+      (void)drain_engine();
+      return code;
+    }
+    edgellm::cli::OutputRenderer renderer = std::move(renderer_result.value());
     const auto cancelled = [&signals]() { return signals.cancelled(); };
-    auto run = edgellm::cli::run_qwen_generation(
-        edgellm::ModelRoot{model_dir}, local_recipe, tokenizer_ptr, prompt,
-        options, std::cout, cancelled);
+    auto run = edgellm::cli::run_engine_generation(
+        *engine, std::move(request).value(), renderer, cancelled);
     if (!run) {
+      const int code = exit_code(run.error().code());
       std::fprintf(stderr, "error: %s\n",
                    std::string(run.error().context()).c_str());
-      return exit_code(run.error().code());
+      const int drain_code = drain_engine();
+      return drain_code != 0 ? drain_code : code;
     }
     const char *status = "max_tokens";
     switch (run.value().reason) {
@@ -803,6 +886,15 @@ int generate_main(int argc, char **argv) {
                  "status=%s\n",
                  prompt.size(), run.value().generated_ids.size(),
                  run.value().forward_calls, status);
+    const int drain_code = drain_engine();
+    if (drain_code != 0) {
+      return drain_code;
+    }
+    const char *receipt = std::getenv("EDGELLM_EXECUTION_RECEIPT");
+    if (receipt != nullptr && std::strcmp(receipt, "1") == 0) {
+      edgellm::cli::write_execution_receipt(*engine, prompt, run.value(),
+                                            std::cerr);
+    }
     return run.value().reason == edgellm::cli::FinishReason::cancelled
                ? kExitCancelled
                : 0;

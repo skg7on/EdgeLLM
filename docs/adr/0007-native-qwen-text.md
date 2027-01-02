@@ -71,3 +71,17 @@ and qualification. A package must carry the registry and approved native
 tokenizer dependencies through relocation. Linux ARM64 retains CPU/mock
 coverage with MLX disabled. Only measured Mac rows can establish native
 Qwen support. See the [release contract](../design/draft/02-detailed-architecture.md#148-product-profiles-and-operating-envelope).
+
+
+## M2.06 installed engine route
+
+The installed CLI now sends the verified Qwen prompt IDs through the public
+engine worker and ledger instead of the direct driver. The direct driver and
+its profile/weight validation module (`backends/mlx/model/qwen_profile`) remain
+compiled only for the M1 controls and tests. Qwen bindings retain the sampled
+EOS ID in history and publish it once through the token-then-terminal path;
+the renderer hides its text and stop-enabled streams finalize pending bytes
+before settling. Installed qualification (`T-M2-06.qwen25`/`qwen3`) requires
+the unchanged snapshot roots and compares prompt/generated counts, rendered
+UTF-8 bytes, one terminal and the engine execution receipt against the M1
+controls and locked oracle.

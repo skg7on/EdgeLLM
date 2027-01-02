@@ -464,7 +464,8 @@ edgellm_add_fixture_test(edgellm_m1_cpu_decoder T-M1-03.golden
 edgellm_use_json(edgellm_m1_cpu_decoder)
 
 add_executable(edgellm_m1_generation tests/integration/cli_generation.cpp
-  apps/cli/generation.cpp)
+  apps/cli/generation.cpp
+  apps/cli/direct_generation.cpp)
 edgellm_configure_cxx(edgellm_m1_generation PRIVATE)
 target_link_libraries(edgellm_m1_generation PRIVATE edgellm_core edgellm_cpu_ref)
 target_include_directories(edgellm_m1_generation PRIVATE

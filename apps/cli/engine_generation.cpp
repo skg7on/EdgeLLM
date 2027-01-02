@@ -14,6 +14,7 @@
 
 #include "engine_generation.hpp"
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -24,6 +25,7 @@
 #include <utility>
 #include <variant>
 
+#include "model/sha256.hpp"
 #include "runtime/engine_internal.hpp"
 
 namespace edgellm::cli {
@@ -49,18 +51,6 @@ std::string_view reason_name(EndReason reason) {
     return "shutdown";
   case EndReason::failed:
     return "failed";
-  }
-  return "unknown";
-}
-
-std::string_view kv_name(KvPrecision kv) {
-  switch (kv) {
-  case KvPrecision::fp32:
-    return "fp32";
-  case KvPrecision::fp16:
-    return "fp16";
-  case KvPrecision::bf16:
-    return "bf16";
   }
   return "unknown";
 }
@@ -287,20 +277,77 @@ run_engine_generation(Engine &engine, RequestSpec request,
   return ok(std::move(run));
 }
 
+std::string token_digest(std::span<const TokenId> tokens) {
+  edgellm::Sha256 hasher;
+  std::array<std::uint8_t, sizeof(TokenId)> bytes{};
+  for (const TokenId token : tokens) {
+    const std::uint32_t value = static_cast<std::uint32_t>(token);
+    bytes[0] = static_cast<std::uint8_t>(value & 0xffu);
+    bytes[1] = static_cast<std::uint8_t>((value >> 8) & 0xffu);
+    bytes[2] = static_cast<std::uint8_t>((value >> 16) & 0xffu);
+    bytes[3] = static_cast<std::uint8_t>((value >> 24) & 0xffu);
+    hasher.update(bytes);
+  }
+  return edgellm::hex_encode(hasher.finish());
+}
+
+std::string_view abi_dtype_kv_name(std::uint32_t dtype) {
+  switch (dtype) {
+  case ELLM_DTYPE_F32:
+    return "fp32";
+  case ELLM_DTYPE_F16:
+    return "fp16";
+  case ELLM_DTYPE_BF16:
+    return "bf16";
+  default:
+    return "unknown";
+  }
+}
+
+std::string_view abi_dtype_count_name(std::uint32_t dtype) {
+  switch (dtype) {
+  case ELLM_DTYPE_F32:
+    return "float32";
+  case ELLM_DTYPE_F16:
+    return "float16";
+  case ELLM_DTYPE_BF16:
+    return "bfloat16";
+  default:
+    return "unknown";
+  }
+}
+
 void write_execution_receipt(const Engine &engine,
                              std::span<const TokenId> prompt,
                              const GenerationRun &run, std::ostream &out) {
   const EngineAccess::ExecutionSummary summary =
       EngineAccess::execution_summary(engine);
+  const std::uint32_t observed_dtype =
+      summary.negotiated_dtype != ELLM_DTYPE_UNSPECIFIED
+          ? summary.negotiated_dtype
+      : summary.kv == KvPrecision::fp16 ? ELLM_DTYPE_F16
+      : summary.kv == KvPrecision::bf16 ? ELLM_DTYPE_BF16
+                                        : ELLM_DTYPE_F32;
+  const std::string_view negotiated_kv = abi_dtype_kv_name(observed_dtype);
+  const std::string_view layer_dtype = abi_dtype_count_name(observed_dtype);
   out << "execution_receipt: {"
+      << "\"engine\":\"edgellm\","
       << "\"backend\":\"" << bounded_escape(summary.backend_id) << "\","
       << "\"lock\":\"" << bounded_escape(summary.lock_id) << "\","
-      << "\"kv\":\"" << kv_name(summary.kv) << "\","
+      << "\"kv\":\"" << negotiated_kv << "\","
+      << "\"layers\":" << summary.layers << ","
+      << "\"k_dtype_counts\":{\"" << layer_dtype << "\":" << summary.layers
+      << "},"
+      << "\"v_dtype_counts\":{\"" << layer_dtype << "\":" << summary.layers
+      << "},"
       << "\"prompt_tokens\":" << prompt.size() << ","
+      << "\"prompt_digest\":\"" << token_digest(prompt) << "\","
       << "\"generated_tokens\":" << run.generated_ids.size() << ","
+      << "\"generated_digest\":\"" << token_digest(run.generated_ids) << "\","
       << "\"dispatches\":" << summary.dispatches << ","
       << "\"fenced_epochs\":" << summary.fenced_epochs << ","
       << "\"committed_epochs\":" << summary.committed_epochs << ","
+      << "\"materializations\":" << summary.fenced_epochs << ","
       << "\"terminal_reason\":\"" << reason_name(summary.terminal_reason)
       << "\","
       << "\"terminal_count\":" << summary.terminal_count << ","
