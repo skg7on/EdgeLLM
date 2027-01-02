@@ -263,8 +263,12 @@ For unoptimized stepping, select **Ubuntu x86_64 Debug** instead.
 The `linux-arm64-debug`, `linux-arm64-release`, `linux-arm64-asan`, and
 `linux-arm64-tsan` presets build the portable core with `EDGELLM_MLX=OFF`. The
 ASan preset enables AddressSanitizer and UndefinedBehaviorSanitizer; the TSan
-preset enables ThreadSanitizer separately. These presets are intended for a
-native ARM64 Linux host. The `linux-arm64-asan` test preset sets
+preset enables ThreadSanitizer separately. Both sanitizer presets build at
+`-O1` with debug info (still `CMAKE_BUILD_TYPE=Debug`): the replay
+qualification campaign is dominated by per-row JSON trace serialization, and
+unoptimized instrumented code made it roughly 5× slower than `-O1`. These
+presets are intended for a native ARM64 Linux host. The `linux-arm64-asan`
+test preset sets
 `ASAN_OPTIONS=detect_stack_use_after_return=0`: Ubuntu 24.04's GCC 13.3 on
 aarch64 enables that check by default and never frees its fake stack frames
 ([GCC PR 120475](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=120475),
@@ -278,7 +282,11 @@ from an empty build tree with `ci/test-preset.sh <preset> -R '^T-M0-01'`, repeat
 the debug preset with cached inputs, and uploads the logs as the
 `linux-arm64-m0.01-evidence` artifact for 14 days. The workflow exercises the
 portable core, mock backend, CLI, C11 ABI check, core include/linkage audit, and
-format check with MLX disabled.
+format check with MLX disabled. The M2.05 replay qualification job runs the four
+presets as a `fail-fast: false` matrix (one job per preset, each uploading
+`linux-arm64-m205-evidence-<preset>`) so the TSan campaign no longer serializes
+behind ASan; a small `m205_seed` job draws the nightly seed once so every preset
+replays the same campaign on scheduled runs.
 
 Run [46414214472](https://github.com/skg7on/EdgeLLM/actions/runs/46414214472)
 passed all four presets and the cached repeat on 2026-11-30 with GCC 13.3.0,
