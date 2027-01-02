@@ -166,6 +166,14 @@ The M0.01 package registers:
 The installed test removes its prefix before every run. A stale installation or
 a build-tree resource cannot make a broken install pass.
 
+### Deterministic trace replay
+
+With `EDGELLM_TESTS=ON`, build the `edgellm_trace_replay` target to exercise
+the engine with a mock backend and virtual time. The tool runs from the build
+tree without MLX or model weights. The [trace replay guide](manual/developer/trace-replay.rst)
+shows how to run the M2.05 suite, qualify a seed set and reduce a failing
+fixture with `replay` and `minimize`.
+
 ## MLX disabled
 
 The portable build must work without MLX headers or libraries:
