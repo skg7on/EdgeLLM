@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "work_package": "M2.06",
+  "component": "T-M2-06.qwen3",
+  "tested_code_revision": "1f6708c80d676ba7741b5380b0eb049b4c130bfc",
+  "status": "NOT_RUN",
+  "lock": "qwen3-4b",
+  "kv": "bf16",
+  "expected": {"prompt_ids": 17, "generated_ids": 256, "utf8_bytes": 1266, "terminal": "max_tokens"},
+  "reason": "QWEN3_MODEL_ROOT and QWEN3_CASES are absent; the installed engine acceptance run could not execute."
+}

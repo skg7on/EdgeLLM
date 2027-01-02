@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "work_package": "M2.06",
+  "component": "dependency_closure",
+  "tested_code_revision": "1f6708c80d676ba7741b5380b0eb049b4c130bfc",
+  "status": "NOT_RUN",
+  "reason": "Native Linux ARM64 relocated consumer, example, CLI and archive dependency scan (readelf -d, ldd, nm -u) were not captured."
+}
