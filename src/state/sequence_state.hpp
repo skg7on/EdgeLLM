@@ -158,6 +158,11 @@ public:
 
   [[nodiscard]] PublicationKind kind() const noexcept { return kind_; }
   [[nodiscard]] const Effects &effects() const noexcept { return effects_; }
+  // The emitted token value, when this publication accepted one. Internal
+  // replay uses it in memory only; public traces never carry token values.
+  [[nodiscard]] std::optional<TokenId> emitted_token() const noexcept {
+    return history_token_;
+  }
 
   void publish() && noexcept;
 

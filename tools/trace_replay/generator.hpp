@@ -120,6 +120,10 @@ struct Scenario {
   std::vector<Injection> injections;
   // Reproducible second-pass comparison recipe carried by failure fixtures.
   SecondPassTransform second_pass_transform = SecondPassTransform::none;
+  // Test-only seam: emulate a backend/ledger defect that leaves one active
+  // grant visible only on the final drain snapshot, so end-only checker
+  // violations can be exercised end to end through fixtures and the CLI.
+  bool synthetic_drain_leak = false;
 };
 
 struct FailureSignature {
@@ -211,6 +215,10 @@ struct CampaignOptions {
   // modifying production code.
   SecondPassTransform second_pass_transform = SecondPassTransform::none;
   std::uint32_t second_pass_from_episode = 0;
+  // Test-only seam: run each episode with `Scenario::synthetic_drain_leak` so
+  // a checker violation detected only at full drain is preserved, replayed
+  // and minimized exactly like an observed backend defect.
+  bool synthetic_drain_leak = false;
 };
 
 [[nodiscard]] std::string_view

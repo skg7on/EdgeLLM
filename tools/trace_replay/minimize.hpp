@@ -38,12 +38,26 @@ struct Reproducer {
   std::string minimized_digest;
 };
 
+// Outcome class of one reproduction attempt. The CLI maps reproduced and
+// observed_violation to exit 1, clean to exit 0, and invalid_input and
+// execution_error to exit 2.
+enum class ReproductionStatus : std::uint8_t {
+  clean = 0,
+  reproduced,
+  observed_violation,
+  invalid_input,
+  execution_error,
+};
+
 // True when evaluating the scenario with its synthetic injections reproduces
 // the exact failure signature (invariant code and phase on the stable logical
-// subject, independent of renumbered rows).
+// subject, independent of renumbered rows). End-only violations detected by
+// Checker::finish are represented explicitly with the `drain` phase and
+// require every preceding observation to be clean.
 [[nodiscard]] bool reproduces_failure(const Scenario &scenario,
                                       const FailureSignature &signature,
-                                      std::string *detail = nullptr);
+                                      std::string *detail = nullptr,
+                                      ReproductionStatus *status = nullptr);
 
 // Removes contiguous action blocks deterministically, then single actions
 // until no legal deletion preserves the signature. The minimized input is

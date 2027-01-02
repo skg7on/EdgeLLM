@@ -46,6 +46,19 @@ struct RunOptions {
   std::vector<mock::FaultRule> faults;
   // Optional end-of-sequence token configured on the session.
   std::optional<TokenId> eos;
+  // Test-only seam: emulate a lost active grant visible only on the final
+  // drain snapshot, producing an end-only checker violation without changing
+  // the observed row stream before drain.
+  bool synthetic_drain_leak = false;
+};
+
+// In-memory emitted token value delivered to a reader. These values are never
+// serialized into public trace rows; tests compare them in memory when
+// checking that recovered output matches an uninterrupted run.
+struct EmittedTokenRecord {
+  std::uint64_t request = 0;
+  std::uint64_t position = 0;
+  TokenId token = 0;
 };
 
 struct RunSummary {
@@ -92,6 +105,8 @@ struct RunSummary {
   // produced it. Used to preserve the exact failing input prefix.
   std::vector<std::uint64_t> dispatched_input_serials;
   std::vector<std::uint32_t> row_input_prefix;
+  // Delivered token values in memory only, in delivery order.
+  std::vector<EmittedTokenRecord> emitted_tokens;
   std::string digest;
   std::optional<Violation> first_violation;
   bool invariants_ok = false;

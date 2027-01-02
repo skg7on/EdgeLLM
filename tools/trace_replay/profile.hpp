@@ -19,6 +19,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "mock/executor.hpp"
@@ -62,6 +63,10 @@ struct Profile {
   std::uint64_t stress_application_bytes = 0;
   std::uint64_t stress_device_bytes = 0;
   std::uint32_t stress_rounds = 0;
+
+  // SHA-256 of the canonical profile document, pinned by reproducer fixtures
+  // so replay/minimize reject a changed profile (costs, limits, seeds).
+  std::string digest;
 
   [[nodiscard]] static Result<Profile> from(const Json &document);
 };

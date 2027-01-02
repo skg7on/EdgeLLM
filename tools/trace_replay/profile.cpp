@@ -20,7 +20,9 @@
 #include <string>
 #include <string_view>
 
+#include "model/canonical_json.hpp"
 #include "model/checked_arith.hpp"
+#include "model/sha256.hpp"
 
 namespace edgellm::replay {
 namespace {
@@ -370,6 +372,7 @@ Result<Profile> Profile::from(const Json &document) {
     profile.stress_device_bytes = device.value();
     profile.stress_rounds = rounds.value();
   }
+  profile.digest = sha256_hex(canonical_json(document));
   return ok(std::move(profile));
 }
 

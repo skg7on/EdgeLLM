@@ -131,6 +131,9 @@ def valid_summaries():
             "fence_request_generation_rejected": True,
             "oom_temporary_cleanup_accepted": True,
             "accepted_write_leased": True,
+            "ledger_peak_over_cap_rejected": True,
+            "ledger_peak_below_balances_rejected": True,
+            "ledger_peak_regression_rejected": True,
         },
     }
     summaries["minimize"] = {
@@ -176,6 +179,39 @@ def valid_summaries():
             "cli_minimize_exit": 0,
             "cli_minimized_replay_exit": 1,
         },
+        "drain_failure": {
+            "failure_preserved": True,
+            "failure_code": "unsettled_grant",
+            "failure_phase": "drain",
+            "failed_episode_violations_counted": True,
+            "failure_fixture_has_shutdown": True,
+            "minimized_retains_shutdown": True,
+            "minimized_keeps_drain_leak": True,
+            "minimized_actions": 1,
+            "cli_failure_replay_exit": 1,
+            "cli_minimize_exit": 0,
+            "cli_minimized_replay_exit": 1,
+        },
+        "invalid_fixtures": {
+            "wrong_target_replay_exit_2": True,
+            "wrong_target_minimize_exit_2": True,
+            "profile_digest_changes_with_cost": True,
+            "profile_mismatch_replay_exit_2": True,
+            "profile_mismatch_minimize_exit_2": True,
+        },
+    }
+    seed_coverage = {
+        "submit": 1,
+        "reserve": 1,
+        "preempt": 1,
+        "complete": 1,
+        "fail": 1,
+        "reclaim": 1,
+        "cancel": 1,
+        "stop": 1,
+        "delayed_faults": 1,
+        "reordered": 1,
+        "stale": 1,
     }
     seeds = []
     for seed in (1801, 2003, 2004, 2005):
@@ -198,20 +234,10 @@ def valid_summaries():
             "violations": 0,
             "dropped": 0,
             "ok": True,
+            "coverage": dict(seed_coverage),
         })
-    coverage = {
-        "submit": 1,
-        "reserve": 1,
-        "preempt": 1,
-        "complete": 1,
-        "fail": 1,
-        "reclaim": 1,
-        "cancel": 1,
-        "stop": 1,
-        "delayed_faults": 1,
-        "reordered": 1,
-        "stale": 1,
-    }
+    coverage = {bucket: count * len(seeds)
+                for bucket, count in seed_coverage.items()}
     summaries["qualification"] = {
         **base_summary("qualification"),
         "generator_version": 1,
@@ -252,6 +278,7 @@ def valid_summaries():
             "next_committed": 6,
             "next_emitted": 2,
             "output_matches_uninterrupted": True,
+            "emitted_tokens_compared": 2,
             "early_reclaim_mutation": {
                 "code": "reclaim_while_leased",
                 "seq": 21,
@@ -449,6 +476,17 @@ class EvidenceValidatorTest(unittest.TestCase):
                  self.mutate_serialized_overlap_control))
             mutations.append(
                 ("later_failure_prefix", self.mutate_later_failure_prefix))
+            mutations.append(
+                ("qualification_distinct_total",
+                 self.mutate_qualification_distinct_total))
+            mutations.append(
+                ("qualification_coverage_total",
+                 self.mutate_qualification_coverage_total))
+            mutations.append(
+                ("drain_failure_phase", self.mutate_drain_failure_phase))
+            mutations.append(
+                ("invalid_profile_digest_control",
+                 self.mutate_invalid_profile_digest_control))
             for name, mutator in mutations:
                 copy_dir = os.path.join(root, name)
                 shutil.copytree(valid, copy_dir)
@@ -574,6 +612,26 @@ class EvidenceValidatorTest(unittest.TestCase):
         document["later_failure_preservation"]["fixture_actions"] = 500
         self.store(directory, "minimize.json", document)
 
+    def mutate_qualification_distinct_total(self, directory):
+        document = self.load(directory, "qualification.json")
+        document["distinct_actions"] = 100001
+        self.store(directory, "qualification.json", document)
+
+    def mutate_qualification_coverage_total(self, directory):
+        document = self.load(directory, "qualification.json")
+        document["coverage"]["submit"] += 1
+        self.store(directory, "qualification.json", document)
+
+    def mutate_drain_failure_phase(self, directory):
+        document = self.load(directory, "minimize.json")
+        document["drain_failure"]["failure_phase"] = "snapshot"
+        self.store(directory, "minimize.json", document)
+
+    def mutate_invalid_profile_digest_control(self, directory):
+        document = self.load(directory, "minimize.json")
+        document["invalid_fixtures"]["profile_mismatch_replay_exit_2"] = False
+        self.store(directory, "minimize.json", document)
+
     def test_manifest_valid_and_mutations(self):
         with tempfile.TemporaryDirectory() as root:
             repo = os.path.join(root, "repo")
@@ -680,7 +738,7 @@ def write_evidence_result(ok, failures):
         "case": "T-M2-05.evidence",
         "ok": ok,
         "check_failures": failures,
-        "mutations_checked": 23,
+        "mutations_checked": 27,
     }
     with open(os.path.join(directory, "evidence.json"), "w",
               encoding="utf-8") as handle:

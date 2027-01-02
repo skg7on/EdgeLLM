@@ -227,6 +227,7 @@ private:
   std::uint64_t prev_retiring_ = 0;
   std::uint64_t prev_slots_ = 0;
   std::uint64_t prev_leases_ = 0;
+  std::uint64_t prev_ledger_peak_ = 0;
   bool have_handles_ = false;
   std::array<std::uint64_t, 7> last_handles_{};
   std::uint64_t last_active_grants_ = 0;

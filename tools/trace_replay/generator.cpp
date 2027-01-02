@@ -395,6 +395,9 @@ Json scenario_json_value(const Scenario &scenario) {
   document["requested_actions"] = scenario.requested_actions;
   document["second_pass_transform"] =
       std::string(transform_name(scenario.second_pass_transform));
+  if (scenario.synthetic_drain_leak) {
+    document["synthetic_drain_leak"] = true;
+  }
   Json episodes = Json::array();
   for (const Episode &episode : scenario.episodes) {
     Json entry = Json::object();
@@ -465,6 +468,13 @@ Result<Scenario> decode_scenario(std::string_view text,
       return fail<Scenario>(invalid("scenario: unknown second-pass transform"));
     }
     scenario.second_pass_transform = transform.value();
+  }
+  if (const auto leak_it = document.find("synthetic_drain_leak");
+      leak_it != document.end()) {
+    if (!leak_it->is_boolean()) {
+      return fail<Scenario>(invalid("scenario: bad synthetic drain leak"));
+    }
+    scenario.synthetic_drain_leak = leak_it->get<bool>();
   }
   const auto episodes_it = document.find("episodes");
   if (episodes_it == document.end() || !episodes_it->is_array()) {
@@ -882,15 +892,11 @@ void append_digest(Sha256 &hash, std::string_view value) {
 Result<void> write_failure_fixture_file(const std::string &path,
                                         const Scenario &scenario,
                                         const FailureSignature &signature) {
-  Json document = Json::object();
-  document["scenario"] = scenario_json_value(scenario);
-  Json binding = Json::object();
-  binding["code"] = code_text(signature.code);
-  binding["phase"] = signature.phase;
-  binding["target_arrival"] = signature.target_arrival;
-  binding["differing_field"] = signature.differing_field;
-  document["signature"] = binding;
-  if (!write_text_file(path, canonical_json(document) + "\n")) {
+  auto encoded = encode_fixture(scenario, signature);
+  if (!encoded) {
+    return fail<void>(encoded.error());
+  }
+  if (!write_text_file(path, encoded.value() + "\n")) {
     return fail<void>(
         Error(StatusCode::io_error, "generator: cannot write failure fixture"));
   }
@@ -926,7 +932,8 @@ Result<PassOutcome> run_pass(const Profile &profile, std::uint64_t seed,
                              std::size_t target, const std::string &dir,
                              const std::string &label,
                              SecondPassTransform transform,
-                             std::uint32_t transform_from_episode) {
+                             std::uint32_t transform_from_episode,
+                             bool synthetic_drain_leak) {
   PassOutcome outcome;
   outcome.scenario.profile = profile;
   outcome.scenario.seed = seed;
@@ -957,6 +964,7 @@ Result<PassOutcome> run_pass(const Profile &profile, std::uint64_t seed,
     RunOptions options;
     options.faults = episode.faults;
     options.eos = episode.eos;
+    options.synthetic_drain_leak = synthetic_drain_leak;
     auto summary = run(profile, executed.actions, sink, options);
     const bool closed = sink.close().has_value();
     outcome.scenario.episodes.push_back(episode);
@@ -972,39 +980,9 @@ Result<PassOutcome> run_pass(const Profile &profile, std::uint64_t seed,
     }
     const RunSummary value = summary.value();
     outcome.summaries.push_back(value);
-    if (!value.ok || value.violations != 0 || value.dropped != 0) {
-      outcome.ok = false;
-      outcome.failure_episode = index;
-      outcome.detail = "invariant violation or dropped row";
-      if (value.first_violation) {
-        outcome.failure.code = value.first_violation->code;
-        std::error_code ignored;
-        const auto size = std::filesystem::file_size(trace_path, ignored);
-        std::string text;
-        if (!ignored && size < (1U << 24)) {
-          std::ifstream input(trace_path, std::ios::binary);
-          std::ostringstream buffer;
-          buffer << input.rdbuf();
-          text = buffer.str();
-        }
-        auto rows = parse_jsonl(text);
-        if (rows && value.first_violation->seq > 0 &&
-            value.first_violation->seq <= rows.value().size()) {
-          const Transition &row = rows.value()[static_cast<std::size_t>(
-              value.first_violation->seq - 1)];
-          outcome.failure.phase = std::string(phase_for_kind(row.kind));
-          std::uint64_t request =
-              row.request != 0 ? row.request : value.first_violation->request;
-          for (const auto &[arrival, ordinal] : value.arrival_ordinals) {
-            if (ordinal == request) {
-              outcome.failure.target_arrival = arrival;
-              break;
-            }
-          }
-        }
-      }
-      break;
-    }
+    // Count the failed episode's accounting before breaking out of the pass:
+    // an invariant violation detected at full drain still represents executed
+    // input work and must report its violation instead of zero.
     outcome.eligible += value.input_executed;
     outcome.rejected += value.input_rejected;
     outcome.skipped += value.input_skipped;
@@ -1031,6 +1009,52 @@ Result<PassOutcome> run_pass(const Profile &profile, std::uint64_t seed,
           rule.fault == mock::Fault::delayed_ready && value.fault_hits > 0) {
         ++outcome.coverage.delayed_faults;
       }
+    }
+    if (!value.ok || value.violations != 0 || value.dropped != 0) {
+      outcome.ok = false;
+      outcome.failure_episode = index;
+      outcome.detail = "invariant violation or dropped row";
+      if (value.first_violation) {
+        outcome.failure.code = value.first_violation->code;
+        if (value.first_violation->seq == 0) {
+          // End-only (drain) violations have no offending row: represent the
+          // explicit drain phase and map the logical request when one is named.
+          outcome.failure.phase = "drain";
+          std::uint64_t request = value.first_violation->request;
+          for (const auto &[arrival, ordinal] : value.arrival_ordinals) {
+            if (ordinal == request && request != 0) {
+              outcome.failure.target_arrival = arrival;
+              break;
+            }
+          }
+        } else {
+          std::error_code ignored;
+          const auto size = std::filesystem::file_size(trace_path, ignored);
+          std::string text;
+          if (!ignored && size < (1U << 24)) {
+            std::ifstream input(trace_path, std::ios::binary);
+            std::ostringstream buffer;
+            buffer << input.rdbuf();
+            text = buffer.str();
+          }
+          auto rows = parse_jsonl(text);
+          if (rows && value.first_violation->seq > 0 &&
+              value.first_violation->seq <= rows.value().size()) {
+            const Transition &row = rows.value()[static_cast<std::size_t>(
+                value.first_violation->seq - 1)];
+            outcome.failure.phase = std::string(phase_for_kind(row.kind));
+            std::uint64_t request =
+                row.request != 0 ? row.request : value.first_violation->request;
+            for (const auto &[arrival, ordinal] : value.arrival_ordinals) {
+              if (ordinal == request) {
+                outcome.failure.target_arrival = arrival;
+                break;
+              }
+            }
+          }
+        }
+      }
+      break;
     }
     outcome.episode_trace_digests.push_back(sink.digest());
     append_digest(trace_hash, sink.digest());
@@ -1128,11 +1152,13 @@ Result<CampaignResult> run_campaign(const Profile &profile,
   for (const std::uint64_t seed : seeds) {
     SeedResult seed_result;
     seed_result.seed = seed;
-    auto pass1 = run_pass(profile, seed, actions_per_seed, temp_dir, "pass1",
-                          SecondPassTransform::none, 0);
+    auto pass1 =
+        run_pass(profile, seed, actions_per_seed, temp_dir, "pass1",
+                 SecondPassTransform::none, 0, options.synthetic_drain_leak);
     auto pass2 = run_pass(profile, seed, actions_per_seed, temp_dir, "pass2",
                           options.second_pass_transform,
-                          options.second_pass_from_episode);
+                          options.second_pass_from_episode,
+                          options.synthetic_drain_leak);
     if (!pass1 || !pass2) {
       return fail<CampaignResult>(!pass1 ? pass1.error() : pass2.error());
     }
@@ -1164,6 +1190,7 @@ Result<CampaignResult> run_campaign(const Profile &profile,
     bool preserved = false;
     Scenario failure_scenario = first.scenario;
     failure_scenario.second_pass_transform = options.second_pass_transform;
+    failure_scenario.synthetic_drain_leak = options.synthetic_drain_leak;
     failure_scenario.injections.clear();
     FailureSignature failure;
     std::string detail;

@@ -837,6 +837,56 @@
             "shutdown_shift_1ns",
             "first_arrival_shift_1ns"
           ]
+        },
+        "synthetic_drain_leak": {
+          "type": "boolean"
+        }
+      }
+    },
+    "failure_signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "phase",
+        "target_arrival",
+        "differing_field"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "phase": {
+          "type": "string"
+        },
+        "target_arrival": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "differing_field": {
+          "type": "string"
+        }
+      }
+    },
+    "failure_fixture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scenario",
+        "signature",
+        "profile_digest"
+      ],
+      "properties": {
+        "scenario": {
+          "type": "object"
+        },
+        "signature": {
+          "$ref": "#/$defs/failure_signature"
+        },
+        "profile_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
         }
       }
     }

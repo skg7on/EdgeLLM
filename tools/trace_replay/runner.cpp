@@ -451,7 +451,7 @@ public:
     if (!drain_observations()) {
       return fail_summary(error_.empty() ? "observation drain failed" : error_);
     }
-    if (!emit_snapshot()) {
+    if (!emit_snapshot(true)) {
       return fail_summary("final snapshot failed");
     }
     if (auto finished = simulation_->finish_fault_script(); !finished) {
@@ -490,6 +490,7 @@ public:
     }
     summary_.dispatched_input_serials = dispatched_input_serials_;
     summary_.row_input_prefix = row_input_prefix_;
+    summary_.emitted_tokens = emitted_tokens_;
     summary_.digest = sink_.digest();
     summary_.invariants_ok = !violation_.has_value();
     summary_.ok = summary_.invariants_ok && summary_.dropped == 0 &&
@@ -1253,7 +1254,7 @@ private:
     return true;
   }
 
-  bool emit_snapshot() {
+  bool emit_snapshot(bool final_snapshot = false) {
     const LedgerSnapshot ledger = EngineAccess::ledger_snapshot(*engine_);
     const auto residency = EngineAccess::residency(*engine_);
     const mock::DeviceSnapshot physical = simulation_->snapshot();
@@ -1281,6 +1282,9 @@ private:
     previous_leases_ = row.lease_balance;
     row.ledger_peak = ledger.peak;
     row.active_grants = ledger.active_grants;
+    if (final_snapshot && options_.synthetic_drain_leak) {
+      row.active_grants = 5;
+    }
     row.class_resident = ledger.class_resident_bytes;
     row.cap_bytes = ledger.byte_limit;
     row.slot_limit_bytes = ledger.slot_limit;
@@ -1603,6 +1607,9 @@ private:
         progress.kind = TransitionKind::emit;
         progress.position = observation.position;
         progress.token = -1;
+        emitted_tokens_.push_back(
+            EmittedTokenRecord{ordinal, observation.position,
+                               static_cast<TokenId>(observation.token)});
       } else {
         progress.kind = TransitionKind::progress;
       }
@@ -1722,6 +1729,7 @@ private:
   std::uint64_t input_action_count_ = 0;
   std::vector<std::uint64_t> dispatched_input_serials_;
   std::vector<std::uint32_t> row_input_prefix_;
+  std::vector<EmittedTokenRecord> emitted_tokens_;
   std::uint64_t input_executed_ = 0;
   std::uint64_t input_rejected_ = 0;
   std::uint64_t input_skipped_ = 0;

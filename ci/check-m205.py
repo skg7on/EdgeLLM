@@ -141,7 +141,10 @@ def validate_invariants(document):
                 "teardown_wrong_device_rejected",
                 "fence_request_generation_rejected",
                 "oom_temporary_cleanup_accepted",
-                "accepted_write_leased"):
+                "accepted_write_leased",
+                "ledger_peak_over_cap_rejected",
+                "ledger_peak_below_balances_rejected",
+                "ledger_peak_regression_rejected"):
         expect(controls.get(key) is True,
                "invariants: missing checker control " + key)
 
@@ -216,6 +219,8 @@ def validate_replay(document):
            "replay: recovered frontier mismatch")
     expect(pressure.get("output_matches_uninterrupted") is True,
            "replay: frontier diverged from uninterrupted")
+    expect(pressure.get("emitted_tokens_compared", 0) > 0,
+           "replay: pressure tokens not compared in memory")
     mutation = pressure.get("early_reclaim_mutation", {})
     expect(mutation.get("code") == "reclaim_while_leased",
            "replay: negative control absent")
@@ -313,6 +318,29 @@ def validate_minimize(document):
            and later.get("cli_minimize_exit") == 0
            and later.get("cli_minimized_replay_exit") == 1,
            "minimize: later failure CLI exits")
+    drain = document.get("drain_failure", {})
+    for key in ("failure_preserved", "failed_episode_violations_counted",
+                "failure_fixture_has_shutdown", "minimized_retains_shutdown",
+                "minimized_keeps_drain_leak"):
+        expect(drain.get(key) is True, "minimize: drain failure " + key)
+    expect(drain.get("failure_code") == "unsettled_grant"
+           and drain.get("failure_phase") == "drain",
+           "minimize: drain failure signature")
+    expect(drain.get("minimized_actions", 0) >= 1
+           and drain.get("minimized_actions", 99) <= 2,
+           "minimize: drain failure minimized action count")
+    expect(drain.get("cli_failure_replay_exit") == 1
+           and drain.get("cli_minimize_exit") == 0
+           and drain.get("cli_minimized_replay_exit") == 1,
+           "minimize: drain failure CLI exits")
+    invalid = document.get("invalid_fixtures", {})
+    for key in ("wrong_target_replay_exit_2",
+                "wrong_target_minimize_exit_2",
+                "profile_digest_changes_with_cost",
+                "profile_mismatch_replay_exit_2",
+                "profile_mismatch_minimize_exit_2"):
+        expect(invalid.get(key) is True,
+               "minimize: invalid fixture handling " + key)
 
 
 def validate_qualification(document):
@@ -336,7 +364,12 @@ def validate_qualification(document):
     for fixed in (1801, 2003, 2004, 2005):
         expect(fixed in seed_ids, "qualification: missing fixed seed")
     totals = {"attempts": 0, "rejected": 0, "skipped": 0,
-              "empty_polls": 0, "generated_events": 0}
+              "empty_polls": 0, "generated_events": 0,
+              "executed_actions": 0}
+    buckets = ("submit", "reserve", "preempt", "complete", "fail",
+               "reclaim", "cancel", "stop", "delayed_faults", "reordered",
+               "stale")
+    coverage_totals = {bucket: 0 for bucket in buckets}
     for entry in seeds:
         expect(entry.get("executed_actions", 0) >= 25000,
                "qualification: seed below action floor")
@@ -372,14 +405,30 @@ def validate_qualification(document):
         expect(entry.get("violations") == 0 and entry.get("dropped") == 0,
                "qualification: violation or dropped row")
         expect(entry.get("ok") is True, "qualification: seed not ok")
+        seed_coverage = entry.get("coverage")
+        expect(isinstance(seed_coverage, dict),
+               "qualification: seed lacks coverage buckets")
+        for bucket in buckets:
+            value = seed_coverage.get(bucket)
+            expect(isinstance(value, int) and value >= 0,
+                   "qualification: seed coverage " + bucket)
+            coverage_totals[bucket] += value
         totals["attempts"] += attempts
         totals["rejected"] += rejected
         totals["skipped"] += skipped
         totals["empty_polls"] += empty_polls
         totals["generated_events"] += entry.get("generated_events", 0)
+        totals["executed_actions"] += executed
     for key, value in totals.items():
-        expect(document.get(key) == value,
-               "qualification: aggregate " + key + " mismatch")
+        report_key = "distinct_actions" if key == "executed_actions" else key
+        expect(document.get(report_key) == value,
+               "qualification: aggregate " + report_key + " mismatch")
+    for bucket in buckets:
+        expect(coverage.get(bucket) == coverage_totals[bucket],
+               "qualification: aggregate coverage " + bucket + " mismatch")
+    expect(document.get("qualifies") ==
+           (document.get("distinct_actions", 0) >= 100000),
+           "qualification: qualification flag mismatch")
     expect(document.get("rejected", 0) > 0
            and document.get("skipped", 0) > 0
            and document.get("empty_polls", 0) > 0,

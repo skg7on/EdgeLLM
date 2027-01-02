@@ -906,6 +906,16 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     if (total > t.cap_bytes) {
       return fail(Code::cap_exceeded, t);
     }
+    // The ledger high-water mark is bounded by the cap and must cover the
+    // current admission total; within one ledger lifetime the peak never
+    // decreases.
+    if (t.ledger_peak > t.cap_bytes) {
+      return fail(Code::cap_exceeded, t);
+    }
+    if (t.ledger_peak < total ||
+        (has_snapshot_ && t.ledger_peak < prev_ledger_peak_)) {
+      return fail(Code::invalid_transition, t);
+    }
     if (t.retiring_balance > t.resident_balance) {
       return fail(Code::invalid_transition, t);
     }
@@ -944,6 +954,7 @@ std::optional<Violation> Checker::observe(const Transition &transition) {
     prev_retiring_ = t.retiring_balance;
     prev_slots_ = t.slot_balance;
     prev_leases_ = t.lease_balance;
+    prev_ledger_peak_ = t.ledger_peak;
     // Reconcile the snapshot with independently tracked obligations: the
     // command leases observed at claim/fence/rollback, the peak derived from
     // observed allocations, and the physical bytes. At a quiescent point with

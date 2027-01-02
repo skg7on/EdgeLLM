@@ -100,6 +100,9 @@ struct ReplayObservation {
   bool committed = false;
   bool terminal = false;
   std::uint64_t position = 0;
+  // Emitted token value for replay checks in memory; never written to public
+  // trace rows.
+  std::int32_t token = -1;
   EndReason reason = EndReason::max_tokens;
   StatusCode status = StatusCode::ok;
 };

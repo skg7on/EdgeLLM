@@ -2829,6 +2829,8 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
         decision_terminal ? decision_reason : EndReason::max_tokens;
     if (committed && decision_after.emitted > decision_before.emitted) {
       observation.position = decision_before.history_len;
+      observation.token =
+          static_cast<std::int32_t>(publication.emitted_token().value_or(-1));
     }
     observe_replay(impl, observation);
   }

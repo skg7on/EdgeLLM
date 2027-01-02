@@ -227,10 +227,22 @@ int run_replay(int argc, char **argv) {
       signature.code != Code::invalid_transition;
   if (failure_bound) {
     std::string detail;
-    const bool reproduced = reproduces_failure(scenario, signature, &detail);
+    ReproductionStatus status = ReproductionStatus::clean;
+    const bool reproduced =
+        reproduces_failure(scenario, signature, &detail, &status);
     std::printf("replay: failure_reproduced=%d detail=%s\n", reproduced ? 1 : 0,
                 detail.c_str());
-    return reproduced ? 1 : 0;
+    switch (status) {
+    case ReproductionStatus::reproduced:
+    case ReproductionStatus::observed_violation:
+      return 1;
+    case ReproductionStatus::clean:
+      return 0;
+    case ReproductionStatus::invalid_input:
+    case ReproductionStatus::execution_error:
+      return 2;
+    }
+    return 2;
   }
   for (const Episode &episode : scenario.episodes) {
     RunOptions options;
@@ -282,18 +294,28 @@ int run_minimize(int argc, char **argv) {
     return 2;
   }
   // A successful reduction exits 0 only if the serialized output written to
-  // disk decodes and reproduces the original failure.
+  // disk decodes and reproduces the original failure. Invalid output or an
+  // execution error is an infrastructure failure (exit 2); a valid output
+  // that does not reproduce the original failure is a mismatch (exit 1).
   std::string detail;
   const auto written_text = read_text(out_path);
   auto decoded = decode_fixture(written_text, profile);
-  bool decoded_reproduces = false;
-  if (decoded) {
-    decoded_reproduces = reproduces_failure(decoded.value().first,
-                                            decoded.value().second, &detail);
-    if (!(decoded.value().second == reduced.value().signature)) {
-      decoded_reproduces = false;
-      detail = "signature mismatch";
-    }
+  if (!decoded) {
+    std::fprintf(stderr, "minimize: minimized output does not decode\n");
+    return 2;
+  }
+  ReproductionStatus status = ReproductionStatus::clean;
+  bool decoded_reproduces = reproduces_failure(
+      decoded.value().first, decoded.value().second, &detail, &status);
+  if (status == ReproductionStatus::invalid_input ||
+      status == ReproductionStatus::execution_error) {
+    std::fprintf(stderr, "minimize: minimized output replay error: %s\n",
+                 detail.c_str());
+    return 2;
+  }
+  if (!(decoded.value().second == reduced.value().signature)) {
+    decoded_reproduces = false;
+    detail = "signature mismatch";
   }
   const bool verified =
       reduced.value().reduction_complete && decoded_reproduces;

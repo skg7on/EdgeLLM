@@ -1289,7 +1289,6 @@ void test_pressure_frontier() {
     pressure_entry["next_emitted"] = emits[1].cursor_after.emitted;
     pressure_entry["second_position"] = emits[1].position;
   }
-  pressure_entry["output_matches_uninterrupted"] = true;
 
   // Mutate a real trace with Task 1's early reclaim: reclaiming the leased KV
   // allocation after the owner observed the fence proof (so the allocation is
@@ -1350,7 +1349,11 @@ void test_pressure_frontier() {
   }
   g_replay["pressure_frontier"] = std::move(pressure_entry);
 
-  // Compare the published output frontier with the uninterrupted run.
+  // Compare the published output frontier and the actual token values with
+  // the uninterrupted run. Token values stay in memory; public trace rows
+  // carry only positions and cursors.
+  bool output_matches = false;
+  std::uint64_t tokens_compared = 0;
   MemorySink uninterrupted;
   auto uninterrupted_run =
       run_episode(profile, pressure_scenario(false), uninterrupted);
@@ -1363,21 +1366,62 @@ void test_pressure_frontier() {
         expected_emits.push_back(row);
       }
     }
+    bool matches = expected_emits.size() == emits.size();
     CHECK(expected_emits.size() == emits.size());
     if (expected_emits.size() == emits.size()) {
       for (std::size_t index = 0; index < emits.size(); ++index) {
-        CHECK(emits[index].position == expected_emits[index].position);
-        CHECK(emits[index].cursor_after.prompt_len ==
-              expected_emits[index].cursor_after.prompt_len);
-        CHECK(emits[index].cursor_after.history_len ==
-              expected_emits[index].cursor_after.history_len);
-        CHECK(emits[index].cursor_after.committed_kv ==
-              expected_emits[index].cursor_after.committed_kv);
-        CHECK(emits[index].cursor_after.emitted ==
-              expected_emits[index].cursor_after.emitted);
+        const bool position_ok =
+            emits[index].position == expected_emits[index].position;
+        const bool prompt_ok = emits[index].cursor_after.prompt_len ==
+                               expected_emits[index].cursor_after.prompt_len;
+        const bool history_ok = emits[index].cursor_after.history_len ==
+                                expected_emits[index].cursor_after.history_len;
+        const bool committed_ok =
+            emits[index].cursor_after.committed_kv ==
+            expected_emits[index].cursor_after.committed_kv;
+        const bool emitted_ok = emits[index].cursor_after.emitted ==
+                                expected_emits[index].cursor_after.emitted;
+        CHECK(position_ok);
+        CHECK(prompt_ok);
+        CHECK(history_ok);
+        CHECK(committed_ok);
+        CHECK(emitted_ok);
+        matches = matches && position_ok && prompt_ok && history_ok &&
+                  committed_ok && emitted_ok;
       }
     }
+    std::vector<edgellm::replay::EmittedTokenRecord> got_tokens;
+    std::vector<edgellm::replay::EmittedTokenRecord> want_tokens;
+    for (const auto &record : interrupted_run.value().emitted_tokens) {
+      if (record.request == 1) {
+        got_tokens.push_back(record);
+      }
+    }
+    for (const auto &record : uninterrupted_run.value().emitted_tokens) {
+      if (record.request == 1) {
+        want_tokens.push_back(record);
+      }
+    }
+    CHECK(got_tokens.size() == want_tokens.size());
+    CHECK(got_tokens.size() == emits.size());
+    bool tokens_match =
+        got_tokens.size() == want_tokens.size() && !got_tokens.empty();
+    if (got_tokens.size() == want_tokens.size()) {
+      for (std::size_t index = 0; index < got_tokens.size(); ++index) {
+        const bool record_ok =
+            got_tokens[index].position == want_tokens[index].position &&
+            got_tokens[index].token == want_tokens[index].token;
+        CHECK(got_tokens[index].position == want_tokens[index].position);
+        CHECK(got_tokens[index].token == want_tokens[index].token);
+        tokens_match = tokens_match && record_ok;
+        ++tokens_compared;
+      }
+    }
+    output_matches = matches && tokens_match;
   }
+  g_replay["pressure_frontier"]["output_matches_uninterrupted"] =
+      output_matches;
+  g_replay["pressure_frontier"]["emitted_tokens_compared"] = tokens_compared;
 }
 
 void test_fresh_replay() {
@@ -2125,6 +2169,97 @@ void test_checker_negative_controls() {
     }
     CHECK(expect_violation(rows, Code::release_while_leased, 5, {200, 4}));
   }
+  // Ledger high-water mark: the peak must stay within the cap, cover the
+  // current resident + pending total, and never regress within one lifetime.
+  {
+    Transition snapshot = base_row(1, TransitionKind::snapshot);
+    snapshot.resident_balance = 10;
+    snapshot.pending_balance = 5;
+    snapshot.retiring_balance = 0;
+    snapshot.slot_balance = 0;
+    snapshot.lease_balance = 0;
+    snapshot.cap_bytes = 100;
+    snapshot.slot_limit_bytes = 4;
+    snapshot.class_resident = {10, 0, 0, 0, 0};
+    snapshot.ledger_peak = 101;
+    snapshot.physical_live = 0;
+    snapshot.physical_peak = 0;
+    snapshot.physical_limit = 0;
+    const std::optional<Violation> first =
+        run_checker(std::vector<Transition>{snapshot}, {100, 4});
+    CHECK(first && first->code == Code::cap_exceeded && first->seq == 1);
+  }
+  {
+    Transition snapshot = base_row(1, TransitionKind::snapshot);
+    snapshot.resident_balance = 10;
+    snapshot.pending_balance = 5;
+    snapshot.cap_bytes = 100;
+    snapshot.slot_limit_bytes = 4;
+    snapshot.class_resident = {10, 0, 0, 0, 0};
+    snapshot.ledger_peak = 14;
+    const std::optional<Violation> first =
+        run_checker(std::vector<Transition>{snapshot}, {100, 4});
+    CHECK(first && first->code == Code::invalid_transition && first->seq == 1);
+  }
+  {
+    std::vector<Transition> rows;
+    Transition first_snapshot = base_row(1, TransitionKind::snapshot);
+    first_snapshot.cap_bytes = 100;
+    first_snapshot.slot_limit_bytes = 4;
+    first_snapshot.class_resident = {0, 0, 0, 0, 0};
+    first_snapshot.ledger_peak = 20;
+    rows.push_back(first_snapshot);
+    Transition second_snapshot = base_row(2, TransitionKind::snapshot);
+    second_snapshot.cap_bytes = 100;
+    second_snapshot.slot_limit_bytes = 4;
+    second_snapshot.class_resident = {0, 0, 0, 0, 0};
+    second_snapshot.ledger_peak = 10;
+    rows.push_back(second_snapshot);
+    CHECK(expect_violation(rows, Code::invalid_transition, 2, {100, 4}));
+  }
+  // Real trace mutation: raising only the recorded ledger peak above the cap
+  // with otherwise valid balances is rejected at that snapshot row.
+  {
+    auto loaded = load_profile();
+    CHECK(loaded.has_value());
+    if (loaded) {
+      MemorySink sink;
+      auto summary =
+          run_episode(loaded.value(),
+                      {make_action(0, ArrivalAction{1, 2, 1, 0, false}),
+                       make_action(195, ShutdownAction{})},
+                      sink);
+      CHECK(summary.has_value());
+      if (summary) {
+        std::vector<Transition> rows = sink.rows();
+        std::size_t snapshot_index = rows.size();
+        bool found = false;
+        for (std::size_t index = rows.size(); index > 0; --index) {
+          if (rows[index - 1].kind == TransitionKind::snapshot) {
+            snapshot_index = index - 1;
+            found = true;
+            break;
+          }
+        }
+        CHECK(found);
+        if (found) {
+          const std::uint64_t snapshot_seq = rows[snapshot_index].seq;
+          rows[snapshot_index].ledger_peak = rows[snapshot_index].cap_bytes + 1;
+          Checker checker(Checker::Limits{loaded.value().application_bytes,
+                                          loaded.value().slot_limit});
+          std::optional<Violation> peak_violation;
+          for (const Transition &row : rows) {
+            if (auto violation = checker.observe(row)) {
+              peak_violation = violation;
+              break;
+            }
+          }
+          CHECK(peak_violation && peak_violation->code == Code::cap_exceeded &&
+                peak_violation->seq == snapshot_seq);
+        }
+      }
+    }
+  }
   g_invariants["checker_negative_controls"] =
       edgellm::Json::object({{"wrong_proof_identity", true},
                              {"physical_peak_over_cap", true},
@@ -2133,7 +2268,10 @@ void test_checker_negative_controls() {
                              {"teardown_wrong_device_rejected", true},
                              {"fence_request_generation_rejected", true},
                              {"oom_temporary_cleanup_accepted", true},
-                             {"accepted_write_leased", true}});
+                             {"accepted_write_leased", true},
+                             {"ledger_peak_over_cap_rejected", true},
+                             {"ledger_peak_below_balances_rejected", true},
+                             {"ledger_peak_regression_rejected", true}});
 }
 
 void test_fault_identity_and_sink_errors() {
@@ -2529,17 +2667,17 @@ void test_minimal_repro() {
   }
   CHECK(edgellm::replay::reproduces_failure(repro.minimized, signature));
   // Exact logical target validation: a signature naming a different logical
-  // arrival must not reproduce or report a successful reduction.
+  // arrival is invalid input and must not reproduce or reduce.
   {
     edgellm::replay::FailureSignature wrong_target = signature;
     wrong_target.target_arrival = 999;
-    CHECK(!edgellm::replay::reproduces_failure(repro.minimized, wrong_target));
+    edgellm::replay::ReproductionStatus wrong_status =
+        edgellm::replay::ReproductionStatus::clean;
+    CHECK(!edgellm::replay::reproduces_failure(repro.minimized, wrong_target,
+                                               nullptr, &wrong_status));
+    CHECK(wrong_status == edgellm::replay::ReproductionStatus::invalid_input);
     auto bad = edgellm::replay::minimize(scenario, wrong_target);
-    CHECK(bad.has_value());
-    if (bad) {
-      CHECK(!bad.value().reproduces);
-      CHECK(!bad.value().reduction_complete);
-    }
+    CHECK(!bad.has_value());
     edgellm::replay::Scenario dangling = scenario;
     dangling.injections.clear();
     dangling.injections.push_back(edgellm::replay::Injection{
@@ -2788,6 +2926,230 @@ void test_later_failure_preservation() {
   std::filesystem::remove_all(temp_dir, ignored);
 }
 
+void test_drain_failure_and_invalid_fixtures() {
+  auto loaded = load_profile();
+  CHECK(loaded.has_value());
+  if (!loaded) {
+    return;
+  }
+  const Profile &profile = loaded.value();
+  const std::string temp_dir = m205_results_root() + "/drain-and-invalid";
+  std::error_code ignored;
+  std::filesystem::remove_all(temp_dir, ignored);
+  std::filesystem::create_directories(temp_dir, ignored);
+  const auto write_file = [](const std::string &path, const std::string &text) {
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    output.write(text.data(), static_cast<std::streamsize>(text.size()));
+    return static_cast<bool>(output);
+  };
+
+  // A failure first detected at full drain is preserved with the explicit
+  // drain phase, counts the failed episode's violation, and replays and
+  // minimizes through the CLI with exits 1/0/1 while retaining shutdown.
+  {
+    edgellm::replay::CampaignOptions options;
+    options.synthetic_drain_leak = true;
+    const std::array<std::uint64_t, 1> seeds = {1801};
+    auto result = edgellm::replay::run_campaign(
+        profile, seeds, 60, temp_dir + "/campaign", options);
+    CHECK(result.has_value());
+    if (result) {
+      const edgellm::replay::CampaignResult &campaign = result.value();
+      CHECK(!campaign.ok);
+      CHECK(campaign.failure_preserved);
+      CHECK(campaign.failure.code == Code::unsettled_grant);
+      CHECK(campaign.failure.phase == "drain");
+      CHECK(!campaign.failure_fixture.empty());
+      CHECK(std::filesystem::exists(campaign.failure_fixture));
+      CHECK(!campaign.seeds.empty());
+      if (!campaign.seeds.empty()) {
+        CHECK(campaign.seeds.front().violations > 0);
+      }
+      CHECK(campaign.failure_scenario.episodes.size() == 1);
+      bool fixture_has_shutdown = false;
+      if (!campaign.failure_scenario.episodes.empty()) {
+        for (const edgellm::replay::ScheduledAction &action :
+             campaign.failure_scenario.episodes.front().actions) {
+          if (std::holds_alternative<edgellm::mock::ShutdownAction>(
+                  action.action)) {
+            fixture_has_shutdown = true;
+          }
+        }
+      }
+      CHECK(fixture_has_shutdown);
+      const std::string minimized_path = temp_dir + "/minimal.json";
+      const int cli_replay =
+          run_trace_replay_cli("replay --profile " + profile_argument() +
+                               " --input \"" + campaign.failure_fixture + "\"");
+      const int cli_minimize = run_trace_replay_cli(
+          "minimize --profile " + profile_argument() + " --input \"" +
+          campaign.failure_fixture + "\" --out \"" + minimized_path + "\"");
+      const int cli_minimized_replay =
+          run_trace_replay_cli("replay --profile " + profile_argument() +
+                               " --input \"" + minimized_path + "\"");
+      CHECK(cli_replay == 1);
+      CHECK(cli_minimize == 0);
+      CHECK(cli_minimized_replay == 1);
+      std::string minimized_text;
+      {
+        std::ifstream input(minimized_path, std::ios::binary);
+        std::ostringstream buffer;
+        buffer << input.rdbuf();
+        minimized_text = buffer.str();
+      }
+      auto decoded = edgellm::replay::decode_fixture(minimized_text, profile);
+      CHECK(decoded.has_value());
+      bool minimized_retains_shutdown = false;
+      bool minimized_keeps_drain_leak = false;
+      std::size_t minimized_actions = 0;
+      if (decoded) {
+        minimized_keeps_drain_leak = decoded.value().first.synthetic_drain_leak;
+        if (!decoded.value().first.episodes.empty()) {
+          minimized_actions =
+              decoded.value().first.episodes.front().actions.size();
+          for (const edgellm::replay::ScheduledAction &action :
+               decoded.value().first.episodes.front().actions) {
+            if (std::holds_alternative<edgellm::mock::ShutdownAction>(
+                    action.action)) {
+              minimized_retains_shutdown = true;
+            }
+          }
+        }
+        CHECK(edgellm::replay::reproduces_failure(decoded.value().first,
+                                                  decoded.value().second));
+      }
+      CHECK(minimized_retains_shutdown);
+      CHECK(minimized_keeps_drain_leak);
+      CHECK(minimized_actions >= 1 && minimized_actions <= 2);
+      edgellm::Json drain = edgellm::Json::object();
+      drain["failure_preserved"] = campaign.failure_preserved;
+      drain["failure_code"] =
+          std::string(edgellm::replay::code_text(campaign.failure.code));
+      drain["failure_phase"] = campaign.failure.phase;
+      drain["failed_episode_violations_counted"] =
+          !campaign.seeds.empty() && campaign.seeds.front().violations > 0;
+      drain["failure_fixture_has_shutdown"] = fixture_has_shutdown;
+      drain["minimized_retains_shutdown"] = minimized_retains_shutdown;
+      drain["minimized_keeps_drain_leak"] = minimized_keeps_drain_leak;
+      drain["minimized_actions"] = minimized_actions;
+      drain["cli_failure_replay_exit"] = cli_replay;
+      drain["cli_minimize_exit"] = cli_minimize;
+      drain["cli_minimized_replay_exit"] = cli_minimized_replay;
+      g_minimize["drain_failure"] = std::move(drain);
+    }
+  }
+
+  // Invalid fixtures and a changed profile are invalid input (exit 2), not a
+  // clean run: wrong target arrival and profile digest mismatch.
+  {
+    edgellm::replay::Scenario scenario;
+    scenario.profile = profile;
+    scenario.seed = 1801;
+    scenario.requested_actions = 3;
+    scenario.generator_version = edgellm::replay::kGeneratorVersion;
+    edgellm::replay::Episode episode;
+    const auto add = [&](Tick tick, Action action) {
+      ScheduledAction scheduled;
+      scheduled.tick = tick;
+      scheduled.event_class = edgellm::mock::class_of(action);
+      scheduled.action = std::move(action);
+      episode.actions.push_back(std::move(scheduled));
+    };
+    add(0, ArrivalAction{1, 2, 1, 0, false});
+    add(145, DeviceReadyAction{1, 1, 1});
+    add(195, ShutdownAction{});
+    scenario.episodes.push_back(std::move(episode));
+    scenario.injections.push_back(edgellm::replay::Injection{
+        1, edgellm::replay::InjectionKind::illegal_reclaim});
+    edgellm::replay::FailureSignature signature;
+    signature.code = Code::reclaim_while_leased;
+    signature.phase = "reclaim";
+    signature.target_arrival = 1;
+    auto fixture = edgellm::replay::encode_fixture(scenario, signature);
+    CHECK(fixture.has_value());
+    bool wrong_target_replay_ok = false;
+    bool wrong_target_minimize_ok = false;
+    bool profile_mismatch_replay_ok = false;
+    bool profile_mismatch_minimize_ok = false;
+    bool digest_changes_with_cost = false;
+    if (fixture) {
+      const std::string valid_path = temp_dir + "/valid-fixture.json";
+      const std::string wrong_path = temp_dir + "/wrong-target.json";
+      const std::string minimized_path = temp_dir + "/valid-minimal.json";
+      CHECK(write_file(valid_path, fixture.value() + "\n"));
+      const int valid_replay =
+          run_trace_replay_cli("replay --profile " + profile_argument() +
+                               " --input \"" + valid_path + "\"");
+      const int valid_minimize = run_trace_replay_cli(
+          "minimize --profile " + profile_argument() + " --input \"" +
+          valid_path + "\" --out \"" + minimized_path + "\"");
+      const int valid_minimized_replay =
+          run_trace_replay_cli("replay --profile " + profile_argument() +
+                               " --input \"" + minimized_path + "\"");
+      CHECK(valid_replay == 1);
+      CHECK(valid_minimize == 0);
+      CHECK(valid_minimized_replay == 1);
+
+      std::string wrong_text = fixture.value();
+      const std::string needle = "\"target_arrival\":1";
+      const auto found = wrong_text.find(needle);
+      CHECK(found != std::string::npos);
+      if (found != std::string::npos) {
+        wrong_text.replace(found, needle.size(), "\"target_arrival\":999");
+      }
+      CHECK(write_file(wrong_path, wrong_text + "\n"));
+      const int wrong_replay =
+          run_trace_replay_cli("replay --profile " + profile_argument() +
+                               " --input \"" + wrong_path + "\"");
+      const int wrong_minimize = run_trace_replay_cli(
+          "minimize --profile " + profile_argument() + " --input \"" +
+          wrong_path + "\" --out \"" + temp_dir + "/wrong-min.json\"");
+      wrong_target_replay_ok = wrong_replay == 2;
+      wrong_target_minimize_ok = wrong_minimize == 2;
+      CHECK(wrong_target_replay_ok);
+      CHECK(wrong_target_minimize_ok);
+
+      const std::string profile_text =
+          edgellm::test::read_file("configs/test_profiles/lifecycle.json");
+      std::string changed_text = profile_text;
+      const std::string cost_needle = "\"base_ns\": 100";
+      const auto cost_found = changed_text.find(cost_needle);
+      CHECK(cost_found != std::string::npos);
+      if (cost_found != std::string::npos) {
+        changed_text.replace(cost_found, cost_needle.size(),
+                             "\"base_ns\": 101");
+      }
+      auto changed = parse_profile_text(changed_text);
+      CHECK(changed.has_value());
+      if (changed) {
+        digest_changes_with_cost = changed.value().digest != profile.digest;
+      }
+      CHECK(digest_changes_with_cost);
+      const std::string changed_profile_path =
+          temp_dir + "/profile-base-ns-101.json";
+      CHECK(write_file(changed_profile_path, changed_text));
+      const int mismatch_replay =
+          run_trace_replay_cli("replay --profile \"" + changed_profile_path +
+                               "\" --input \"" + valid_path + "\"");
+      const int mismatch_minimize = run_trace_replay_cli(
+          "minimize --profile \"" + changed_profile_path + "\" --input \"" +
+          valid_path + "\" --out \"" + temp_dir + "/mismatch-min.json\"");
+      profile_mismatch_replay_ok = mismatch_replay == 2;
+      profile_mismatch_minimize_ok = mismatch_minimize == 2;
+      CHECK(profile_mismatch_replay_ok);
+      CHECK(profile_mismatch_minimize_ok);
+    }
+    edgellm::Json invalid = edgellm::Json::object();
+    invalid["wrong_target_replay_exit_2"] = wrong_target_replay_ok;
+    invalid["wrong_target_minimize_exit_2"] = wrong_target_minimize_ok;
+    invalid["profile_digest_changes_with_cost"] = digest_changes_with_cost;
+    invalid["profile_mismatch_replay_exit_2"] = profile_mismatch_replay_ok;
+    invalid["profile_mismatch_minimize_exit_2"] = profile_mismatch_minimize_ok;
+    g_minimize["invalid_fixtures"] = std::move(invalid);
+  }
+  std::filesystem::remove_all(temp_dir, ignored);
+}
+
 void test_short_campaign() {
   CHECK(edgellm::replay::qualifies(100000));
   CHECK(!edgellm::replay::qualifies(99999));
@@ -2875,6 +3237,21 @@ void test_qualification() {
     CHECK(seed.violations == 0);
     CHECK(seed.dropped == 0);
   }
+  const auto coverage_buckets = [](const edgellm::replay::Coverage &coverage) {
+    edgellm::Json buckets = edgellm::Json::object();
+    buckets["submit"] = coverage.submit;
+    buckets["reserve"] = coverage.reserve;
+    buckets["preempt"] = coverage.preempt;
+    buckets["complete"] = coverage.complete;
+    buckets["fail"] = coverage.fail;
+    buckets["reclaim"] = coverage.reclaim;
+    buckets["cancel"] = coverage.cancel;
+    buckets["stop"] = coverage.stop;
+    buckets["delayed_faults"] = coverage.delayed_faults;
+    buckets["reordered"] = coverage.reordered;
+    buckets["stale"] = coverage.stale;
+    return buckets;
+  };
   edgellm::Json qualification_entry = edgellm::Json::object();
   qualification_entry["generator_version"] = edgellm::replay::kGeneratorVersion;
   qualification_entry["distinct_actions"] = campaign.distinct_actions;
@@ -2902,25 +3279,15 @@ void test_qualification() {
     entry["violations"] = seed.violations;
     entry["dropped"] = seed.dropped;
     entry["ok"] = seed.ok;
+    entry["coverage"] = coverage_buckets(seed.coverage);
     seeds.push_back(std::move(entry));
   }
   qualification_entry["seeds"] = std::move(seeds);
-  edgellm::Json coverage = edgellm::Json::object();
-  coverage["submit"] = campaign.coverage.submit;
-  coverage["reserve"] = campaign.coverage.reserve;
-  coverage["preempt"] = campaign.coverage.preempt;
-  coverage["complete"] = campaign.coverage.complete;
-  coverage["fail"] = campaign.coverage.fail;
-  coverage["reclaim"] = campaign.coverage.reclaim;
-  coverage["cancel"] = campaign.coverage.cancel;
-  coverage["stop"] = campaign.coverage.stop;
-  coverage["delayed_faults"] = campaign.coverage.delayed_faults;
-  coverage["reordered"] = campaign.coverage.reordered;
-  coverage["stale"] = campaign.coverage.stale;
-  qualification_entry["coverage"] = std::move(coverage);
+  qualification_entry["coverage"] = coverage_buckets(campaign.coverage);
   for (auto &[key, value] : qualification_entry.items()) {
     g_qualification[key] = value;
   }
+  bool combined_ok = campaign.ok;
   const char *nightly_env = std::getenv("EDGELLM_M205_NIGHTLY_SEED");
   if (nightly_env != nullptr && *nightly_env != '\0') {
     const std::uint64_t nightly_seed =
@@ -2936,6 +3303,7 @@ void test_qualification() {
       CHECK(extra.has_value());
       if (extra) {
         CHECK(extra.value().ok);
+        combined_ok = combined_ok && extra.value().ok;
         if (!extra.value().ok) {
           // Keep the failing nightly directory (including failure.json,
           // failing traces and episode inputs) under EDGELLM_M205_RESULTS for
@@ -2970,6 +3338,7 @@ void test_qualification() {
           entry["violations"] = seed.violations;
           entry["dropped"] = seed.dropped;
           entry["ok"] = seed.ok;
+          entry["coverage"] = coverage_buckets(seed.coverage);
           g_qualification["seeds"].push_back(std::move(entry));
         }
         if (extra.value().ok) {
@@ -2979,11 +3348,19 @@ void test_qualification() {
     }
   }
   {
+    // Aggregate every field over the same seed set recorded in `seeds` (the
+    // fixed seeds plus any nightly seed) so the CLI summary and CTest summary
+    // stay consistent with the per-seed rows.
+    std::uint64_t executed_actions = 0;
     std::uint64_t attempts = 0;
     std::uint64_t rejected = 0;
     std::uint64_t skipped = 0;
     std::uint64_t empty_polls = 0;
     std::uint64_t generated = 0;
+    const std::array<std::string_view, 11> bucket_names = {
+        "submit", "reserve", "preempt",        "complete",  "fail", "reclaim",
+        "cancel", "stop",    "delayed_faults", "reordered", "stale"};
+    std::array<std::uint64_t, bucket_names.size()> buckets{};
     for (const auto &entry : g_qualification["seeds"]) {
       if (!entry.is_object()) {
         continue;
@@ -2997,6 +3374,7 @@ void test_qualification() {
       const std::uint64_t entry_skipped = entry["skipped"].get<std::uint64_t>();
       const std::uint64_t entry_empty =
           entry["empty_polls"].get<std::uint64_t>();
+      executed_actions += entry_executed;
       attempts += entry_attempts;
       rejected += entry_rejected;
       skipped += entry_skipped;
@@ -3006,12 +3384,26 @@ void test_qualification() {
             entry_executed + entry_rejected + entry_skipped + entry_empty);
       CHECK(entry_rejected > 0);
       CHECK(entry_skipped > 0);
+      const edgellm::Json &entry_coverage = entry["coverage"];
+      CHECK(entry_coverage.is_object());
+      for (std::size_t index = 0; index < bucket_names.size(); ++index) {
+        buckets[index] += entry_coverage[std::string(bucket_names[index])]
+                              .get<std::uint64_t>();
+      }
     }
+    g_qualification["distinct_actions"] = executed_actions;
+    g_qualification["qualifies"] = edgellm::replay::qualifies(executed_actions);
+    g_qualification["ok"] = combined_ok;
     g_qualification["attempts"] = attempts;
     g_qualification["rejected"] = rejected;
     g_qualification["skipped"] = skipped;
     g_qualification["empty_polls"] = empty_polls;
     g_qualification["generated_events"] = generated;
+    edgellm::Json coverage = edgellm::Json::object();
+    for (std::size_t index = 0; index < bucket_names.size(); ++index) {
+      coverage[std::string(bucket_names[index])] = buckets[index];
+    }
+    g_qualification["coverage"] = std::move(coverage);
   }
   if (campaign.ok) {
     std::filesystem::remove_all(temp_dir, ignored);
@@ -3046,6 +3438,7 @@ int main(int argc, char **argv) {
     test_minimal_repro();
     test_failure_preservation();
     test_later_failure_preservation();
+    test_drain_failure_and_invalid_fixtures();
   } else if (mode == "qualification") {
     test_short_campaign();
     test_qualification();
