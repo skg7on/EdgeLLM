@@ -1,0 +1,20 @@
+Test project WORKTREE_ROOT/build/macos-arm64-debug
+    Start 38: T-M2-05.clock
+1/1 Test #38: T-M2-05.clock ....................***Failed    0.80 sec
+FAIL line 624: order == expected_order
+FAIL line 635: !queue.push(99, ShutdownAction{}).has_value()
+FAIL line 636: !queue.push(100, DeadlineAction{1, 1}).has_value()
+3 check(s) failed
+
+
+0% tests passed, 1 tests failed out of 1
+
+Label Time Summary:
+property    =   0.80 sec*proc (1 test)
+unit        =   0.80 sec*proc (1 test)
+
+Total Test time (real) =   0.80 sec
+
+The following tests FAILED:
+	 38 - T-M2-05.clock (Failed)                            property unit
+Errors while running CTest

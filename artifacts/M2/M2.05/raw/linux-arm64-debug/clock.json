@@ -1,0 +1,1 @@
+{"arrival_ids":[1,2],"case":"T-M2-05.clock","check_failures":0,"cost_ns_2_4_1":157,"cost_shape":"2_4_1","expected_order_size":8,"fault_rules_tested":3,"invalid_scripts_rejected":true,"ok":true,"schema":1,"tied_order_ok":true}
