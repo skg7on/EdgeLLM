@@ -15,6 +15,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 #include "model/json.hpp"
 
@@ -24,6 +25,11 @@ namespace edgellm {
 // keys, no insignificant whitespace, preserved array order, finite numbers and
 // Python-compatible float text. The value must already be valid UTF-8.
 std::string canonical_json(const Json &value);
+
+// Appends one JSON string literal in the exact escaped form canonical_json
+// emits: quoted, control and non-ASCII bytes as \uXXXX escapes, valid UTF-8
+// assumed for input.
+void append_json_string(std::string_view text, std::string &out);
 
 // Python float.__repr__/json.dumps text for a finite double.
 std::string python_float_repr(double value);
