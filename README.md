@@ -83,6 +83,7 @@ against MLX-LM. Both miss the 0.90 target and carry forward to M5.
 | State ownership, memory accounting, execution, and backend ABI | [Architecture RFC 0.3, §14](docs/design/draft/02-detailed-architecture.md#14-rfc-02-implementation-contracts-normative-design) |
 | Milestone dependencies and acceptance gates | [Implementation roadmap](docs/design/draft/03-implementation-roadmap.md) |
 | Detailed work packages, fixtures, and evidence requirements | [M0–M7 implementation plans](docs/implementation/detailed/README.md) |
+| Reproduce and minimize engine lifecycle failures | [Deterministic trace replay](docs/manual/developer/trace-replay.rst) |
 | User manual and developer guide (rendered site) | [EdgeLLM documentation](https://skg7on.github.io/EdgeLLM/) |
 | Manual sources (reStructuredText) | [docs/manual](docs/manual/index.rst) |
 

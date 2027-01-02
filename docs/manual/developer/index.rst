@@ -14,6 +14,8 @@ Start here
    and the repository layout.
 #. :doc:`testing` — find the right test package and learn how evidence is
    recorded.
+#. :doc:`trace-replay` — reproduce and reduce a lifecycle failure or run
+   a seeded qualification campaign.
 #. :doc:`workflow` — follow work packages, isolation, coding, license-header,
    and pull-request rules.
 #. :doc:`roadmap` — see milestone status and where the project is headed.
@@ -25,6 +27,7 @@ Start here
    getting-started
    architecture
    testing
+   trace-replay
    workflow
    roadmap
    documentation

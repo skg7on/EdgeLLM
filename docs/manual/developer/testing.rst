@@ -14,6 +14,7 @@ The ``tests/`` tree groups tests by purpose:
   package gates.
 * ``tests/perf`` — opt-in hardware measurements.
 * ``tests/fault`` — failure injection and lifecycle protocols.
+* ``tests/property`` — lifecycle invariants, seeded replay and failure reduction.
 
 CTest labels are ``unit``, ``property``, ``conformance``, ``golden``,
 ``integration``, ``mlx``, ``perf``, and ``soak``. Test names have the form
@@ -42,6 +43,9 @@ Run tests on the preset appropriate to what you changed:
   with MLX enabled and Metal available.
 * Sanitizer-sensitive concurrency or lifecycle changes: ``linux-arm64-asan``
   (ASan + UBSan) and ``linux-arm64-tsan`` on a native Linux ARM64 host.
+
+For the M2.05 test suite, see :doc:`trace-replay`. It includes a runnable
+failure fixture and explains how to recover a failing case from CTest.
 
 Qwen-specific cases
 -------------------
