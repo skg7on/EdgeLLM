@@ -1,8 +1,8 @@
 {
-  "code_revision": "5e5ec3523e75c2730c1ba66507775eb196888ff5",
+  "code_revision": "d70e118506ab511b0db36108b0800116abf9403a",
   "decision": "PASS",
-  "evidence_revision": "53371ca1172fb3abb285fffca634b035c18ff2a4",
-  "generated": "2027-01-01T14:27:21Z",
+  "evidence_revision": "7ca530bd6b4aebc98844ec3dbe8d2a151bf0d27a",
+  "generated": "2027-01-02T02:04:27Z",
   "issue": 22,
   "limitations": [
     "Installed Qwen model capacity and Linux embedding remain M2.06/M7 evidence.",
@@ -12,12 +12,12 @@
     "catalog": "configs/gates/v0.1.json",
     "gate_inputs": "artifacts/M2/M2.05/gate-inputs.json",
     "issue": 22,
-    "linux_ci_run": "https://github.com/skg7on/EdgeLLM/actions/runs/53149494989 (success at head 5e5ec3523e75c2730c1ba66507775eb196888ff5)",
-    "nightly_manual": "53371ca1172fb3abb285fffca634b035c18ff2a4:artifacts/M2/M2.05/raw/nightly/",
+    "linux_ci_run": "https://github.com/skg7on/EdgeLLM/actions/runs/53227598313 (success at head d70e118506ab511b0db36108b0800116abf9403a)",
+    "nightly_manual": "7ca530bd6b4aebc98844ec3dbe8d2a151bf0d27a:artifacts/M2/M2.05/raw/nightly/",
     "plan": "docs/superpowers/plans/2026-12-28-m2-05-deterministic-mock-replay.md",
     "profile": "configs/test_profiles/lifecycle.json",
-    "raw_snapshot": "53371ca1172fb3abb285fffca634b035c18ff2a4",
-    "red_controls": "53371ca1172fb3abb285fffca634b035c18ff2a4:artifacts/M2/M2.05/raw/red-controls/",
+    "raw_snapshot": "7ca530bd6b4aebc98844ec3dbe8d2a151bf0d27a",
+    "red_controls": "7ca530bd6b4aebc98844ec3dbe8d2a151bf0d27a:artifacts/M2/M2.05/raw/red-controls/",
     "schema": "tools/trace_replay/schema.json",
     "workflow": ".github/workflows/linux-arm64-ci.yml"
   },
@@ -43,10 +43,17 @@
       "reason": "PR #113 review findings fixed in 5e5ec35: executed operations counted after dispatch with explicit executed/rejected/skipped outcomes and a 99,999 stale-padding non-qualification test; readiness tied to the accepted command identity and checked virtual cost (stale ready ignored, elapsed time measured); lease, acceptance, fence and teardown observed independently with full proof-identity validation, physical-peak cap and final-drain reconciliation; failure episodes preserved with first differing field and exact-target reduction; stress holds a producer across shutdown with a barrier, requires typed cancellation rejection, independently audits owner publications per accepted ID including detached readers, observes post-terminal polls and requires concurrent submits >= 2; mandatory faults and sink drops fail the run; raw evidence redacted with XML/JSON-safe placeholders and each archived preset validated. Fixed-head Linux ARM64 CI run 53149494989 passed both jobs on all four presets.",
       "severity": "resolved-review-required",
       "target": "linux-arm64"
+    },
+    {
+      "fix": "d70e118506ab511b0db36108b0800116abf9403a",
+      "id": "pr-113-second-review-findings",
+      "reason": "PR #113 second-round review findings fixed in d70e118: live pending-request poll timeouts reported separately as empty polls and excluded from the executed floor with fresh episodes until 25,000 executed inputs per seed plus a 100,000-timeout negative control; checker tracks claimed command leases separately from transferred KV ownership with exact request/device identity, rejecting rollback after acceptance, foreign-device teardown, fence request-generation mismatch and premature close of an accepted write while accepting legal pre-acceptance OOM cleanup; trace codec/schema preserve capacity, reservation amounts and proof identity with required checker equivalence before and after serialization; failure fixtures serialize the second-pass recipe, preserve the failing episode trimmed through the first bad observation with verified write/decode under EDGELLM_M205_RESULTS (nightly failures retained), and reproduce through CLI replay/minimize; an admission hook inside Ingress::accept measures in-admission overlap and holds an in-progress submit across closure with typed rejection while a serialized-submit control fails the overlap assertion on both backends. Fixed-head Linux ARM64 CI run 53227598313 passed both jobs on all four presets; measured qualification durations 287 s debug, 61 s release, 870 s ASan/UBSan and 1348 s TSan within the 3600 s timeout.",
+      "severity": "resolved-review-required",
+      "target": "linux-arm64"
     }
   ],
-  "review_status": "PR #113 review findings addressed in 5e5ec35 and refreshed evidence at raw snapshot 53371ca1172fb3abb285fffca634b035c18ff2a4; fixed-head Linux ARM64 CI run 53149494989 passed all four presets with strict per-preset validation of the sanitized archived bytes. Backend-owner review and overall M2 acceptance closeout remain with issue #21; M2.06 remains pending.",
-  "revision": "5e5ec3523e75c2730c1ba66507775eb196888ff5",
+  "review_status": "PR #113 second-round review findings addressed in d70e118 and refreshed evidence at raw snapshot 7ca530bd6b4aebc98844ec3dbe8d2a151bf0d27a; fixed-head Linux ARM64 CI run 53227598313 passed all four presets with strict per-preset validation of the sanitized archived bytes. Backend-owner review and overall M2 acceptance closeout remain with issue #21; M2.06 remains pending.",
+  "revision": "d70e118506ab511b0db36108b0800116abf9403a",
   "rows": [
     {
       "backend": "mlx-off/cpu+mock",
