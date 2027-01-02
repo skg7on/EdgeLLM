@@ -317,17 +317,28 @@ std::string_view abi_dtype_count_name(std::uint32_t dtype) {
   }
 }
 
+std::uint32_t
+observed_kv_dtype(const EngineAccess::ExecutionSummary &summary) noexcept {
+  if (summary.negotiated_dtype != ELLM_DTYPE_UNSPECIFIED) {
+    return summary.negotiated_dtype;
+  }
+  switch (summary.kv) {
+  case KvPrecision::fp16:
+    return static_cast<std::uint32_t>(ELLM_DTYPE_F16);
+  case KvPrecision::bf16:
+    return static_cast<std::uint32_t>(ELLM_DTYPE_BF16);
+  case KvPrecision::fp32:
+    break;
+  }
+  return static_cast<std::uint32_t>(ELLM_DTYPE_F32);
+}
+
 void write_execution_receipt(const Engine &engine,
                              std::span<const TokenId> prompt,
                              const GenerationRun &run, std::ostream &out) {
   const EngineAccess::ExecutionSummary summary =
       EngineAccess::execution_summary(engine);
-  const std::uint32_t observed_dtype =
-      summary.negotiated_dtype != ELLM_DTYPE_UNSPECIFIED
-          ? summary.negotiated_dtype
-      : summary.kv == KvPrecision::fp16 ? ELLM_DTYPE_F16
-      : summary.kv == KvPrecision::bf16 ? ELLM_DTYPE_BF16
-                                        : ELLM_DTYPE_F32;
+  const std::uint32_t observed_dtype = observed_kv_dtype(summary);
   const std::string_view negotiated_kv = abi_dtype_kv_name(observed_dtype);
   const std::string_view layer_dtype = abi_dtype_count_name(observed_dtype);
   out << "execution_receipt: {"
