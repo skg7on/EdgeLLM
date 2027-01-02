@@ -92,6 +92,13 @@ public:
     return decoder_.matched_stop();
   }
 
+  // True when this renderer was created with at least one stop string. The
+  // engine-backed CLI uses this to select the stop-decision stream handoff
+  // only for stop-enabled runs.
+  [[nodiscard]] bool has_stop_strings() const noexcept {
+    return has_stop_strings_;
+  }
+
 private:
   OutputRenderer(std::ostream &out, bool render_text, StreamDecoder decoder,
                  PieceDecoder decode_piece, bool has_stop_strings,

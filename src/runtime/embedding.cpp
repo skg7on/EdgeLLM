@@ -221,10 +221,14 @@ Result<ModelHandle> Engine::load_model(ModelConfig config) {
   }
 
   const KvPrecision kv = config.kv();
+  // Verified Qwen bindings retain the sampled EOS ID in history and publish
+  // it once; the tiny CPU recipe keeps its M1 exclusion policy.
+  const bool retain_eos = recipe.spec.architecture == Architecture::qwen2 ||
+                          recipe.spec.architecture == Architecture::qwen3;
   auto clock = std::make_shared<SteadyClock>();
   return EngineAccess::start_model(*this, std::move(limits).value(),
                                    std::move(clock), std::move(backend).value(),
-                                   std::move(recipe.lock_id), kv);
+                                   std::move(recipe.lock_id), kv, retain_eos);
 }
 
 } // namespace edgellm

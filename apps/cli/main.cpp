@@ -18,6 +18,7 @@
 #include <nlohmann/json.hpp>
 
 #include "decoder.hpp"
+#include "engine_generation.hpp"
 #include "generation.hpp"
 #include "load_tiny.hpp"
 #include "model/canonical_json.hpp"
@@ -33,11 +34,13 @@
 #include "weights/loader.hpp"
 
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <edgellm/engine.hpp>
 #include <fstream>
 #include <iostream>
 #include <optional>
@@ -50,6 +53,9 @@ namespace {
 
 constexpr int kAddendA = 2;
 constexpr int kAddendB = 3;
+// One-slot portable engine budget for the tiny CPU recipe. The fixture's host
+// baseline, weights and staging peak are well below this bound.
+constexpr std::uint64_t kCliTinyBudget = std::uint64_t{64} << 20;
 
 constexpr int kExitUsage = 2;
 constexpr int kExitInvalidArgument = 3;
@@ -206,19 +212,6 @@ load_verified_tokenizer(const std::string &dir,
                        "tokenizer: special tokens do not match the manifest"));
   }
   return tokenizer;
-}
-
-edgellm::Result<edgellm::cpuref::TinyWeights>
-load_weights(const edgellm::ModelSpec &spec, const std::string &dir) {
-  auto index = read_file(dir + "/weights/index.json");
-  if (!index) {
-    return edgellm::fail<edgellm::cpuref::TinyWeights>(index.error());
-  }
-  auto blob = read_file(dir + "/weights/tensors.bin");
-  if (!blob) {
-    return edgellm::fail<edgellm::cpuref::TinyWeights>(blob.error());
-  }
-  return edgellm::cpuref::load_tiny_weights(spec, index.value(), blob.value());
 }
 
 edgellm::Result<std::vector<edgellm::TokenId>>
@@ -565,28 +558,94 @@ int generate_main(int argc, char **argv) {
     return kExitInvalidArgument;
   }
 
-  // Load weights only after admission succeeds.
-  auto weights_result = load_weights(spec, model_dir);
-  if (!weights_result) {
-    std::fprintf(stderr, "error: %s\n",
-                 std::string(weights_result.error().context()).c_str());
-    return exit_code(weights_result.error().code());
+  // A cancellation observed while resolving the recipe stops before any
+  // engine work: zero forwards and the cancelled status, matching M1.
+  if (signals.cancelled()) {
+    std::fprintf(stderr,
+                 "stats: prompt_tokens=%zu emitted=0 forward_calls=0 "
+                 "status=cancelled\n",
+                 prompt.size());
+    return kExitCancelled;
   }
-  edgellm::cpuref::TinyWeights weights = std::move(weights_result.value());
 
-  edgellm::cli::GenerationOptions options{std::move(sampling), seed,
-                                          max_new_tokens, text_output,
-                                          std::move(stop_strings)};
+  // The tiny route runs through the public engine: create, load the verified
+  // model, submit the moved request, render polled events and drain on every
+  // exit. The direct CPU loop remains only for the M1 tests.
+  auto engine_config = edgellm::EngineConfig::from("cpu_ref", kCliTinyBudget);
+  if (!engine_config) {
+    std::fprintf(stderr, "error: %s\n",
+                 std::string(engine_config.error().context()).c_str());
+    return exit_code(engine_config.error().code());
+  }
+  auto created = edgellm::Engine::create(std::move(engine_config).value());
+  if (!created) {
+    std::fprintf(stderr, "error: %s\n",
+                 std::string(created.error().context()).c_str());
+    return exit_code(created.error().code());
+  }
+  std::unique_ptr<edgellm::Engine> engine = std::move(created).value();
+  const auto drain_engine = [&engine]() -> int {
+    auto drained = engine->shutdown(std::chrono::seconds(10));
+    if (!drained) {
+      std::fprintf(stderr, "error: %s\n",
+                   std::string(drained.error().context()).c_str());
+      return exit_code(drained.error().code());
+    }
+    return 0;
+  };
+  auto model_config =
+      edgellm::ModelConfig::from(model_dir, edgellm::KvPrecision::fp32);
+  if (!model_config) {
+    const int code = exit_code(model_config.error().code());
+    std::fprintf(stderr, "error: %s\n",
+                 std::string(model_config.error().context()).c_str());
+    (void)drain_engine();
+    return code;
+  }
+  auto loaded = engine->load_model(std::move(model_config).value());
+  if (!loaded) {
+    const int code = exit_code(loaded.error().code());
+    std::fprintf(stderr, "error: %s\n",
+                 std::string(loaded.error().context()).c_str());
+    (void)drain_engine();
+    return code;
+  }
 
-  const edgellm::Tokenizer *tokenizer_ptr =
-      tokenizer.has_value() ? &tokenizer.value() : nullptr;
+  auto request = edgellm::RequestSpec::from(prompt, max_new_tokens, sampling, 0,
+                                            edgellm::Deadline::max(), seed);
+  if (!request) {
+    const int code = exit_code(request.error().code());
+    std::fprintf(stderr, "error: %s\n",
+                 std::string(request.error().context()).c_str());
+    (void)drain_engine();
+    return code;
+  }
+
+  edgellm::cli::PieceDecoder decode;
+  if (tokenizer.has_value()) {
+    const edgellm::Tokenizer *ptr = &tokenizer.value();
+    decode = [ptr](edgellm::TokenId token) { return ptr->decode_piece(token); };
+  }
+  auto renderer_result = edgellm::cli::OutputRenderer::create(
+      std::cout, text_output, std::move(stop_strings), std::move(decode));
+  if (!renderer_result) {
+    const int code = exit_code(renderer_result.error().code());
+    std::fprintf(stderr, "error: %s\n",
+                 std::string(renderer_result.error().context()).c_str());
+    (void)drain_engine();
+    return code;
+  }
+  edgellm::cli::OutputRenderer renderer = std::move(renderer_result.value());
+
   const auto cancelled = [&signals]() { return signals.cancelled(); };
-  auto run = edgellm::cli::run_generation(spec, weights, tokenizer_ptr, prompt,
-                                          options, std::cout, cancelled);
+  auto run = edgellm::cli::run_engine_generation(
+      *engine, std::move(request).value(), renderer, cancelled);
   if (!run) {
+    const int code = exit_code(run.error().code());
     std::fprintf(stderr, "error: %s\n",
                  std::string(run.error().context()).c_str());
-    return exit_code(run.error().code());
+    const int drain_code = drain_engine();
+    return drain_code != 0 ? drain_code : code;
   }
 
   const char *status = "max_tokens";
@@ -610,6 +669,15 @@ int generate_main(int argc, char **argv) {
                "status=%s\n",
                prompt.size(), run.value().generated_ids.size(),
                run.value().forward_calls, status);
+  const int drain_code = drain_engine();
+  if (drain_code != 0) {
+    return drain_code;
+  }
+  const char *receipt = std::getenv("EDGELLM_EXECUTION_RECEIPT");
+  if (receipt != nullptr && std::strcmp(receipt, "1") == 0) {
+    edgellm::cli::write_execution_receipt(*engine, prompt, run.value(),
+                                          std::cerr);
+  }
   return run.value().reason == edgellm::cli::FinishReason::cancelled
              ? kExitCancelled
              : 0;

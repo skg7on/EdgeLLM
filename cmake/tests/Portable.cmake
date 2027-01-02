@@ -542,7 +542,9 @@ set_tests_properties(T-M2-02.core_audit PROPERTIES
 # owner, device worker and ledger through the public header only.
 add_executable(edgellm_m2_06_api tests/integration/engine_parity.cpp)
 edgellm_configure_cxx(edgellm_m2_06_api PRIVATE)
-target_link_libraries(edgellm_m2_06_api PRIVATE edgellm_builtins_portable)
+target_link_libraries(edgellm_m2_06_api PRIVATE
+  edgellm_builtins_portable
+  edgellm_cli_generation)
 target_include_directories(edgellm_m2_06_api PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
 target_compile_definitions(edgellm_m2_06_api PRIVATE
@@ -550,6 +552,13 @@ target_compile_definitions(edgellm_m2_06_api PRIVATE
 add_test(NAME T-M2-06.api COMMAND edgellm_m2_06_api)
 set_tests_properties(T-M2-06.api PROPERTIES
   LABELS "integration;unit"
+  TIMEOUT 120)
+
+# The engine-backed streaming surface: stop-decision handoff, EOS policies,
+# cancellation and a forced preemption/replay with unique positions.
+add_test(NAME T-M2-06.stream COMMAND edgellm_m2_06_api stream)
+set_tests_properties(T-M2-06.stream PROPERTIES
+  LABELS "integration;fault"
   TIMEOUT 120)
 
 # The M2.06 retryable shutdown and bounded mock lifetime qualification. The

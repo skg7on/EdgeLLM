@@ -123,6 +123,9 @@ target_link_libraries(edgellm_builtins_apple PUBLIC
   edgellm_mock
   edgellm_cpu_ref_registration
   edgellm_mlx_registration)
+# The Apple CLI resolves the public engine's built-in composition from the
+# Apple target only; the portable composition is never linked into it.
+target_link_libraries(edgellm_cli PRIVATE edgellm_builtins_apple)
 
 set(_edgellm_paged_kv_kernel_dir "${CMAKE_BINARY_DIR}/paged-kv-kernels")
 file(COPY

@@ -574,6 +574,7 @@ struct EngineImpl {
   NegotiatedProfile negotiated_profile{};
   std::uint32_t negotiated_features = 0;
   bool has_negotiated_profile = false;
+  std::string backend_id;
   std::shared_ptr<Clock> clock;
   std::unique_ptr<StepSource> source;
   std::unique_ptr<Ingress> ingress;
@@ -663,7 +664,37 @@ struct EngineImpl {
   std::unique_ptr<execution::CommandStream> commands;
   std::uint32_t query_limit = 0;
   std::optional<TokenId> eos;
+  execution::EosPolicy eos_policy =
+      execution::EosPolicy::terminate_without_emit;
   std::uint64_t host_storage = 0;
+
+  // One preallocated stream stop-handoff cell keyed by the request,
+  // generation and producing epoch. Guarded by `stream_mutex`: the owner
+  // writes the token/deferred fields and a reader writes only the
+  // acknowledgment fields. The owner never waits on this cell.
+  struct StreamPark {
+    bool reserved = false;
+    bool active = false;
+    RequestKey key{};
+    RequestId id = 0;
+    std::uint64_t epoch = 0;
+    EventProvenance provenance{};
+    std::optional<EndReason> deferred_reason;
+    bool acknowledged = false;
+    bool stop = false;
+  };
+  std::mutex stream_mutex;
+  StreamPark stream;
+
+  // Bounded execution summary counters collected at owner commit and worker
+  // fence. Diagnostics only; they never influence lifecycle behavior.
+  std::atomic<std::uint64_t> summary_dispatches{0};
+  std::atomic<std::uint64_t> summary_fenced{0};
+  std::atomic<std::uint64_t> summary_committed{0};
+  std::atomic<std::uint64_t> summary_terminals{0};
+  std::atomic<std::uint32_t> summary_dispatches_while_unacknowledged{0};
+  std::atomic<std::uint32_t> summary_terminal_reason{0};
+  std::atomic<std::uint32_t> summary_terminal_status{0};
   bool cleanup_verified = false;
   bool session_closed = false;
   bool worker_cleanup_pending = false;
@@ -775,6 +806,11 @@ void publish_terminal(EngineImpl &impl, std::size_t slot, RequestId id,
     }
   }
   if (published) {
+    impl.summary_terminals.fetch_add(1, std::memory_order_relaxed);
+    impl.summary_terminal_reason.store(static_cast<std::uint32_t>(reason),
+                                       std::memory_order_relaxed);
+    impl.summary_terminal_status.store(static_cast<std::uint32_t>(status),
+                                       std::memory_order_relaxed);
     notify_terminal_observer(impl, id, reason, status);
   }
 }
@@ -1144,6 +1180,8 @@ void process_controls(EngineImpl &impl, Deadline now) {
   }
 }
 
+void clear_stream_park_locked(EngineImpl &impl, bool release_reservation);
+
 // Recycle terminal slots whose client and device references have drained, and
 // clear their owner-side state so the slot can be reused by a later admission.
 void recycle_terminals(EngineImpl &impl) {
@@ -1183,6 +1221,12 @@ void recycle_terminals(EngineImpl &impl) {
     }
     auto recycled = impl.table->try_recycle(control->key);
     if (recycled && recycled.value()) {
+      {
+        std::lock_guard<std::mutex> stream_lock(impl.stream_mutex);
+        if (impl.stream.reserved && impl.stream.key == control->key) {
+          clear_stream_park_locked(impl, true);
+        }
+      }
       impl.controls[slot].reset();
       // The reset clears `retained_charge`; hold the charge lock so a
       // concurrent residency() scan never observes a half-cleared optional.
@@ -1808,6 +1852,102 @@ void close_if_terminal(EngineImpl &impl, std::size_t slot) {
   }
 }
 
+// Clears the stream stop-handoff cell. The caller holds stream_mutex.
+void clear_stream_park_locked(EngineImpl &impl, bool release_reservation) {
+  impl.stream.active = false;
+  impl.stream.acknowledged = false;
+  impl.stream.stop = false;
+  impl.stream.deferred_reason.reset();
+  if (release_reservation) {
+    impl.stream.reserved = false;
+    impl.stream.key = RequestKey{};
+    impl.stream.id = 0;
+    impl.stream.epoch = 0;
+  }
+}
+
+// True while the request owns a stream stop-handoff cell the owner has not
+// consumed yet. A parked request may neither dispatch nor replay.
+bool stream_park_blocks_request(EngineImpl &impl, const RequestKey &key) {
+  std::lock_guard<std::mutex> lock(impl.stream_mutex);
+  return impl.stream.active && impl.stream.key == key;
+}
+
+// Consumes one stream stop-handoff decision on the owner thread. Returns true
+// when the owner made progress and should run another turn. The owner never
+// waits on the cell: a park without an acknowledgment simply yields no work.
+bool settle_stream_park(EngineImpl &impl) {
+  struct Snapshot {
+    bool active = false;
+    bool acknowledged = false;
+    bool stop = false;
+    RequestKey key{};
+    RequestId id = 0;
+    std::uint64_t epoch = 0;
+    EventProvenance provenance{};
+    std::optional<EndReason> deferred;
+  };
+  Snapshot snapshot;
+  {
+    std::lock_guard<std::mutex> lock(impl.stream_mutex);
+    if (!impl.stream.active) {
+      return false;
+    }
+    snapshot.active = true;
+    snapshot.acknowledged = impl.stream.acknowledged;
+    snapshot.stop = impl.stream.stop;
+    snapshot.key = impl.stream.key;
+    snapshot.id = impl.stream.id;
+    snapshot.epoch = impl.stream.epoch;
+    snapshot.provenance = impl.stream.provenance;
+    snapshot.deferred = impl.stream.deferred_reason;
+  }
+  (void)snapshot.active;
+  (void)snapshot.epoch;
+  const std::size_t slot = snapshot.key.slot;
+  auto control = slot < impl.controls.size()
+                     ? control_at(impl, slot)
+                     : std::shared_ptr<RequestControl>{};
+  auto phase = impl.table->phase_of(snapshot.key);
+  const bool live = control && phase && control->key == snapshot.key &&
+                    control->id == snapshot.id && !is_terminal(phase.value());
+  if (!live) {
+    // A control (cancel, deadline, detach, shutdown) or a failure already
+    // terminated the request. Consume the cell so later acknowledgments are
+    // stale and the one-cell reservation is released.
+    std::lock_guard<std::mutex> lock(impl.stream_mutex);
+    clear_stream_park_locked(impl, true);
+    return true;
+  }
+  if (!snapshot.acknowledged) {
+    return false;
+  }
+  if (snapshot.stop || snapshot.deferred.has_value()) {
+    const EndReason reason =
+        snapshot.stop ? EndReason::stop : *snapshot.deferred;
+    const Result<Effects> applied =
+        impl.table->apply(snapshot.key, Action{ActionKind::Cancel, 0, reason});
+    if (applied) {
+      publish_terminal(impl, slot, snapshot.id, reason, StatusCode::ok,
+                       snapshot.provenance);
+    }
+    {
+      std::lock_guard<std::mutex> lock(impl.stream_mutex);
+      clear_stream_park_locked(impl, true);
+    }
+    close_if_terminal(impl, slot);
+    return true;
+  }
+  // A plain acknowledgment allows the next forward; the one-cell reservation
+  // stays with this request until it terminates. A preempted request resumes
+  // through its replay path.
+  {
+    std::lock_guard<std::mutex> lock(impl.stream_mutex);
+    clear_stream_park_locked(impl, false);
+  }
+  return true;
+}
+
 void close_all_sequences(EngineImpl &impl) {
   for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
     EngineImpl::RequestState &state = impl.states[slot];
@@ -1990,6 +2130,7 @@ bool launch_device(EngineImpl &impl, std::size_t slot) {
   spec.sampling = state.sampling;
   spec.seed = state.seed;
   spec.eos = state.eos;
+  spec.eos_policy = impl.eos_policy;
   spec.output_cap = state.max_new_tokens;
   spec.query_limit = impl.query_limit;
   spec.negotiated_features = impl.worker->negotiated_features();
@@ -2584,6 +2725,7 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
     enter_quarantine(impl, StatusCode::internal_invariant);
     return;
   }
+  impl.summary_fenced.fetch_add(1, std::memory_order_relaxed);
   if (impl.replay) {
     ReplayObservation observation;
     observation.kind = ReplayObservationKind::command_fenced;
@@ -2736,6 +2878,8 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   context.deadline = &state.deadline;
   context.clock = impl.clock.get();
   context.recoverable_mock_fault = std::move(recoverable);
+  context.defer_token_terminal =
+      control->stream_handoff.load(std::memory_order_acquire);
 
   // Hold the mailbox lock across the capacity check, the final reducer call
   // and the noexcept publication, then notify the reader after unlocking, as
@@ -2790,6 +2934,25 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   execution::PreparedPublication publication = std::move(prepared).value();
   const execution::PublicationKind kind = publication.kind();
   const Effects decision_effects = publication.effects();
+  const std::optional<EndReason> deferred_reason =
+      publication.deferred_terminal_reason();
+  // Install the stream park cell before the token becomes visible to the
+  // reader so an immediate acknowledgment always finds its matching epoch.
+  const bool stream_token =
+      control->stream_handoff.load(std::memory_order_acquire) &&
+      kind == execution::PublicationKind::Tokens &&
+      publication.emitted_token().has_value();
+  if (stream_token) {
+    std::lock_guard<std::mutex> lock(impl.stream_mutex);
+    impl.stream.active = true;
+    impl.stream.key = ticket.key;
+    impl.stream.id = control->id;
+    impl.stream.epoch = ticket.epoch;
+    impl.stream.provenance = provenance_of(ticket);
+    impl.stream.deferred_reason = deferred_reason;
+    impl.stream.acknowledged = false;
+    impl.stream.stop = false;
+  }
   // Publication populates `displaced_`; take it only after publish, so the
   // replaced owner is routed back to the worker instead of being destroyed on
   // the owner thread.
@@ -2799,6 +2962,9 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
   mailbox.cv.notify_all();
 
   const bool committed = kind == execution::PublicationKind::Tokens;
+  if (committed) {
+    impl.summary_committed.fetch_add(1, std::memory_order_relaxed);
+  }
   notify_owner_decision(ticket.key.slot, ticket.key.generation, ticket.epoch,
                         ticket.prior_kv, ticket.prior_kv + ticket.query_count,
                         committed);
@@ -2814,10 +2980,16 @@ void run_device_step(EngineImpl &impl, std::size_t slot,
           ? decision_effects.terminal_reason
           : EndReason::failed;
   if (decision_terminal) {
+    const StatusCode decision_status =
+        kind == execution::PublicationKind::Overflow ? StatusCode::backpressure
+                                                     : StatusCode::ok;
+    impl.summary_terminals.fetch_add(1, std::memory_order_relaxed);
+    impl.summary_terminal_reason.store(
+        static_cast<std::uint32_t>(decision_reason), std::memory_order_relaxed);
+    impl.summary_terminal_status.store(
+        static_cast<std::uint32_t>(decision_status), std::memory_order_relaxed);
     notify_terminal_observer(impl, control->id, decision_reason,
-                             kind == execution::PublicationKind::Overflow
-                                 ? StatusCode::backpressure
-                                 : StatusCode::ok);
+                             decision_status);
   }
   if (impl.replay) {
     const Cursor decision_after = state.device->cursor();
@@ -2937,6 +3109,10 @@ bool run_turn_device(EngineImpl &impl) {
     for (std::size_t slot = 0; slot < impl.controls.size(); ++slot) {
       close_if_terminal(impl, slot);
     }
+    if (settle_stream_park(impl)) {
+      progressed = true;
+      continue;
+    }
     // Any unresolved retirement blocks the next claim until the worker
     // acknowledges every refused close, so no new step begins while a prior
     // owner is still physically alive.
@@ -2982,6 +3158,9 @@ bool run_turn_device(EngineImpl &impl) {
             state.deadline <= impl.clock->now()) {
           continue;
         }
+        if (stream_park_blocks_request(impl, control->key)) {
+          continue;
+        }
         if (launch_replay(impl, slot)) {
           resumed = true;
           break;
@@ -3009,6 +3188,11 @@ bool run_turn_device(EngineImpl &impl) {
         break;
       }
       if (!state.device) {
+        continue;
+      }
+      if (stream_park_blocks_request(impl, control->key)) {
+        // Park the relevant request only: no forward is issued until the
+        // reader acknowledges the previously published token.
         continue;
       }
       if (state.device->replay_pending()) {
@@ -3042,11 +3226,20 @@ bool run_turn_device(EngineImpl &impl) {
       if (impl.table->outstanding_leases() > 0) {
         impl.dispatches_while_busy.fetch_add(1, std::memory_order_relaxed);
       }
+      {
+        std::lock_guard<std::mutex> stream_lock(impl.stream_mutex);
+        if (impl.stream.active && impl.stream.key == control->key &&
+            !impl.stream.acknowledged) {
+          impl.summary_dispatches_while_unacknowledged.fetch_add(
+              1, std::memory_order_relaxed);
+        }
+      }
       auto dispatch = impl.table->apply(
           control->key, Action{ActionKind::Dispatch, 0, EndReason::max_tokens});
       if (!dispatch) {
         continue;
       }
+      impl.summary_dispatches.fetch_add(1, std::memory_order_relaxed);
       StepTicket ticket{control->key, dispatch.value().epoch,
                         state.device->cursor().committed_kv,
                         query.value()->query_count, 0};
@@ -3181,6 +3374,10 @@ void drain_all(EngineImpl &impl) {
 void drain_shutdown_device(EngineImpl &impl) {
   bool quarantine_proof = false;
   while (!impl.abort_drain) {
+    // Shutdown is a terminal control: a parked stream request was already
+    // terminated by drain_all, so consume its cell instead of waiting for an
+    // acknowledgment that can no longer arrive.
+    (void)settle_stream_park(impl);
     if (impl.worker_cleanup_pending) {
       if (!retry_worker_cleanup(impl)) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -3515,6 +3712,70 @@ void request_shutdown(EngineImpl &impl) {
 
 } // namespace
 
+Result<RequestHandle> EngineAccess::submit_internal(Engine &engine,
+                                                    RequestSpec request,
+                                                    bool stream_handoff) {
+  EngineImpl &impl = *engine.impl_;
+  if (stream_handoff) {
+    std::lock_guard<std::mutex> lock(impl.stream_mutex);
+    if (impl.stream.reserved) {
+      return fail<RequestHandle>(
+          Error(StatusCode::resource_exhausted,
+                "stream: another stop-decision stream is active"));
+    }
+    impl.stream.reserved = true;
+  }
+  const auto release_reservation = [&]() {
+    if (!stream_handoff) {
+      return;
+    }
+    std::lock_guard<std::mutex> lock(impl.stream_mutex);
+    impl.stream.reserved = false;
+  };
+  if (!impl.ingress) {
+    release_reservation();
+    return fail<RequestHandle>(
+        Error(StatusCode::invalid_argument, "engine: model is not loaded"));
+  }
+  // A quarantined or failed engine rejects new work before allocating an ID.
+  if (impl.quarantined.load(std::memory_order_acquire)) {
+    release_reservation();
+    const StatusCode status =
+        impl.quarantine_status.load(std::memory_order_acquire);
+    return fail<RequestHandle>(Error(
+        status == StatusCode::ok ? StatusCode::internal_invariant : status,
+        "engine: quarantined device"));
+  }
+  auto handle = impl.ingress->accept(std::move(request));
+  if (!handle) {
+    release_reservation();
+    wake_owner(impl);
+    return fail<RequestHandle>(handle.error());
+  }
+  if (auto control = handle.value().control_) {
+    if (stream_handoff) {
+      control->stream_handoff.store(true, std::memory_order_release);
+      std::lock_guard<std::mutex> lock(impl.stream_mutex);
+      impl.stream.key = control->key;
+      impl.stream.id = control->id;
+      impl.stream.epoch = 0;
+      impl.stream.active = false;
+      impl.stream.acknowledged = false;
+      impl.stream.stop = false;
+      impl.stream.deferred_reason.reset();
+    }
+    // Publish the control immediately so a concurrent cancel() can find it
+    // before the owner has drained the ingress queue.
+    set_control(impl, control->key.slot, control);
+  } else if (stream_handoff) {
+    release_reservation();
+  }
+  // Wake on rejection too: a failed admission can mean every slot is occupied
+  // by terminal state an idle owner has not recycled yet. The turn is cheap.
+  wake_owner(impl);
+  return handle;
+}
+
 Engine::Engine() = default;
 
 Engine::~Engine() {
@@ -3660,6 +3921,7 @@ namespace {
 // `release_started_backend`, which preserves the parking rule for a worker
 // whose session closure cannot be proven.
 struct StartedBackend {
+  std::string backend_id;
   std::shared_ptr<Clock> clock;
   std::unique_ptr<execution::DeviceWorker> worker;
   std::shared_ptr<ReplayControl> replay;
@@ -3705,6 +3967,7 @@ void install_started_backend(EngineImpl &impl, const EngineLimits &limits,
   impl.worker = std::move(started.worker);
   impl.replay = std::move(started.replay);
   impl.ingress = std::move(started.ingress);
+  impl.backend_id = std::move(started.backend_id);
   impl.table = impl.ingress->table();
   impl.ledger = std::move(started.ledger);
   impl.host_charge = std::move(started.host_charge);
@@ -3783,6 +4046,7 @@ start_backend_resources(EngineLimits limits, std::shared_ptr<Clock> clock,
 
   // 2. Start the worker; it probes and quotes the load without materializing
   // any weight payload.
+  std::string backend_id = config.backend_id();
   std::shared_ptr<ReplayControl> replay = config.replay();
   auto started = execution::DeviceWorker::start(std::move(config));
   if (!started) {
@@ -3907,6 +4171,7 @@ start_backend_resources(EngineLimits limits, std::shared_ptr<Clock> clock,
   // The worker publishes the negotiated profile before approve_load returns;
   // copy it into the bundle so the installing owner can validate and expose it.
   StartedBackend started_backend;
+  started_backend.backend_id = std::move(backend_id);
   started_backend.clock = std::move(clock);
   started_backend.replay = std::move(replay);
   started_backend.negotiated_profile = worker->profile();
@@ -3964,9 +4229,12 @@ EngineAccess::embedding_registry(const Engine &engine) noexcept {
   return &*engine.impl_->registry;
 }
 
-Result<ModelHandle> EngineAccess::start_model(
-    Engine &engine, EngineLimits limits, std::shared_ptr<Clock> clock,
-    execution::BackendConfig config, std::string lock_id, KvPrecision kv) {
+Result<ModelHandle> EngineAccess::start_model(Engine &engine,
+                                              EngineLimits limits,
+                                              std::shared_ptr<Clock> clock,
+                                              execution::BackendConfig config,
+                                              std::string lock_id,
+                                              KvPrecision kv, bool retain_eos) {
   if (!engine.impl_ || !engine.impl_->engine_config) {
     return fail<ModelHandle>(Error(StatusCode::invalid_argument,
                                    "engine: not created by Engine::create"));
@@ -4008,6 +4276,8 @@ Result<ModelHandle> EngineAccess::start_model(
   auto wake_signal = std::make_shared<OwnerWakeSignal>(wake);
   impl.wake = std::move(wake);
   impl.wake_signal = std::move(wake_signal);
+  impl.eos_policy = retain_eos ? execution::EosPolicy::emit_id_then_terminate
+                               : execution::EosPolicy::terminate_without_emit;
   install_started_backend(impl, limits, std::move(resources));
   impl.binding = handle;
   return ok(std::move(handle));
@@ -4019,6 +4289,105 @@ EngineAccess::negotiated_profile(const Engine &engine) noexcept {
     return std::nullopt;
   }
   return engine.impl_->negotiated_profile;
+}
+
+Result<RequestHandle> EngineAccess::submit_stream(Engine &engine,
+                                                  RequestSpec request) {
+  if (!engine.impl_) {
+    return fail<RequestHandle>(
+        Error(StatusCode::invalid_argument, "engine: no instance"));
+  }
+  return submit_internal(engine, std::move(request), true);
+}
+
+Result<void> EngineAccess::acknowledge(Engine &engine, RequestHandle &handle,
+                                       std::uint64_t epoch, bool stop) {
+  if (!engine.impl_ || !handle || !handle.control_) {
+    return fail<void>(Error(StatusCode::invalid_argument,
+                            "stream: invalid acknowledgment handle"));
+  }
+  EngineImpl &impl = *engine.impl_;
+  const auto &control = handle.control_;
+  {
+    {
+      auto phase = impl.table->phase_of(control->key);
+      if (!phase || is_terminal(phase.value())) {
+        return fail<void>(Error(StatusCode::invalid_argument,
+                                "stream: no pending token for acknowledgment"));
+      }
+    }
+    std::lock_guard<std::mutex> lock(impl.stream_mutex);
+    EngineImpl::StreamPark &park = impl.stream;
+    if (!park.active || park.key != control->key || park.id != control->id) {
+      return fail<void>(Error(StatusCode::invalid_argument,
+                              "stream: no pending token for acknowledgment"));
+    }
+    if (park.epoch != epoch) {
+      return fail<void>(Error(StatusCode::invalid_argument,
+                              "stream: stale acknowledgment epoch"));
+    }
+    if (park.acknowledged) {
+      return fail<void>(Error(StatusCode::invalid_argument,
+                              "stream: duplicate acknowledgment"));
+    }
+    park.acknowledged = true;
+    park.stop = stop;
+  }
+  wake_owner(impl);
+  return ok();
+}
+
+EngineAccess::ExecutionSummary
+EngineAccess::execution_summary(const Engine &engine) {
+  ExecutionSummary out;
+  if (!engine.impl_) {
+    return out;
+  }
+  const EngineImpl &impl = *engine.impl_;
+  out.backend_id = impl.backend_id;
+  if (impl.binding) {
+    out.lock_id = std::string(impl.binding->lock_id());
+    out.kv = impl.binding->kv();
+  }
+  out.dispatches = impl.summary_dispatches.load(std::memory_order_acquire);
+  out.fenced_epochs = impl.summary_fenced.load(std::memory_order_acquire);
+  out.committed_epochs = impl.summary_committed.load(std::memory_order_acquire);
+  out.terminal_count = impl.summary_terminals.load(std::memory_order_acquire);
+  out.has_terminal = out.terminal_count > 0;
+  out.terminal_reason = static_cast<EndReason>(
+      impl.summary_terminal_reason.load(std::memory_order_acquire));
+  out.terminal_status = static_cast<StatusCode>(
+      impl.summary_terminal_status.load(std::memory_order_acquire));
+  out.dispatches_while_unacknowledged =
+      impl.summary_dispatches_while_unacknowledged.load(
+          std::memory_order_acquire);
+  if (impl.worker) {
+    if (auto telemetry = impl.worker->final_telemetry(); telemetry) {
+      out.has_final_telemetry = true;
+      out.live_handles = telemetry->live_plans + telemetry->live_events +
+                         telemetry->live_results +
+                         telemetry->live_reservations +
+                         telemetry->live_sequences;
+    }
+  }
+  return out;
+}
+
+std::optional<TokenId> EngineAccess::eos_token(const Engine &engine) noexcept {
+  if (!engine.impl_) {
+    return std::nullopt;
+  }
+  return engine.impl_->eos;
+}
+
+void EngineAccess::set_eos_policy_for_test(Engine &engine,
+                                           bool retain_eos_id) noexcept {
+  if (!engine.impl_) {
+    return;
+  }
+  engine.impl_->eos_policy = retain_eos_id
+                                 ? execution::EosPolicy::emit_id_then_terminate
+                                 : execution::EosPolicy::terminate_without_emit;
 }
 
 namespace {
@@ -4360,32 +4729,7 @@ bool EngineAccess::wait_owner_idle(Engine &engine,
 }
 
 Result<RequestHandle> Engine::submit(RequestSpec request) {
-  // An engine without a loaded model has no ingress; there is nothing that
-  // could accept or later fence the request.
-  if (!impl_->ingress) {
-    return fail<RequestHandle>(
-        Error(StatusCode::invalid_argument, "engine: model is not loaded"));
-  }
-  // A quarantined or failed engine rejects new work before allocating an ID.
-  if (impl_->quarantined.load(std::memory_order_acquire)) {
-    const StatusCode status =
-        impl_->quarantine_status.load(std::memory_order_acquire);
-    return fail<RequestHandle>(Error(
-        status == StatusCode::ok ? StatusCode::internal_invariant : status,
-        "engine: quarantined device"));
-  }
-  auto handle = impl_->ingress->accept(std::move(request));
-  if (handle) {
-    // Publish the control immediately so a concurrent cancel() can find it
-    // before the owner has drained the ingress queue.
-    if (auto control = handle.value().control_) {
-      set_control(*impl_, control->key.slot, control);
-    }
-  }
-  // Wake on rejection too: a failed admission can mean every slot is occupied
-  // by terminal state an idle owner has not recycled yet. The turn is cheap.
-  wake_owner(*impl_);
-  return handle;
+  return EngineAccess::submit_internal(*this, std::move(request), false);
 }
 
 Result<Event> Engine::poll(RequestHandle &handle,

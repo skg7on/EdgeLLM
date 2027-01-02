@@ -140,7 +140,9 @@ set_target_properties(edgellm_builtins_portable PROPERTIES
 
 # Shared tiny/Qwen rendering and stop handling. The Apple driver links this
 # library so both routes publish IDs and text through one implementation.
-add_library(edgellm_cli_generation STATIC apps/cli/generation.cpp)
+add_library(edgellm_cli_generation STATIC
+  apps/cli/generation.cpp
+  apps/cli/engine_generation.cpp)
 edgellm_configure_cxx(edgellm_cli_generation PUBLIC)
 target_include_directories(edgellm_cli_generation PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/apps/cli")
@@ -151,8 +153,14 @@ target_link_libraries(edgellm_cli_generation PUBLIC
 add_executable(edgellm_cli apps/cli/main.cpp)
 edgellm_configure_cxx(edgellm_cli PRIVATE)
 set_target_properties(edgellm_cli PROPERTIES OUTPUT_NAME edgellm)
-target_link_libraries(edgellm_cli PRIVATE
-  edgellm_mock
-  edgellm_cpu_ref
-  edgellm_cli_generation)
+# The tiny generation route runs through the public engine, so the CLI links
+# exactly one built-in composition: portable on Linux (and MLX-disabled
+# builds), the Apple composition added in MlxTargets when MLX is enabled.
+if(EDGELLM_MLX)
+  target_link_libraries(edgellm_cli PRIVATE edgellm_cli_generation)
+else()
+  target_link_libraries(edgellm_cli PRIVATE
+    edgellm_builtins_portable
+    edgellm_cli_generation)
+endif()
 edgellm_use_json(edgellm_cli)

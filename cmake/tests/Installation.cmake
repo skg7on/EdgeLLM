@@ -13,7 +13,9 @@
 # limitations under the License.
 
 # Keep each relocated install separate across build directories and test cases.
-function(edgellm_add_install_test package script labels)
+# The named form registers the exact CTest name; the legacy wrapper appends
+# `.installed` for the predecessor packages.
+function(edgellm_add_named_install_test name script labels)
   if(DEFINED ENV{TMPDIR})
     set(tmp "$ENV{TMPDIR}")
   else()
@@ -21,9 +23,9 @@ function(edgellm_add_install_test package script labels)
   endif()
   string(SHA256 build_hash "${CMAKE_BINARY_DIR}")
   string(SUBSTRING "${build_hash}" 0 8 build_tag)
-  set(root "${tmp}/edgellm-${package}-${CMAKE_BUILD_TYPE}-${build_tag}")
+  set(root "${tmp}/edgellm-${name}-${CMAKE_BUILD_TYPE}-${build_tag}")
 
-  add_test(NAME ${package}.installed
+  add_test(NAME ${name}
     COMMAND "${CMAKE_COMMAND}"
       "-DEDGELLM_BUILD_DIR=${CMAKE_BINARY_DIR}"
       "-DEDGELLM_CMAKE=${CMAKE_COMMAND}"
@@ -32,8 +34,13 @@ function(edgellm_add_install_test package script labels)
       "-DEDGELLM_CONFIG=$<CONFIG>"
       ${ARGN}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/${script}")
-  set_tests_properties(${package}.installed PROPERTIES
+  set_tests_properties(${name} PROPERTIES
     LABELS "${labels}" TIMEOUT 300)
+endfunction()
+
+function(edgellm_add_install_test package script labels)
+  edgellm_add_named_install_test(${package}.installed "${script}" "${labels}"
+    ${ARGN})
 endfunction()
 
 set(_edgellm_bundle_args
@@ -48,6 +55,9 @@ edgellm_add_install_test(T-M2-06 install_consumer.cmake integration
   "-DEDGELLM_INSTALL_LIBDIR=${CMAKE_INSTALL_LIBDIR}"
   "-DEDGELLM_CXX_COMPILER=${CMAKE_CXX_COMPILER}")
 edgellm_add_install_test(T-M1-06 installed_generate.cmake integration
+  "-DEDGELLM_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+  "-DEDGELLM_MLX_ENABLED=${EDGELLM_MLX}")
+edgellm_add_named_install_test(T-M2-06.tiny_cli engine_cli.cmake integration
   "-DEDGELLM_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
   "-DEDGELLM_MLX_ENABLED=${EDGELLM_MLX}")
 if(EDGELLM_MLX)
